@@ -77,10 +77,12 @@ describe('SatelliteSyncGame', () => {
     it('starts on level 1 and reports the time budget', () => {
         const cbs = makeCallbacks()
         const game = new SatelliteSyncGame(cbs)
+        expect(game.getStatus()).toBe('idle')
         game.start()
         const state = game.getState()
         expect(state.levelIndex).toBe(0)
         expect(state.status).toBe('playing')
+        expect(game.getStatus()).toBe('playing')
         expect(cbs.calls.start).toHaveLength(1)
         expect(state.timeRemaining).toBe(60)
         game.cleanup()
@@ -177,6 +179,351 @@ describe('SatelliteSyncGame', () => {
         game.cleanup()
     })
 
+    it('captureAimState/restoreAimState undo a cancelled drag without scoring', () => {
+        const cbs = makeCallbacks()
+        const game = new SatelliteSyncGame(cbs)
+        game.start()
+        const s = game.getState()
+        const sat = s.satellites[0]
+        const target = s.targets[0]
+        game.beginAim(sat.id)
+        game.aimAtTarget(sat.id, target.id)
+        game.endAim(sat.id)
+        expect(game.getState().targets[0].locked).toBe(true)
+
+        const scoreBefore = game.getState().score
+        const lockCallsBefore = (cbs.calls.lock ?? []).length
+        const snapshot = game.captureAimState(sat.id)
+        expect(snapshot).not.toBeNull()
+        if (!snapshot) {
+            return
+        }
+        // Capture is read-only.
+        expect(game.getState().targets[0].locked).toBe(true)
+        expect(game.isAimStateCurrent(snapshot)).toBe(false)
+
+        // An active drag unlocks the satellite and re-aims it …
+        game.beginAim(sat.id)
+        expect(game.isAimIdentityCurrent(game.getAimIdentity())).toBe(true)
+        expect(game.isAimStateCurrent(snapshot)).toBe(true)
+        game.updateAim(sat.id, 90)
+        expect(game.getState().targets[0].locked).toBe(false)
+
+        // … but cancellation restores the lock/aim/combo with no points.
+        expect(game.restoreAimState(snapshot)).toBe(true)
+        const after = game.getState()
+        expect(after.targets[0].locked).toBe(true)
+        expect(after.targets[0].lockedBySatId).toBe(sat.id)
+        expect(after.satellites[0].lockedTargetId).toBe(target.id)
+        expect(after.satellites[0].aimAngle).toBe(snapshot.aimAngle)
+        expect(after.satellites[0].snapCandidateId).toBe(
+            snapshot.snapCandidateId
+        )
+        expect(after.combo).toBe(snapshot.combo)
+        expect(after.multiplier).toBe(snapshot.multiplier)
+        expect(after.score).toBe(scoreBefore)
+        expect((cbs.calls.lock ?? []).length).toBe(lockCallsBefore)
+        game.cleanup()
+    })
+
+    it('restoreAimState returns an unlocked satellite to its pre-drag aim', () => {
+        const cbs = makeCallbacks()
+        const game = new SatelliteSyncGame(cbs)
+        game.start()
+        const sat = game.getState().satellites[1]
+        const snapshot = game.captureAimState(sat.id)
+        expect(snapshot).not.toBeNull()
+        if (!snapshot) {
+            return
+        }
+
+        game.beginAim(sat.id)
+        expect(game.aimAtTarget(sat.id, 'target-0')).toBe(true)
+        expect(game.getState().satellites[1].snapCandidateId).toBe('target-0')
+
+        expect(game.restoreAimState(snapshot)).toBe(true)
+        const after = game.getState()
+        expect(after.satellites[1].lockedTargetId).toBeNull()
+        expect(after.satellites[1].aimAngle).toBe(snapshot.aimAngle)
+        expect(after.satellites[1].snapCandidateId).toBe(
+            snapshot.snapCandidateId
+        )
+        expect(after.targets[0].locked).toBe(false)
+        expect(after.score).toBe(0)
+        game.cleanup()
+    })
+
+    it('restoreAimState rejects a snapshot from another model instance', () => {
+        const first = new SatelliteSyncGame(makeCallbacks())
+        first.start()
+        const state = first.getState()
+        first.beginAim(state.satellites[0].id)
+        first.aimAtTarget(state.satellites[0].id, state.targets[0].id)
+        first.endAim(state.satellites[0].id)
+        const snapshot = first.captureAimState(state.satellites[0].id)
+        expect(snapshot).not.toBeNull()
+        if (!snapshot) {
+            return
+        }
+
+        const second = new SatelliteSyncGame(makeCallbacks())
+        second.start()
+        expect(second.isAimIdentityCurrent(snapshot)).toBe(false)
+        expect(second.isAimStateCurrent(snapshot)).toBe(false)
+        expect(second.restoreAimState(snapshot)).toBe(false)
+        const after = second.getState()
+        expect(after.targets.every(target => !target.locked)).toBe(true)
+        expect(
+            after.satellites.every(
+                satellite => satellite.lockedTargetId === null
+            )
+        ).toBe(true)
+        expect(after.score).toBe(0)
+        // The originating model is untouched by the rejected rollback.
+        expect(first.getState().targets[0].locked).toBe(true)
+        first.cleanup()
+        second.cleanup()
+    })
+
+    it('restoreAimState rejects a snapshot after a level/entity replacement', () => {
+        const game = new SatelliteSyncGame(makeCallbacks())
+        game.start()
+        game.updateAim('sat-0', 123)
+        const snapshot = game.captureAimState('sat-0')
+        expect(snapshot).not.toBeNull()
+        if (!snapshot) {
+            return
+        }
+
+        solveCurrentLevel(game)
+        // Flush the deferred level swap, replacing every entity.
+        game.update(0)
+        const replaced = game.getState()
+        expect(replaced.levelIndex).toBe(1)
+        expect(replaced.satellites[0].angle).toBe(30)
+        expect(replaced.satellites[0].aimAngle).toBe(0)
+        const scoreBefore = replaced.score
+
+        expect(game.isAimIdentityCurrent(snapshot)).toBe(false)
+        expect(game.isAimStateCurrent(snapshot)).toBe(false)
+        expect(game.restoreAimState(snapshot)).toBe(false)
+        const after = game.getState()
+        expect(after.satellites[0].angle).toBe(replaced.satellites[0].angle)
+        expect(after.satellites[0].aimAngle).toBe(0)
+        expect(after.satellites[0].aimAngle).not.toBe(snapshot.aimAngle)
+        expect(after.targets.every(target => !target.locked)).toBe(true)
+        expect(after.score).toBe(scoreBefore)
+        game.cleanup()
+    })
+
+    it('restoreAimState rejects after stop and never revives the run', () => {
+        const game = new SatelliteSyncGame(makeCallbacks())
+        game.start()
+        const snapshot = game.captureAimState('sat-0')
+        expect(snapshot).not.toBeNull()
+        if (!snapshot) {
+            return
+        }
+        game.stop()
+        const before = game.getState()
+        expect(before.status).toBe('idle')
+        expect(game.isAimIdentityCurrent(snapshot)).toBe(false)
+        expect(game.restoreAimState(snapshot)).toBe(false)
+        const after = game.getState()
+        expect(after.status).toBe('idle')
+        expect(after.satellites[0].aimAngle).toBe(before.satellites[0].aimAngle)
+        expect(after.score).toBe(before.score)
+        game.cleanup()
+    })
+
+    it('restoreAimState refuses to steal a target claimed by another satellite', () => {
+        const game = new SatelliteSyncGame(makeCallbacks())
+        game.start()
+        game.beginAim('sat-0')
+        game.aimAtTarget('sat-0', 'target-0')
+        game.endAim('sat-0')
+        const snapshot = game.captureAimState('sat-0')
+        expect(snapshot).not.toBeNull()
+        if (!snapshot) {
+            return
+        }
+
+        // Drag unlocks the target and aims at another target, then a
+        // concurrent action claims the original target.
+        game.beginAim('sat-0')
+        expect(game.aimAtTarget('sat-0', 'target-1')).toBe(true)
+        expect(game.getState().satellites[0].snapCandidateId).toBe('target-1')
+        expect(game.getState().targets[0].locked).toBe(false)
+        game.beginAim('sat-1')
+        game.aimAtTarget('sat-1', 'target-0')
+        game.endAim('sat-1')
+        expect(game.getState().targets[0].lockedBySatId).toBe('sat-1')
+        const scoreBefore = game.getState().score
+
+        expect(game.isAimIdentityCurrent(snapshot)).toBe(true)
+        expect(game.isAimStateCurrent(snapshot)).toBe(false)
+        expect(game.restoreAimState(snapshot)).toBe(false)
+        const after = game.getState()
+        expect(after.targets[0].lockedBySatId).toBe('sat-1')
+        expect(after.satellites[0].lockedTargetId).toBeNull()
+        expect(after.satellites[0].snapCandidateId).toBeNull()
+        expect(after.satellites[0].aimAngle).toBe(snapshot.aimAngle)
+        expect(after.satellites[1].lockedTargetId).toBe('target-0')
+        expect(
+            after.satellites.filter(
+                satellite => satellite.lockedTargetId === 'target-0'
+            )
+        ).toHaveLength(1)
+        expect(after.score).toBe(scoreBefore)
+        game.cleanup()
+    })
+
+    it('restoreAimState never rolls back a combo a newer lock changed', () => {
+        const game = new SatelliteSyncGame(makeCallbacks())
+        game.start()
+        game.beginAim('sat-0')
+        game.aimAtTarget('sat-0', 'target-0')
+        game.endAim('sat-0')
+        game.beginAim('sat-1')
+        game.aimAtTarget('sat-1', 'target-1')
+        game.endAim('sat-1')
+        expect(game.getState().combo).toBe(2)
+        const snapshot = game.captureAimState('sat-0')
+        expect(snapshot).not.toBeNull()
+        if (!snapshot) {
+            return
+        }
+
+        game.beginAim('sat-0')
+        // A second unlock keeps the level open: restoring target-0 must not
+        // complete it, or the clear would reset the combo being checked.
+        game.beginAim('sat-1')
+        game.beginAim('sat-2')
+        game.aimAtTarget('sat-2', 'target-2')
+        game.endAim('sat-2')
+
+        expect(game.restoreAimState(snapshot)).toBe(true)
+        const after = game.getState()
+        expect(after.targets[0].lockedBySatId).toBe('sat-0')
+        // The restore must not rewind the combo earned by satellite 3.
+        expect(after.combo).toBe(1)
+        expect(after.multiplier).toBe(1)
+        game.cleanup()
+    })
+
+    it('restoreAimState keeps a newer identical 0/×1 reset that intervenes', () => {
+        const game = new SatelliteSyncGame(makeCallbacks())
+        game.start()
+        game.beginAim('sat-0')
+        game.aimAtTarget('sat-0', 'target-0')
+        game.endAim('sat-0')
+        game.beginAim('sat-1')
+        game.aimAtTarget('sat-1', 'target-1')
+        game.endAim('sat-1')
+        expect(game.getState().combo).toBe(2)
+        const snapshot = game.captureAimState('sat-0')
+        expect(snapshot).not.toBeNull()
+        if (!snapshot) {
+            return
+        }
+
+        // The drag's own begin unlocks target-0 and resets the combo; a
+        // second unrelated unlock leaves exactly the same 0/×1 values.
+        game.beginAim('sat-0')
+        game.beginAim('sat-1')
+        expect(game.getState().combo).toBe(0)
+        expect(game.getState().multiplier).toBe(1)
+
+        expect(game.restoreAimState(snapshot)).toBe(true)
+        const after = game.getState()
+        // Geometry still rolls back, but the newer combo reset stands.
+        expect(after.targets[0].lockedBySatId).toBe('sat-0')
+        expect(after.combo).toBe(0)
+        expect(after.multiplier).toBe(1)
+        game.cleanup()
+    })
+
+    it('restoreAimState clears the level when the restored lock completes it', () => {
+        const cbs = makeCallbacks()
+        const game = new SatelliteSyncGame(cbs)
+        game.start()
+        game.beginAim('sat-0')
+        game.aimAtTarget('sat-0', 'target-0')
+        game.endAim('sat-0')
+        const snapshot = game.captureAimState('sat-0')
+        expect(snapshot).not.toBeNull()
+        if (!snapshot) {
+            return
+        }
+
+        // The drag unlocks target-0; the other targets lock while it is
+        // open, leaving the level one restored lock short of complete.
+        game.beginAim('sat-0')
+        game.beginAim('sat-1')
+        game.aimAtTarget('sat-1', 'target-1')
+        game.endAim('sat-1')
+        game.beginAim('sat-2')
+        game.aimAtTarget('sat-2', 'target-2')
+        game.endAim('sat-2')
+        expect(game.getState().targets.some(t => !t.locked)).toBe(true)
+
+        expect(game.restoreAimState(snapshot)).toBe(true)
+        const after = game.getState()
+        expect(after.targets.every(t => t.locked)).toBe(true)
+        // One level clear, one level advance, and no lock award beyond the
+        // three real locks — a restore never scores a new lock.
+        expect(cbs.calls.clear).toHaveLength(1)
+        expect(cbs.calls.clear?.[0]).toBe(1)
+        expect(after.levelIndex).toBe(1)
+        expect(after.status).toBe('playing')
+        expect(cbs.calls.lock).toHaveLength(3)
+        game.cleanup()
+    })
+
+    it('restoreAimState leaves an open level alone when a target stays unlocked', () => {
+        const cbs = makeCallbacks()
+        const game = new SatelliteSyncGame(cbs)
+        game.start()
+        game.beginAim('sat-0')
+        game.aimAtTarget('sat-0', 'target-0')
+        game.endAim('sat-0')
+        const snapshot = game.captureAimState('sat-0')
+        expect(snapshot).not.toBeNull()
+        if (!snapshot) {
+            return
+        }
+
+        game.beginAim('sat-0')
+        game.beginAim('sat-1')
+        game.aimAtTarget('sat-1', 'target-1')
+        game.endAim('sat-1')
+
+        expect(game.restoreAimState(snapshot)).toBe(true)
+        const after = game.getState()
+        expect(after.levelIndex).toBe(0)
+        expect(after.status).toBe('playing')
+        expect(cbs.calls.clear).toBeUndefined()
+        game.cleanup()
+    })
+
+    it('captureAimState rejects unknown satellites and restore is a no-op', () => {
+        const cbs = makeCallbacks()
+        const game = new SatelliteSyncGame(cbs)
+        game.start()
+        expect(game.captureAimState('does-not-exist')).toBeNull()
+        const snapshot = game.captureAimState('sat-0')
+        expect(snapshot).not.toBeNull()
+        if (!snapshot) {
+            return
+        }
+        const before = game.getState()
+        expect(
+            game.restoreAimState({ ...snapshot, satelliteId: 'does-not-exist' })
+        ).toBe(false)
+        expect(game.getState()).toEqual(before)
+        game.cleanup()
+    })
+
     it('fires onScoreUpdate(0) on start so the DOM score badge resets', () => {
         const cbs = makeCallbacks()
         const game = new SatelliteSyncGame(cbs)
@@ -217,6 +564,7 @@ describe('SatelliteSyncGame', () => {
         for (let lvl = 0; lvl < 4; lvl++) {
             solveCurrentLevel(game)
         }
+        game.update(0)
         const state = game.getState()
         const sat = state.satellites[0]
         const target = state.targets[0]
@@ -279,6 +627,137 @@ describe('SatelliteSyncGame', () => {
         game.update(0)
         expect(game.getState().targets.map(t => t.color)).toEqual(colorsBefore)
         expect(game.getState().status).toBe('idle')
+        game.cleanup()
+    })
+
+    it('aim input cannot mutate a cleared level while its swap is pending', () => {
+        const cbs = makeCallbacks()
+        const game = new SatelliteSyncGame(cbs)
+        game.start()
+        // Clear level 1 -> pendingLevel queues the swap but the completed
+        // (all-locked) entities stay on screen until update() installs them.
+        solveCurrentLevel(game)
+        expect(game.getState().levelIndex).toBe(1)
+        expect(game.getState().targets.every(t => t.locked)).toBe(true)
+        const scoreBefore = game.getState().score
+
+        const sat = game.getState().satellites[0]
+        const targetId = sat.lockedTargetId!
+        const aimBefore = sat.aimAngle
+        // A drag arriving before the entity swap must not unlock, re-aim
+        // or relock the completed set — a relock would fire a second clear
+        // and skip a level never played.
+        game.beginAim(sat.id)
+        game.updateAim(sat.id, 42)
+        expect(game.aimAtTarget(sat.id, targetId)).toBe(false)
+        game.endAim(sat.id)
+        expect(game.isAimIdentityCurrent(game.getAimIdentity())).toBe(false)
+
+        const after = game.getState()
+        expect(after.satellites[0].lockedTargetId).toBe(targetId)
+        expect(after.satellites[0].aimAngle).toBe(aimBefore)
+        expect(after.satellites[0].snapCandidateId).toBeNull()
+        expect(after.targets.every(t => t.locked)).toBe(true)
+        expect(cbs.calls.clear).toHaveLength(1)
+        expect(after.levelIndex).toBe(1)
+        expect(after.score).toBe(scoreBefore)
+
+        // Aim input resumes once update() installs the next entity set.
+        game.update(0)
+        expect(game.isAimIdentityCurrent(game.getAimIdentity())).toBe(true)
+        game.beginAim('sat-0')
+        game.aimAtTarget('sat-0', 'target-0')
+        game.endAim('sat-0')
+        expect(game.getState().targets[0].locked).toBe(true)
+        game.cleanup()
+    })
+
+    it('restoreAimState cannot complete a second clear while the swap is pending', () => {
+        const cbs = makeCallbacks()
+        const game = new SatelliteSyncGame(cbs)
+        game.start()
+        game.beginAim('sat-0')
+        game.aimAtTarget('sat-0', 'target-0')
+        game.endAim('sat-0')
+        const snapshot = game.captureAimState('sat-0')
+        expect(snapshot).not.toBeNull()
+        if (!snapshot) {
+            return
+        }
+        // Finish the level with the other satellites: pendingLevel queues
+        // the swap while the completed entities stay on screen.
+        game.beginAim('sat-1')
+        game.aimAtTarget('sat-1', 'target-1')
+        game.endAim('sat-1')
+        game.beginAim('sat-2')
+        game.aimAtTarget('sat-2', 'target-2')
+        game.endAim('sat-2')
+        expect(cbs.calls.clear).toHaveLength(1)
+
+        // A cancelled-drag rollback landing in the swap window must not
+        // touch the completed entities or award a second clear.
+        expect(game.isAimIdentityCurrent(snapshot)).toBe(false)
+        expect(game.isAimStateCurrent(snapshot)).toBe(false)
+        game.beginAim('sat-0')
+        expect(game.restoreAimState(snapshot)).toBe(false)
+        const after = game.getState()
+        expect(after.targets.every(t => t.locked)).toBe(true)
+        expect(after.satellites[0].lockedTargetId).toBe('target-0')
+        expect(cbs.calls.clear).toHaveLength(1)
+        expect(after.levelIndex).toBe(1)
+        game.cleanup()
+    })
+
+    it('restoreAimState does not touch an unlocked satellite while the swap is pending', () => {
+        const cbs = makeCallbacks()
+        const game = new SatelliteSyncGame(cbs)
+        game.start()
+        // Flush into level 2 (Spectrum): 4 satellites for 3 targets, so
+        // sat-3 stays unlocked when the others clear the level — the one
+        // completed-set entity the lock check alone cannot guard.
+        solveCurrentLevel(game)
+        game.update(0)
+        expect(game.getState().levelIndex).toBe(1)
+        expect(game.getState().satellites).toHaveLength(4)
+
+        const snapshot = game.captureAimState('sat-3')
+        expect(snapshot).not.toBeNull()
+        if (!snapshot) {
+            return
+        }
+        // A drag on the spare satellite is still open when the other three
+        // lock every target: pendingLevel queues the swap while sat-3's
+        // aim and snap candidate stay live on the completed set.
+        game.beginAim('sat-3')
+        expect(game.aimAtTarget('sat-3', 'target-0')).toBe(true)
+        game.beginAim('sat-0')
+        game.aimAtTarget('sat-0', 'target-0')
+        game.endAim('sat-0')
+        game.beginAim('sat-1')
+        game.aimAtTarget('sat-1', 'target-1')
+        game.endAim('sat-1')
+        game.beginAim('sat-2')
+        game.aimAtTarget('sat-2', 'target-2')
+        game.endAim('sat-2')
+        expect(cbs.calls.clear).toHaveLength(2)
+        expect(cbs.calls.clear?.[1]).toBe(2)
+        const scoreBefore = game.getState().score
+        const liveAim = game.getState().satellites[3].aimAngle
+        const liveSnap = game.getState().satellites[3].snapCandidateId
+
+        // The cancelled-drag rollback lands in the swap window. Returning
+        // false is not enough: without the identity guard, restoreAimState
+        // writes the stale aim/snap onto the completed set before its
+        // state check bails.
+        expect(game.isAimIdentityCurrent(snapshot)).toBe(false)
+        expect(game.restoreAimState(snapshot)).toBe(false)
+        const after = game.getState()
+        expect(after.satellites[3].aimAngle).toBe(liveAim)
+        expect(after.satellites[3].snapCandidateId).toBe(liveSnap)
+        expect(after.targets.every(t => t.locked)).toBe(true)
+        expect(cbs.calls.clear).toHaveLength(2)
+        expect(after.levelIndex).toBe(2)
+        expect(after.score).toBe(scoreBefore)
         game.cleanup()
     })
 
