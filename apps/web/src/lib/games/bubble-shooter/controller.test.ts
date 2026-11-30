@@ -1,7 +1,15 @@
 // Bubble Shooter field-plate controller tests (HPA-393 Stage 4). mount()
 // owns the sheet dialog, host HUD reads and teardown; the game handle is
 // mocked so the controller's wiring can be exercised under jsdom.
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import {
+    type Mock,
+    describe,
+    it,
+    expect,
+    vi,
+    beforeEach,
+    afterEach,
+} from 'vitest'
 import { DEFAULT_BUBBLE_SHOOTER_CONFIG } from '@cetus/games/bubble-shooter/BubbleShooterGame'
 
 const { initMock, getUserBestScoreMock } = vi.hoisted(() => ({
@@ -29,17 +37,17 @@ interface ControllerCallbacks {
 
 interface FakeHandle {
     game: {
-        pause: ReturnType<typeof vi.fn>
-        resume: ReturnType<typeof vi.fn>
-        on: ReturnType<typeof vi.fn>
+        pause: Mock
+        resume: Mock
+        on: Mock
     }
     renderer: {
-        getApp: ReturnType<typeof vi.fn>
+        getApp: Mock
     }
-    cleanup: ReturnType<typeof vi.fn>
-    restart: ReturnType<typeof vi.fn>
-    getState: ReturnType<typeof vi.fn>
-    endGame: ReturnType<typeof vi.fn>
+    cleanup: Mock
+    restart: Mock
+    getState: Mock
+    endGame: Mock
 }
 
 const { shooterY, bubbleRadius } = DEFAULT_BUBBLE_SHOOTER_CONFIG

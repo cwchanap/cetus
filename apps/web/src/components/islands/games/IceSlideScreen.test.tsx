@@ -1,4 +1,12 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import {
+  type Mock,
+  describe,
+  it,
+  expect,
+  vi,
+  beforeEach,
+  afterEach,
+} from 'vitest'
 import '@testing-library/jest-dom/vitest'
 import {
   fireEvent,
@@ -61,8 +69,8 @@ type WindowWithIceSlideGame = Window & {
   iceSlideGame?: { cleanup: () => void }
 }
 type WindowWithToasts = Window & {
-  showAchievementAward?: ReturnType<typeof vi.fn>
-  showChallengeComplete?: ReturnType<typeof vi.fn>
+  showAchievementAward?: Mock
+  showChallengeComplete?: Mock
 }
 
 async function mountAndInit(
@@ -71,8 +79,8 @@ async function mountAndInit(
   view: RenderResult
   callbacks: IceSlideCallbacks
   host: HTMLElement
-  loadMock: ReturnType<typeof vi.fn>
-  hideMock: ReturnType<typeof vi.fn>
+  loadMock: Mock
+  hideMock: Mock
 }> {
   const view = render(<IceSlideScreen {...props} />)
   await waitFor(() => {
@@ -85,20 +93,20 @@ async function mountAndInit(
     view,
     host: host as HTMLElement,
     callbacks: callbacks as IceSlideCallbacks,
-    loadMock: loadMock as ReturnType<typeof vi.fn>,
-    hideMock: hideMock as ReturnType<typeof vi.fn>,
+    loadMock: loadMock as Mock,
+    hideMock: hideMock as Mock,
   }
 }
 
 describe('IceSlideScreen', () => {
-  let startMock: ReturnType<typeof vi.fn>
-  let playAgainMock: ReturnType<typeof vi.fn>
-  let stopMock: ReturnType<typeof vi.fn>
-  let resetLevelMock: ReturnType<typeof vi.fn>
-  let cleanupMock: ReturnType<typeof vi.fn>
-  let getGameMock: ReturnType<typeof vi.fn>
-  let loadMock: ReturnType<typeof vi.fn>
-  let hideMock: ReturnType<typeof vi.fn>
+  let startMock: Mock
+  let playAgainMock: Mock
+  let stopMock: Mock
+  let resetLevelMock: Mock
+  let cleanupMock: Mock
+  let getGameMock: Mock
+  let loadMock: Mock
+  let hideMock: Mock
 
   beforeEach(() => {
     vi.clearAllMocks()
@@ -298,9 +306,9 @@ describe('IceSlideScreen', () => {
     // Display-only result: the saveGameScore path inside the initializer
     // stays the ONE toast owner — the island forwards nothing.
     const achievementToast = (window as WindowWithToasts)
-      .showAchievementAward as ReturnType<typeof vi.fn>
+      .showAchievementAward as Mock
     const challengeToast = (window as WindowWithToasts)
-      .showChallengeComplete as ReturnType<typeof vi.fn>
+      .showChallengeComplete as Mock
     expect(achievementToast).not.toHaveBeenCalled()
     expect(challengeToast).not.toHaveBeenCalled()
   })

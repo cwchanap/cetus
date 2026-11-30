@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+    type Mock,
+    afterEach,
+    beforeEach,
+    describe,
+    expect,
+    it,
+    vi,
+} from 'vitest'
 
 vi.mock('pixi.js', () => {
     const makeGraphics = () => {
@@ -64,15 +72,15 @@ import {
 } from '@cetus/games/asteroid-drift/types'
 
 type MockGraphics = {
-    clear: ReturnType<typeof vi.fn>
-    rect: ReturnType<typeof vi.fn>
-    fill: ReturnType<typeof vi.fn>
-    stroke: ReturnType<typeof vi.fn>
-    moveTo: ReturnType<typeof vi.fn>
-    lineTo: ReturnType<typeof vi.fn>
-    circle: ReturnType<typeof vi.fn>
-    poly: ReturnType<typeof vi.fn>
-    destroy: ReturnType<typeof vi.fn>
+    clear: Mock
+    rect: Mock
+    fill: Mock
+    stroke: Mock
+    moveTo: Mock
+    lineTo: Mock
+    circle: Mock
+    poly: Mock
+    destroy: Mock
 }
 
 function graphicAt(index: number): MockGraphics {
@@ -134,7 +142,7 @@ function makeState(
 }
 
 function callOrderOf(
-    mock: ReturnType<typeof vi.fn>,
+    mock: Mock,
     predicate: (args: unknown[]) => boolean
 ): number {
     const index = mock.mock.calls.findIndex(call => predicate(call))
@@ -166,7 +174,7 @@ describe('AsteroidDriftRenderer', () => {
         await renderer.initialize()
 
         const app = vi.mocked(Application).mock.results[0]?.value as {
-            stage: { addChild: ReturnType<typeof vi.fn> }
+            stage: { addChild: Mock }
         }
         expect(rendererConfig).toEqual({
             type: 'canvas',
@@ -474,7 +482,7 @@ describe('AsteroidDriftRenderer', () => {
         const background = graphicAt(0)
         const entity = graphicAt(1)
         const app = vi.mocked(Application).mock.results[0]?.value as {
-            destroy: ReturnType<typeof vi.fn>
+            destroy: Mock
         }
 
         renderer.cleanup()

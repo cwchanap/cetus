@@ -1,4 +1,12 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import {
+    type Mock,
+    describe,
+    it,
+    expect,
+    vi,
+    beforeEach,
+    afterEach,
+} from 'vitest'
 
 // Mock pixi.js before imports
 vi.mock('pixi.js', () => {
@@ -239,7 +247,7 @@ describe('BejeweledRenderer', () => {
 
             // Pixi removes a child from stage.children when it is destroyed,
             // so destroying while iterating the live array skips entries.
-            const children: { destroy: ReturnType<typeof vi.fn> }[] = []
+            const children: { destroy: Mock }[] = []
             for (let i = 0; i < 5; i++) {
                 const child = {
                     destroy: vi.fn(() => {
@@ -273,15 +281,13 @@ describe('BejeweledRenderer', () => {
 
             const MockApp = vi.mocked(Application)
             const appInst = MockApp.mock.results[0].value
-            const callsBefore = (
-                appInst.stage.addChild as ReturnType<typeof vi.fn>
-            ).mock.calls.length
+            const callsBefore = (appInst.stage.addChild as Mock).mock.calls
+                .length
 
             renderer.render(makeBejeweledState())
 
-            const callsAfter = (
-                appInst.stage.addChild as ReturnType<typeof vi.fn>
-            ).mock.calls.length
+            const callsAfter = (appInst.stage.addChild as Mock).mock.calls
+                .length
             // At minimum 1 addChild per cell for background (3x3 = 9 cells)
             expect(callsAfter - callsBefore).toBeGreaterThanOrEqual(9)
         })
@@ -669,9 +675,9 @@ describe('BejeweledRenderer', () => {
             // Retrieve the pointerdown handler
             const MockApp = vi.mocked(Application)
             const appInst = MockApp.mock.results[0].value
-            const onCall = (
-                appInst.stage.on as ReturnType<typeof vi.fn>
-            ).mock.calls.find((c: unknown[]) => c[0] === 'pointerdown')
+            const onCall = (appInst.stage.on as Mock).mock.calls.find(
+                (c: unknown[]) => c[0] === 'pointerdown'
+            )
             expect(onCall).toBeDefined()
 
             // Simulate a click at (100, 100) — within a 3x3 grid on 640x480
@@ -698,9 +704,9 @@ describe('BejeweledRenderer', () => {
 
             const MockApp = vi.mocked(Application)
             const appInst = MockApp.mock.results[0].value
-            const onCall = (
-                appInst.stage.on as ReturnType<typeof vi.fn>
-            ).mock.calls.find((c: unknown[]) => c[0] === 'pointerdown')
+            const onCall = (appInst.stage.on as Mock).mock.calls.find(
+                (c: unknown[]) => c[0] === 'pointerdown'
+            )
 
             onCall![1]({ global: { x: 100, y: 100 } })
             expect(cb).not.toHaveBeenCalled()
@@ -721,9 +727,9 @@ describe('BejeweledRenderer', () => {
 
             const MockApp = vi.mocked(Application)
             const appInst = MockApp.mock.results[0].value
-            const onCall = (
-                appInst.stage.on as ReturnType<typeof vi.fn>
-            ).mock.calls.find((c: unknown[]) => c[0] === 'pointerdown')
+            const onCall = (appInst.stage.on as Mock).mock.calls.find(
+                (c: unknown[]) => c[0] === 'pointerdown'
+            )
 
             // Click far outside grid (negative effective position)
             onCall![1]({ global: { x: -100, y: -100 } })
@@ -758,9 +764,9 @@ describe('BejeweledRenderer', () => {
             const MockApp = vi.mocked(Application)
             const appInst =
                 MockApp.mock.results[MockApp.mock.results.length - 1].value
-            const onCall = (
-                appInst.stage.on as ReturnType<typeof vi.fn>
-            ).mock.calls.find((c: unknown[]) => c[0] === 'pointerdown')
+            const onCall = (appInst.stage.on as Mock).mock.calls.find(
+                (c: unknown[]) => c[0] === 'pointerdown'
+            )
 
             if (onCall) {
                 onCall[1]({ global: { x: 100, y: 100 } })
@@ -785,9 +791,9 @@ describe('BejeweledRenderer', () => {
             const MockApp = vi.mocked(Application)
             const appInst =
                 MockApp.mock.results[MockApp.mock.results.length - 1].value
-            const onCall = (
-                appInst.stage.on as ReturnType<typeof vi.fn>
-            ).mock.calls.find((c: unknown[]) => c[0] === 'pointerdown')
+            const onCall = (appInst.stage.on as Mock).mock.calls.find(
+                (c: unknown[]) => c[0] === 'pointerdown'
+            )
 
             if (onCall) {
                 expect(() =>

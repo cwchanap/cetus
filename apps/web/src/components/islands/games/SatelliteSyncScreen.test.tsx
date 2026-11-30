@@ -1,4 +1,12 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import {
+  type Mock,
+  describe,
+  it,
+  expect,
+  vi,
+  beforeEach,
+  afterEach,
+} from 'vitest'
 import '@testing-library/jest-dom/vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
@@ -28,8 +36,8 @@ type WindowWithSatelliteSyncGame = Window & {
   satelliteSyncGame?: { cleanup: () => void }
 }
 type WindowWithToasts = Window & {
-  showAchievementAward?: ReturnType<typeof vi.fn>
-  showChallengeComplete?: ReturnType<typeof vi.fn>
+  showAchievementAward?: Mock
+  showChallengeComplete?: Mock
 }
 
 async function mountAndInit() {
@@ -46,13 +54,13 @@ async function mountAndInit() {
 }
 
 describe('SatelliteSyncScreen', () => {
-  let startMock: ReturnType<typeof vi.fn>
-  let stopMock: ReturnType<typeof vi.fn>
-  let cleanupMock: ReturnType<typeof vi.fn>
+  let startMock: Mock
+  let stopMock: Mock
+  let cleanupMock: Mock
   let fakeHandle: {
-    start: ReturnType<typeof vi.fn>
-    stop: ReturnType<typeof vi.fn>
-    cleanup: ReturnType<typeof vi.fn>
+    start: Mock
+    stop: Mock
+    cleanup: Mock
     getGame: () => null
   }
 
@@ -188,9 +196,9 @@ describe('SatelliteSyncScreen', () => {
     // Display-only result: the saveGameScore path inside the initializer
     // stays the ONE toast owner — the island forwards nothing.
     const achievementToast = (window as WindowWithToasts)
-      .showAchievementAward as ReturnType<typeof vi.fn>
+      .showAchievementAward as Mock
     const challengeToast = (window as WindowWithToasts)
-      .showChallengeComplete as ReturnType<typeof vi.fn>
+      .showChallengeComplete as Mock
     expect(achievementToast).not.toHaveBeenCalled()
     expect(challengeToast).not.toHaveBeenCalled()
     // Ending is not a run: buttons return to idle, prompt stays behind the

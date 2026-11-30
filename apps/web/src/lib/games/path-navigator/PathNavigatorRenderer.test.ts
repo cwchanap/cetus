@@ -1,4 +1,12 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import {
+    type Mock,
+    describe,
+    it,
+    expect,
+    vi,
+    beforeEach,
+    afterEach,
+} from 'vitest'
 import * as PIXI from 'pixi.js'
 import {
     PathNavigatorRenderer,
@@ -152,7 +160,7 @@ describe('PathNavigatorRenderer', () => {
 
             const app = renderer.getApp()
             const stage = app!.stage as unknown as {
-                addChild: ReturnType<typeof vi.fn>
+                addChild: Mock
             }
 
             renderer.render(makeState())

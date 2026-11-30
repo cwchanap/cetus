@@ -1,5 +1,13 @@
 import { fireEvent } from '@testing-library/dom'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+    type Mock,
+    afterEach,
+    beforeEach,
+    describe,
+    expect,
+    it,
+    vi,
+} from 'vitest'
 import { initSignalSwitchGameFramework } from './initFramework'
 import { SIGNAL_SWITCH_RULES } from '@cetus/games/signal-switch/types'
 import { handleGameError } from '@cetus/games/core/errors'
@@ -7,10 +15,10 @@ import { handleGameError } from '@cetus/games/core/errors'
 const h = vi.hoisted(() => ({
     rendererInstances: [] as Array<{
         canvas: HTMLCanvasElement
-        initialize: ReturnType<typeof vi.fn>
-        render: ReturnType<typeof vi.fn>
-        destroy: ReturnType<typeof vi.fn>
-        getApp: ReturnType<typeof vi.fn>
+        initialize: Mock
+        render: Mock
+        destroy: Mock
+        getApp: Mock
     }>,
 }))
 

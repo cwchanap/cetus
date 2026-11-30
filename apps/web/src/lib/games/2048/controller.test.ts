@@ -2,7 +2,15 @@
 // sheet dialog, undo/win/stuck flows, account panels, rule-figure painting
 // and teardown; the game handle is mocked so the wiring can be exercised
 // under jsdom.
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import {
+    type Mock,
+    describe,
+    it,
+    expect,
+    vi,
+    beforeEach,
+    afterEach,
+} from 'vitest'
 
 const {
     initMock,
@@ -42,23 +50,23 @@ interface ControllerCallbacks {
 
 interface FakeHandle {
     game: {
-        pause: ReturnType<typeof vi.fn>
-        resume: ReturnType<typeof vi.fn>
-        canUndo: ReturnType<typeof vi.fn>
-        setUndos: ReturnType<typeof vi.fn>
-        legalDirections: ReturnType<typeof vi.fn>
-        on: ReturnType<typeof vi.fn>
+        pause: Mock
+        resume: Mock
+        canUndo: Mock
+        setUndos: Mock
+        legalDirections: Mock
+        on: Mock
     }
     renderer: {
-        getApp: ReturnType<typeof vi.fn>
-        setReducedMotion: ReturnType<typeof vi.fn>
-        render: ReturnType<typeof vi.fn>
+        getApp: Mock
+        setReducedMotion: Mock
+        render: Mock
     }
-    cleanup: ReturnType<typeof vi.fn>
-    restart: ReturnType<typeof vi.fn>
-    getState: ReturnType<typeof vi.fn>
-    endGame: ReturnType<typeof vi.fn>
-    undo: ReturnType<typeof vi.fn>
+    cleanup: Mock
+    restart: Mock
+    getState: Mock
+    endGame: Mock
+    undo: Mock
 }
 
 let callbacks: ControllerCallbacks = {}
