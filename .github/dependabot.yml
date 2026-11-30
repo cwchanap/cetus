@@ -15,25 +15,33 @@ updates:
       prefix: 'chore(deps)'
       include: 'scope'
     ignore:
-      # Expo SDK releases pin the React Native render tree. Keep minor
+      # Expo SDK releases pin the React Native render tree. Keep minor and patch
       # upgrades on the Expo upgrade path instead of mixing them into the
       # weekly patch/minor group.
       - dependency-name: 'react'
-        update-types: ['version-update:semver-minor']
+        update-types:
+          ['version-update:semver-minor', 'version-update:semver-patch']
       - dependency-name: 'react-dom'
-        update-types: ['version-update:semver-minor']
+        update-types:
+          ['version-update:semver-minor', 'version-update:semver-patch']
       - dependency-name: '@types/react'
-        update-types: ['version-update:semver-minor']
+        update-types:
+          ['version-update:semver-minor', 'version-update:semver-patch']
       - dependency-name: '@types/react-dom'
-        update-types: ['version-update:semver-minor']
+        update-types:
+          ['version-update:semver-minor', 'version-update:semver-patch']
       - dependency-name: 'react-native*'
-        update-types: ['version-update:semver-minor']
+        update-types:
+          ['version-update:semver-minor', 'version-update:semver-patch']
       - dependency-name: '@shopify/react-native-skia'
-        update-types: ['version-update:semver-minor']
+        update-types:
+          ['version-update:semver-minor', 'version-update:semver-patch']
       - dependency-name: 'nativewind'
-        update-types: ['version-update:semver-minor']
+        update-types:
+          ['version-update:semver-minor', 'version-update:semver-patch']
       - dependency-name: 'lightningcss'
-        update-types: ['version-update:semver-minor']
+        update-types:
+          ['version-update:semver-minor', 'version-update:semver-patch']
     groups:
       js-minor-and-patch:
         patterns:
