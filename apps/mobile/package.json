@@ -10,7 +10,7 @@
     "test": "jest"
   },
   "dependencies": {
-    "@better-auth/expo": "1.7.10",
+    "@better-auth/expo": "1.7.28",
     "@cetus/api-client": "workspace:*",
     "@cetus/app-core": "workspace:*",
     "@cetus/games": "workspace:*",
@@ -20,7 +20,7 @@
     "@expo-google-fonts/inter": "^0.4.2",
     "@expo-google-fonts/orbitron": "^0.4.2",
     "@shopify/react-native-skia": "2.6.2",
-    "better-auth": "^1.7.10",
+    "better-auth": "^1.7.28",
     "expo": "~57.0.31",
     "expo-audio": "~57.0.5",
     "expo-constants": "~57.0.22",
@@ -44,11 +44,11 @@
     "react-native-reanimated": "4.5.1",
     "react-native-safe-area-context": "~5.7.0",
     "react-native-screens": "~4.26.0",
-    "tailwindcss": "^4.3.3"
+    "tailwindcss": "^4.3.5"
   },
   "devDependencies": {
     "@cetus/config": "workspace:*",
-    "@tailwindcss/postcss": "^4.3.3",
+    "@tailwindcss/postcss": "^4.3.5",
     "@types/jest": "^29.5.14",
     "@types/react": "~19.2.4",
     "expo-dev-client": "~57.0.20",
