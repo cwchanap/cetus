@@ -1,4 +1,12 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import {
+  type Mock,
+  describe,
+  it,
+  expect,
+  vi,
+  beforeEach,
+  afterEach,
+} from 'vitest'
 import '@testing-library/jest-dom/vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import {
@@ -81,9 +89,9 @@ function mutateState(
 
 describe('SudokuScreen', () => {
   let stubGame: StubGame
-  let cleanupMock: ReturnType<typeof vi.fn>
-  let restartMock: ReturnType<typeof vi.fn>
-  let endGameMock: ReturnType<typeof vi.fn>
+  let cleanupMock: Mock
+  let restartMock: Mock
+  let endGameMock: Mock
 
   beforeEach(() => {
     vi.clearAllMocks()

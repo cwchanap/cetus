@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+    type Mock,
+    afterEach,
+    beforeEach,
+    describe,
+    expect,
+    it,
+    vi,
+} from 'vitest'
 
 vi.mock('pixi.js', () => {
     const makeGraphics = () => {
@@ -62,15 +70,15 @@ import {
 } from '@cetus/games/signal-switch/types'
 
 type MockGraphics = {
-    clear: ReturnType<typeof vi.fn>
-    rect: ReturnType<typeof vi.fn>
-    fill: ReturnType<typeof vi.fn>
-    stroke: ReturnType<typeof vi.fn>
-    moveTo: ReturnType<typeof vi.fn>
-    lineTo: ReturnType<typeof vi.fn>
-    roundRect: ReturnType<typeof vi.fn>
-    circle: ReturnType<typeof vi.fn>
-    destroy: ReturnType<typeof vi.fn>
+    clear: Mock
+    rect: Mock
+    fill: Mock
+    stroke: Mock
+    moveTo: Mock
+    lineTo: Mock
+    roundRect: Mock
+    circle: Mock
+    destroy: Mock
 }
 
 function graphicAt(index: number): MockGraphics {
@@ -147,7 +155,7 @@ describe('SignalSwitchRenderer', () => {
         await renderer.initialize()
 
         const app = vi.mocked(Application).mock.results[0]?.value as {
-            stage: { addChild: ReturnType<typeof vi.fn> }
+            stage: { addChild: Mock }
         }
         expect(vi.mocked(Graphics)).toHaveBeenCalledTimes(2)
         expect(app.stage.addChild).toHaveBeenCalledTimes(2)
@@ -224,7 +232,7 @@ describe('SignalSwitchRenderer', () => {
         const lanes = graphicAt(0)
         const scene = graphicAt(1)
         const app = vi.mocked(Application).mock.results[0]?.value as {
-            destroy: ReturnType<typeof vi.fn>
+            destroy: Mock
         }
 
         renderer.cleanup()

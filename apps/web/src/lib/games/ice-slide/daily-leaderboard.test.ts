@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { type Mock, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
     createDailyLeaderboardController,
     createDailyLeaderboardRowElement,
@@ -98,7 +98,7 @@ describe('Ice Slide Daily leaderboard helpers', () => {
 describe('Ice Slide Daily leaderboard controller', () => {
     let elements: DailyLeaderboardElements
     let resolvers: ((response: Response) => void)[]
-    let deferredFetcher: ReturnType<typeof vi.fn>
+    let deferredFetcher: Mock
 
     beforeEach(() => {
         document.body.innerHTML = ''

@@ -1,5 +1,13 @@
 // src/lib/games/circuit-hacker/game.test.ts
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import {
+    type Mock,
+    describe,
+    it,
+    expect,
+    vi,
+    beforeEach,
+    afterEach,
+} from 'vitest'
 import { CircuitHackerGame } from './game'
 import type { CircuitHackerCallbacks, CircuitHackerConfig } from './types'
 import {
@@ -80,8 +88,7 @@ describe('CircuitHackerGame', () => {
         game.startGame()
         solveGameForTest(game) // test helper applies solution orientations
         expect(cb.onSolved).toHaveBeenCalledTimes(1)
-        const [score, stats] = (cb.onSolved as ReturnType<typeof vi.fn>).mock
-            .calls[0]
+        const [score, stats] = (cb.onSolved as Mock).mock.calls[0]
         expect(score).toBeGreaterThan(0)
         expect(stats.solved).toBe(true)
         expect(game.getState().isGameActive).toBe(false)
@@ -111,8 +118,7 @@ describe('CircuitHackerGame', () => {
             }
         }
         expect(cb.onSolved).toHaveBeenCalledTimes(1)
-        const [score, stats] = (cb.onSolved as ReturnType<typeof vi.fn>).mock
-            .calls[0]
+        const [score, stats] = (cb.onSolved as Mock).mock.calls[0]
         expect(score).toBeGreaterThan(0)
         expect(stats.solved).toBe(true)
         expect(game.getState().solved).toBe(true)
@@ -155,8 +161,7 @@ describe('CircuitHackerGame', () => {
         game.startGame()
         vi.advanceTimersByTime(121_000) // past the 120s easy timer
         expect(cb.onFail).toHaveBeenCalledTimes(1)
-        const [stats, reason] = (cb.onFail as ReturnType<typeof vi.fn>).mock
-            .calls[0]
+        const [stats, reason] = (cb.onFail as Mock).mock.calls[0]
         expect(reason).toBe('timeout')
         expect(stats.solved).toBe(false)
         expect(game.getState().isGameOver).toBe(true)
@@ -169,8 +174,7 @@ describe('CircuitHackerGame', () => {
         game.startGame()
         game.stopGame()
         expect(cb.onFail).toHaveBeenCalledTimes(1)
-        const [stats, reason] = (cb.onFail as ReturnType<typeof vi.fn>).mock
-            .calls[0]
+        const [stats, reason] = (cb.onFail as Mock).mock.calls[0]
         expect(reason).toBe('manual')
         expect(stats.solved).toBe(false)
         expect(game.getState().isGameActive).toBe(false)

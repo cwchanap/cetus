@@ -1,5 +1,13 @@
 // EvaderRenderer unit tests
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import {
+    type Mock,
+    describe,
+    it,
+    expect,
+    vi,
+    beforeEach,
+    afterEach,
+} from 'vitest'
 import { EvaderRenderer, createEvaderRendererConfig } from './EvaderRenderer'
 import type {
     EvaderConfig,
@@ -204,7 +212,7 @@ describe('EvaderRenderer', () => {
             expect(vi.mocked(FillGradient)).toHaveBeenCalledWith(0, 0, 0, 1)
             const gradientInstance = vi.mocked(FillGradient).mock.results[0]
                 ?.value as {
-                addColorStop: ReturnType<typeof vi.fn>
+                addColorStop: Mock
             }
             expect(gradientInstance.addColorStop).toHaveBeenCalledTimes(3)
             expect(gradientInstance.addColorStop).toHaveBeenNthCalledWith(
@@ -225,7 +233,7 @@ describe('EvaderRenderer', () => {
 
             // Player rect is drawn at the configured position/size
             const rectCalls = vi.mocked(Graphics).mock.results.flatMap(r => {
-                const g = r.value as { rect: ReturnType<typeof vi.fn> }
+                const g = r.value as { rect: Mock }
                 return g.rect?.mock?.calls ?? []
             })
             expect(rectCalls).toContainEqual([

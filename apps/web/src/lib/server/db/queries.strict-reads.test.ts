@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { type Mock, describe, it, expect, vi, beforeEach } from 'vitest'
 import {
     getUserStatsStrict,
     getUserIdentityByIdStrict,
@@ -31,9 +31,7 @@ vi.mock('@/lib/server/db/client', () => {
 describe('Strict user read variants', () => {
     beforeEach(() => {
         vi.clearAllMocks()
-        ;(
-            db.getExecutor().executeQuery as ReturnType<typeof vi.fn>
-        ).mockResolvedValue({
+        ;(db.getExecutor().executeQuery as Mock).mockResolvedValue({
             rows: [{ name: 'displayName' }, { name: 'username' }],
         })
     })

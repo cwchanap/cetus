@@ -2,7 +2,15 @@
 // the sheet dialog, preferences, hint/keyboard wiring, account panels and
 // teardown; the game handle and its helpers are mocked so the wiring can
 // be exercised under jsdom.
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import {
+    type Mock,
+    describe,
+    it,
+    expect,
+    vi,
+    beforeEach,
+    afterEach,
+} from 'vitest'
 
 const {
     initMock,
@@ -49,24 +57,24 @@ interface ControllerCallbacks {
 
 interface FakeHandle {
     game: {
-        pause: ReturnType<typeof vi.fn>
-        resume: ReturnType<typeof vi.fn>
-        start: ReturnType<typeof vi.fn>
-        reset: ReturnType<typeof vi.fn>
-        clickCell: ReturnType<typeof vi.fn>
-        getState: ReturnType<typeof vi.fn>
-        getGameStats: ReturnType<typeof vi.fn>
-        on: ReturnType<typeof vi.fn>
+        pause: Mock
+        resume: Mock
+        start: Mock
+        reset: Mock
+        clickCell: Mock
+        getState: Mock
+        getGameStats: Mock
+        on: Mock
     }
     renderer: {
-        getApp: ReturnType<typeof vi.fn>
-        setPreferences: ReturnType<typeof vi.fn>
-        cancelAnimations: ReturnType<typeof vi.fn>
-        showHint: ReturnType<typeof vi.fn>
-        moveCursor: ReturnType<typeof vi.fn>
-        selectCursor: ReturnType<typeof vi.fn>
+        getApp: Mock
+        setPreferences: Mock
+        cancelAnimations: Mock
+        showHint: Mock
+        moveCursor: Mock
+        selectCursor: Mock
     }
-    cleanup: ReturnType<typeof vi.fn>
+    cleanup: Mock
 }
 
 let callbacks: ControllerCallbacks = {}

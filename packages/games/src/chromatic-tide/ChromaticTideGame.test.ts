@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+    type Mock,
+    afterEach,
+    beforeEach,
+    describe,
+    expect,
+    it,
+    vi,
+} from 'vitest'
 import { BaseGame } from '../core/BaseGame'
 import { ChromaticTideGame } from './ChromaticTideGame'
 import {
@@ -35,7 +43,7 @@ function oneMoveClearRng(): () => number {
 function makeGame(
     overrides: Partial<ChromaticTideConfig> = {},
     onStateChange = vi.fn()
-): { game: TestChromaticTideGame; onStateChange: ReturnType<typeof vi.fn> } {
+): { game: TestChromaticTideGame; onStateChange: Mock } {
     const game = new TestChromaticTideGame(
         {
             ...createChromaticTideConfig({

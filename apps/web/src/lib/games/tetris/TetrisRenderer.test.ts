@@ -1,4 +1,12 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import {
+    type Mock,
+    describe,
+    it,
+    expect,
+    vi,
+    beforeEach,
+    afterEach,
+} from 'vitest'
 
 // Mock pixi.js before imports
 vi.mock('pixi.js', () => {
@@ -236,7 +244,7 @@ describe('TetrisRenderer', () => {
             // Render again — clearBoard should remove previous children first
             const boardContainer = vi.mocked(Container).mock.results[0]
                 .value as {
-                removeChildren: ReturnType<typeof vi.fn>
+                removeChildren: Mock
             }
             const beforeClear = boardContainer.removeChildren.mock.calls.length
             renderer.render(state)

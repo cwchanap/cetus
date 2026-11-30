@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+    type Mock,
+    afterEach,
+    beforeEach,
+    describe,
+    expect,
+    it,
+    vi,
+} from 'vitest'
 import { GameID } from '@cetus/shared/games'
 import type {
     ChallengesResponse,
@@ -39,7 +47,7 @@ function invalidJsonResponse(status = 200): Response {
 }
 
 describe('createApiClient', () => {
-    let fetchImpl: ReturnType<typeof vi.fn>
+    let fetchImpl: Mock
 
     beforeEach(() => {
         fetchImpl = vi.fn()
