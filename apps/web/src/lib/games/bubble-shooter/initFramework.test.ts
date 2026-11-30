@@ -1,4 +1,12 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import {
+    type Mock,
+    describe,
+    it,
+    expect,
+    vi,
+    beforeEach,
+    afterEach,
+} from 'vitest'
 import { initBubbleShooterGameFramework } from './initFramework'
 
 // Mock score service
@@ -142,8 +150,8 @@ function createElement<K extends keyof HTMLElementTagNameMap>(
 }
 
 type PreviewCtx = {
-    fillRect: ReturnType<typeof vi.fn>
-    clearRect: ReturnType<typeof vi.fn>
+    fillRect: Mock
+    clearRect: Mock
     fillStyle: string
 }
 

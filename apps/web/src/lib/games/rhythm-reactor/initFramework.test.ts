@@ -1,5 +1,13 @@
 import { fireEvent } from '@testing-library/dom'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+    type Mock,
+    afterEach,
+    beforeEach,
+    describe,
+    expect,
+    it,
+    vi,
+} from 'vitest'
 import { initRhythmReactorGameFramework } from './initFramework'
 import { RHYTHM_REACTOR_RULES } from '@cetus/games/rhythm-reactor/types'
 import { handleGameError } from '@cetus/games/core/errors'
@@ -7,10 +15,10 @@ import { RhythmReactorRenderer } from './RhythmReactorRenderer'
 
 interface MockRendererInstance {
     canvas: HTMLCanvasElement
-    initialize: ReturnType<typeof vi.fn>
-    render: ReturnType<typeof vi.fn>
-    destroy: ReturnType<typeof vi.fn>
-    getApp: ReturnType<typeof vi.fn>
+    initialize: Mock
+    render: Mock
+    destroy: Mock
+    getApp: Mock
 }
 
 const h = vi.hoisted(() => ({

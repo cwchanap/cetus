@@ -1,5 +1,13 @@
 // Game2048Renderer unit tests
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import {
+    type Mock,
+    describe,
+    it,
+    expect,
+    vi,
+    beforeEach,
+    afterEach,
+} from 'vitest'
 
 // Mock pixi.js before imports
 vi.mock('pixi.js', () => {
@@ -186,7 +194,7 @@ describe('Game2048Renderer', () => {
             // Access the private tilesContainer to assert children were added
             const tilesContainer = (
                 renderer as unknown as {
-                    tilesContainer: { addChild: ReturnType<typeof vi.fn> }
+                    tilesContainer: { addChild: Mock }
                 }
             ).tilesContainer
 
@@ -202,7 +210,7 @@ describe('Game2048Renderer', () => {
 
             const tilesContainer = (
                 renderer as unknown as {
-                    tilesContainer: { addChild: ReturnType<typeof vi.fn> }
+                    tilesContainer: { addChild: Mock }
                 }
             ).tilesContainer
             tilesContainer.addChild.mockClear()
@@ -219,7 +227,7 @@ describe('Game2048Renderer', () => {
 
             const tilesContainer = (
                 renderer as unknown as {
-                    tilesContainer: { addChild: ReturnType<typeof vi.fn> }
+                    tilesContainer: { addChild: Mock }
                 }
             ).tilesContainer
             tilesContainer.addChild.mockClear()
@@ -243,8 +251,8 @@ describe('Game2048Renderer', () => {
             }
 
             const internals = renderer as unknown as {
-                boardContainer: { removeChildren: ReturnType<typeof vi.fn> }
-                tilesContainer: { addChild: ReturnType<typeof vi.fn> }
+                boardContainer: { removeChildren: Mock }
+                tilesContainer: { addChild: Mock }
             }
             internals.boardContainer.removeChildren.mockClear()
             // Null out the board container to hit the drawBoard guard.
@@ -265,7 +273,7 @@ describe('Game2048Renderer', () => {
             await renderer.initialize()
 
             const internals = renderer as unknown as {
-                tilesContainer: { addChild: ReturnType<typeof vi.fn> }
+                tilesContainer: { addChild: Mock }
             }
             internals.tilesContainer.addChild.mockClear()
             // Null out the tiles container to hit the drawTiles guard.
@@ -560,8 +568,8 @@ describe('Game2048Renderer', () => {
             await renderer.initialize()
 
             const internals = renderer as unknown as {
-                tilesContainer: { destroy: ReturnType<typeof vi.fn> }
-                boardContainer: { destroy: ReturnType<typeof vi.fn> }
+                tilesContainer: { destroy: Mock }
+                boardContainer: { destroy: Mock }
             }
             // Capture references before cleanup nulls them out
             const tilesContainer = internals.tilesContainer
