@@ -26,7 +26,8 @@
   --cetus-ink: var(--foreground);
   --cetus-ink-muted: oklch(0.872 0.01 258.338); /* gray-300 */
   --cetus-footer-ink: oklch(0.707 0.022 257.328); /* gray-400 */
-  /* Wordmark tokens — default = Orbitron + holographic gradient.
+  /* Wordmark tokens — :root default = Orbitron + holographic gradient
+     (native chrome default; web overrides the family via .theme-web).
      Abyssal swaps to Fraunces italic + static ink (see .theme-abyssal). */
   --cetus-display-font: 'Orbitron', monospace;
   --cetus-display-weight: 700;
@@ -76,6 +77,14 @@
      border-slate-700/50 on non-abyssal pages. */
   --foreground: oklch(0.985 0 0);
   --cetus-surface: rgba(255, 255, 255, 0.05);
+}
+
+/* Web app scope (HPA-1293): web pages use Fraunces as the display font for
+   both web themes. Applied on the AppLayout <body>. Native never adds this
+   class, so it keeps the :root Orbitron default; abyssal below keeps its own
+   Fraunces italic display values. */
+.theme-web {
+  --cetus-display-font: 'Fraunces', serif;
 }
 
 /* abyssal accent scope */
