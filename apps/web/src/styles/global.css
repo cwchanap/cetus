@@ -57,6 +57,17 @@
   --color-cetus-footer-ink: var(--cetus-footer-ink);
 }
 
+/* Web font roles (HPA-1293): UI text = Inter, data/mono labels = JetBrains
+   Mono. These are non-Cetus Tailwind theme fonts, so they live here (not in
+   @cetus/tokens/theme.css, which keeps the shared native defaults). Plain
+   @theme — utilities resolve var(--font-mono) so the scoped abyssal
+   --font-mono override in theme.css still wins at runtime. Display text
+   keeps --cetus-display-font (Fraunces via .theme-web on the AppLayout body). */
+@theme {
+  --font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
 :root {
   --radius: 0.625rem;
   --background: oklch(1 0 0);
