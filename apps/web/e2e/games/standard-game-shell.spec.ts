@@ -8,24 +8,37 @@ import { GameShellPage, requireBox } from '../pages/GameShellPage'
  * keyboard + touch input and the session-bar account affordances. Mine
  * Grid and Circuit Hacker scenarios are appended by later tasks.
  *
- * Gameplay is driven with real input (keyboard / D-pad taps). The
- * `window.snakeGame` debug handle is only read for state assertions and
- * used for no input; the terminal state is reached by steering into a wall
- * (the snake starts mid-board heading right, so one ArrowUp turn dies at
- * the top wall in ~11 moves × 150ms — fully deterministic, food on the
- * path cannot save it).
- *
- * The account flow must keep its run alive while it works (the mandatory
- * Start sheet leaves the bar inert until dismissed), so it freezes game
- * time first with `page.clock` install + pauseAt: SnakeGame's Date.now-
- * driven move tick and the GameTimer countdown cannot advance, so the run
- * cannot end no matter how slowly the account steps complete.
+ * Clock design (deterministic game timing, no real-time races): every
+ * game-timing scenario installs Playwright's fake clock BEFORE the first
+ * `goto()` at a fixed constant T0, then `pauseAt(PAUSE_AT)` once the
+ * shell is loaded and BEFORE Start. PAUSE_AT lies minutes beyond any
+ * real elapsed time since install (so it can never throw "fast-forward
+ * to the past") while no game timer exists yet. With the clock paused
+ * the run is live but motionless — requestAnimationFrame, setTimeout and
+ * Date.now() stand still — so live-geometry reads (sheet closed, Pause
+ * tool visible) and the whole account flow cannot race the snake or its
+ * 60s countdown. Gameplay advances via controlled `page.clock.runFor`
+ * ticks: the fake rAF render loop fires every 16ms of fake time, so
+ * TICK guarantees at least one 150ms move tick at any phase — making
+ * the reverse-direction rule and the wall-death terminal state
+ * conclusive regardless of worker speed. Real input only (keyboard /
+ * D-pad taps); the `window.snakeGame` debug handle is only read for
+ * state assertions and used for no input.
  */
 
 const KICKER = 'N°·13 · Mid-water'
 const TITLE = 'Snake'
 const BAR_HEIGHT = 56
 const DEATH_TIMEOUT = 15000
+/** Fixed fake-clock epoch T0 for page.clock.install. */
+const T0 = Date.UTC(2026, 0, 1, 12, 0, 0)
+/** pauseAt target: ten minutes past T0 — beyond any real runtime budget. */
+const PAUSE_AT = T0 + 600_000
+/**
+ * One controlled move tick: the snake moves every 150ms of fake time,
+ * so a 200ms runFor fires at least one move tick at any phase.
+ */
+const TICK = 200
 
 /** A display name long enough to stress the compact trigger + menu clamp. */
 const LONG_DISPLAY_NAME =
@@ -55,14 +68,6 @@ async function snakeState(page: Page) {
             foodsEaten: Number(state.foodsEaten),
         }
     })
-}
-
-async function pollDirection(page: Page, direction: string) {
-    await expect
-        .poll(async () => (await snakeState(page))?.direction, {
-            timeout: 5000,
-        })
-        .toBe(direction)
 }
 
 test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
@@ -127,64 +132,73 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
     test('keyboard steering, pause freeze, resume, restart', async ({
         page,
     }) => {
+        await page.clock.install({ time: T0 })
         await shell.goto()
+        // Freeze BEFORE Start: no game timers exist yet and PAUSE_AT is
+        // minutes beyond any real elapsed time since install.
+        await page.clock.pauseAt(PAUSE_AT)
         await shell.start()
         await shell.expectNoSheet()
         await shell.expectBoardFocused()
         await expect(shell.timerBar).toBeVisible()
 
-        // The Pause tool is accessible-named "Pause" while running.
+        // Live playing-layout gate with the run active and NO sheet: the
+        // running-only Pause tool is present and the full shell geometry
+        // holds. The paused clock makes the boxes motionless, so nothing
+        // here can race the snake into a wall on a slow worker.
         const pauseTool = page.getByRole('button', {
             name: 'Pause',
             exact: true,
         })
         await expect(pauseTool).toBeVisible()
+        await shell.expectGeometry({ barHeight: BAR_HEIGHT })
+        await shell.expectNoHorizontalOverflow()
 
-        // Reverse-direction rule, read via the debug handle: the initial
-        // heading is right, so the opposite 'left' is ignored — the model
-        // never turns, even past two move ticks (150ms each).
+        // Reverse-direction rule with a controlled tick: the initial
+        // heading is right, so the opposite 'left' must be ignored — the
+        // tick applies the direction queue at least once, so a wrongly
+        // queued reverse could not hide.
         await page.keyboard.press('ArrowLeft')
-        await page.waitForTimeout(400)
-        expect((await snakeState(page))?.direction).toBe('right')
+        await page.clock.runFor(TICK)
+        const ignored = await snakeState(page)
+        expect(ignored?.direction).toBe('right')
+        expect(ignored?.isGameOver).toBe(false)
 
-        // A perpendicular turn steers with no extra click.
+        // A perpendicular turn steers on the next controlled tick.
         await page.keyboard.press('ArrowUp')
-        await pollDirection(page, 'up')
+        await page.clock.runFor(TICK)
+        expect((await snakeState(page))?.direction).toBe('up')
 
         // Heading up, 'down' is now the ignored opposite...
         await page.keyboard.press('ArrowDown')
-        await page.waitForTimeout(400)
+        await page.clock.runFor(TICK)
         expect((await snakeState(page))?.direction).toBe('up')
 
         // ...and 'left' is a legal perpendicular turn.
         await page.keyboard.press('ArrowLeft')
-        await pollDirection(page, 'left')
+        await page.clock.runFor(TICK)
+        expect((await snakeState(page))?.direction).toBe('left')
 
-        // P pauses: the sheet opens and time freezes across a real wait.
+        // P pauses: the sheet opens and even controlled ticks cannot move
+        // the frozen countdown.
         await page.keyboard.press('p')
         await shell.expectSheet('Paused')
 
-        // The playing layout holds the shell geometry gate while the run
-        // is live (plan gate: live board geometry on desktop too). The
-        // boxes are layout-static (the snake moves inside a fixed
-        // canvas), so they are read mid-run with the game paused — the
-        // check can never race the snake into a wall on a slow worker.
-        await shell.expectGeometry({ barHeight: BAR_HEIGHT })
-
         const frozen = await snakeState(page)
         const frozenHud = await page.locator('#snake-time').textContent()
-        await page.waitForTimeout(1300)
+        await page.clock.runFor(2000)
         const after = await snakeState(page)
         expect(after?.timeRemaining).toBe(frozen?.timeRemaining)
         await expect(page.locator('#snake-time')).toHaveText(frozenHud ?? '')
 
         // P resumes; focus is back on the board and the next key steers
-        // immediately.
+        // on the next controlled tick.
         await page.keyboard.press('p')
         await shell.expectNoSheet()
         await shell.expectBoardFocused()
         await page.keyboard.press('ArrowUp')
-        await pollDirection(page, 'up')
+        await page.clock.runFor(TICK)
+        expect((await snakeState(page))?.direction).toBe('up')
 
         // Restart (Pause sheet) returns to the idle Start sheet.
         await shell.openPause()
@@ -203,7 +217,9 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
     test('finish shows results; play again keeps the board mounted', async ({
         page,
     }) => {
+        await page.clock.install({ time: T0 })
         await shell.goto()
+        await page.clock.pauseAt(PAUSE_AT)
         await shell.start()
         await shell.expectNoSheet()
         await shell.expectBoardFocused()
@@ -215,9 +231,12 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
                 ?.setAttribute('data-e2e-probe', 'mounted')
         })
 
-        // Real input to a deterministic terminal state: turn north, hold —
-        // the snake crosses the board and dies at the top wall.
+        // Real input to a deterministic terminal state: turn north, then
+        // controlled ticks cross the board — the snake dies at the top
+        // wall (the head starts mid-row of the 20-row grid; food on the
+        // path can grow but cannot prevent the wall death).
         await page.keyboard.press('ArrowUp')
+        await page.clock.runFor(4000)
         await shell.expectSheet('Run complete', { timeout: DEATH_TIMEOUT })
 
         // Results shows the run's final score and the three stats.
@@ -275,23 +294,36 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
     test('touch D-pad steers; hint hidden; shell geometry holds', async ({
         page,
     }) => {
+        await page.clock.install({ time: T0 })
         await shell.goto()
         await shell.expectShell({ kicker: KICKER, title: TITLE })
         await shell.dpad().expectVisible()
         await expect(shell.hint).toBeHidden()
 
+        await page.clock.pauseAt(PAUSE_AT)
         await shell.start()
         await shell.expectNoSheet()
 
-        // Reverse-direction rule via the D-pad, read via the debug
-        // handle: the initial heading is right, so the opposite 'left' is
-        // ignored even past two move ticks; the perpendicular 'up'
-        // steers.
+        // Live playing layout on the touch viewport too: the running-only
+        // Pause tool is present and, under the paused clock, the boxes are
+        // motionless for the geometry gate below.
+        await expect(
+            page.getByRole('button', { name: 'Pause', exact: true })
+        ).toBeVisible()
+
+        // Reverse-direction rule via the D-pad with a controlled tick:
+        // the initial heading is right, so the opposite 'left' must be
+        // ignored even after the tick applies the direction queue.
         await shell.dpad().press('left')
-        await page.waitForTimeout(400)
-        expect((await snakeState(page))?.direction).toBe('right')
+        await page.clock.runFor(TICK)
+        const ignored = await snakeState(page)
+        expect(ignored?.direction).toBe('right')
+        expect(ignored?.isGameOver).toBe(false)
+
+        // The perpendicular 'up' steers on the next controlled tick.
         await shell.dpad().press('up')
-        await pollDirection(page, 'up')
+        await page.clock.runFor(TICK)
+        expect((await snakeState(page))?.direction).toBe('up')
 
         await shell.expectGeometry({ barHeight: BAR_HEIGHT })
         await shell.expectNoHorizontalOverflow()
@@ -300,13 +332,14 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
     test('account bar: guest link, signed-in trigger, clamped menu, logout', async ({
         page,
     }) => {
-        // Deterministic freeze (repo-proven page.clock pattern, see the
-        // 2048 spec): the mandatory Start sheet leaves the bar inert until
-        // dismissed, so the run must be live during the account steps.
-        // After pauseAt, SnakeGame's Date.now-driven move tick and the
-        // GameTimer countdown cannot advance — the run cannot end no
-        // matter how slowly the steps below complete.
-        await page.clock.install()
+        // Clock design (see the file header): installed before the first
+        // goto at the fixed T0; the freeze happens after the signed-in
+        // reload and BEFORE Start — PAUSE_AT is minutes beyond any real
+        // elapsed time, so pauseAt can never fast-forward into the past,
+        // and afterwards the run cannot end no matter how slowly the
+        // account steps below complete. The logout reload then raises the
+        // game's beforeunload guard — a real user confirms it.
+        await page.clock.install({ time: T0 })
         await shell.goto()
         const account = shell.account()
 
@@ -326,10 +359,7 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
         expect(response.status()).toBe(200)
         await page.reload()
 
-        // Freeze game time 1s ahead, then start: the run stays alive (but
-        // motionless) for every account step below, so the logout reload
-        // raises the game's beforeunload guard — a real user confirms it.
-        await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000))
+        await page.clock.pauseAt(PAUSE_AT)
         await shell.start()
         await shell.expectNoSheet()
 
