@@ -209,6 +209,76 @@ describe('useGameSheets', () => {
     expect(finished.resume).not.toHaveBeenCalled()
   })
 
+  it('openHelp from a running run auto-pauses once and survives the paused reconcile', () => {
+    const first = options({ status: 'running' })
+    const { result, rerender } = renderSheets(first)
+    act(() => result.current.send({ type: 'started' }))
+    act(() => result.current.send({ type: 'openHelp' }))
+    expect(result.current.state).toEqual({
+      sheet: 'help',
+      origin: 'board',
+      autoPaused: true,
+    })
+    expect(first.pause).toHaveBeenCalledTimes(1)
+    // The actual running→paused phase change reconciles into a pause event;
+    // the help sheet must stay open and never pause a second time.
+    rerender(options({ status: 'paused' }))
+    expect(result.current.state).toEqual({
+      sheet: 'help',
+      origin: 'board',
+      autoPaused: true,
+    })
+    expect(first.pause).toHaveBeenCalledTimes(1)
+  })
+
+  it('back from Help resumes exactly once via resume() while still paused', () => {
+    const first = options({ status: 'running' })
+    const { result, rerender } = renderSheets(first)
+    act(() => result.current.send({ type: 'started' }))
+    act(() => result.current.send({ type: 'openHelp' }))
+    const paused = options({ status: 'paused' })
+    rerender(paused)
+    act(() => result.current.send({ type: 'back' }))
+    expect(result.current.state).toEqual(BOARD)
+    expect(first.resume).not.toHaveBeenCalled()
+    expect(paused.resume).toHaveBeenCalledTimes(1)
+  })
+
+  it('running → openHelp → finished shows Results without any resume', () => {
+    const first = options({ status: 'running' })
+    const { result, rerender } = renderSheets(first)
+    act(() => result.current.send({ type: 'started' }))
+    act(() => result.current.send({ type: 'openHelp' }))
+    expect(first.pause).toHaveBeenCalledTimes(1)
+    rerender(options({ status: 'finished' }))
+    expect(result.current.state).toEqual(RESULTS)
+    // Back from Results is a mandatory no-op; the finished run must never
+    // be resumed by the auto-pause bookkeeping.
+    act(() => result.current.send({ type: 'back' }))
+    expect(result.current.state).toEqual(RESULTS)
+    expect(first.resume).not.toHaveBeenCalled()
+  })
+
+  it('Help opened from Pause returns to Pause still paused with no resume call', () => {
+    const first = options({ status: 'running' })
+    const { result, rerender } = renderSheets(first)
+    act(() => result.current.send({ type: 'started' }))
+    // Keyboard P: the phase reconcile opens Pause without calling pause().
+    const paused = options({ status: 'paused' })
+    rerender(paused)
+    expect(result.current.state).toEqual(PAUSE_SHEET)
+    act(() => result.current.send({ type: 'openHelp' }))
+    expect(result.current.state).toEqual({
+      sheet: 'help',
+      origin: 'pause',
+      autoPaused: false,
+    })
+    act(() => result.current.send({ type: 'back' }))
+    expect(result.current.state).toEqual(PAUSE_SHEET)
+    expect(paused.resume).not.toHaveBeenCalled()
+    expect(first.resume).not.toHaveBeenCalled()
+  })
+
   it('a resume dispatched from a layout effect on the paused→finished commit never resumes the finished run', () => {
     const paused = options({ status: 'paused' })
     const finished = options({ status: 'finished' })

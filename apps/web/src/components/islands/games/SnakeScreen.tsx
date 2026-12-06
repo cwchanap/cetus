@@ -11,9 +11,11 @@ import type { SnakeState, SnakeStats } from '@cetus/games/snake/types'
 import { DirectionPad } from '@/components/games/standard/DirectionPad'
 import { GameSheet } from '@/components/games/standard/GameSheet'
 import {
+  HelpSheet,
   PauseSheet,
   ResultsSheet,
   StartSheet,
+  type HelpSection,
 } from '@/components/games/standard/GameSheets'
 import { StandardGameShell } from '@/components/games/standard/StandardGameShell'
 import { useGameSheets } from '@/components/games/standard/useGameSheets'
@@ -63,6 +65,51 @@ const SNAKE_RULES = [
   'Eat food to grow longer',
   "Don't hit the walls or your own tail",
   'Survive 60 seconds; each food scores 10',
+]
+
+const HELP_TITLE = 'How to play'
+
+// Help content only (pure information); the note slot stays unused here —
+// Snake is pausable, so no nonpausable warning applies.
+const SNAKE_HELP_SECTIONS: HelpSection[] = [
+  {
+    title: 'Rules',
+    content: (
+      <ul className="std-rules">
+        <li>
+          <span className="std-rule-no">01</span>
+          <span>
+            Steer the snake with Arrows or WASD and eat food to grow longer
+          </span>
+        </li>
+        <li>
+          <span className="std-rule-no">02</span>
+          <span>Don't hit the walls or your own tail</span>
+        </li>
+        <li>
+          <span className="std-rule-no">03</span>
+          <span>The run lasts 60 seconds — survive them</span>
+        </li>
+      </ul>
+    ),
+  },
+  {
+    title: 'Scoring',
+    content: (
+      <p>
+        Each food eaten adds 10 points; your final score is the food total when
+        the run ends. There is no time bonus.
+      </p>
+    ),
+  },
+  {
+    title: 'Controls',
+    content: (
+      <p>
+        Arrows or WASD steer · P pauses · on touch, use the on-screen D-pad.
+      </p>
+    ),
+  },
 ]
 
 /**
@@ -196,6 +243,7 @@ export default function SnakeScreen() {
             onResume={handleResume}
             onRestart={handleRestart}
             onEndGame={handleEndGame}
+            onHelp={() => send({ type: 'openHelp' })}
             resumeOnKeyP
           />
         )
@@ -235,6 +283,7 @@ export default function SnakeScreen() {
             rules={SNAKE_RULES}
             onStart={handleStart}
             startDisabled={session === null}
+            onHelp={() => send({ type: 'openHelp' })}
             error={
               initError ? (
                 <>
@@ -247,6 +296,17 @@ export default function SnakeScreen() {
             }
           />
         )
+        break
+      case 'help':
+        sheetTitle = HELP_TITLE
+        sheetContent = (
+          <HelpSheet
+            title={HELP_TITLE}
+            sections={SNAKE_HELP_SECTIONS}
+            onBack={() => send({ type: 'back' })}
+          />
+        )
+        break
     }
   }
 
@@ -256,8 +316,14 @@ export default function SnakeScreen() {
       title="Snake"
       phase={snapshot.status}
       tools={
-        running && capabilities.pausable ? (
-          <button type="button" aria-label="Pause" onClick={handlePause}>
+        <>
+          {/* Rendered in every phase; the modal makes it inert while a
+              sheet is open, so no phase guard is needed. */}
+          <button
+            type="button"
+            aria-label="How to play"
+            onClick={() => send({ type: 'openHelp' })}
+          >
             <svg
               viewBox="0 0 24 24"
               fill="none"
@@ -265,10 +331,24 @@ export default function SnakeScreen() {
               strokeWidth="2"
               aria-hidden="true"
             >
-              <path d="M9 5v14M15 5v14" />
+              <path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" />
+              <circle cx="12" cy="17" r=".5" fill="currentColor" />
             </svg>
           </button>
-        ) : undefined
+          {running && capabilities.pausable ? (
+            <button type="button" aria-label="Pause" onClick={handlePause}>
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                aria-hidden="true"
+              >
+                <path d="M9 5v14M15 5v14" />
+              </svg>
+            </button>
+          ) : undefined}
+        </>
       }
       hud={[
         { label: 'Score', value: snapshot.score, id: 'snake-score' },
@@ -308,7 +388,11 @@ export default function SnakeScreen() {
         sheet={sheet ?? 'start'}
         title={sheetTitle}
         mandatory={sheet === 'start' || sheet === 'results'}
-        onDismiss={sheet === 'pause' ? () => send({ type: 'back' }) : undefined}
+        onDismiss={
+          sheet === 'pause' || sheet === 'help'
+            ? () => send({ type: 'back' })
+            : undefined
+        }
       >
         {sheetContent}
       </GameSheet>

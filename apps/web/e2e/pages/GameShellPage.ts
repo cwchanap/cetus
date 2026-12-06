@@ -68,6 +68,7 @@ export class GameShellPage {
     readonly boardHost: Locator
     readonly hint: Locator
     readonly dock: Locator
+    readonly tools: Locator
     readonly sheet: Locator
     readonly startButton: Locator
 
@@ -88,6 +89,7 @@ export class GameShellPage {
         this.boardHost = page.locator(`#${this.boardId}`)
         this.hint = page.locator('.std-hint')
         this.dock = page.locator('.std-dock')
+        this.tools = page.locator('.std-tools')
         this.sheet = page.locator('dialog[data-game-sheet]')
         this.startButton = this.sheet.getByRole('button', {
             name: 'Start',
@@ -184,6 +186,46 @@ export class GameShellPage {
             .getByRole('button', { name: 'Pause', exact: true })
             .click()
         await this.expectSheet('Paused')
+    }
+
+    /** Title-row Help tool — the only visible "How to play" while no sheet
+     * is open (under the modal the tool is inert). */
+    async openHelpFromTools() {
+        await this.tools
+            .getByRole('button', { name: 'How to play', exact: true })
+            .click()
+        await this.expectSheet('How to play')
+    }
+
+    /** The Start/Pause sheet's own How to play text button. */
+    async openHelpFromSheet() {
+        await this.sheet
+            .getByRole('button', { name: 'How to play', exact: true })
+            .click()
+        await this.expectSheet('How to play')
+    }
+
+    /** Help sheet Back action — the caller asserts the landing state. */
+    async helpBack() {
+        await this.sheet
+            .getByRole('button', { name: 'Back', exact: true })
+            .click()
+    }
+
+    /** Help accordion: Rules expanded, Scoring/Controls collapsed. */
+    async expectHelpAccordion() {
+        const details = this.sheet.locator('details')
+        await expect(details).toHaveCount(3)
+        const names = ['Rules', 'Scoring', 'Controls']
+        for (const [index, name] of names.entries()) {
+            const section = details.nth(index)
+            await expect(section.locator('summary')).toHaveText(name)
+            if (index === 0) {
+                await expect(section).toHaveJSProperty('open', true)
+            } else {
+                await expect(section).toHaveJSProperty('open', false)
+            }
+        }
     }
 
     async resume() {
