@@ -783,9 +783,29 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
         await shell.recordsBack()
         await shell.expectSheet('Run complete')
 
-        // The save POST returned 2xx and the browser has handled it —
-        // Play again resets a settled run, never one still pending.
+        // Belt-and-braces: the save POST returned 2xx. The response
+        // event can fire when the HEADERS arrive — before the app
+        // processes the body — so the settled status is proven below by
+        // polling the app itself.
         await savePost
+        // Poll the debug handle's read-only session result: saveStatus
+        // leaves 'pending' only when the structured end has committed a
+        // settled save — Play again then resets a settled run, never one
+        // still pending. The fake clock is paused after runFor, and it
+        // fakes the in-page rAF this poll's default polling waits on,
+        // so resume first: no faked time is needed past the run's death
+        // (the run is over and the POST has settled).
+        await page.clock.resume()
+        await page.waitForFunction(() => {
+            const r = (
+                window as unknown as {
+                    snakeGame?: {
+                        getResult?: () => { saveStatus?: string } | null
+                    }
+                }
+            ).snakeGame?.getResult?.()
+            return !!r && r.saveStatus !== 'pending'
+        })
 
         // Play again → the Start sheet, whose Records opens the bottom
         // sheet; Back returns to the SAME Start dialog.
