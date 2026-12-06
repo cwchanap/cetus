@@ -54,12 +54,13 @@ describe('isGameKeyBlocked', () => {
     it('blocks button and anchor descendants', () => {
         document.body.innerHTML =
             '<button id="b">Go</button><a id="a" href="/">Home</a>'
-        expect(isGameKeyBlocked(keyDownOn(document.getElementById('b')!))).toBe(
-            true
-        )
-        expect(isGameKeyBlocked(keyDownOn(document.getElementById('a')!))).toBe(
-            true
-        )
+        const button = document.getElementById('b')
+        const anchor = document.getElementById('a')
+        if (!button || !anchor) {
+            throw new Error('button/anchor fixtures missing')
+        }
+        expect(isGameKeyBlocked(keyDownOn(button))).toBe(true)
+        expect(isGameKeyBlocked(keyDownOn(anchor))).toBe(true)
     })
 
     it('lets plain targets through when nothing blocks them', () => {

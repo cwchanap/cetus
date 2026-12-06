@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 import { installDialogStubs } from '@/test/dialog-stubs'
 import { GameSheet } from './GameSheet'
+import { ResultsSheet, StartSheet } from './GameSheets'
 import type { GameSheetId } from './sheetState'
 import { StandardGameShell } from './StandardGameShell'
 
@@ -89,8 +90,11 @@ describe('GameSheet', () => {
   it('focuses the heading on open and on sheet change, resetting scroll', () => {
     const { rerender } = render(<SheetHarness open={false} />)
     const dialog = sheetDialog()
-    const heading = dialog.querySelector<HTMLElement>('.std-sheet-title')!
-    const content = dialog.querySelector<HTMLElement>('.std-sheet-content')!
+    const heading = dialog.querySelector<HTMLElement>('.std-sheet-title')
+    const content = dialog.querySelector<HTMLElement>('.std-sheet-content')
+    if (!heading || !content) {
+      throw new Error('sheet heading/content missing')
+    }
 
     rerender(<SheetHarness open />)
     expect(heading).toHaveFocus()
@@ -242,6 +246,50 @@ describe('GameSheet', () => {
       expect(document.getElementById('game-board')).not.toHaveFocus()
     })
 
+    it('does not move focus when the sheet closes while a reward is open', () => {
+      // The sheet is open FIRST, then a reward dialog opens on top.
+      const { rerender } = render(<SheetHarness open phase="running" />)
+      expect(sheetDialog().open).toBe(true)
+
+      const reward = document.createElement('dialog')
+      reward.tabIndex = -1
+      reward.setAttribute('open', '')
+      document.body.append(reward)
+      reward.focus()
+
+      // The sheet closes while the reward is open — no focus move.
+      rerender(<SheetHarness open={false} phase="running" />)
+      expect(reward).toHaveFocus()
+      expect(document.getElementById('game-board')).not.toHaveFocus()
+
+      reward.remove()
+    })
+
+    it('returns focus to the board when a deferred sheet opened via a reward close closes again', () => {
+      const foreign = document.createElement('dialog')
+      foreign.setAttribute('open', '')
+      document.body.append(foreign)
+
+      const { rerender } = render(<SheetHarness phase="running" />)
+      const dialog = sheetDialog()
+      rerender(<SheetHarness open phase="running" />)
+      expect(dialog.open).toBe(false) // deferred behind the reward
+
+      // The reward's close event opens the deferred sheet WITHOUT a render,
+      // so the shell never samples the open attribute in between.
+      act(() => {
+        foreign.close()
+      })
+      expect(dialog.open).toBe(true)
+
+      // The player acts on the sheet (Start) → it closes; focus must still
+      // return to the board host.
+      rerender(<SheetHarness open={false} phase="running" />)
+      expect(document.getElementById('game-board')).toHaveFocus()
+
+      foreign.remove()
+    })
+
     it('focuses the first tool button for non-active-play closes', () => {
       const tools = (
         <>
@@ -255,5 +303,117 @@ describe('GameSheet', () => {
       rerender(<SheetHarness open={false} phase="idle" tools={tools} />)
       expect(screen.getByRole('button', { name: 'Help' })).toHaveFocus()
     })
+  })
+
+  it('re-checks for another foreign dialog before opening after one closes', () => {
+    const first = document.createElement('dialog')
+    first.setAttribute('open', '')
+    document.body.append(first)
+
+    const { rerender } = render(<SheetHarness />)
+    const dialog = sheetDialog()
+    const showModal = vi.spyOn(dialog, 'showModal')
+
+    rerender(<SheetHarness open />)
+    expect(dialog.open).toBe(false)
+
+    // A replacement reward opened while the first was still up.
+    const second = document.createElement('dialog')
+    second.setAttribute('open', '')
+    document.body.append(second)
+
+    act(() => {
+      first.close()
+    })
+    // The second reward owns the top layer — keep deferring.
+    expect(showModal).not.toHaveBeenCalled()
+    expect(dialog.open).toBe(false)
+
+    act(() => {
+      second.close()
+    })
+    expect(showModal).toHaveBeenCalledTimes(1)
+    expect(dialog.open).toBe(true)
+  })
+
+  it('stops listening for foreign closes when unmounted while deferred', () => {
+    const foreign = document.createElement('dialog')
+    foreign.setAttribute('open', '')
+    document.body.append(foreign)
+
+    const { rerender, unmount } = render(<SheetHarness />)
+    const dialog = sheetDialog()
+    const showModal = vi.spyOn(dialog, 'showModal')
+
+    rerender(<SheetHarness open />)
+    expect(dialog.open).toBe(false)
+
+    unmount()
+    act(() => {
+      foreign.close()
+    })
+    expect(showModal).not.toHaveBeenCalled()
+  })
+
+  it('hands the content title to the dialog accessible name (Start/Results)', () => {
+    // The island passes each sheet's title to GameSheet; the dialog's
+    // accessible name must be exactly that node's text.
+    const { rerender } = render(
+      <StandardGameShell
+        gameId={GameID.SNAKE}
+        title="Snake"
+        phase="idle"
+        hud={[{ label: 'Score', value: 0 }]}
+        board={<p>the board</p>}
+      >
+        <GameSheet open sheet="start" title="Snake">
+          <StartSheet
+            title="Snake"
+            gameTitle="Snake"
+            rules={['Steer with arrows', 'Eat to grow', 'Avoid your tail']}
+            onStart={() => {}}
+          />
+        </GameSheet>
+      </StandardGameShell>
+    )
+    expect(screen.getByRole('dialog', { name: 'Snake' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: 'Snake', level: 2 })
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Start' })).toBeInTheDocument()
+
+    rerender(
+      <StandardGameShell
+        gameId={GameID.SNAKE}
+        title="Snake"
+        phase="finished"
+        hud={[{ label: 'Score', value: 190 }]}
+        board={<p>the board</p>}
+      >
+        <GameSheet open sheet="results" title="Run complete">
+          <ResultsSheet
+            title="Run complete"
+            outcome="Run complete"
+            score={190}
+            stats={[
+              { label: 'Final length', value: 22 },
+              { label: 'Food eaten', value: 19 },
+              { label: 'Survived', value: '60 s' },
+            ]}
+            onPlayAgain={() => {}}
+          />
+        </GameSheet>
+      </StandardGameShell>
+    )
+    expect(
+      screen.getByRole('dialog', { name: 'Run complete' })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: 'Run complete', level: 2 })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Play again' })
+    ).toBeInTheDocument()
+    expect(document.getElementById('final-score')).not.toBeNull()
   })
 })

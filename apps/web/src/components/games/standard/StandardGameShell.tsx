@@ -1,4 +1,13 @@
-import { useEffect, useRef, type JSX, type ReactNode, type Ref } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useInsertionEffect,
+  useRef,
+  type CSSProperties,
+  type JSX,
+  type ReactNode,
+  type Ref,
+} from 'react'
 import { GAMES, type Game, type GameID } from '@cetus/shared/games'
 import {
   DEPTH_LABELS,
@@ -38,6 +47,8 @@ export interface StandardGameShellProps {
   hint?: ReactNode
   /** Optional control dock under the board. */
   dock?: ReactNode
+  /** Natural board size in px that caps the host (Snake passes 500). */
+  boardMaxPx?: number
   /** The active <GameSheet>…</GameSheet> (or null). */
   children?: ReactNode
 }
@@ -73,50 +84,71 @@ export function StandardGameShell({
   boardId = 'game-board',
   hint,
   dock,
+  boardMaxPx: boardMaxPxProp,
   children,
 }: StandardGameShellProps): JSX.Element {
   const rootRef = useRef<HTMLDivElement>(null)
   const toolsRef = useRef<HTMLDivElement>(null)
   const hostRef = useRef<HTMLElement | null>(null)
-  const sheetWasOpenRef = useRef(false)
 
-  const setHostRef = (el: HTMLElement | null) => {
-    hostRef.current = el
-    if (typeof boardHostRef === 'function') {
-      boardHostRef(el)
-    } else if (boardHostRef) {
-      ;(boardHostRef as { current: HTMLElement | null }).current = el
-    }
-  }
+  // Stable identity: a fresh callback ref would make React detach and
+  // reattach (null → element) on every HUD update.
+  const setHostRef = useCallback(
+    (el: HTMLElement | null) => {
+      hostRef.current = el
+      if (typeof boardHostRef === 'function') {
+        boardHostRef(el)
+      } else if (boardHostRef) {
+        ;(boardHostRef as { current: HTMLElement | null }).current = el
+      }
+    },
+    [boardHostRef]
+  )
 
-  // Focus return after the sheet dialog closes. Runs after every render
-  // (child effects run first, so the dialog's open state is fresh here);
-  // the queries are cheap and the close transition is edge-triggered.
+  const phaseRef = useRef(phase)
+  useInsertionEffect(() => {
+    phaseRef.current = phase
+  })
+
+  // Focus return on the sheet dialog's ACTUAL close event. Capture phase
+  // reaches the non-bubbling native dispatch through the shell root; the
+  // dialog can also open/close between renders (a reward's close event
+  // opens a deferred sheet), so prop sampling after render cannot be trusted.
   useEffect(() => {
     const root = rootRef.current
     if (!root) {
       return
     }
-    const sheetDialog = root.querySelector('dialog[data-game-sheet]')
-    const sheetOpen = sheetDialog?.hasAttribute('open') ?? false
-    const wasOpen = sheetWasOpenRef.current
-    sheetWasOpenRef.current = sheetOpen
-    if (!wasOpen || sheetOpen) {
-      return
+    const onSheetClose = (event: Event) => {
+      const dialog = event.target
+      if (!(dialog instanceof HTMLDialogElement)) {
+        return
+      }
+      if (!dialog.hasAttribute('data-game-sheet')) {
+        return
+      }
+      // The sheet reopened behind our backs — it owns focus again.
+      if (dialog.open) {
+        return
+      }
+      // A reward dialog owns the top layer — never move focus.
+      if (document.querySelector('dialog[open]')) {
+        return
+      }
+      if (phaseRef.current === 'running' || phaseRef.current === 'paused') {
+        hostRef.current?.focus({ preventScroll: true })
+        return
+      }
+      const firstTool = toolsRef.current?.querySelector<HTMLElement>(
+        'button, a, [tabindex]'
+      )
+      firstTool?.focus({ preventScroll: true })
     }
-    // A reward dialog owns the top layer — never move focus.
-    if (document.querySelector('dialog[open]')) {
-      return
-    }
-    if (phase === 'running' || phase === 'paused') {
-      hostRef.current?.focus({ preventScroll: true })
-      return
-    }
-    const firstTool = toolsRef.current?.querySelector<HTMLElement>(
-      'button, a, [tabindex]'
-    )
-    firstTool?.focus({ preventScroll: true })
-  })
+    root.addEventListener('close', onSheetClose, true)
+    return () => root.removeEventListener('close', onSheetClose, true)
+  }, [])
+
+  const boardMaxPx = boardMaxPxProp ?? 560
 
   const timerPercent =
     timerFraction === null || timerFraction === undefined
@@ -174,6 +206,7 @@ export function StandardGameShell({
           id={boardId}
           tabIndex={-1}
           className="std-board-host"
+          style={{ '--std-board-max': `${boardMaxPx}px` } as CSSProperties}
         >
           {board}
         </div>
