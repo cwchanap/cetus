@@ -11,9 +11,11 @@ export interface UserDropdownProps {
     email?: string
     image?: string | null
   }
+  /** GameBar mode: fixed-size initials/avatar trigger with a clamped menu. */
+  compact?: boolean
 }
 
-export function UserDropdown({ user }: UserDropdownProps) {
+export function UserDropdown({ user, compact }: UserDropdownProps) {
   const handleLogout = async () => {
     // auth-client is not SSR-safe (browser-only bootstrap), so it is imported
     // lazily here — this handler only ever runs in the browser.
@@ -60,7 +62,9 @@ export function UserDropdown({ user }: UserDropdownProps) {
     }
   }
 
-  return <UserDropdownView user={user} onLogout={handleLogout} />
+  return (
+    <UserDropdownView user={user} onLogout={handleLogout} compact={compact} />
+  )
 }
 
 export default UserDropdown

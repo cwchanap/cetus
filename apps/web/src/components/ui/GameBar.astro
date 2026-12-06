@@ -1,0 +1,65 @@
+---
+import { cn } from '@/lib/utils'
+import UserDropdown from '../islands/UserDropdown'
+
+export interface Props {
+  class?: string
+}
+
+// Session-aware game bar (HPA-1293): same account behavior as Navigation
+// (Astro.locals.user), but the account affordance stays visible at every width.
+const user = Astro.locals.user
+
+const { class: className = '' } = Astro.props
+
+const classes = cn(
+  'relative z-[10001] h-14 border-b border-cetus-hairline',
+  className
+)
+---
+
+<header class={classes}>
+  <nav
+    aria-label="Game"
+    class="mx-auto flex h-14 max-w-7xl items-center justify-between px-4 sm:px-8"
+  >
+    <a
+      href="/"
+      class="flex items-center gap-2.5 hover:opacity-80 transition-opacity duration-300"
+    >
+      <div
+        class="w-7 h-7 bg-gradient-to-r from-cetus-accent to-cetus-accent-2 rounded-lg flex items-center justify-center shadow-lg shadow-cetus-accent/25"
+      >
+        <span class="text-sm font-bold text-white">C</span>
+      </div>
+      <h1 class="cetus-wordmark text-xl">CETUS</h1>
+    </a>
+    <div class="flex items-center gap-4 sm:gap-5">
+      <a
+        href="/#catalog"
+        class="text-sm text-cetus-ink-muted hover:text-cetus-accent transition-colors duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 rounded-md"
+      >
+        <span aria-hidden="true">←</span>
+        <span class="hidden sm:inline"> All games</span><span class="sm:hidden">
+          Games</span
+        >
+      </a>
+      {
+        user ? (
+          <UserDropdown
+            client:load
+            compact
+            user={{ name: user.name, email: user.email, image: user.image }}
+          />
+        ) : (
+          <a
+            href="/login"
+            class="rounded-md border border-cetus-hairline px-3 py-1.5 text-sm text-cetus-accent hover:border-cetus-accent/50 transition-colors duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+          >
+            Sign in
+          </a>
+        )
+      }
+    </div>
+  </nav>
+</header>

@@ -14,13 +14,32 @@ export interface UserDropdownProps {
   }
   onLogout: () => Promise<void>
   className?: string
+  /** GameBar mode: fixed-size initials/avatar trigger with a clamped menu. */
+  compact?: boolean
 }
 
 const menuItemClass =
   'block px-4 py-2 text-sm text-cetus-ink hover:bg-cetus-accent/10 hover:text-cetus-accent transition-colors duration-200'
 
-export function UserDropdown({ user, onLogout, className }: UserDropdownProps) {
+const defaultTriggerClass =
+  'inline-flex items-center justify-center h-11 rounded-md px-4 bg-cetus-surface/50 border border-cetus-hairline text-cetus-accent hover:border-cetus-accent/50 hover:text-cetus-accent font-medium transition-all duration-300 text-sm backdrop-blur-sm'
+
+const compactTriggerClass =
+  'inline-flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-cetus-surface/50 border border-cetus-hairline text-cetus-accent hover:border-cetus-accent/50 transition-all duration-300 backdrop-blur-sm'
+
+export function UserDropdown({
+  user,
+  onLogout,
+  className,
+  compact = false,
+}: UserDropdownProps) {
   const userName = user.name || user.email?.split('@')[0] || 'User'
+  const initials = (user.name || user.email?.split('@')[0] || 'U')
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map(word => word.charAt(0).toUpperCase())
+    .join('')
   const [open, setOpen] = useState(false)
   const [pending, setPending] = useState(false)
   const containerRef = useRef<HTMLDivElement | null>(null)
@@ -87,34 +106,49 @@ export function UserDropdown({ user, onLogout, className }: UserDropdownProps) {
       {/* Dropdown trigger button */}
       <button
         id="user-menu-button"
-        className="inline-flex items-center justify-center h-11 rounded-md px-4 bg-cetus-surface/50 border border-cetus-hairline text-cetus-accent hover:border-cetus-accent/50 hover:text-cetus-accent font-medium transition-all duration-300 text-sm backdrop-blur-sm"
+        className={compact ? compactTriggerClass : defaultTriggerClass}
         aria-expanded={open}
         aria-haspopup="true"
+        aria-label={compact ? `Account: ${userName}` : undefined}
         type="button"
         onClick={() => setOpen(value => !value)}
       >
-        <span className="flex items-center">
-          <span className="mr-2">👤</span>
-          Welcome, {userName}
-          <svg
-            className={cn(
-              'ml-2 h-4 w-4 transition-transform duration-200',
-              open && 'rotate-180'
-            )}
-            id="dropdown-arrow"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-            aria-hidden="true"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M19 9l-7 7-7-7"
+        {compact ? (
+          user.image ? (
+            <img
+              src={user.image}
+              alt=""
+              className="h-full w-full object-cover"
             />
-          </svg>
-        </span>
+          ) : (
+            <span aria-hidden="true" className="text-xs font-semibold">
+              {initials}
+            </span>
+          )
+        ) : (
+          <span className="flex items-center">
+            <span className="mr-2">👤</span>
+            Welcome, {userName}
+            <svg
+              className={cn(
+                'ml-2 h-4 w-4 transition-transform duration-200',
+                open && 'rotate-180'
+              )}
+              id="dropdown-arrow"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M19 9l-7 7-7-7"
+              />
+            </svg>
+          </span>
+        )}
       </button>
 
       {/* Dropdown menu */}
@@ -122,6 +156,7 @@ export function UserDropdown({ user, onLogout, className }: UserDropdownProps) {
         id="user-menu"
         className={cn(
           'absolute right-0 mt-2 w-56 rounded-lg bg-cetus-surface backdrop-blur-md border border-cetus-hairline shadow-lg shadow-cetus-accent/10 z-[9999] transition-all duration-200 origin-top-right',
+          compact && 'max-w-[calc(100vw-2rem)]',
           open
             ? 'opacity-100 scale-100 pointer-events-auto'
             : 'opacity-0 scale-95 pointer-events-none'
@@ -130,7 +165,14 @@ export function UserDropdown({ user, onLogout, className }: UserDropdownProps) {
         <div className="py-2">
           {/* User info section */}
           <div className="px-4 py-3 border-b border-cetus-hairline">
-            <p className="text-sm text-cetus-accent font-medium">{userName}</p>
+            <p
+              className={cn(
+                'text-sm text-cetus-accent font-medium',
+                compact && 'break-words'
+              )}
+            >
+              {userName}
+            </p>
             <p className="text-xs text-cetus-ink-muted truncate">
               {user.email}
             </p>

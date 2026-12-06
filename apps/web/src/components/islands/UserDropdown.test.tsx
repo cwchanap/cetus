@@ -187,3 +187,74 @@ describe('UserDropdown island logout', () => {
     restore()
   })
 })
+
+describe('UserDropdown island compact mode', () => {
+  const longNameUser = {
+    name: 'Constable Bartholomew Quacksalot of the Deep Trench',
+    email: 'constable.bartholomew.quacksalot@deep-trench.cetus.example.dev',
+    image: null,
+  }
+
+  const openCompactMenu = async () => {
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Account: / }))
+    })
+  }
+
+  it('renders a fixed-size initials trigger with an accessible account name', () => {
+    render(<UserDropdown user={user} compact />)
+
+    const trigger = screen.getByRole('button', {
+      name: 'Account: Commander Vale',
+    })
+    // Fixed size regardless of name length; no greeting text on the trigger.
+    expect(trigger).toHaveClass('h-9', 'w-9')
+    expect(trigger).toHaveTextContent('CV')
+    expect(trigger).not.toHaveTextContent('Welcome,')
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('right-aligns the menu, clamps it to the viewport, and wraps long names inside it', async () => {
+    render(<UserDropdown user={longNameUser} compact />)
+    await openCompactMenu()
+
+    const menu = document.getElementById('user-menu')
+    expect(menu).toHaveClass('right-0')
+    expect(menu).toHaveClass('max-w-[calc(100vw-2rem)]')
+    // Long display name wraps inside the fixed-width menu...
+    expect(screen.getByText(longNameUser.name)).toHaveClass('break-words')
+    // ...and the long email truncates.
+    expect(screen.getByText(longNameUser.email)).toHaveClass('truncate')
+  })
+
+  it('keeps the existing menu links and logout flow in compact mode', async () => {
+    const { reload, restore } = replaceLocation()
+    signOutMock.mockResolvedValue(undefined)
+
+    render(<UserDropdown user={user} compact />)
+    await openCompactMenu()
+    expect(
+      screen.getByRole('link', { name: /Profile Settings/ })
+    ).toHaveAttribute('href', '/profile')
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Logout/ }))
+    })
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
+    restore()
+  })
+
+  it('default rendering keeps the greeting trigger unchanged', () => {
+    render(<UserDropdown user={user} />)
+
+    const trigger = screen.getByRole('button', {
+      name: /Welcome, Commander Vale/,
+    })
+    expect(trigger).toHaveClass('h-11')
+    expect(trigger).not.toHaveClass('w-9')
+    expect(trigger).not.toHaveAttribute('aria-label')
+    // No viewport clamp on the default menu.
+    expect(document.getElementById('user-menu')).not.toHaveClass(
+      'max-w-[calc(100vw-2rem)]'
+    )
+  })
+})
