@@ -27,6 +27,7 @@ import {
 } from '@/components/games/standard/useGameRecords'
 import { StandardGameShell } from '@/components/games/standard/StandardGameShell'
 import { useGameSheets } from '@/components/games/standard/useGameSheets'
+import type { BestScoreResponse } from '@cetus/shared/api-dto'
 import type { SnakeInitResult } from '@/lib/games/snake/initFramework'
 
 interface SnakeProjected {
@@ -220,21 +221,33 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
   // Save-settlement tracking across runs: 'saved'/'unconfirmed' settles
   // a save with one refreshAll. A reset while the save is still pending
   // never sees that settle (the adapter drops the superseded run's late
-  // result), so the reset sets a DETERMINISTIC stale mark {pendingScore}
-  // and refreshes best-effort: while the mark is set the Start best
-  // shows '—' and the next baseline is 'unknown' — never a possibly
-  // outdated number. The mark is cleared only when a successful best
-  // refresh reaches at least the pending score (the POST committed, or
-  // a better record exists), on Records entry (the sheet then shows the
-  // authoritative server state), or on unmount. A smaller best keeps
-  // the mark.
+  // result), so the reset sets a DETERMINISTIC stale mark — the MAX
+  // pending score over all pending replays since the mark was set — and
+  // refreshes best-effort: while the mark is set the Start best shows
+  // '—' and the next baseline is 'unknown' — never a possibly outdated
+  // number. The mark is cleared only when a resolved error-free best
+  // refresh arrives with NEW data (see lastJudgedRef) that either
+  // reaches at least the pending score (the POST committed, or a better
+  // record exists) or was fetched for Records (rule (b), see
+  // recordsRefreshPending). A smaller best keeps the mark; a failed
+  // refresh keeps the old data object and never clears it.
   const [staleBest, setStaleBest] = useState<{ pendingScore: number } | null>(
     null
   )
-  // Whether a best refresh has been observed in flight since the mark
-  // was set — the clear rule must only judge POST-refresh data, never
-  // the pre-refresh snapshot that was current when the mark was set.
-  const markedRefreshRef = useRef(false)
+  // The resolved best.data object last judged against the mark,
+  // initialized to the object present when the mark is set: only a
+  // DIFFERENT data object is fresh evidence and gets judged. Object
+  // identity — not the loading flag — makes this work whether or not
+  // React commits an intermediate loading render (a fast refresh can
+  // batch loading+success into a single render).
+  const lastJudgedRef = useRef<BestScoreResponse | undefined>(undefined)
+  // Armed when the Records sheet is entered while the mark is set; it is
+  // consumed only by a resolved error-free data object that arrives
+  // after entry (rule (b)) — the sheet has then shown the authoritative
+  // server state, so Start may trust it again even below the pending
+  // score. A failed refresh leaves it armed so a later Retry's success
+  // can still clear the mark.
+  const [recordsRefreshPending, setRecordsRefreshPending] = useState(false)
   // One freshness verdict shared by the Start display and the start
   // capture (they must never disagree): the stale mark poisons the
   // otherwise-resolved best — the capture sees null ('unknown') and the
@@ -248,13 +261,15 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
     send({ type: 'started' })
   }
   // Every Records entry is this one wrapper, so the entry refresh is
-  // effect-free — no effect watches sheet transitions. Entry also clears
-  // the stale mark: the sheet's refreshed data is the authoritative
-  // server state, so Start may trust it again once it resolves.
-  // shortcut: a Records entry while the POST is still in flight clears
-  // the mark early — the sheet's authoritative view covers it.
+  // effect-free — no effect watches sheet transitions. Entry with the
+  // mark set arms recordsRefreshPending: the mark clears only when the
+  // entry refresh RESOLVES (the sheet then shows the authoritative
+  // server state) — a failed entry refresh keeps the mark until a
+  // Retry succeeds.
   const openRecords = () => {
-    setStaleBest(null)
+    if (staleBest !== null) {
+      setRecordsRefreshPending(true)
+    }
     refreshAll()
     send({ type: 'openRecords' })
   }
@@ -274,8 +289,16 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
   const handleRestart = () => {
     const finished = snapshot.result
     if (finished?.saveStatus === 'pending') {
-      markedRefreshRef.current = false
-      setStaleBest({ pendingScore: finished.score })
+      // Re-baseline the judgment at the data object present now, start
+      // the Records rule clean, and raise the threshold to the MAX
+      // pending score — a smaller later pending must not lower it.
+      lastJudgedRef.current = best.data
+      setRecordsRefreshPending(false)
+      setStaleBest(prev =>
+        prev === null
+          ? { pendingScore: finished.score }
+          : { pendingScore: Math.max(prev.pendingScore, finished.score) }
+      )
       refreshAll()
     }
     actions.reset()
@@ -319,31 +342,30 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
     }
   }, [saveStatus, refreshAll])
 
-  // Stale-mark clear: a successful best refresh (no error, not loading)
-  // at or above the pending score proves the POST committed or a better
-  // record exists; a smaller best keeps the mark. The refresh must have
-  // actually run since the mark was set (markedRefreshRef) — otherwise
-  // the effect phase would judge the pre-refresh snapshot the mark was
-  // set against. Records entry clears in openRecords; unmount drops the
-  // state.
+  // Stale-mark judgment: whenever the mark is set and a resolved
+  // error-free best data object arrives that differs from the last
+  // judged one (fresh evidence, independent of any committed loading
+  // render), clear the mark iff (a) the value reaches the pending
+  // score — the POST committed or a better record exists — or (b) a
+  // Records refresh resolved after entry. Otherwise keep the mark. A
+  // failed refresh keeps the old data object, so it is never judged.
   useEffect(() => {
-    if (staleBest === null) {
+    if (staleBest === null || !hasResolvedBest(best)) {
       return
     }
-    if (best.loading) {
-      markedRefreshRef.current = true
+    if (best.data === lastJudgedRef.current) {
       return
     }
-    if (
-      markedRefreshRef.current &&
-      best.error === null &&
-      best.data !== undefined &&
-      best.data.bestScore !== null &&
-      best.data.bestScore >= staleBest.pendingScore
-    ) {
+    lastJudgedRef.current = best.data
+    const qualifies =
+      (best.data.bestScore !== null &&
+        best.data.bestScore >= staleBest.pendingScore) ||
+      recordsRefreshPending
+    if (qualifies) {
+      setRecordsRefreshPending(false)
       setStaleBest(null)
     }
-  }, [best, staleBest])
+  }, [best, staleBest, recordsRefreshPending])
 
   const sheet = sheetState.sheet
   // With no active sheet the dialog stays mounted (open={false}) for close
