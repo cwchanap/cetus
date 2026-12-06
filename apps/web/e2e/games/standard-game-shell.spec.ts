@@ -23,8 +23,10 @@ import { GameShellPage, requireBox } from '../pages/GameShellPage'
  * the reverse-direction rule and the wall-death terminal state
  * conclusive regardless of worker speed. Real input only (keyboard /
  * D-pad taps); the `window.snakeGame` debug handle is only read for
- * state assertions and — for the Help-sheet blocked-input checks —
- * wrapped with counting spies; it never drives input.
+ * state assertions, for the Help-sheet blocked-input checks (wrapped
+ * with counting spies) and for the record-line scenarios (head/food
+ * reads decide each steering turn toward one food; the keys stay real);
+ * it never drives input.
  */
 
 const KICKER = 'N°·13 · Mid-water'
@@ -59,6 +61,10 @@ async function snakeState(page: Page) {
         if (!state) {
             return null
         }
+        const segments = Array.isArray(state.snake)
+            ? (state.snake as { x: number; y: number }[])
+            : []
+        const food = state.food as { x: number; y: number } | null
         return {
             direction: String(state.direction),
             gameStarted: state.gameStarted === true,
@@ -68,8 +74,60 @@ async function snakeState(page: Page) {
             timeRemaining: Number(state.timeRemaining),
             maxLength: Number(state.maxLength),
             foodsEaten: Number(state.foodsEaten),
+            head: segments[0] ?? null,
+            food: food ? { x: Number(food.x), y: Number(food.y) } : null,
         }
     })
+}
+
+const OPPOSITE_DIRECTION: Record<string, string> = {
+    up: 'down',
+    down: 'up',
+    left: 'right',
+    right: 'left',
+}
+
+const KEY_FOR_DIRECTION: Record<string, string> = {
+    up: 'ArrowUp',
+    down: 'ArrowDown',
+    left: 'ArrowLeft',
+    right: 'ArrowRight',
+}
+
+/**
+ * Steer the live snake onto one food with real arrow keys, reading the
+ * head/food cells from the debug handle to decide each turn (greedy,
+ * never reversing): the loop exits once at least one food is eaten
+ * (score ≥ 10) — the New-best precondition of the record-line scenario.
+ */
+async function eatOneFood(page: Page) {
+    for (let step = 0; step < 60; step += 1) {
+        const state = await snakeState(page)
+        if (!state || state.isGameOver) {
+            throw new Error('run ended before food was eaten')
+        }
+        if (state.score >= 10) {
+            return
+        }
+        if (!state.head || !state.food) {
+            throw new Error('snake head/food state unavailable')
+        }
+        const dx = state.food.x - state.head.x
+        const dy = state.food.y - state.head.y
+        const preferred =
+            Math.abs(dx) >= Math.abs(dy)
+                ? [dx > 0 ? 'right' : 'left', dy > 0 ? 'down' : 'up']
+                : [dy > 0 ? 'down' : 'up', dx > 0 ? 'right' : 'left']
+        // The game ignores a reverse input, so pick the first turn that
+        // is not the opposite of the current heading.
+        const reverse = OPPOSITE_DIRECTION[state.direction]
+        const turn = preferred.find(d => d !== reverse)
+        if (turn && turn !== state.direction) {
+            await page.keyboard.press(KEY_FOR_DIRECTION[turn])
+        }
+        await page.clock.runFor(TICK)
+    }
+    throw new Error('steering did not reach the food within 60 ticks')
 }
 
 /**
@@ -359,6 +417,122 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
             'data-e2e-probe',
             'mounted'
         )
+    })
+
+    test('results record + save lines (signed-in): first run New best, rerun previous best without it', async ({
+        page,
+    }) => {
+        // Two full runs plus settle/refresh gates: explicit headroom.
+        test.setTimeout(120_000)
+        // Every signInTestUser call creates a FRESH user, so the first
+        // run's baseline is a resolved "no record yet" (none).
+        await signInTestUser(page)
+        await page.clock.install({ time: T0 })
+        await shell.goto()
+        await page.clock.pauseAt(PAUSE_AT)
+        await shell.start()
+        await shell.expectNoSheet()
+
+        // Eat one food (real keys; head/food read from the debug handle)
+        // so the confirmed save is positive — the New-best precondition.
+        await eatOneFood(page)
+        await page.keyboard.press('ArrowUp')
+        await page.clock.runFor(4000)
+        await shell.expectSheet('Run complete', { timeout: DEATH_TIMEOUT })
+        const first = await snakeState(page)
+        expect(first?.isGameOver).toBe(true)
+        expect(first?.score ?? 0).toBeGreaterThan(0)
+
+        // The save settles before the assertions: wait on the debug
+        // getter, then read the settled status through it.
+        await shell.waitForSaveSettled()
+        const settled = await page.evaluate(() =>
+            (
+                window as unknown as {
+                    snakeGame?: {
+                        getResult?: () => { saveStatus?: string } | null
+                    }
+                }
+            ).snakeGame?.getResult?.()
+        )
+        expect(settled?.saveStatus).toBe('saved')
+
+        // Baseline none + confirmed positive save: First recorded run,
+        // the New best badge, and the saved confirmation — never an error.
+        await expect(shell.resultsRecord()).toContainText('First recorded run')
+        await expect(shell.resultsRecord()).toContainText('New best')
+        await expect(shell.resultsSaveStatus()).toHaveText('Score saved')
+
+        await shell.playAgain()
+        // The settle refresh surfaced the saved best before the next
+        // start captures its baseline from it.
+        await expect(
+            shell.sheet.getByText(`Best · ${first?.score}`)
+        ).toBeVisible({ timeout: 15000 })
+
+        // Second run: straight wall death — score 0 or a food on the
+        // path (10), both ≤ the first run's score. Lower-or-equal: the
+        // previous best shows WITHOUT a New best badge.
+        await shell.start()
+        await shell.expectNoSheet()
+        await page.keyboard.press('ArrowUp')
+        await page.clock.runFor(4000)
+        await shell.expectSheet('Run complete', { timeout: DEATH_TIMEOUT })
+        const second = await snakeState(page)
+        expect(second?.isGameOver).toBe(true)
+        expect(second?.score ?? 0).toBeLessThanOrEqual(first?.score ?? 0)
+
+        await expect(shell.resultsRecord()).toContainText(
+            `Previous best: ${first?.score}`
+        )
+        await expect(shell.resultsRecord().getByText('New best')).toHaveCount(0)
+    })
+
+    test('results save line (guest): sign-in prompt instead of a failure, result stays visible', async ({
+        page,
+    }) => {
+        await page.clock.install({ time: T0 })
+        await shell.goto()
+        await page.clock.pauseAt(PAUSE_AT)
+        await shell.start()
+        await shell.expectNoSheet()
+
+        await page.keyboard.press('ArrowUp')
+        await page.clock.runFor(4000)
+        await shell.expectSheet('Run complete', { timeout: DEATH_TIMEOUT })
+        const final = await snakeState(page)
+        expect(final?.isGameOver).toBe(true)
+
+        // The guest POST resolves (401 → unconfirmed) before asserting.
+        await shell.waitForSaveSettled()
+        const settled = await page.evaluate(() =>
+            (
+                window as unknown as {
+                    snakeGame?: {
+                        getResult?: () => { saveStatus?: string } | null
+                    }
+                }
+            ).snakeGame?.getResult?.()
+        )
+        expect(settled?.saveStatus).toBe('unconfirmed')
+
+        // Guest/UNAUTHENTICATED → a sign-in prompt, never a failure alert
+        // and never an error-styled not-saved message.
+        await expect(
+            shell
+                .resultsSaveStatus()
+                .getByRole('link', { name: 'Sign in to save your scores' })
+        ).toHaveAttribute('href', '/login')
+        await expect(shell.resultsSaveStatus()).not.toContainText('not saved')
+        await expect(shell.sheet.locator('[role="alert"]')).toHaveCount(0)
+        // Unknown baseline renders the neutral em-dash line.
+        await expect(shell.resultsRecord()).toHaveText('Previous best: —')
+
+        // The result is never hidden for the save failure.
+        await expect(page.locator('#final-score')).toHaveText(
+            String(final?.score)
+        )
+        await expect(shell.sheet.locator('.std-rows > div')).toHaveCount(3)
     })
 
     test('fine pointer: no D-pad, keyboard hint visible', async () => {

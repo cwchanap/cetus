@@ -399,6 +399,13 @@ dialog[data-game-sheet]::backdrop {
   text-transform: uppercase;
 }
 
+.std-record-badge {
+  margin-left: 10px;
+  padding: 1px 6px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+}
+
 .std-rows {
   margin: 0;
 }
@@ -427,6 +434,11 @@ dialog[data-game-sheet]::backdrop {
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--cetus-ink-muted);
+}
+
+.std-save-status a.std-save-signin {
+  color: var(--cetus-accent);
+  text-decoration: underline;
 }
 
 .std-actions {
