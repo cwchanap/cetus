@@ -322,20 +322,12 @@ dialog[data-game-sheet]::backdrop {
 }
 
 .std-help summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   padding: 11px 0;
   cursor: pointer;
-  list-style: none;
   font: 500 11px/1.4 var(--font-mono);
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--cetus-ink);
-}
-
-.std-help summary::-webkit-details-marker {
-  display: none;
 }
 
 .std-help-content {

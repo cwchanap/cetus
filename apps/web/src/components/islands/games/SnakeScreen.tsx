@@ -11,6 +11,7 @@ import type { SnakeState, SnakeStats } from '@cetus/games/snake/types'
 import { DirectionPad } from '@/components/games/standard/DirectionPad'
 import { GameSheet } from '@/components/games/standard/GameSheet'
 import {
+  HELP_SHEET_DEFAULT_TITLE,
   HelpSheet,
   PauseSheet,
   ResultsSheet,
@@ -66,8 +67,6 @@ const SNAKE_RULES = [
   "Don't hit the walls or your own tail",
   'Survive 60 seconds; each food scores 10',
 ]
-
-const HELP_TITLE = 'How to play'
 
 // Help content only (pure information); the note slot stays unused here —
 // Snake is pausable, so no nonpausable warning applies.
@@ -298,10 +297,9 @@ export default function SnakeScreen() {
         )
         break
       case 'help':
-        sheetTitle = HELP_TITLE
+        sheetTitle = HELP_SHEET_DEFAULT_TITLE
         sheetContent = (
           <HelpSheet
-            title={HELP_TITLE}
             sections={SNAKE_HELP_SECTIONS}
             onBack={() => send({ type: 'back' })}
           />

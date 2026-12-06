@@ -222,13 +222,16 @@ describe('useGameSheets', () => {
     expect(first.pause).toHaveBeenCalledTimes(1)
     // The actual running→paused phase change reconciles into a pause event;
     // the help sheet must stay open and never pause a second time.
-    rerender(options({ status: 'paused' }))
+    const paused = options({ status: 'paused' })
+    rerender(paused)
     expect(result.current.state).toEqual({
       sheet: 'help',
       origin: 'board',
       autoPaused: true,
     })
     expect(first.pause).toHaveBeenCalledTimes(1)
+    expect(paused.pause).not.toHaveBeenCalled()
+    expect(paused.resume).not.toHaveBeenCalled()
   })
 
   it('back from Help resumes exactly once via resume() while still paused', () => {
@@ -250,13 +253,96 @@ describe('useGameSheets', () => {
     act(() => result.current.send({ type: 'started' }))
     act(() => result.current.send({ type: 'openHelp' }))
     expect(first.pause).toHaveBeenCalledTimes(1)
-    rerender(options({ status: 'finished' }))
+    const finished = options({ status: 'finished' })
+    rerender(finished)
     expect(result.current.state).toEqual(RESULTS)
     // Back from Results is a mandatory no-op; the finished run must never
     // be resumed by the auto-pause bookkeeping.
     act(() => result.current.send({ type: 'back' }))
     expect(result.current.state).toEqual(RESULTS)
     expect(first.resume).not.toHaveBeenCalled()
+    expect(finished.pause).not.toHaveBeenCalled()
+    expect(finished.resume).not.toHaveBeenCalled()
+  })
+
+  it('a duplicate finished keeps Records over Results / Help over Start open', () => {
+    const first = options({ status: 'running' })
+    const { result, rerender } = renderSheets(first)
+    act(() => result.current.send({ type: 'started' }))
+    const finished = options({ status: 'finished' })
+    rerender(finished)
+    expect(result.current.state).toEqual(RESULTS)
+    // Records opened from Results, then another finished for that run
+    // arrives: it duplicates the handled completion — Records stays open.
+    act(() => result.current.send({ type: 'openRecords' }))
+    expect(result.current.state).toEqual({
+      sheet: 'records',
+      origin: 'results',
+      autoPaused: false,
+    })
+    act(() => result.current.send({ type: 'finished' }))
+    expect(result.current.state).toEqual({
+      sheet: 'records',
+      origin: 'results',
+      autoPaused: false,
+    })
+    // After a replay (Start open), Help covers Start while the session
+    // still reports finished: the stale duplicate must be ignored too.
+    act(() => result.current.send({ type: 'back' }))
+    act(() => result.current.send({ type: 'playAgain' }))
+    act(() => result.current.send({ type: 'openHelp' }))
+    expect(result.current.state).toEqual({
+      sheet: 'help',
+      origin: 'start',
+      autoPaused: false,
+    })
+    act(() => result.current.send({ type: 'finished' }))
+    expect(result.current.state).toEqual({
+      sheet: 'help',
+      origin: 'start',
+      autoPaused: false,
+    })
+    expect(finished.pause).not.toHaveBeenCalled()
+    expect(finished.resume).not.toHaveBeenCalled()
+  })
+
+  it('a game-driven resume clears the auto-pause so back never resumes a newer pause', () => {
+    const first = options({ status: 'running' })
+    const { result, rerender } = renderSheets(first)
+    act(() => result.current.send({ type: 'started' }))
+    act(() => result.current.send({ type: 'openHelp' }))
+    expect(first.pause).toHaveBeenCalledTimes(1)
+    const autoPaused = options({ status: 'paused' })
+    rerender(autoPaused)
+    expect(result.current.state).toEqual({
+      sheet: 'help',
+      origin: 'board',
+      autoPaused: true,
+    })
+    // The session resumes on its own while Help stays open: the paused→
+    // running reconcile must clear the auto-pause ownership.
+    const resumed = options({ status: 'running' })
+    rerender(resumed)
+    expect(result.current.state).toEqual({
+      sheet: 'help',
+      origin: 'board',
+      autoPaused: false,
+    })
+    // A later game-driven pause is independent — Help stays open, but
+    // back must NOT resume it.
+    const pausedAgain = options({ status: 'paused' })
+    rerender(pausedAgain)
+    expect(result.current.state).toEqual({
+      sheet: 'help',
+      origin: 'board',
+      autoPaused: false,
+    })
+    act(() => result.current.send({ type: 'back' }))
+    expect(result.current.state).toEqual(BOARD)
+    expect(first.resume).not.toHaveBeenCalled()
+    expect(autoPaused.resume).not.toHaveBeenCalled()
+    expect(resumed.resume).not.toHaveBeenCalled()
+    expect(pausedAgain.resume).not.toHaveBeenCalled()
   })
 
   it('Help opened from Pause returns to Pause still paused with no resume call', () => {
