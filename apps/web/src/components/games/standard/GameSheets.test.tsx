@@ -174,12 +174,23 @@ describe('PauseSheet', () => {
 
   it('resumes with P inside an open Pause dialog only when resumeOnKeyP is set', () => {
     const enabled = pauseProps({ resumeOnKeyP: true })
-    pauseInDialog({ openDialog: true, sheet: enabled })
+    const enabledMount = pauseInDialog({ openDialog: true, sheet: enabled })
     fireEvent.keyDown(sheetBody(), { key: 'p' })
     expect(enabled.onResume).toHaveBeenCalledTimes(1)
+    // Close/unmount the enabled instance FIRST: a still-open dialog would
+    // defer the second sheet's showModal, leaving its dialog closed — the
+    // P no-op below would then pass for the wrong reason.
+    enabledMount.unmount()
 
     const disabled = pauseProps()
     const disabledMount = pauseInDialog({ openDialog: true, sheet: disabled })
+    const disabledDialog = disabledMount.container.querySelector('dialog')
+    if (!disabledDialog) {
+      throw new Error('disabled sheet dialog missing')
+    }
+    // The disabled dialog must be ACTUALLY open (not deferred behind
+    // another dialog) before the P key is meaningful.
+    expect(disabledDialog.open).toBe(true)
     // Send P to the DISABLED instance's own sheet body — document-wide
     // queries would hit the enabled mount rendered first.
     const disabledBody =

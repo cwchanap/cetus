@@ -129,6 +129,11 @@ describe('StandardGameShell', () => {
       throw new Error('.std-board-host fallback rule missing')
     }
     expect(fallback).toContain('var(--std-board-max')
+    // No height clamp in the fallback: the board stays square by WIDTH
+    // (aspect-ratio follows) — a wide, short stage must never squash it
+    // non-square; the layout grows and the page scrolls vertically.
+    expect(fallback).not.toContain('max-height')
+    expect(fallback).not.toMatch(/[^-\w]height\s*:/)
     const containerQuery = shellCss.match(/@supports[^{]*\{[\s\S]*?\}/)?.[0]
     if (!containerQuery) {
       throw new Error('@supports board rule missing')

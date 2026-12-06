@@ -140,12 +140,15 @@
 }
 
 .std-board-host {
-  /* Fallback path (no container units): square board capped by BOTH the
-     stage inline size and the game's natural board size (--std-board-max,
-     boardMaxPx; default 560) — the cap must hold here too, not only in
-     the container-query path below. */
+  /* Fallback path (no container units): the board is sized ONLY by inline
+     size and stays square via aspect-ratio — never height-clamped to the
+     stage (a wide short stage would squash it non-square). The natural
+     board size caps it (--std-board-max, boardMaxPx; default 560) — the
+     cap must hold here too, not only in the container-query path below.
+     Stage/root heights are min-heights, so a too-tall board grows the
+     layout and the PAGE scrolls vertically on short viewports — never
+     horizontally. */
   width: min(100%, var(--std-board-max, 560px));
-  max-height: 100%;
   aspect-ratio: 1;
   border: 1px solid var(--cetus-hairline);
   border-radius: 6px;
