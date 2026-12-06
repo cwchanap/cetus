@@ -6,6 +6,7 @@ import type { BaseGameCallbacks } from '@cetus/games/core/types'
 import { handleGameError } from '@cetus/games/core/errors'
 
 import { forwardBaseGameResults } from '@/lib/games/core/notificationForwarder'
+import { isGameKeyBlocked } from '@/lib/keyboard'
 import { submitScore } from '@/lib/services/scoreService'
 
 export interface SnakeInitResult {
@@ -56,11 +57,14 @@ export async function initSnakeGameFramework(
         return undefined
     }
 
-    // Style the canvas only after successful initialization
+    // Style the canvas only after successful initialization: the logical
+    // 500×500 canvas is scaled by CSS to fill the shell's square board host
+    // (HPA-1293) — Pixi is never resized and the host owns the frame.
     const app = renderer.getApp()
     if (app) {
-        app.canvas.style.border = '2px solid rgba(6, 182, 212, 0.5)'
-        app.canvas.style.borderRadius = '8px'
+        app.canvas.style.width = '100%'
+        app.canvas.style.height = '100%'
+        app.canvas.style.display = 'block'
     }
 
     // React owns the HUD/buttons/overlay (HPA-393): callbacks stay as the
@@ -148,6 +152,13 @@ function setupKeyboardControls(game: SnakeGame): () => void {
     }
 
     const keydownHandler = (e: KeyboardEvent) => {
+        // Sheets (any open dialog), editable targets and control
+        // descendants own the keyboard; handled events must never be
+        // reinterpreted as game input (HPA-1293). While the Pause sheet is
+        // open, its own resumeOnKeyP handler resumes — never this one.
+        if (isGameKeyBlocked(e)) {
+            return
+        }
         const state = game.getState()
         if (!state.gameStarted || state.isGameOver) {
             return

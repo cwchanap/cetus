@@ -442,3 +442,25 @@ dialog[data-game-sheet]::backdrop {
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
 }
+
+/* ---------- real-browser fixes from the Snake migration (HPA-1293) ----------
+   Additive overrides found by the Task 5 browser evidence run — both were
+   invisible to jsdom unit tests, which have no layout engine.
+
+   1) Tailwind preflight zeroes every element margin, including the UA
+      `dialog:modal { margin: auto }` that centers native modal dialogs
+      (the dialog otherwise sticks to the viewport's top-left corner with
+      `position: fixed` + UA inset 0). Restore the centering explicitly.
+   2) `.std-sheet-content` declares `flex: 1 1 0`: in a content-sized
+      column flex container a 0 basis with min-height 0 contributes no
+      intrinsic height, collapsing the sheet to heading + actions (~87px)
+      with the rules hidden inside a 26px scroll area. `flex-basis: auto`
+      lets short sheets hug their content while tall ones still shrink to
+      the dialog max-height and scroll. */
+dialog[data-game-sheet] {
+  margin: auto;
+}
+
+.std-sheet-content {
+  flex: 0 1 auto;
+}

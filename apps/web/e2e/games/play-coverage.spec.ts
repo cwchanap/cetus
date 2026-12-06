@@ -964,22 +964,76 @@ test.describe('Evader', () => {
 })
 
 test.describe('Snake', () => {
-    test('starts, accepts arrow input, can be reset', async ({ page }) => {
+    test('starts, accepts arrow input, and restarts via the Pause sheet', async ({
+        page,
+    }) => {
         await page.goto('/snake')
         await expectVisibleGameSurface(page, '#snake-container canvas')
-        await expect(page.locator('#score')).toHaveText('0')
+        await expect(page.locator('#snake-score')).toHaveText('0')
 
-        await startGameWhenReady(page)
-        await expect(page.locator('#end-btn')).toBeVisible()
+        // The standard shell gates the run behind the mandatory Start
+        // sheet (HPA-1293); Start closes the sheet and returns focus to the
+        // board host (the button keeps its own display inside the closed
+        // dialog, so the shared display:none helper does not apply here).
+        const start = page.locator('#start-btn')
+        await expect(start).toBeEnabled({ timeout: 15000 })
+        await start.click()
+        await expect(
+            page.locator('dialog[data-game-sheet]')
+        ).not.toHaveJSProperty('open', true)
+        // Focus returns to the board host after the sheet closes; keys
+        // pressed earlier still sit on the (focused) Start button and are
+        // correctly bounced by the keyboard guard.
+        await expect
+            .poll(() => page.evaluate(() => document.activeElement?.id))
+            .toBe('snake-container')
 
-        // Drive a couple of moves to prove keyboard wiring is active.
+        // With focus on the board host, arrows steer immediately (the
+        // guard only skips button/anchor and dialog targets). Right is the
+        // initial heading — a reverse press is ignored by the model, Down
+        // is a legal turn.
         await page.keyboard.press('ArrowRight')
         await page.keyboard.press('ArrowDown')
+        await expect
+            .poll(() =>
+                page.evaluate(() => {
+                    const state = (
+                        window as {
+                            snakeGame?: {
+                                getState: () => { direction: string }
+                            }
+                        }
+                    ).snakeGame?.getState()
+                    return state?.direction
+                })
+            )
+            .toBe('down')
 
-        // Reset returns to initial state with the start button visible again.
-        await page.locator('#reset-btn').click()
-        await expect(page.locator('#start-btn')).toBeVisible()
-        await expect(page.locator('#score')).toHaveText('0')
+        // Restart lives in the Pause sheet and returns to the Start sheet
+        // with the run idle (never auto-started).
+        await page.getByRole('button', { name: 'Pause', exact: true }).click()
+        await expect(page.locator('dialog[data-sheet="pause"]')).toBeVisible()
+        await page.getByRole('button', { name: 'Restart' }).click()
+        await expect(page.locator('dialog[data-sheet="start"]')).toBeVisible()
+        await expect
+            .poll(() =>
+                page.evaluate(() => {
+                    const state = (
+                        window as {
+                            snakeGame?: {
+                                getState: () => {
+                                    gameStarted: boolean
+                                    score: number
+                                }
+                            }
+                        }
+                    ).snakeGame?.getState()
+                    return state
+                        ? { idle: !state.gameStarted, score: state.score }
+                        : null
+                })
+            )
+            .toEqual({ idle: true, score: 0 })
 
         // The SnakeScreen island mounts the game; the window.snakeGame
         // debug handle must exist after hydration (HPA-393).
