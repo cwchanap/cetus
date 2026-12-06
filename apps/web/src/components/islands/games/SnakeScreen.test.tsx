@@ -133,7 +133,10 @@ async function renderStarted(signedIn = false) {
   await waitFor(() => {
     expect(initSnakeGameFrameworkMock).toHaveBeenCalledTimes(1)
   })
-  expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+  // The session commits a tick after init resolves — wait, never assume.
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+  })
   fireEvent.click(screen.getByRole('button', { name: 'Start' }))
   await waitFor(() => {
     expect(sheetDialog().open).toBe(false)
@@ -1587,5 +1590,251 @@ describe('SnakeScreen', () => {
       expect(recordsClient.getBestScore).toHaveBeenCalledTimes(3)
     })
     expect(captureBestBaselineMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('signed-in first qualifying saved run: First recorded run + New best + Score saved', async () => {
+    recordsClient.getBestScore.mockResolvedValue({ bestScore: null })
+    render(<SnakeScreen signedIn />)
+    const startButton = await screen.findByRole('button', { name: 'Start' })
+    await waitFor(() => {
+      expect(screen.getByText('Best · —')).toBeInTheDocument()
+    })
+    fireEvent.click(startButton)
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    stubGame.addScore(5, 'test')
+    await stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    // The line re-renders when the SAME run's save settles pending → saved.
+    await waitFor(() => {
+      expect(screen.getByText('Score saved')).toBeInTheDocument()
+    })
+    expect(screen.getByText('First recorded run')).toBeInTheDocument()
+    expect(screen.getByText('New best')).toBeInTheDocument()
+  })
+
+  it('signed-in with a higher known best: previous best shown, no New best', async () => {
+    recordsClient.getBestScore.mockResolvedValue({ bestScore: 120 })
+    render(<SnakeScreen signedIn />)
+    const startButton = await screen.findByRole('button', { name: 'Start' })
+    await waitFor(() => {
+      expect(screen.getByText('Best · 120')).toBeInTheDocument()
+    })
+    fireEvent.click(startButton)
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    stubGame.addScore(5, 'test')
+    await stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    await waitFor(() => {
+      expect(screen.getByText('Score saved')).toBeInTheDocument()
+    })
+    expect(screen.getByText('Previous best: 120')).toBeInTheDocument()
+    expect(screen.queryByText('New best')).not.toBeInTheDocument()
+  })
+
+  it('guest run: Previous best: — and never New best', async () => {
+    submitScoreMock.mockResolvedValueOnce({
+      success: false,
+      code: 'UNAUTHENTICATED',
+    })
+    await renderStarted(false)
+    stubGame.addScore(5, 'test')
+    await stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    expect(screen.getByText('Previous best: —')).toBeInTheDocument()
+    expect(screen.queryByText('New best')).not.toBeInTheDocument()
+  })
+
+  it('stale-marked unknown baseline: a saved positive score still never shows New best', async () => {
+    recordsClient.getBestScore
+      .mockResolvedValueOnce({ bestScore: 5 }) // initial
+      .mockResolvedValueOnce({ bestScore: 5 }) // reset refresh: old score keeps the mark
+      .mockResolvedValue({ bestScore: 30 }) // run 2 settle: clears the mark
+    render(<SnakeScreen signedIn />)
+    const startButton = await screen.findByRole('button', { name: 'Start' })
+    await waitFor(() => {
+      expect(screen.getByText('Best · 5')).toBeInTheDocument()
+    })
+    fireEvent.click(startButton)
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    // Run 1 stalls pending, Play again marks the best stale.
+    submitScoreMock.mockImplementationOnce(() => new Promise(() => {}))
+    stubGame.addScore(20, 'test')
+    void stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+
+    // Run 2 captures an UNKNOWN baseline (the stale mark) and saves.
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(captureBestBaselineMock).toHaveBeenNthCalledWith(2, null)
+    stubGame.addScore(5, 'test')
+    await stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    await waitFor(() => {
+      expect(screen.getByText('Score saved')).toBeInTheDocument()
+    })
+    // The line keeps the pre-run unknown baseline even though the settle
+    // refresh cleared the mark and returned a fresh best.
+    expect(screen.getByText('Previous best: —')).toBeInTheDocument()
+    expect(screen.queryByText('New best')).not.toBeInTheDocument()
+  })
+
+  it('guest run: sign-in prompt instead of a failure, result stays visible', async () => {
+    submitScoreMock.mockResolvedValueOnce({
+      success: false,
+      code: 'UNAUTHENTICATED',
+    })
+    await renderStarted(false)
+    stubGame.addScore(5, 'test')
+    await stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    const prompt = screen.getByRole('link', {
+      name: 'Sign in to save your scores',
+    })
+    expect(prompt).toHaveAttribute('href', '/login')
+    // A prompt, not a failure alert: no error styling anywhere.
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByText(/not saved/i)).not.toBeInTheDocument()
+    // The result itself is never hidden for the save failure.
+    expect(document.querySelector('#final-score')?.textContent).toBe('5')
+    expect(screen.getByText('Final length')).toBeInTheDocument()
+    expect(screen.getByText('Food eaten')).toBeInTheDocument()
+    expect(screen.getByText('Survived')).toBeInTheDocument()
+  })
+
+  it('signed-in failed save with a transport code: Score not saved — network error', async () => {
+    recordsClient.getBestScore.mockResolvedValue({ bestScore: 120 })
+    submitScoreMock.mockResolvedValueOnce({
+      success: false,
+      code: 'NETWORK_ERROR',
+    })
+    render(<SnakeScreen signedIn />)
+    const startButton = await screen.findByRole('button', { name: 'Start' })
+    fireEvent.click(startButton)
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    stubGame.addScore(5, 'test')
+    await stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    expect(
+      screen.getByText('Score not saved — network error')
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('link', { name: 'Sign in to save your scores' })
+    ).not.toBeInTheDocument()
+    expect(document.querySelector('#final-score')?.textContent).toBe('5')
+  })
+
+  it('a stalled save shows the neutral Saving score… line', async () => {
+    recordsClient.getBestScore.mockResolvedValue({ bestScore: null })
+    submitScoreMock.mockImplementationOnce(() => new Promise(() => {}))
+    render(<SnakeScreen signedIn />)
+    const startButton = await screen.findByRole('button', { name: 'Start' })
+    fireEvent.click(startButton)
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    stubGame.addScore(5, 'test')
+    void stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    expect(screen.getByText('Saving score…')).toBeInTheDocument()
+    expect(screen.queryByText('Score saved')).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('a post-submit best refresh does not change the previous-best line', async () => {
+    recordsClient.getBestScore
+      .mockResolvedValueOnce({ bestScore: 5 }) // initial
+      .mockResolvedValue({ bestScore: 30 }) // settle refresh
+    render(<SnakeScreen signedIn />)
+    const startButton = await screen.findByRole('button', { name: 'Start' })
+    await waitFor(() => {
+      expect(screen.getByText('Best · 5')).toBeInTheDocument()
+    })
+    fireEvent.click(startButton)
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    stubGame.addScore(20, 'test')
+    await stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    await waitFor(() => {
+      expect(screen.getByText('Score saved')).toBeInTheDocument()
+      expect(recordsClient.getBestScore).toHaveBeenCalledTimes(2)
+    })
+    // Let the settle refresh land: the hook updates, the line does not —
+    // it keeps the immutable pre-run baseline.
+    await act(async () => {})
+    expect(screen.getByText('Previous best: 5')).toBeInTheDocument()
+    expect(screen.getByText('New best')).toBeInTheDocument()
+  })
+
+  it('a save settling after Play again never reopens Results', async () => {
+    let resolveStalledSave!: (value: { success: boolean }) => void
+    submitScoreMock.mockImplementationOnce(
+      () =>
+        new Promise<{ success: boolean }>(resolve => {
+          resolveStalledSave = resolve
+        })
+    )
+    await renderStarted(false)
+    stubGame.addScore(5, 'test')
+    void stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    expect(screen.getByText('Saving score…')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+
+    // The stalled save settles now: the structured end belongs to the
+    // superseded run (stale runId) — Results must stay closed.
+    await act(async () => {
+      resolveStalledSave({ success: true })
+    })
+    expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    expect(sheetDialog().open).toBe(true)
+    expect(
+      screen.queryByRole('heading', { level: 2, name: 'Run complete' })
+    ).not.toBeInTheDocument()
   })
 })

@@ -10,15 +10,21 @@ import { GameSheet } from './GameSheet'
 import {
   HelpSheet,
   PauseSheet,
+  RecordLine,
   RecordsSheet,
   ResultsSheet,
+  SaveStatusLine,
   StartSheet,
   type HelpSheetProps,
   type PauseSheetProps,
+  type RecordLineProps,
   type RecordsSheetProps,
   type ResultsSheetProps,
+  type SaveStatusLineProps,
   type StartSheetProps,
 } from './GameSheets'
+import { resolveRecordDisplay } from './recordDisplay'
+import type { BestBaseline } from './useGameRecords'
 
 let restoreDialogStubs: () => void
 
@@ -683,5 +689,157 @@ describe('RecordsSheet', () => {
     ).toEqual(['Back'])
     fireEvent.click(screen.getByRole('button', { name: 'Back' }))
     expect(props.onBack).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('RecordLine', () => {
+  function recordProps(
+    baseline: BestBaseline,
+    score: number,
+    saveStatus: 'saved' | 'pending' | 'unconfirmed' | undefined
+  ): RecordLineProps {
+    return {
+      display: resolveRecordDisplay(baseline, { score, saveStatus }),
+      score,
+    }
+  }
+
+  it('known baseline: Previous best: N, badge only on a qualifying New best', () => {
+    const { rerender } = render(
+      <RecordLine
+        {...recordProps({ status: 'known', value: 120 }, 190, 'saved')}
+      />
+    )
+    expect(screen.getByText('Previous best: 120')).toBeInTheDocument()
+    expect(screen.getByText('New best')).toBeInTheDocument()
+
+    // Equal-to-best saved scores are not New best.
+    rerender(
+      <RecordLine
+        {...recordProps({ status: 'known', value: 190 }, 190, 'saved')}
+      />
+    )
+    expect(screen.getByText('Previous best: 190')).toBeInTheDocument()
+    expect(screen.queryByText('New best')).not.toBeInTheDocument()
+  })
+
+  it('none baseline: First recorded run (+ badge when qualified)', () => {
+    render(<RecordLine {...recordProps({ status: 'none' }, 190, 'saved')} />)
+    expect(screen.getByText('First recorded run')).toBeInTheDocument()
+    expect(screen.getByText('New best')).toBeInTheDocument()
+  })
+
+  it('unknown baseline: Previous best: — and never a badge (even for a saved score)', () => {
+    render(<RecordLine {...recordProps({ status: 'unknown' }, 190, 'saved')} />)
+    expect(screen.getByText('Previous best: —')).toBeInTheDocument()
+    expect(screen.queryByText('New best')).not.toBeInTheDocument()
+  })
+
+  it('shows no badge while the save is only pending', () => {
+    render(<RecordLine {...recordProps({ status: 'none' }, 190, 'pending')} />)
+    expect(screen.getByText('First recorded run')).toBeInTheDocument()
+    expect(screen.queryByText('New best')).not.toBeInTheDocument()
+  })
+})
+
+describe('SaveStatusLine', () => {
+  function statusProps(
+    overrides: Partial<SaveStatusLineProps> = {}
+  ): SaveStatusLineProps {
+    return {
+      status: 'saved',
+      signedIn: true,
+      ...overrides,
+    } satisfies SaveStatusLineProps
+  }
+
+  it('pending renders the neutral Saving score… line', () => {
+    render(<SaveStatusLine {...statusProps({ status: 'pending' })} />)
+    expect(screen.getByText('Saving score…')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('saved renders Score saved', () => {
+    render(<SaveStatusLine {...statusProps({ status: 'saved' })} />)
+    expect(screen.getByText('Score saved')).toBeInTheDocument()
+  })
+
+  it('absent status renders nothing — never an error by itself', () => {
+    render(<SaveStatusLine {...statusProps({ status: undefined })} />)
+    expect(screen.queryByText(/not saved/i)).not.toBeInTheDocument()
+    expect(screen.queryByText('Score saved')).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('unconfirmed guest: sign-in prompt to the default /login, no failure alert', () => {
+    render(
+      <SaveStatusLine
+        {...statusProps({ status: 'unconfirmed', signedIn: false })}
+      />
+    )
+    const prompt = screen.getByRole('link', {
+      name: 'Sign in to save your scores',
+    })
+    expect(prompt).toHaveAttribute('href', '/login')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByText(/not saved/i)).not.toBeInTheDocument()
+  })
+
+  it('unconfirmed UNAUTHENTICATED code is a sign-in prompt even when signed in; custom href wins', () => {
+    const { rerender } = render(
+      <SaveStatusLine
+        {...statusProps({ status: 'unconfirmed', code: 'UNAUTHENTICATED' })}
+      />
+    )
+    expect(
+      screen.getByRole('link', { name: 'Sign in to save your scores' })
+    ).toHaveAttribute('href', '/login')
+
+    rerender(
+      <SaveStatusLine
+        {...statusProps({
+          status: 'unconfirmed',
+          code: 'UNAUTHENTICATED',
+          signedIn: false,
+          signInHref: '/signup',
+        })}
+      />
+    )
+    expect(
+      screen.getByRole('link', { name: 'Sign in to save your scores' })
+    ).toHaveAttribute('href', '/signup')
+  })
+
+  it('unconfirmed non-auth codes render Score not saved with the known public reason', () => {
+    const { rerender } = render(
+      <SaveStatusLine
+        {...statusProps({ status: 'unconfirmed', code: 'NETWORK_ERROR' })}
+      />
+    )
+    expect(
+      screen.getByText('Score not saved — network error')
+    ).toBeInTheDocument()
+
+    rerender(
+      <SaveStatusLine
+        {...statusProps({
+          status: 'unconfirmed',
+          code: 'SCORE_CONTEXT_UNAVAILABLE',
+        })}
+      />
+    )
+    expect(
+      screen.getByText('Score not saved — score service unavailable')
+    ).toBeInTheDocument()
+  })
+
+  it('unconfirmed without a code renders Score not saved only', () => {
+    render(
+      <SaveStatusLine
+        {...statusProps({ status: 'unconfirmed', code: undefined })}
+      />
+    )
+    expect(screen.getByText('Score not saved')).toBeInTheDocument()
+    expect(screen.queryByText(/network|unavailable/i)).not.toBeInTheDocument()
   })
 })

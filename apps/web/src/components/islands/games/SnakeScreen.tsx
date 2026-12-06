@@ -14,11 +14,17 @@ import {
   HELP_SHEET_DEFAULT_TITLE,
   HelpSheet,
   PauseSheet,
+  RecordLine,
   RecordsSheet,
   ResultsSheet,
+  SaveStatusLine,
   StartSheet,
   type HelpSection,
 } from '@/components/games/standard/GameSheets'
+import {
+  UNKNOWN_BASELINE,
+  resolveRecordDisplay,
+} from '@/components/games/standard/recordDisplay'
 import {
   captureBestBaseline,
   hasResolvedBest,
@@ -437,6 +443,24 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
                 )}s`,
               },
             ]}
+            // The pre-run baseline only — a post-submit best refresh or a
+            // stale-mark error never changes this line.
+            record={
+              <RecordLine
+                display={resolveRecordDisplay(
+                  baselineRef.current ?? UNKNOWN_BASELINE,
+                  snapshot.result
+                )}
+                score={snapshot.result?.score ?? snapshot.score}
+              />
+            }
+            saveStatus={
+              <SaveStatusLine
+                status={snapshot.result?.saveStatus}
+                code={snapshot.result?.saveCode}
+                signedIn={signedIn}
+              />
+            }
             onPlayAgain={handleRestart}
             onRecords={openRecords}
           />
