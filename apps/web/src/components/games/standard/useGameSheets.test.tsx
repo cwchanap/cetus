@@ -1,8 +1,12 @@
-import { act, renderHook } from '@testing-library/react'
+import { act, render, renderHook } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { useLayoutEffect } from 'react'
-import { INITIAL_SHEET_STATE } from './sheetState'
-import { useGameSheets, type UseGameSheetsOptions } from './useGameSheets'
+import { INITIAL_SHEET_STATE, type SheetEvent } from './sheetState'
+import {
+  useGameSheets,
+  type UseGameSheetsOptions,
+  type UseGameSheetsResult,
+} from './useGameSheets'
 
 type Options = UseGameSheetsOptions
 
@@ -198,6 +202,44 @@ describe('useGameSheets', () => {
     expect(finished.resume).not.toHaveBeenCalled()
     // The run's completion still reconciles into Results afterwards.
     expect(result.current.state).toEqual(RESULTS)
+  })
+
+  it('a CHILD layout effect dispatching resume on the paused→finished commit never resumes the finished run', () => {
+    // React runs child layout effects BEFORE the hook host's layout
+    // effects, so a layout-phase publish would let this child dispatch
+    // read the previous commit's paused context and resume a finished
+    // run. Only a commit-phase publish (before ANY layout effect in the
+    // tree) makes this safe.
+    const paused = options({ status: 'paused' })
+    const finished = options({ status: 'finished' })
+    const latest: { current: UseGameSheetsResult | null } = { current: null }
+    function Child({
+      send,
+      status,
+    }: {
+      send: (event: SheetEvent) => void
+      status: Options['status']
+    }) {
+      useLayoutEffect(() => {
+        if (status === 'finished') {
+          send({ type: 'resume' })
+        }
+      })
+      return null
+    }
+    function Host(opts: Options) {
+      const sheets = useGameSheets(opts)
+      latest.current = sheets
+      return <Child send={sheets.send} status={opts.status} />
+    }
+    const { rerender } = render(<Host {...paused} />)
+    act(() => latest.current?.send({ type: 'pause' }))
+    expect(latest.current?.state).toEqual(PAUSE_SHEET)
+    rerender(<Host {...finished} />)
+    expect(paused.resume).not.toHaveBeenCalled()
+    expect(finished.resume).not.toHaveBeenCalled()
+    // The completion still reconciles into Results.
+    expect(latest.current?.state).toEqual(RESULTS)
   })
 
   it('a late duplicate finished does not re-emit anything observable', () => {

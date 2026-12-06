@@ -1,7 +1,7 @@
 import {
     useCallback,
     useEffect,
-    useLayoutEffect,
+    useInsertionEffect,
     useRef,
     useState,
 } from 'react'
@@ -57,13 +57,15 @@ export function useGameSheets({
 
     // Publish committed state/phase/callbacks after the render commits
     // rather than during render, so a suspended or discarded render can
-    // never expose uncommitted values to `send`. This runs as a LAYOUT
-    // effect: layout effects precede passive effects and any consumer
-    // dispatch from their own layout effects on the same commit, so `send`
-    // can never reduce against the previous phase (e.g. resuming a run that
-    // just finished). Declared before the reconciliation effect below,
-    // which therefore always reads fresh values.
-    useLayoutEffect(() => {
+    // never expose uncommitted values to `send`. This runs as an INSERTION
+    // effect: React fires every insertion effect during the mutation phase,
+    // which completes before the layout phase — i.e. before ANY layout
+    // effect anywhere in the tree, including CHILD components that receive
+    // `send` (child layout effects run before parent layout effects). So
+    // `send` can never reduce against the previous phase (e.g. resuming a
+    // run that just finished), and the reconciliation effect below always
+    // reads fresh values. Refs only — insertion effects must not set state.
+    useInsertionEffect(() => {
         stateRef.current = state
         ctxRef.current = { status, pausable }
         pauseRef.current = pause
