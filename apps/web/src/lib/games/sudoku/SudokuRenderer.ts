@@ -2,6 +2,7 @@
 import { DOMRenderer } from '@/lib/games/renderers/DOMRenderer'
 import type { DOMRendererConfig } from '@/lib/games/renderers/RendererFactory'
 import type { SudokuState } from '@cetus/games/sudoku/frameworkTypes'
+import { displayFontStyle } from '@cetus/ui'
 
 export class SudokuRenderer extends DOMRenderer {
     private onCellClick?: (row: number, col: number) => void
@@ -66,7 +67,7 @@ export class SudokuRenderer extends DOMRenderer {
                 'absolute inset-0 bg-black/80 rounded-lg flex items-center justify-center'
             pauseOverlay.innerHTML = `
                 <div class="text-center">
-                    <h3 class="text-3xl font-bold text-cyan-400 mb-4" style="font-family: var(--cetus-display-font);">PAUSED</h3>
+                    <h3 class="text-3xl font-bold text-cyan-400 mb-4" style="font-family: ${displayFontStyle.fontFamily};">PAUSED</h3>
                     <p class="text-gray-400">Press P to resume or click the Resume button</p>
                 </div>
             `
@@ -126,7 +127,7 @@ export class SudokuRenderer extends DOMRenderer {
         }
 
         cellElement.className = cellClasses.join(' ')
-        cellElement.style.fontFamily = 'var(--cetus-display-font)'
+        cellElement.style.fontFamily = String(displayFontStyle.fontFamily)
         cellElement.dataset.row = row.toString()
         cellElement.dataset.col = col.toString()
 

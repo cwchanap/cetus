@@ -28,34 +28,20 @@ describe('AppLayout theme prop (behavioral)', () => {
         expect(html).not.toContain('theme-abyssal')
     })
 
-    it('applies theme-web to the body for both themes', async () => {
+    it('applies theme-web and no font-inter to the body for both themes', async () => {
         for (const theme of ['abyssal', 'default'] as const) {
             const html = await container.renderToString(AppLayout, {
                 props: { theme, title: 'Test' },
                 locals: { user: null, session: null },
                 slots: { default: '<p>content</p>' },
             })
-            expect(html, `theme=${theme}`).toContain('theme-web')
+            // Assert on the <body> tag itself, not the whole document: these
+            // classes must live on the body and nowhere else.
+            const body = html.match(/<body[^>]*>/)?.[0] ?? ''
+            expect(body, `theme=${theme} body tag`).toBeTruthy()
+            expect(body, `theme=${theme}`).toContain('theme-web')
+            expect(body, `theme=${theme}`).not.toContain('font-inter')
         }
-    })
-
-    it('does not carry the undefined font-inter class on the body', async () => {
-        const html = await container.renderToString(AppLayout, {
-            props: { theme: 'default', title: 'Test' },
-            locals: { user: null, session: null },
-            slots: { default: '<p>content</p>' },
-        })
-        expect(html).not.toContain('font-inter')
-    })
-
-    it('loads Fraunces and JetBrains Mono fonts under abyssal theme', async () => {
-        const html = await container.renderToString(AppLayout, {
-            props: { theme: 'abyssal', title: 'Test' },
-            locals: { user: null, session: null },
-            slots: { default: '<p>content</p>' },
-        })
-        expect(html).toContain('Fraunces')
-        expect(html).toContain('JetBrains+Mono')
     })
 
     it('loads Fraunces, Inter and JetBrains Mono for both themes (Orbitron URL removed)', async () => {
