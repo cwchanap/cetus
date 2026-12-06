@@ -471,9 +471,10 @@ export function RecordsSheet(props: RecordsSheetProps): JSX.Element {
       )}
       {leaderboard.loading && leaderboard.data === undefined ? (
         <p className="std-help-content">Loading…</p>
-      ) : leaderboard.error === null && entries.length === 0 ? (
-        // Empty ONLY after a successful empty response — a failed fetch
-        // does not establish that the board is empty.
+      ) : leaderboard.data !== undefined && entries.length === 0 ? (
+        // Empty ONLY on response data with an empty leaderboard — an
+        // idle (never fetched) or failed result proves nothing about
+        // the board and renders neutrally instead.
         <p className="std-help-content">No scores yet</p>
       ) : entries.length > 0 ? (
         <dl className="std-rows">
