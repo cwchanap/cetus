@@ -756,6 +756,17 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
         await shell.start()
         await shell.expectNoSheet()
         await page.keyboard.press('ArrowUp')
+        // The finished run's save POST — awaited below BEFORE Play again:
+        // the Records GET proves persistence, but only the POST response
+        // (handled by the browser) proves the session is no longer
+        // 'pending' when the run is reset.
+        const savePost = page.waitForResponse(
+            response =>
+                response.request().method() === 'POST' &&
+                response.url().includes('/api/scores') &&
+                response.status() >= 200 &&
+                response.status() < 300
+        )
         await page.clock.runFor(4000)
         await shell.expectSheet('Run complete', { timeout: DEATH_TIMEOUT })
         const final = await snakeState(page)
@@ -771,6 +782,10 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
         )
         await shell.recordsBack()
         await shell.expectSheet('Run complete')
+
+        // The save POST returned 2xx and the browser has handled it —
+        // Play again resets a settled run, never one still pending.
+        await savePost
 
         // Play again → the Start sheet, whose Records opens the bottom
         // sheet; Back returns to the SAME Start dialog.

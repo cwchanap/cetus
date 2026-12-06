@@ -963,6 +963,236 @@ describe('SnakeScreen', () => {
     })
   })
 
+  // Immediate resolution (re-review): the reset refresh resolves with an
+  // already-resolved promise in the same tick as the mark, so React can
+  // batch the loading and success updates into one render — no committed
+  // loading state. The judgment is object-identity-based (lastJudgedRef),
+  // so the qualifying value clears the mark regardless.
+  it('an immediately-resolved reset refresh with a qualifying score clears the mark', async () => {
+    recordsClient.getBestScore
+      .mockResolvedValueOnce({ bestScore: 5 }) // initial
+      .mockResolvedValueOnce({ bestScore: 30 }) // reset refresh: the GET raced past the committed write
+    render(<SnakeScreen signedIn />)
+    const startButton = await screen.findByRole('button', { name: 'Start' })
+    await waitFor(() => {
+      expect(screen.getByText('Best · 5')).toBeInTheDocument()
+    })
+
+    fireEvent.click(startButton)
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    submitScoreMock.mockImplementationOnce(() => new Promise(() => {}))
+    stubGame.addScore(20, 'test')
+    void stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+
+    // Play again mid-save: the reset refresh resolves IMMEDIATELY with
+    // the committed 30 (≥ the pending 20) — the mark clears and Start
+    // trusts the value without ever showing '—'.
+    fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+      expect(screen.getByText('Best · 30')).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(captureBestBaselineMock).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ data: { bestScore: 30 } })
+    )
+  })
+
+  // Records entry + failing refresh (re-review): the mark survives a
+  // FAILED entry refresh — it clears only when a RESOLVED error-free
+  // object lands (here via the sheet's Retry, rule (b)).
+  it('Records entry with a failed refresh keeps the mark until a Retry succeeds', async () => {
+    recordsClient.getBestScore
+      .mockResolvedValueOnce({ bestScore: 5 }) // initial
+      .mockResolvedValueOnce({ bestScore: 5 }) // reset refresh: old score
+      .mockRejectedValueOnce(new Error('offline')) // Records-entry refresh FAILS
+      .mockResolvedValueOnce({ bestScore: 5 }) // Retry resolves: authoritative old 5
+    recordsClient.getLeaderboard.mockResolvedValue({
+      gameId: 'snake',
+      gameName: 'Snake',
+      leaderboard: [],
+    })
+    render(<SnakeScreen signedIn />)
+    const startButton = await screen.findByRole('button', { name: 'Start' })
+    await waitFor(() => {
+      expect(screen.getByText('Best · 5')).toBeInTheDocument()
+    })
+
+    fireEvent.click(startButton)
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    submitScoreMock.mockImplementationOnce(() => new Promise(() => {}))
+    stubGame.addScore(20, 'test')
+    void stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+      expect(recordsClient.getBestScore).toHaveBeenCalledTimes(2)
+    })
+    await act(async () => {}) // let the reset refresh resolve (old 5 — kept)
+    expect(screen.getByText('Best · —')).toBeInTheDocument()
+
+    // Records entry arms the rule; the entry refresh FAILS: the error
+    // shows next to the stale value and the mark must stay.
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Records' })
+    )
+    await waitFor(() => {
+      expect(
+        screen.getByText('Could not load your best score.')
+      ).toBeInTheDocument()
+    })
+
+    // Retry resolves with the authoritative old 5 — rule (b): the sheet
+    // has shown the server state, so the mark clears even below the
+    // pending 20.
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Retry' })
+    )
+    await waitFor(() => {
+      expect(recordsClient.getBestScore).toHaveBeenCalledTimes(4)
+    })
+    await act(async () => {})
+    expect(
+      screen.queryByText('Could not load your best score.')
+    ).not.toBeInTheDocument()
+
+    // Back to Start: the authoritative value is trusted again.
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+      expect(screen.getByText('Best · 5')).toBeInTheDocument()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(captureBestBaselineMock).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ data: { bestScore: 5 } })
+    )
+  })
+
+  // Second pending replay (re-review): the threshold is the MAX over all
+  // pending replays — 20 then 3 stays 20 (a GET returning 5 keeps the
+  // mark; one returning 20 clears it).
+  it('a second pending replay keeps the MAX threshold (20 then 3 → 20)', async () => {
+    recordsClient.getBestScore
+      .mockResolvedValueOnce({ bestScore: 5 }) // initial
+      .mockResolvedValueOnce({ bestScore: 5 }) // reset refresh after PA1: old score
+      .mockResolvedValueOnce({ bestScore: 5 }) // reset refresh after PA2: old score
+      .mockResolvedValueOnce({ bestScore: 5 }) // settle of run 3: 5 < 20 — keeps the mark
+      .mockResolvedValue({ bestScore: 20 }) // settle of run 4: 20 ≥ 20 — clears
+    render(<SnakeScreen signedIn />)
+    const startButton = await screen.findByRole('button', { name: 'Start' })
+    await waitFor(() => {
+      expect(screen.getByText('Best · 5')).toBeInTheDocument()
+    })
+
+    // Run 1: pending 20, reset mid-save.
+    fireEvent.click(startButton)
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    submitScoreMock.mockImplementationOnce(() => new Promise(() => {}))
+    stubGame.addScore(20, 'test')
+    void stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+      expect(recordsClient.getBestScore).toHaveBeenCalledTimes(2)
+    })
+    await act(async () => {})
+    expect(screen.getByText('Best · —')).toBeInTheDocument()
+
+    // Run 2: pending only 3 — the threshold must STAY 20.
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(captureBestBaselineMock).toHaveBeenNthCalledWith(2, null)
+    submitScoreMock.mockImplementationOnce(() => new Promise(() => {}))
+    stubGame.addScore(3, 'test')
+    void stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+      expect(recordsClient.getBestScore).toHaveBeenCalledTimes(3)
+    })
+    await act(async () => {})
+    // The reset refresh returned 5: below the MAX 20 — had the second
+    // pending replay lowered the threshold to 3, the mark would be gone.
+    expect(screen.getByText('Best · —')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(captureBestBaselineMock).toHaveBeenNthCalledWith(3, null)
+
+    // Run 3 settles normally: its GET also returns 5 < 20 — kept.
+    stubGame.addScore(4, 'test')
+    await stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+      expect(recordsClient.getBestScore).toHaveBeenCalledTimes(4)
+    })
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+    expect(screen.getByText('Best · —')).toBeInTheDocument()
+
+    // Run 4: the mark is still set, so the capture stays unknown...
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(captureBestBaselineMock).toHaveBeenNthCalledWith(4, null)
+    // ...and its settled GET returns 20 ≥ 20 — the mark clears.
+    stubGame.addScore(25, 'test')
+    await stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+      expect(recordsClient.getBestScore).toHaveBeenCalledTimes(5)
+    })
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+      expect(screen.getByText('Best · 20')).toBeInTheDocument()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(captureBestBaselineMock).toHaveBeenNthCalledWith(
+        5,
+        expect.objectContaining({ data: { bestScore: 20 } })
+      )
+    })
+  })
+
   it('a refresh returning a smaller best keeps the stale mark (the pending save may still land higher)', async () => {
     recordsClient.getBestScore
       .mockResolvedValueOnce({ bestScore: 5 }) // initial
@@ -1056,8 +1286,9 @@ describe('SnakeScreen', () => {
       expect(screen.getByText('Best · —')).toBeInTheDocument()
     })
 
-    // Entering Records clears the mark: the entry refresh re-shows the
-    // authoritative server state (still the old 5 — the POST is slow).
+    // Entering Records arms the rule; the entry refresh re-shows the
+    // authoritative server state (still the old 5 — the POST is slow),
+    // and its RESOLVED data clears the mark (rule (b)).
     fireEvent.click(
       within(sheetDialog()).getByRole('button', { name: 'Records' })
     )
