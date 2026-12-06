@@ -24,13 +24,47 @@ import {
 import { GameID } from '@cetus/shared/games'
 import { installDialogStubs } from '@/test/dialog-stubs'
 
-const { initSnakeGameFrameworkMock } = vi.hoisted(() => ({
-  initSnakeGameFrameworkMock: vi.fn(),
-}))
+const { initSnakeGameFrameworkMock, recordsClient, captureBestBaselineMock } =
+  vi.hoisted(() => ({
+    initSnakeGameFrameworkMock: vi.fn(),
+    recordsClient: {
+      getBestScore: vi.fn(),
+      getLeaderboard: vi.fn(),
+    },
+    captureBestBaselineMock: vi.fn(),
+  }))
 
 vi.mock('@/lib/games/snake/initFramework', () => ({
   initSnakeGameFramework: initSnakeGameFrameworkMock,
 }))
+
+// The island's records hook builds its default client from this factory;
+// tests observe fetches through the shared fake and keep every real
+// fetch/HTTP behavior out of jsdom.
+vi.mock('@cetus/api-client/api-client', async importOriginal => {
+  const actual =
+    await importOriginal<typeof import('@cetus/api-client/api-client')>()
+  return { ...actual, createApiClient: () => recordsClient }
+})
+
+// Spy wrapper around the real captureBestBaseline: the island calls it in
+// its Start handler; the spy proves the call order and argument without
+// changing behavior.
+vi.mock('@/components/games/standard/useGameRecords', async importOriginal => {
+  const actual =
+    await importOriginal<
+      typeof import('@/components/games/standard/useGameRecords')
+    >()
+  return {
+    ...actual,
+    captureBestBaseline: (
+      best: Parameters<typeof actual.captureBestBaseline>[0]
+    ) => {
+      captureBestBaselineMock(best)
+      return actual.captureBestBaseline(best)
+    },
+  }
+})
 
 import SnakeScreen from './SnakeScreen'
 
@@ -93,8 +127,8 @@ function boardHost(): HTMLElement {
   return host
 }
 
-async function renderStarted() {
-  const view = render(<SnakeScreen />)
+async function renderStarted(signedIn = false) {
+  const view = render(<SnakeScreen signedIn={signedIn} />)
   await waitFor(() => {
     expect(initSnakeGameFrameworkMock).toHaveBeenCalledTimes(1)
   })
@@ -114,6 +148,9 @@ describe('SnakeScreen', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    recordsClient.getBestScore.mockReset()
+    recordsClient.getLeaderboard.mockReset()
+    captureBestBaselineMock.mockReset()
     restoreDialogStubs = installDialogStubs()
     stubGame = new StubGame(GameID.SNAKE, {
       duration: 60,
@@ -149,7 +186,7 @@ describe('SnakeScreen', () => {
   })
 
   it('mounts the initializer on the ref host element and publishes the debug handle', async () => {
-    const { container } = render(<SnakeScreen />)
+    const { container } = render(<SnakeScreen signedIn={false} />)
 
     // The shell host keeps the frozen e2e selector.
     const host = container.querySelector('#snake-container')
@@ -163,7 +200,7 @@ describe('SnakeScreen', () => {
   })
 
   it('shows the Start sheet first, disabled until the initializer mounts', async () => {
-    render(<SnakeScreen />)
+    render(<SnakeScreen signedIn={false} />)
 
     const dialog = sheetDialog()
     expect(dialog.open).toBe(true)
@@ -180,7 +217,7 @@ describe('SnakeScreen', () => {
 
   it('surfaces fatal init errors with a Retry that re-runs initialization', async () => {
     initSnakeGameFrameworkMock.mockResolvedValue(undefined)
-    render(<SnakeScreen />)
+    render(<SnakeScreen signedIn={false} />)
     await waitFor(() => {
       expect(screen.getByRole('alert')).toBeInTheDocument()
     })
@@ -249,7 +286,7 @@ describe('SnakeScreen', () => {
   })
 
   it('renders the Help tool in every phase', async () => {
-    render(<SnakeScreen />)
+    render(<SnakeScreen signedIn={false} />)
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
     })
@@ -318,7 +355,7 @@ describe('SnakeScreen', () => {
   })
 
   it("the Start sheet's How to play opens Help and Back returns to Start", async () => {
-    render(<SnakeScreen />)
+    render(<SnakeScreen signedIn={false} />)
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
     })
@@ -523,7 +560,7 @@ describe('SnakeScreen', () => {
   })
 
   it('Escape and backdrop never dismiss the mandatory Start sheet', () => {
-    render(<SnakeScreen />)
+    render(<SnakeScreen signedIn={false} />)
     const dialog = sheetDialog()
     expect(dialog.open).toBe(true)
 
@@ -537,7 +574,7 @@ describe('SnakeScreen', () => {
   })
 
   it('the D-pad is disabled unless running and unobscured, and steers', async () => {
-    render(<SnakeScreen />)
+    render(<SnakeScreen signedIn={false} />)
     const left = screen.getByRole('button', { name: 'Left' })
     expect(left).toBeDisabled()
 
@@ -568,7 +605,7 @@ describe('SnakeScreen', () => {
   })
 
   it('cleans up listeners, debug handle and initializer on unmount', async () => {
-    const { unmount } = render(<SnakeScreen />)
+    const { unmount } = render(<SnakeScreen signedIn={false} />)
     await waitFor(() => {
       expect(initSnakeGameFrameworkMock).toHaveBeenCalledTimes(1)
     })
@@ -584,7 +621,7 @@ describe('SnakeScreen', () => {
   })
 
   it('wires exactly one end listener while mounted (single toast owner)', async () => {
-    render(<SnakeScreen />)
+    render(<SnakeScreen signedIn={false} />)
     await waitFor(() => {
       expect(initSnakeGameFrameworkMock).toHaveBeenCalledTimes(1)
     })
@@ -592,5 +629,190 @@ describe('SnakeScreen', () => {
     // the toast forwarder is attached once inside the real initializer
     // (asserted there), never duplicated on the island side.
     expect(stubGame.listenerCount('end')).toBe(1)
+  })
+
+  it('the Records tool opens the Records sheet from active play and Back resumes', async () => {
+    await renderStarted()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Records' }))
+
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+      expect(sheetDialog().open).toBe(true)
+    })
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Records' })
+    ).toBeInTheDocument()
+    // The tool auto-paused the live run (board origin).
+    expect(stubGame.getState().isPaused).toBe(true)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+      expect(stubGame.getState().isPaused).toBe(false)
+    })
+    expect(boardHost()).toHaveFocus()
+  })
+
+  it("the Start sheet's Records opens the Records sheet and Back returns to Start", async () => {
+    render(<SnakeScreen signedIn={false} />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Records' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    })
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Records' })
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+    expect(screen.getByRole('button', { name: 'Start' })).toBeInTheDocument()
+  })
+
+  it('guest: sign-in prompt in Records and the private best is never fetched', async () => {
+    render(<SnakeScreen signedIn={false} />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    expect(recordsClient.getBestScore).not.toHaveBeenCalled()
+    expect(recordsClient.getLeaderboard).not.toHaveBeenCalled()
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Records' })
+    )
+    // Guest: public leaderboard + sign-in prompt, no Personal best block.
+    await waitFor(() => {
+      expect(recordsClient.getLeaderboard).toHaveBeenCalledTimes(1)
+    })
+    expect(
+      screen
+        .getByRole('link', { name: 'Sign in to track your personal best' })
+        .getAttribute('href')
+    ).toBe('/login')
+    expect(screen.queryByText('Personal best')).not.toBeInTheDocument()
+    expect(recordsClient.getBestScore).not.toHaveBeenCalled()
+  })
+
+  it('the public leaderboard fetches only while the Records sheet is open', async () => {
+    await renderStarted()
+    expect(recordsClient.getLeaderboard).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Records' }))
+    await waitFor(() => {
+      expect(recordsClient.getLeaderboard).toHaveBeenCalledTimes(1)
+    })
+    // Exactly {gameId, limit} — the unscoped game-filtered query.
+    expect(recordsClient.getLeaderboard.mock.calls[0][0]).toEqual({
+      gameId: 'snake',
+      limit: 10,
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    // Closing Records disables the leaderboard; reopening fetches again.
+    fireEvent.click(screen.getByRole('button', { name: 'Records' }))
+    await waitFor(() => {
+      expect(recordsClient.getLeaderboard).toHaveBeenCalledTimes(2)
+    })
+  })
+
+  it('signed-in Start shows the known best, or — when unavailable', async () => {
+    recordsClient.getBestScore.mockResolvedValue({ bestScore: 120 })
+    const first = render(<SnakeScreen signedIn />)
+    await waitFor(() => {
+      expect(recordsClient.getBestScore).toHaveBeenCalledWith('snake')
+      expect(screen.getByText('Best · 120')).toBeInTheDocument()
+    })
+    first.unmount()
+
+    recordsClient.getBestScore.mockRejectedValue(new Error('offline'))
+    render(<SnakeScreen signedIn />)
+    await waitFor(() => {
+      expect(screen.getByText('Best · —')).toBeInTheDocument()
+    })
+  })
+
+  it('refreshes records once when the save settles and once on Records entry', async () => {
+    recordsClient.getBestScore.mockResolvedValue({ bestScore: 5 })
+    await renderStarted(true)
+
+    expect(recordsClient.getBestScore).toHaveBeenCalledTimes(1)
+    expect(recordsClient.getLeaderboard).not.toHaveBeenCalled()
+
+    stubGame.addScore(5, 'test')
+    await stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    // The save settle ('pending' → 'saved') fires exactly one refresh...
+    await waitFor(() => {
+      expect(recordsClient.getBestScore).toHaveBeenCalledTimes(2)
+    })
+    // ...whose leaderboard half stays inert while Records is closed.
+    expect(recordsClient.getLeaderboard).not.toHaveBeenCalled()
+
+    // Records entry from Results: second refresh + first leaderboard fetch.
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Records' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    })
+    await waitFor(() => {
+      expect(recordsClient.getBestScore).toHaveBeenCalledTimes(3)
+      expect(recordsClient.getLeaderboard).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  it('captures the pre-run best baseline at Start — never again on refresh', async () => {
+    recordsClient.getBestScore.mockResolvedValue({ bestScore: 120 })
+    render(<SnakeScreen signedIn />)
+    const startButton = await screen.findByRole('button', { name: 'Start' })
+    await waitFor(() => {
+      expect(screen.getByText('Best · 120')).toBeInTheDocument()
+    })
+    const startSpy = vi.spyOn(stubGame, 'start')
+
+    fireEvent.click(startButton)
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    // Captured exactly once, BEFORE the game starts, from the resolved best.
+    expect(captureBestBaselineMock).toHaveBeenCalledTimes(1)
+    expect(captureBestBaselineMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { bestScore: 120 },
+        loading: false,
+        error: null,
+      })
+    )
+    expect(captureBestBaselineMock.mock.invocationCallOrder[0]).toBeLessThan(
+      startSpy.mock.invocationCallOrder[0]
+    )
+
+    // Settle refresh + Records entry refresh the data but never re-capture.
+    stubGame.addScore(5, 'test')
+    await stubGame.end()
+    await waitFor(() => {
+      expect(recordsClient.getBestScore).toHaveBeenCalledTimes(2)
+    })
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Records' })
+    )
+    await waitFor(() => {
+      expect(recordsClient.getBestScore).toHaveBeenCalledTimes(3)
+    })
+    expect(captureBestBaselineMock).toHaveBeenCalledTimes(1)
   })
 })

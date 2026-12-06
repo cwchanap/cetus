@@ -1,14 +1,21 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { UseRemoteDataResult } from '@cetus/app-core'
+import type {
+  BestScoreResponse,
+  GameLeaderboardResponse,
+} from '@cetus/shared/api-dto'
 import { installDialogStubs } from '@/test/dialog-stubs'
 import { GameSheet } from './GameSheet'
 import {
   HelpSheet,
   PauseSheet,
+  RecordsSheet,
   ResultsSheet,
   StartSheet,
   type HelpSheetProps,
   type PauseSheetProps,
+  type RecordsSheetProps,
   type ResultsSheetProps,
   type StartSheetProps,
 } from './GameSheets'
@@ -442,6 +449,188 @@ describe('HelpSheet', () => {
     const back = screen.getByRole('button', { name: 'Back' })
     expect(document.querySelectorAll('button')).toHaveLength(1)
     fireEvent.click(back)
+    expect(props.onBack).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('RecordsSheet', () => {
+  function remote<T>(
+    overrides: Partial<UseRemoteDataResult<T>> = {}
+  ): UseRemoteDataResult<T> {
+    return {
+      data: undefined,
+      loading: false,
+      error: null,
+      refresh: vi.fn(),
+      ...overrides,
+    }
+  }
+
+  const BOARD: GameLeaderboardResponse = {
+    gameId: 'snake',
+    gameName: 'Snake',
+    leaderboard: [
+      {
+        rank: 1,
+        name: 'Nova',
+        username: 'nova',
+        score: 220,
+        created_at: '2026-01-01T00:00:00.000Z',
+        image: null,
+      },
+      {
+        rank: 2,
+        name: 'Rex',
+        username: null,
+        score: 90,
+        created_at: '2026-01-01T00:00:00.000Z',
+        image: null,
+      },
+    ],
+  }
+
+  function recordsProps(overrides: Partial<RecordsSheetProps> = {}) {
+    return {
+      title: 'Records',
+      signedIn: true,
+      best: remote<BestScoreResponse>({ data: { bestScore: 120 } }),
+      leaderboard: remote<GameLeaderboardResponse>({ data: BOARD }),
+      onBack: vi.fn(),
+      ...overrides,
+    } satisfies RecordsSheetProps
+  }
+
+  it('signed-in: shows the personal best value and the ranked leaderboard (name + mono score)', () => {
+    render(<RecordsSheet {...recordsProps()} />)
+    expect(screen.getByText('Personal best')).toBeInTheDocument()
+    expect(screen.getByText('120')).toBeInTheDocument()
+    const rows = screen.getAllByRole('term')
+    expect(rows[0]).toHaveTextContent('1. Nova')
+    expect(rows[1]).toHaveTextContent('2. Rex')
+    const scores = screen.getAllByRole('definition')
+    expect(scores[0]).toHaveTextContent('220')
+    expect(scores[1]).toHaveTextContent('90')
+    expect(
+      screen.queryByRole('link', {
+        name: 'Sign in to track your personal best',
+      })
+    ).not.toBeInTheDocument()
+  })
+
+  it('signed-in: a resolved null best renders No score yet', () => {
+    render(
+      <RecordsSheet
+        {...recordsProps({
+          best: remote<BestScoreResponse>({ data: { bestScore: null } }),
+        })}
+      />
+    )
+    expect(screen.getByText('No score yet')).toBeInTheDocument()
+  })
+
+  it('signed-in: unresolved best shows Loading…, unknown shows an em dash', () => {
+    const { rerender } = render(
+      <RecordsSheet
+        {...recordsProps({
+          best: remote<BestScoreResponse>({ loading: true }),
+        })}
+      />
+    )
+    expect(screen.getByText('Loading…')).toBeInTheDocument()
+
+    rerender(
+      <RecordsSheet {...recordsProps({ best: remote<BestScoreResponse>() })} />
+    )
+    expect(screen.getByText('—')).toBeInTheDocument()
+  })
+
+  it('signed-in: best error offers Retry on best.refresh, stale value stays visible', () => {
+    const best = remote<BestScoreResponse>({
+      data: { bestScore: 120 },
+      error: new Error('offline'),
+    })
+    render(<RecordsSheet {...recordsProps({ best })} />)
+    // Stale value + error side by side.
+    expect(screen.getByText('120')).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Could not load your best score.'
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(best.refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('signed-in: leaderboard error offers Retry on leaderboard.refresh, stale rows stay', () => {
+    const leaderboard = remote<GameLeaderboardResponse>({
+      data: BOARD,
+      error: new Error('offline'),
+    })
+    render(<RecordsSheet {...recordsProps({ leaderboard })} />)
+    expect(screen.getAllByRole('term')).toHaveLength(2)
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Could not load the leaderboard.'
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(leaderboard.refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('signed-in: loading and empty leaderboard states', () => {
+    const { rerender } = render(
+      <RecordsSheet
+        {...recordsProps({
+          leaderboard: remote<GameLeaderboardResponse>({ loading: true }),
+        })}
+      />
+    )
+    expect(screen.getByText('Loading…')).toBeInTheDocument()
+
+    rerender(
+      <RecordsSheet
+        {...recordsProps({
+          leaderboard: remote<GameLeaderboardResponse>({
+            data: { gameId: 'snake', gameName: 'Snake', leaderboard: [] },
+          }),
+        })}
+      />
+    )
+    expect(screen.getByText('No scores yet')).toBeInTheDocument()
+    expect(screen.queryByRole('term')).not.toBeInTheDocument()
+  })
+
+  it('guest: sign-in prompt links signInHref and no personal best block renders', () => {
+    render(<RecordsSheet {...recordsProps({ signedIn: false, best: null })} />)
+    const prompt = screen.getByRole('link', {
+      name: 'Sign in to track your personal best',
+    })
+    expect(prompt).toHaveAttribute('href', '/login')
+    expect(screen.queryByText('Personal best')).not.toBeInTheDocument()
+    // The public leaderboard still renders.
+    expect(screen.getAllByRole('term')).toHaveLength(2)
+  })
+
+  it('guest: a custom signInHref wins over the default', () => {
+    render(
+      <RecordsSheet
+        {...recordsProps({
+          signedIn: false,
+          best: null,
+          signInHref: '/signup',
+        })}
+      />
+    )
+    expect(
+      screen.getByRole('link', { name: 'Sign in to track your personal best' })
+    ).toHaveAttribute('href', '/signup')
+  })
+
+  it('wires Back and makes no other game actions available', () => {
+    const props = recordsProps()
+    render(<RecordsSheet {...props} />)
+    expect(
+      screen.getAllByRole('button').map(button => button.textContent)
+    ).toEqual(['Back'])
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
     expect(props.onBack).toHaveBeenCalledTimes(1)
   })
 })

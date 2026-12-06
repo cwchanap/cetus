@@ -464,6 +464,90 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
             .poll(async () => (await snakeState(page))?.isPaused)
             .toBe(true)
     })
+
+    test('records sheet (guest): leaderboard + sign-in prompt, auto-pause from active play', async ({
+        page,
+    }) => {
+        await page.clock.install({ time: T0 })
+        await shell.goto()
+        await page.clock.pauseAt(PAUSE_AT)
+
+        // From the mandatory Start sheet: its Records button opens Records
+        // and Back returns to the SAME Start dialog.
+        await shell.openRecordsFromSheet()
+        // Guest: sign-in prompt to /login and NO personal-best block; the
+        // public leaderboard renders rows or its empty state (shared E2E
+        // DB, real API — no route mocks).
+        await expect(
+            shell.sheet.getByRole('link', {
+                name: 'Sign in to track your personal best',
+            })
+        ).toHaveAttribute('href', '/login')
+        await expect(
+            shell.sheet.getByText('Personal best', { exact: true })
+        ).toHaveCount(0)
+        await expect(
+            shell.sheet
+                .locator('.std-rows > div')
+                .first()
+                .or(shell.sheet.getByText('No scores yet'))
+        ).toBeVisible()
+        await shell.recordsBack()
+        await shell.expectStartSheet()
+
+        // From active play: the Records tool auto-pauses the run; Back
+        // closes, refocuses the board host and resumes the run.
+        await shell.start()
+        await shell.expectNoSheet()
+        await shell.openRecordsFromTools()
+        await expect
+            .poll(async () => (await snakeState(page))?.isPaused)
+            .toBe(true)
+        await shell.recordsBack()
+        await shell.expectNoSheet()
+        await shell.expectBoardFocused()
+        await expect
+            .poll(async () => (await snakeState(page))?.isPaused)
+            .toBe(false)
+    })
+
+    test('records sheet (signed-in): personal best equals the saved run, leaderboard has the user', async ({
+        page,
+    }) => {
+        const RECORDS_NAME = 'Records Pilot E2E'
+        await signInTestUser(page)
+        // Deterministic display name for the leaderboard-row assertion
+        // (GameBar and the leaderboard render SSR/query-side).
+        const response = await page.request.post('/api/user/profile', {
+            data: { name: RECORDS_NAME },
+        })
+        expect(response.status()).toBe(200)
+
+        await page.clock.install({ time: T0 })
+        await shell.goto()
+        await page.clock.pauseAt(PAUSE_AT)
+
+        // Deterministic terminal run (same shape as the results scenario).
+        await shell.start()
+        await shell.expectNoSheet()
+        await page.keyboard.press('ArrowUp')
+        await page.clock.runFor(4000)
+        await shell.expectSheet('Run complete', { timeout: DEATH_TIMEOUT })
+        const final = await snakeState(page)
+        expect(final?.isGameOver).toBe(true)
+
+        // Results → Records: the personal best equals the just-saved score
+        // (refreshed after the save settles and again on Records entry).
+        await shell.openRecordsFromSheet()
+        await expect(shell.recordsBestValue()).toHaveText(
+            String(final?.score),
+            { timeout: 15000 }
+        )
+        const rows = shell.sheet.locator('.std-rows > div')
+        await expect(
+            rows.filter({ hasText: RECORDS_NAME }).first()
+        ).toContainText(String(final?.score))
+    })
 })
 
 test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
@@ -623,6 +707,34 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
         await expect
             .poll(async () => (await snakeState(page))?.isPaused)
             .toBe(true)
+    })
+
+    test('records sheet (phone): bottom sheet with signed-in content, Back works', async ({
+        page,
+    }) => {
+        await signInTestUser(page)
+        await page.clock.install({ time: T0 })
+        await shell.goto()
+        await page.clock.pauseAt(PAUSE_AT)
+
+        await shell.openRecordsFromSheet()
+        // Bottom sheet: pinned to the viewport's bottom edge (the safe
+        // area is 0 in tests).
+        const sheetBox = await shell.sheet.boundingBox()
+        requireBox(sheetBox, 'Records sheet is rendered')
+        const viewportHeight = page.viewportSize()?.height ?? 0
+        expect(viewportHeight).toBeGreaterThan(0)
+        expect(sheetBox.y + sheetBox.height).toBeGreaterThanOrEqual(
+            viewportHeight - 2
+        )
+
+        // Same signed-in content as desktop; a fresh test user has no
+        // record yet and the (likely empty) public leaderboard section.
+        await expect(shell.recordsBestValue()).toHaveText('No score yet')
+        await expect(shell.sheet.getByText('Leaderboard')).toBeVisible()
+
+        await shell.recordsBack()
+        await shell.expectStartSheet()
     })
 
     test('account bar: guest link, signed-in trigger, clamped menu, logout', async ({
