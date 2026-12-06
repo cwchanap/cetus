@@ -14,7 +14,9 @@ import {
 } from '@cetus/shared/organisms'
 
 const games = getAllGames()
-const featured = getFeaturedGames(games)
+// FEATURED_GAME_IDS are static picks; drop inactive entries so a deactivated
+// game can't linger in the featured row with a fabricated catalog number.
+const featured = getFeaturedGames(games).filter(g => g.isActive)
 const zones: DepthZone[] = ['shallow', 'mid', 'abyssal']
 const gameCount = games.length
 ---
@@ -66,7 +68,8 @@ const gameCount = games.length
           {
             featured.map(g => (
               <li class="min-w-[78%] snap-center sm:min-w-0">
-                {/* The homepage renders only active games, so the ?? 0 fallback is unreachable. */}
+                {/* Featured is filtered to active registry entries above, so the
+                    ?? 0 fallback is unreachable for every rendered card. */}
                 <SpecimenCard
                   game={g}
                   catalogNumber={getCatalogNumber(g.id) ?? 0}

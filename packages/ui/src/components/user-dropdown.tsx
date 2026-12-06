@@ -154,6 +154,9 @@ export function UserDropdown({
       {/* Dropdown menu */}
       <div
         id="user-menu"
+        // The closed menu stays mounted for the open/close transition; inert
+        // keeps its links/logout out of keyboard navigation and the a11y tree.
+        inert={!open}
         className={cn(
           'absolute right-0 mt-2 w-56 rounded-lg bg-cetus-surface backdrop-blur-md border border-cetus-hairline shadow-lg shadow-cetus-accent/10 z-[9999] transition-all duration-200 origin-top-right',
           compact && 'max-w-[calc(100vw-2rem)]',

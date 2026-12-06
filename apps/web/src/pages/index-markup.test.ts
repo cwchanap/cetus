@@ -40,6 +40,14 @@ describe('homepage abyssal composition (behavioral)', () => {
         expect(h1Matches).toHaveLength(1)
     })
 
+    it('never renders a card with the fallback catalog number (N°·00)', () => {
+        // getCatalogNumber returns undefined for inactive/unknown ids and the
+        // featured call site pads with ?? 0; N°·00 would mean an inactive
+        // featured game slipped into rendering. (React SSR splits adjacent
+        // text with comments, so strip them before matching.)
+        expect(html.replace(/<!--.*?-->/g, '')).not.toContain('N°·00')
+    })
+
     it('renders the three depth zones', () => {
         expect(html).toContain('SHALLOW')
         expect(html).toContain('MID')

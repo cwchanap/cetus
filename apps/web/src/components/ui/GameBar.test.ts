@@ -29,11 +29,13 @@ describe('GameBar (behavioral)', () => {
         expect(html).toContain('Games')
     })
 
-    it('reuses the Cetus wordmark from Navigation (exactly one h1 per page)', async () => {
+    it('reuses the Cetus wordmark from Navigation (one h1 heading inside the bar)', async () => {
         const html = await container.renderToString(GameBar, {
             locals: { user: null, session: null },
         })
         expect(html).toContain('cetus-wordmark')
+        // Covers the bar's own markup only: exactly one heading here (the
+        // wordmark h1); the page's h2 game title lives in GameScreen.
         const h1Matches = html.match(/<h1[\s>]/g)
         expect(h1Matches).toHaveLength(1)
     })

@@ -243,6 +243,30 @@ describe('UserDropdown island compact mode', () => {
     restore()
   })
 
+  it('closed compact menu is inert: set when closed, removed when open', async () => {
+    render(<UserDropdown user={user} compact />)
+
+    const menu = document.getElementById('user-menu')
+    // The closed menu stays mounted (for the open/close transition); inert
+    // keeps its links/logout out of keyboard navigation and the a11y tree.
+    // (jsdom does not gate focus on inert, so the attribute is the contract.)
+    expect(menu).toHaveAttribute('inert')
+    expect(menu?.querySelector('#dropdown-logout-btn')).not.toBeNull()
+
+    await openCompactMenu()
+    expect(menu).not.toHaveAttribute('inert')
+  })
+
+  it('default variant gets the same inert closed menu (shared technique)', async () => {
+    render(<UserDropdown user={user} />)
+
+    const menu = document.getElementById('user-menu')
+    expect(menu).toHaveAttribute('inert')
+
+    await openMenu()
+    expect(menu).not.toHaveAttribute('inert')
+  })
+
   it('default rendering keeps the greeting trigger unchanged', () => {
     render(<UserDropdown user={user} />)
 
