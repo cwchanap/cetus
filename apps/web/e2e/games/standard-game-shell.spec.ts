@@ -223,6 +223,9 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
     test('keyboard steering, pause freeze, resume, restart', async ({
         page,
     }) => {
+        // Longest scenario (~28–31s): explicit headroom so a busy machine
+        // cannot turn it into a test-level timeout.
+        test.setTimeout(90_000)
         await page.clock.install({ time: T0 })
         await shell.goto()
         // Freeze BEFORE Start: no game timers exist yet and PAUSE_AT is
@@ -468,6 +471,9 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
     test('records sheet (guest): seeded leaderboard + sign-in prompt, auto-pause from active play', async ({
         page,
     }) => {
+        // Second-longest scenario (~26–31s): explicit headroom against
+        // test-level timeouts under machine load.
+        test.setTimeout(90_000)
         // A guest cannot save scores, so this test seeds the leaderboard
         // itself: a real signed-in run whose save is proven persisted
         // (Records shows the run's best), then the guest identity for the

@@ -19,10 +19,12 @@ export interface SnakeInitResult {
     endGame: () => Promise<void>
     /**
      * Read-only accessor over the React session's finished result — null
-     * before a run finishes. OPTIONAL by design: initFramework cannot
-     * know the session (the SnakeScreen island creates it), so the island
-     * wires this from the session adapter it builds. E2E polls it to
-     * await a settled save (`saveStatus !== 'pending'`) before replaying.
+     * before a run finishes, a SHALLOW COPY per call so a debug caller
+     * cannot mutate what the app reads. OPTIONAL by design: initFramework
+     * cannot know the session (the SnakeScreen island creates it), so the
+     * island wires this from the session adapter it builds. E2E polls it
+     * to await a settled save (`saveStatus !== 'pending'`) before
+     * replaying.
      */
     getResult?: () => GameSessionResult | null
 }
