@@ -761,8 +761,19 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
         const final = await snakeState(page)
         expect(final?.isGameOver).toBe(true)
 
-        // Results → Play again → the Start sheet, whose Records opens the
-        // bottom sheet; Back returns to the SAME Start dialog.
+        // Results → Records FIRST: the Records best only shows the saved
+        // score once the POST has committed and a refresh surfaced it —
+        // persistence is confirmed before the run is reset.
+        await shell.openRecordsFromSheet()
+        await expect(shell.recordsBestValue()).toHaveText(
+            String(final?.score),
+            { timeout: 15000 }
+        )
+        await shell.recordsBack()
+        await shell.expectSheet('Run complete')
+
+        // Play again → the Start sheet, whose Records opens the bottom
+        // sheet; Back returns to the SAME Start dialog.
         await shell.sheet.getByRole('button', { name: 'Play again' }).click()
         await shell.expectStartSheet()
 
@@ -778,14 +789,17 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
         )
 
         // Saved best + the test user's row — the real persisted values.
+        // The score is asserted EXACTLY on the named row's score cell:
+        // a wrong score elsewhere in the row must not pass.
         await expect(shell.recordsBestValue()).toHaveText(
             String(final?.score),
             { timeout: 15000 }
         )
-        const rows = shell.sheet.locator('.std-rows > div')
-        await expect(
-            rows.filter({ hasText: RECORDS_NAME }).first()
-        ).toContainText(String(final?.score))
+        const row = shell.sheet
+            .locator('.std-rows > div')
+            .filter({ hasText: RECORDS_NAME })
+            .first()
+        await expect(row.locator('dd')).toHaveText(String(final?.score))
 
         await shell.recordsBack()
         await shell.expectStartSheet()

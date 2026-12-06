@@ -6,7 +6,6 @@ import {
   type GameSessionSnapshot,
 } from '@cetus/app-core'
 import { GameID } from '@cetus/shared/games'
-import type { BestScoreResponse } from '@cetus/shared/api-dto'
 import type { BaseGameState } from '@cetus/games'
 import type { SnakeState, SnakeStats } from '@cetus/games/snake/types'
 import { DirectionPad } from '@/components/games/standard/DirectionPad'
@@ -218,35 +217,44 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
   // Start never waits for it.
   const baselineRef = useRef<BestBaseline>({ status: 'unknown' })
 
-  // Save-settlement tracking across runs: a 'pending' result marks the
-  // save as outstanding; 'saved'/'unconfirmed' settles it with one
-  // refreshAll. A reset while the save is still in flight never sees the
-  // settle (the adapter drops the superseded run's late result), so the
-  // reset refreshes best-effort and marks the best possibly stale — the
-  // next baseline then stays 'unknown' (never a possibly-outdated number).
-  // The stale mark remembers the exact best result it was set with: a
-  // later SUCCESSFUL refresh resolves with a new result object, which
-  // clears the mark; a failed or in-flight refresh keeps the old result
-  // reference, so the staleness check below stays honest (evaluated
-  // synchronously at capture — no effect, no loading-flag race).
-  const settlementPendingRef = useRef(false)
-  const staleBestRef = useRef<{
-    data: BestScoreResponse | undefined
-  } | null>(null)
+  // Save-settlement tracking across runs: 'saved'/'unconfirmed' settles
+  // a save with one refreshAll. A reset while the save is still pending
+  // never sees that settle (the adapter drops the superseded run's late
+  // result), so the reset sets a DETERMINISTIC stale mark {pendingScore}
+  // and refreshes best-effort: while the mark is set the Start best
+  // shows '—' and the next baseline is 'unknown' — never a possibly
+  // outdated number. The mark is cleared only when a successful best
+  // refresh reaches at least the pending score (the POST committed, or
+  // a better record exists), on Records entry (the sheet then shows the
+  // authoritative server state), or on unmount. A smaller best keeps
+  // the mark.
+  const [staleBest, setStaleBest] = useState<{ pendingScore: number } | null>(
+    null
+  )
+  // Whether a best refresh has been observed in flight since the mark
+  // was set — the clear rule must only judge POST-refresh data, never
+  // the pre-refresh snapshot that was current when the mark was set.
+  const markedRefreshRef = useRef(false)
+  // One freshness verdict shared by the Start display and the start
+  // capture (they must never disagree): the stale mark poisons the
+  // otherwise-resolved best — the capture sees null ('unknown') and the
+  // display shows '—'.
+  const resolvedBest = signedIn ? best : null
+  const currentBest = staleBest === null ? resolvedBest : null
 
   const handleStart = () => {
-    const resolved = signedIn ? best : null
-    const marked = staleBestRef.current
-    baselineRef.current =
-      marked !== null && resolved?.data === marked.data
-        ? { status: 'unknown' }
-        : captureBestBaseline(resolved)
+    baselineRef.current = captureBestBaseline(currentBest)
     actions.start()
     send({ type: 'started' })
   }
   // Every Records entry is this one wrapper, so the entry refresh is
-  // effect-free — no effect watches sheet transitions.
+  // effect-free — no effect watches sheet transitions. Entry also clears
+  // the stale mark: the sheet's refreshed data is the authoritative
+  // server state, so Start may trust it again once it resolves.
+  // shortcut: a Records entry while the POST is still in flight clears
+  // the mark early — the sheet's authoritative view covers it.
   const openRecords = () => {
+    setStaleBest(null)
     refreshAll()
     send({ type: 'openRecords' })
   }
@@ -260,13 +268,14 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
     send({ type: 'resume' })
   }
   // Restart (Pause) and Play again (Results): reset to the Start sheet —
-  // never a silent auto-start. With settlement still pending, the
-  // superseded run's settle event will never arrive, so refresh here as a
-  // best effort (Records entry also refreshes) and mark the best stale.
+  // never a silent auto-start. Resetting while the save is still pending
+  // never sees the settle event (the superseded run's late result is
+  // dropped), so mark the best stale and refresh best-effort.
   const handleRestart = () => {
-    if (settlementPendingRef.current) {
-      settlementPendingRef.current = false
-      staleBestRef.current = { data: best.data }
+    const finished = snapshot.result
+    if (finished?.saveStatus === 'pending') {
+      markedRefreshRef.current = false
+      setStaleBest({ pendingScore: finished.score })
       refreshAll()
     }
     actions.reset()
@@ -284,38 +293,57 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
 
   const running = snapshot.status === 'running'
   const resultStats = snapshot.result?.stats as SnakeStats | undefined
-  // Start's best display: the same freshness guard as the baseline
-  // capture (hasResolvedBest) — a cached best from a failed or in-flight
-  // fetch is unavailable and shows '—', never silently presented as
-  // current. The capture itself stays in the Start handler only.
-  const startBest = (() => {
-    const resolved = signedIn ? best : null
-    return hasResolvedBest(resolved) && resolved.data.bestScore !== null
-      ? String(resolved.data.bestScore)
+  // Start's best display: the same freshness verdict as the capture
+  // (currentBest) — known value or '—'; a marked-stale or unresolved
+  // best is never silently presented as current.
+  const startBest =
+    hasResolvedBest(currentBest) && currentBest.data.bestScore !== null
+      ? String(currentBest.data.bestScore)
       : '—'
-  })()
 
   // Refresh the authoritative records once the run's save settles
   // ('saved'/'unconfirmed' arrive with the structured end event after the
   // score POST resolves). The settle is async adapter state, not a send
   // path, so one small effect is the honest place for this refresh —
-  // batched arrivals ('saved' as the first observed status) settle too,
-  // and 'pending' flags the in-flight save the reset path checks.
+  // batched arrivals ('saved' as the first observed status) settle too.
   const saveStatus = snapshot.result?.saveStatus
   const prevSaveStatusRef = useRef(saveStatus)
   useEffect(() => {
     const prev = prevSaveStatusRef.current
     prevSaveStatusRef.current = saveStatus
-    if (saveStatus === 'pending') {
-      settlementPendingRef.current = true
-    } else if (
+    if (
       (saveStatus === 'saved' || saveStatus === 'unconfirmed') &&
       prev !== saveStatus
     ) {
-      settlementPendingRef.current = false
       refreshAll()
     }
   }, [saveStatus, refreshAll])
+
+  // Stale-mark clear: a successful best refresh (no error, not loading)
+  // at or above the pending score proves the POST committed or a better
+  // record exists; a smaller best keeps the mark. The refresh must have
+  // actually run since the mark was set (markedRefreshRef) — otherwise
+  // the effect phase would judge the pre-refresh snapshot the mark was
+  // set against. Records entry clears in openRecords; unmount drops the
+  // state.
+  useEffect(() => {
+    if (staleBest === null) {
+      return
+    }
+    if (best.loading) {
+      markedRefreshRef.current = true
+      return
+    }
+    if (
+      markedRefreshRef.current &&
+      best.error === null &&
+      best.data !== undefined &&
+      best.data.bestScore !== null &&
+      best.data.bestScore >= staleBest.pendingScore
+    ) {
+      setStaleBest(null)
+    }
+  }, [best, staleBest])
 
   const sheet = sheetState.sheet
   // With no active sheet the dialog stays mounted (open={false}) for close
