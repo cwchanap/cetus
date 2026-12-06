@@ -1,15 +1,36 @@
 import { fireEvent, render, screen } from '@testing-library/react'
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { beforeEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { DirectionPad, type DirectionPadProps } from './DirectionPad'
 
-// jsdom lacks the pointer-capture Element APIs; stub them as the existing
-// D-pad tests do so the component's capture calls run.
+// jsdom lacks the pointer-capture Element APIs; install stateful stubs (in
+// place of the plain no-ops existing D-pad tests use) so capture state
+// tracks set/release and the suite can verify releasePointerCapture.
+const capturedPointers = new Map<Element, Set<number>>()
+
 beforeAll(() => {
   if (typeof Element.prototype.setPointerCapture !== 'function') {
-    Element.prototype.setPointerCapture = () => {}
-    Element.prototype.hasPointerCapture = () => false
-    Element.prototype.releasePointerCapture = () => {}
+    Element.prototype.setPointerCapture = function (this: Element, id: number) {
+      let set = capturedPointers.get(this)
+      if (!set) {
+        set = new Set()
+        capturedPointers.set(this, set)
+      }
+      set.add(id)
+    }
+    Element.prototype.hasPointerCapture = function (this: Element, id: number) {
+      return capturedPointers.get(this)?.has(id) ?? false
+    }
+    Element.prototype.releasePointerCapture = function (
+      this: Element,
+      id: number
+    ) {
+      capturedPointers.get(this)?.delete(id)
+    }
   }
+})
+
+beforeEach(() => {
+  capturedPointers.clear()
 })
 
 type Dir = 'n' | 's' | 'w' | 'e'
@@ -52,9 +73,10 @@ describe('DirectionPad', () => {
     }
   })
 
-  it('presses and releases each direction once per pointer', () => {
+  it('presses and releases each direction once per pointer, releasing capture', () => {
     const pad = props()
     render(<DirectionPad {...pad} />)
+    const releaseSpy = vi.spyOn(Element.prototype, 'releasePointerCapture')
     const cases = [
       ['Up', 'n'],
       ['Left', 'w'],
@@ -65,13 +87,17 @@ describe('DirectionPad', () => {
     for (const [name, direction] of cases) {
       const button = screen.getByRole('button', { name })
       press(button, pointerId)
+      expect(button.hasPointerCapture(pointerId)).toBe(true)
       expect(pad.onPress).toHaveBeenCalledWith(direction)
       release(button, pointerId)
       expect(pad.onRelease).toHaveBeenCalledWith(direction)
+      expect(releaseSpy).toHaveBeenCalledWith(pointerId)
+      expect(button.hasPointerCapture(pointerId)).toBe(false)
       pointerId += 1
     }
     expect(pad.onPress).toHaveBeenCalledTimes(4)
     expect(pad.onRelease).toHaveBeenCalledTimes(4)
+    releaseSpy.mockRestore()
   })
 
   it('releases on pointercancel and on lostpointercapture, once per press', () => {
@@ -149,14 +175,98 @@ describe('DirectionPad', () => {
     expect(pad.onPress).toHaveBeenCalledTimes(2)
   })
 
-  it('does not double-fire pointer interaction through click', () => {
+  it('releases only on events matching the input that owns the press', () => {
+    const pad = props()
+    render(<DirectionPad {...pad} />)
+    const up = screen.getByRole('button', { name: 'Up' })
+
+    // A keyboard hold survives pointer events and a mismatched key-up.
+    fireEvent.keyDown(up, { key: ' ' })
+    expect(pad.onPress).toHaveBeenCalledTimes(1)
+    release(up, 7)
+    fireEvent.keyUp(up, { key: 'Enter' })
+    expect(pad.onRelease).not.toHaveBeenCalled()
+    fireEvent.keyUp(up, { key: ' ' })
+    expect(pad.onRelease).toHaveBeenCalledTimes(1)
+
+    // A pointer hold survives key-up and a second pointer's cancel/capture
+    // loss; only the owning pointer's release events end it.
+    press(up, 1)
+    expect(pad.onPress).toHaveBeenCalledTimes(2)
+    fireEvent.keyUp(up, { key: ' ' })
+    expect(pad.onRelease).toHaveBeenCalledTimes(1)
+    fireEvent.pointerCancel(up, { pointerId: 2 })
+    fireEvent.lostPointerCapture(up, { pointerId: 2 })
+    expect(pad.onRelease).toHaveBeenCalledTimes(1)
+    release(up, 1)
+    expect(pad.onRelease).toHaveBeenCalledTimes(2)
+  })
+
+  it('releases a keyboard hold when focus leaves the button', () => {
+    const pad = props()
+    render(<DirectionPad {...pad} />)
+    const up = screen.getByRole('button', { name: 'Up' })
+    fireEvent.keyDown(up, { key: ' ' })
+    expect(pad.onPress).toHaveBeenCalledTimes(1)
+    // Tab-away: keyup goes to the new focus target, so blur must end the
+    // hold and the late keyup must not re-release.
+    fireEvent.blur(up)
+    expect(pad.onRelease).toHaveBeenCalledTimes(1)
+    fireEvent.keyUp(up, { key: ' ' })
+    expect(pad.onRelease).toHaveBeenCalledTimes(1)
+    // A fresh press is accepted again after the blur release.
+    fireEvent.keyDown(up, { key: 'Enter' })
+    expect(pad.onPress).toHaveBeenCalledTimes(2)
+    fireEvent.keyUp(up, { key: 'Enter' })
+    expect(pad.onRelease).toHaveBeenCalledTimes(2)
+  })
+
+  it('releases the pressed direction when the layout remaps mid-hold', () => {
+    const pad = props()
+    const { rerender } = render(<DirectionPad {...pad} />)
+    const up = screen.getByRole('button', { name: 'Up' })
+    press(up, 1)
+    expect(pad.onPress).toHaveBeenCalledTimes(1)
+    expect(pad.onPress).toHaveBeenCalledWith('n')
+    rerender(<DirectionPad {...pad} layout={{ ...LAYOUT, up: 's' }} />)
+    // The mapping change releases the direction that was actually pressed
+    // and fully clears the hold: pointer-up releases nothing further.
+    expect(pad.onRelease).toHaveBeenCalledTimes(1)
+    expect(pad.onRelease).toHaveBeenCalledWith('n')
+    release(up, 1)
+    expect(pad.onRelease).toHaveBeenCalledTimes(1)
+    // The remapped direction accepts a fresh press.
+    press(up, 2)
+    expect(pad.onPress).toHaveBeenCalledTimes(2)
+    expect(pad.onPress).toHaveBeenCalledWith('s')
+    release(up, 2)
+    expect(pad.onRelease).toHaveBeenCalledTimes(2)
+    expect(pad.onRelease).toHaveBeenCalledWith('s')
+  })
+
+  it('activates once through a click-only activation (assistive input)', () => {
+    const pad = props()
+    render(<DirectionPad {...pad} />)
+    const up = screen.getByRole('button', { name: 'Up' })
+    // A screen reader or programmatic activation dispatches click alone
+    // (detail 0); it must reach the game as a full press+release.
+    fireEvent.click(up)
+    expect(pad.onPress).toHaveBeenCalledTimes(1)
+    expect(pad.onPress).toHaveBeenCalledWith('n')
+    expect(pad.onRelease).toHaveBeenCalledTimes(1)
+    expect(pad.onRelease).toHaveBeenCalledWith('n')
+  })
+
+  it('does not double-fire the browser pointer sequence (pointerdown → pointerup → click)', () => {
     const pad = props()
     render(<DirectionPad {...pad} />)
     const right = screen.getByRole('button', { name: 'Right' })
     press(right, 1)
-    fireEvent.click(right)
-    expect(pad.onPress).toHaveBeenCalledTimes(1)
     release(right, 1)
+    // The browser's click after pointer-up carries detail >= 1 and must not
+    // re-dispatch the already-delivered press/release.
+    fireEvent.click(right, { detail: 1 })
+    expect(pad.onPress).toHaveBeenCalledTimes(1)
     expect(pad.onRelease).toHaveBeenCalledTimes(1)
   })
 })

@@ -4,6 +4,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import { cn } from '@/lib/utils'
@@ -50,10 +51,14 @@ const PRESSED_CLASSES = 'border-cetus-accent bg-cetus-accent/35'
 
 /**
  * Shared, game-agnostic touch D-pad (web twin of the mobile HeldDpad).
- * Pointer presses capture the pointer; release fires once per press on
- * pointerup, pointercancel, lostpointercapture, disable and unmount.
- * Enter/Space activate assistively without dispatching anything synthetic
- * to the game, and pointer interaction never double-fires via click.
+ * Every press is owned by the input that started it: pointer holds release
+ * only on events carrying the owning pointerId, keyboard holds only on the
+ * matching key-up — or on blur, since focus loss sends key-up elsewhere.
+ * Click-only activation (assistive input) dispatches a single press+release,
+ * while the browser's pointer-up-then-click sequence and the prevented
+ * keyboard click never double-fire. Disabling, unmounting or remapping the
+ * layout fully clears a held press, releasing the direction that was
+ * actually pressed. Nothing synthetic is ever dispatched to the game.
  */
 export function DirectionPad<T extends string>({
   onPress,
@@ -102,6 +107,17 @@ export function DirectionPad<T extends string>({
   )
 }
 
+/** The input that owns the active press; releases must match it. */
+type PressOwner =
+  | { type: 'pointer'; pointerId: number }
+  | { type: 'key'; key: string }
+  | { type: 'click' }
+
+interface ActivePress<T extends string> {
+  owner: PressOwner
+  direction: T
+}
+
 interface PadButtonProps<T extends string> {
   position: PadPosition
   direction: T
@@ -121,58 +137,69 @@ function PadButton<T extends string>({
 }: PadButtonProps<T>) {
   const [pressed, setPressed] = useState(false)
   const buttonRef = useRef<HTMLButtonElement>(null)
-  const pressedRef = useRef(false)
-  const pointerIdRef = useRef<number | null>(null)
   // Latest callbacks so per-render inline functions stay reachable from
   // effects and stale handlers without re-subscribing.
   const callbacksRef = useRef({ onPress, onRelease })
   callbacksRef.current = { onPress, onRelease }
+  // The one active press, tagged with its owning input and the direction it
+  // pressed, so release paths can match the owner and a layout remap can
+  // still release the direction that was actually pressed.
+  const activeRef = useRef<ActivePress<T> | null>(null)
 
-  // Keyboard and pointer activation share one guard: extra pointers, key
-  // repeats and duplicate release events can never double-fire.
-  const press = useCallback(() => {
-    if (pressedRef.current) {
+  const beginPress = useCallback(
+    (owner: PressOwner) => {
+      if (activeRef.current) {
+        return false
+      }
+      activeRef.current = { owner, direction }
+      setPressed(true)
+      callbacksRef.current.onPress(direction)
+      return true
+    },
+    [direction]
+  )
+
+  const endPress = useCallback(() => {
+    const active = activeRef.current
+    if (!active) {
       return
     }
-    pressedRef.current = true
-    setPressed(true)
-    callbacksRef.current.onPress(direction)
-  }, [direction])
-
-  const release = useCallback(() => {
-    if (!pressedRef.current) {
-      return
-    }
-    pressedRef.current = false
-    const pointerId = pointerIdRef.current
-    pointerIdRef.current = null
+    activeRef.current = null
     setPressed(false)
-    if (pointerId !== null) {
+    if (active.owner.type === 'pointer') {
       const button = buttonRef.current
-      if (button?.hasPointerCapture?.(pointerId)) {
-        button.releasePointerCapture(pointerId)
+      if (button?.hasPointerCapture?.(active.owner.pointerId)) {
+        button.releasePointerCapture(active.owner.pointerId)
       }
     }
-    callbacksRef.current.onRelease?.(direction)
-  }, [direction])
+    callbacksRef.current.onRelease?.(active.direction)
+  }, [])
+
+  const ownsPointerEvent = (
+    event: ReactPointerEvent<HTMLButtonElement>
+  ): boolean => {
+    const active = activeRef.current
+    return (
+      active?.owner.type === 'pointer' &&
+      active.owner.pointerId === event.pointerId
+    )
+  }
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    if (disabled || pressedRef.current) {
+    if (disabled) {
       return
     }
-    pointerIdRef.current = event.pointerId
+    if (!beginPress({ type: 'pointer', pointerId: event.pointerId })) {
+      return
+    }
     event.currentTarget.setPointerCapture?.(event.pointerId)
-    press()
   }
 
   const handlePointerUp = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    if (
-      pointerIdRef.current !== null &&
-      event.pointerId !== pointerIdRef.current
-    ) {
+    if (!ownsPointerEvent(event)) {
       return
     }
-    release()
+    endPress()
   }
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
@@ -184,30 +211,59 @@ function PadButton<T extends string>({
     }
     // Prevent the button's built-in click so activation dispatches once.
     event.preventDefault()
-    press()
+    beginPress({ type: 'key', key: event.key })
   }
 
   const handleKeyUp = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
     if (event.key !== 'Enter' && event.key !== ' ') {
       return
     }
-    release()
+    const active = activeRef.current
+    if (active?.owner.type !== 'key' || active.owner.key !== event.key) {
+      return
+    }
+    endPress()
   }
 
-  // A held press ends when the pad is disabled or the button unmounts.
+  const handleBlur = () => {
+    // Key-up goes to the new focus target once focus leaves; end a
+    // keyboard-owned hold so the direction cannot stick.
+    if (activeRef.current?.owner.type === 'key') {
+      endPress()
+    }
+  }
+
+  const handleClick = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    // detail 0 marks a click-only activation (screen reader, programmatic
+    // click) that needs its own press+release; a click following the pointer
+    // sequence has detail >= 1 and was already dispatched through
+    // pointerdown/pointerup, and the keyboard sequence is preventDefault'ed
+    // on keydown so it never generates a click at all.
+    if (disabled || event.detail !== 0) {
+      return
+    }
+    if (beginPress({ type: 'click' })) {
+      endPress()
+    }
+  }
+
+  // A held press ends when the pad is disabled...
   useEffect(() => {
     if (disabled) {
-      release()
+      endPress()
     }
-  }, [disabled, release])
-  useEffect(
-    () => () => {
-      if (pressedRef.current) {
-        callbacksRef.current.onRelease?.(direction)
+  }, [disabled, endPress])
+
+  // ...or when the button's direction is remapped or the pad unmounts,
+  // releasing the direction that was actually pressed.
+  useEffect(() => {
+    const held = direction
+    return () => {
+      if (activeRef.current?.direction === held) {
+        endPress()
       }
-    },
-    [direction]
-  )
+    }
+  }, [direction, endPress])
 
   return (
     <button
@@ -220,10 +276,12 @@ function PadButton<T extends string>({
       style={{ gridArea: position }}
       onPointerDown={handlePointerDown}
       onPointerUp={handlePointerUp}
-      onPointerCancel={() => release()}
-      onLostPointerCapture={() => release()}
+      onPointerCancel={handlePointerUp}
+      onLostPointerCapture={handlePointerUp}
       onKeyDown={handleKeyDown}
       onKeyUp={handleKeyUp}
+      onBlur={handleBlur}
+      onClick={handleClick}
     >
       {GLYPHS[position]}
     </button>
