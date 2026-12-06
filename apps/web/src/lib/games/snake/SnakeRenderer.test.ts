@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 // Mock pixi.js before imports
 vi.mock('pixi.js', () => {
-    const makeGraphics = () => {
+    const makeGraphics = function () {
         const g: Record<string, unknown> = { alpha: 1, x: 0, y: 0 }
         for (const m of [
             'roundRect',
@@ -20,16 +20,18 @@ vi.mock('pixi.js', () => {
         return g
     }
 
-    const makeContainer = () => ({
-        addChild: vi.fn(),
-        removeChild: vi.fn(),
-        removeChildren: vi.fn(),
-        destroy: vi.fn(),
-        x: 0,
-        y: 0,
-    })
+    const makeContainer = function () {
+        return {
+            addChild: vi.fn(),
+            removeChild: vi.fn(),
+            removeChildren: vi.fn(),
+            destroy: vi.fn(),
+            x: 0,
+            y: 0,
+        }
+    }
 
-    const makeApp = () => {
+    const makeApp = function () {
         const canvas = document.createElement('canvas')
         return {
             init: vi.fn().mockResolvedValue(undefined),
@@ -45,8 +47,12 @@ vi.mock('pixi.js', () => {
         Container: vi.fn(makeContainer),
         Graphics: vi.fn(makeGraphics),
         Assets: { load: vi.fn().mockResolvedValue({}) },
-        Text: vi.fn(() => ({ text: '', destroy: vi.fn() })),
-        Sprite: vi.fn(() => ({ destroy: vi.fn(), texture: null })),
+        Text: vi.fn(function () {
+            return { text: '', destroy: vi.fn() }
+        }),
+        Sprite: vi.fn(function () {
+            return { destroy: vi.fn(), texture: null }
+        }),
     }
 })
 

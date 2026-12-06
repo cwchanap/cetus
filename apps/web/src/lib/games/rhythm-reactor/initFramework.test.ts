@@ -55,9 +55,9 @@ vi.mock('./RhythmReactorRenderer', () => {
     }
 
     return {
-        RhythmReactorRenderer: vi
-            .fn()
-            .mockImplementation(() => new MockRhythmReactorRenderer()),
+        RhythmReactorRenderer: vi.fn().mockImplementation(function () {
+            return new MockRhythmReactorRenderer()
+        }),
         createRhythmReactorRendererConfig: vi.fn(() => ({
             type: 'canvas',
             container: '#rhythm-reactor-canvas',
@@ -182,9 +182,9 @@ describe('initRhythmReactorGameFramework', () => {
             render: vi.fn(),
             getApp: vi.fn(() => ({ canvas: document.createElement('canvas') })),
         }
-        vi.mocked(RhythmReactorRenderer).mockImplementationOnce(
-            () => failedRenderer as never
-        )
+        vi.mocked(RhythmReactorRenderer).mockImplementationOnce(function () {
+            return failedRenderer as never
+        })
 
         expect(
             await initRhythmReactorGameFramework(getContainer())

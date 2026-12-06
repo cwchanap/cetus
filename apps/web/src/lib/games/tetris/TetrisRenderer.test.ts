@@ -10,7 +10,7 @@ import {
 
 // Mock pixi.js before imports
 vi.mock('pixi.js', () => {
-    const makeGraphics = () => {
+    const makeGraphics = function () {
         const g: Record<string, unknown> = {
             alpha: 1,
             x: 0,
@@ -31,16 +31,18 @@ vi.mock('pixi.js', () => {
         return g
     }
 
-    const makeContainer = () => ({
-        addChild: vi.fn(),
-        removeChild: vi.fn(),
-        removeChildren: vi.fn(),
-        destroy: vi.fn(),
-        x: 0,
-        y: 0,
-    })
+    const makeContainer = function () {
+        return {
+            addChild: vi.fn(),
+            removeChild: vi.fn(),
+            removeChildren: vi.fn(),
+            destroy: vi.fn(),
+            x: 0,
+            y: 0,
+        }
+    }
 
-    const makeApp = () => {
+    const makeApp = function () {
         const canvas = document.createElement('canvas')
         Object.defineProperty(canvas, 'style', {
             value: { border: '', borderRadius: '' },
@@ -61,11 +63,13 @@ vi.mock('pixi.js', () => {
         Container: vi.fn(makeContainer),
         Graphics: vi.fn(makeGraphics),
         Assets: { load: vi.fn() },
-        Text: vi.fn(() => ({
-            anchor: { set: vi.fn() },
-            position: { set: vi.fn() },
-            destroy: vi.fn(),
-        })),
+        Text: vi.fn(function () {
+            return {
+                anchor: { set: vi.fn() },
+                position: { set: vi.fn() },
+                destroy: vi.fn(),
+            }
+        }),
         Sprite: vi.fn(),
         Texture: { EMPTY: {} },
     }

@@ -25,9 +25,9 @@ vi.mock('./AsteroidDriftRenderer', () => {
     }
 
     return {
-        AsteroidDriftRenderer: vi
-            .fn()
-            .mockImplementation(() => new MockAsteroidDriftRenderer()),
+        AsteroidDriftRenderer: vi.fn().mockImplementation(function () {
+            return new MockAsteroidDriftRenderer()
+        }),
         createAsteroidDriftRendererConfig: vi.fn(() => ({
             type: 'canvas',
             container: '#asteroid-drift-canvas',
@@ -135,9 +135,9 @@ describe('initAsteroidDriftGameFramework', () => {
             render: vi.fn(),
             getApp: vi.fn(() => ({ canvas: document.createElement('canvas') })),
         }
-        vi.mocked(AsteroidDriftRenderer).mockImplementationOnce(
-            () => failedRenderer as unknown as AsteroidDriftRenderer
-        )
+        vi.mocked(AsteroidDriftRenderer).mockImplementationOnce(function () {
+            return failedRenderer as unknown as AsteroidDriftRenderer
+        })
 
         expect(
             await initAsteroidDriftGameFramework(getContainer())

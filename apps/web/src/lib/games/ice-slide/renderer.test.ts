@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 vi.mock('pixi.js', () => {
-    const makeGraphics = () => {
+    const makeGraphics = function () {
         const g: Record<string, unknown> = {}
         for (const m of [
             'clear',
@@ -17,7 +17,7 @@ vi.mock('pixi.js', () => {
         }
         return g
     }
-    const makeApp = () => {
+    const makeApp = function () {
         const canvas = document.createElement('canvas')
         Object.defineProperty(canvas, 'style', {
             value: {
@@ -123,7 +123,7 @@ describe('ice-slide renderer', () => {
 
     it('throws a wrapped error and clears the container when PixiJS init fails', async () => {
         container.appendChild(document.createElement('div'))
-        vi.mocked(Application).mockImplementationOnce(() => {
+        vi.mocked(Application).mockImplementationOnce(function () {
             throw new Error('pixi exploded')
         })
         await expect(setupPixiJS(container, 1, 1, 48)).rejects.toThrow(
@@ -139,9 +139,9 @@ describe('ice-slide renderer', () => {
             stage: { addChild: vi.fn() },
             destroy: vi.fn(),
         }
-        vi.mocked(Application).mockImplementationOnce(
-            () => failingApp as unknown as Application
-        )
+        vi.mocked(Application).mockImplementationOnce(function () {
+            return failingApp as unknown as Application
+        })
         await expect(setupPixiJS(container, 1, 1, 48)).rejects.toThrow(
             'Failed to initialize PixiJS'
         )

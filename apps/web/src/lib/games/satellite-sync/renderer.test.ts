@@ -25,7 +25,9 @@ vi.mock('pixi.js', () => {
         destroy: vi.fn(),
     }
     return {
-        Application: vi.fn(() => mockApp),
+        Application: vi.fn(function () {
+            return mockApp
+        }),
         Graphics: vi.fn(function (this: unknown) {
             return {
                 clear: vi.fn(),
@@ -251,15 +253,14 @@ describe('render', () => {
 describe('setupScene error path', () => {
     it('clears the container and rethrows when PixiJS init fails', async () => {
         const pixi = await import('pixi.js')
-        vi.mocked(pixi.Application).mockImplementationOnce(
-            () =>
-                ({
-                    init: vi.fn().mockRejectedValue(new Error('no webgl')),
-                    canvas: document.createElement('canvas'),
-                    stage: { addChild: vi.fn() },
-                    destroy: vi.fn(),
-                }) as unknown as Application
-        )
+        vi.mocked(pixi.Application).mockImplementationOnce(function () {
+            return {
+                init: vi.fn().mockRejectedValue(new Error('no webgl')),
+                canvas: document.createElement('canvas'),
+                stage: { addChild: vi.fn() },
+                destroy: vi.fn(),
+            } as unknown as Application
+        })
         const container = document.createElement('div')
         // Pre-populate so the catch-block cleanup loop has children to remove.
         container.appendChild(document.createElement('div'))

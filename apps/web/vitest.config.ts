@@ -9,6 +9,10 @@ import { resolve } from 'path'
 type VitestUserConfig = Parameters<typeof defineConfig>[0]
 
 const vitestConfig: VitestUserConfig = {
+    // `getViteConfig` resolves the Vite root to process.cwd(), so under the root
+    // workspace config (cwd = repo root) the `src/**` globs below matched
+    // nothing: the project silently ran zero tests and reported 0% coverage.
+    root: __dirname,
     // Islands (.tsx) compile with the automatic JSX runtime in both the Astro
     // build and tests; without this, the classic transform needs a React
     // import in every test file.

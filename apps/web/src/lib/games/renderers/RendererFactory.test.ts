@@ -5,14 +5,16 @@ import { PixiJSRenderer } from './PixiJSRenderer'
 
 // Mock PixiJSRenderer to avoid needing WebGL
 vi.mock('./PixiJSRenderer', () => {
-    const MockPixiJSRenderer = vi
-        .fn()
-        .mockImplementation((config: unknown) => ({
+    const MockPixiJSRenderer = vi.fn().mockImplementation(function (
+        config: unknown
+    ) {
+        return {
             config,
             initialize: vi.fn().mockResolvedValue(undefined),
             isReady: vi.fn().mockReturnValue(false),
             destroy: vi.fn(),
-        }))
+        }
+    })
     return { PixiJSRenderer: MockPixiJSRenderer }
 })
 

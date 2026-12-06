@@ -11,41 +11,45 @@ vi.mock('@/lib/services/scoreService', () => ({
 
 // Mock BejeweledGame
 vi.mock('@cetus/games/bejeweled/game', () => ({
-    BejeweledGame: vi.fn().mockImplementation(() => ({
-        start: vi.fn(),
-        pause: vi.fn(),
-        resume: vi.fn(),
-        end: vi.fn().mockResolvedValue(undefined),
-        reset: vi.fn(),
-        getState: vi.fn(() => ({
-            score: 0,
-            timeRemaining: 60,
-            isActive: false,
-            isPaused: false,
-            isGameOver: false,
-            gameStarted: false,
-            grid: [],
-            selectedCell: null,
-            combo: 0,
-        })),
-        destroy: vi.fn(),
-        on: vi.fn(),
-        off: vi.fn(),
-        setAnimator: vi.fn(),
-        clickCell: vi.fn(),
-    })),
+    BejeweledGame: vi.fn().mockImplementation(function () {
+        return {
+            start: vi.fn(),
+            pause: vi.fn(),
+            resume: vi.fn(),
+            end: vi.fn().mockResolvedValue(undefined),
+            reset: vi.fn(),
+            getState: vi.fn(() => ({
+                score: 0,
+                timeRemaining: 60,
+                isActive: false,
+                isPaused: false,
+                isGameOver: false,
+                gameStarted: false,
+                grid: [],
+                selectedCell: null,
+                combo: 0,
+            })),
+            destroy: vi.fn(),
+            on: vi.fn(),
+            off: vi.fn(),
+            setAnimator: vi.fn(),
+            clickCell: vi.fn(),
+        }
+    }),
 }))
 
 // Mock BejeweledRenderer
 vi.mock('./renderer', () => ({
-    BejeweledRenderer: vi.fn().mockImplementation(() => ({
-        initialize: vi.fn().mockResolvedValue(undefined),
-        render: vi.fn(),
-        cleanup: vi.fn(),
-        cancelAnimations: vi.fn(),
-        setPaused: vi.fn(),
-        setCellClickCallback: vi.fn(),
-    })),
+    BejeweledRenderer: vi.fn().mockImplementation(function () {
+        return {
+            initialize: vi.fn().mockResolvedValue(undefined),
+            render: vi.fn(),
+            cleanup: vi.fn(),
+            cancelAnimations: vi.fn(),
+            setPaused: vi.fn(),
+            setCellClickCallback: vi.fn(),
+        }
+    }),
 }))
 
 function setupDOM() {

@@ -52,9 +52,9 @@ vi.mock('./SignalSwitchRenderer', () => {
     }
 
     return {
-        SignalSwitchRenderer: vi
-            .fn()
-            .mockImplementation(() => new MockSignalSwitchRenderer()),
+        SignalSwitchRenderer: vi.fn().mockImplementation(function () {
+            return new MockSignalSwitchRenderer()
+        }),
         createSignalSwitchRendererConfig: vi.fn(() => ({
             type: 'canvas',
             container: '#signal-switch-canvas',
@@ -168,9 +168,9 @@ describe('initSignalSwitchGameFramework', () => {
             getApp: vi.fn(() => ({ canvas: document.createElement('canvas') })),
         }
         const { SignalSwitchRenderer } = await import('./SignalSwitchRenderer')
-        vi.mocked(SignalSwitchRenderer).mockImplementationOnce(
-            () => failedRenderer as never
-        )
+        vi.mocked(SignalSwitchRenderer).mockImplementationOnce(function () {
+            return failedRenderer as never
+        })
 
         expect(
             await initSignalSwitchGameFramework(getContainer())

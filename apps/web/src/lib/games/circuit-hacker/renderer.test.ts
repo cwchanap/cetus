@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 vi.mock('pixi.js', () => {
-    const makeGraphics = () => {
+    const makeGraphics = function () {
         const g: Record<string, unknown> = { alpha: 1, x: 0, y: 0 }
         for (const m of [
             'clear',
@@ -19,7 +19,7 @@ vi.mock('pixi.js', () => {
         g['destroy'] = vi.fn()
         return g
     }
-    const makeApp = () => {
+    const makeApp = function () {
         const canvas = document.createElement('canvas')
         Object.defineProperty(canvas, 'style', {
             value: { border: '', borderRadius: '', boxShadow: '' },
@@ -34,7 +34,9 @@ vi.mock('pixi.js', () => {
     }
     return {
         Application: vi.fn(makeApp),
-        Container: vi.fn(() => ({ addChild: vi.fn(), destroy: vi.fn() })),
+        Container: vi.fn(function () {
+            return { addChild: vi.fn(), destroy: vi.fn() }
+        }),
         Graphics: vi.fn(makeGraphics),
     }
 })
@@ -104,7 +106,7 @@ describe('circuit-hacker renderer', () => {
     it('throws a wrapped error and cleans the container when PixiJS init fails', async () => {
         // Append a dummy child to verify the catch block clears the container
         container.appendChild(document.createElement('div'))
-        vi.mocked(Application).mockImplementationOnce(() => {
+        vi.mocked(Application).mockImplementationOnce(function () {
             throw new Error('pixi exploded')
         })
         await expect(setupPixiJS(container, 1, 1, 48)).rejects.toThrow(

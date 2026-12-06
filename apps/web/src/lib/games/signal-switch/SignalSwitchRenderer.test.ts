@@ -9,7 +9,7 @@ import {
 } from 'vitest'
 
 vi.mock('pixi.js', () => {
-    const makeGraphics = () => {
+    const makeGraphics = function () {
         const graphic: Record<string, unknown> = {
             alpha: 1,
             x: 0,
@@ -31,29 +31,37 @@ vi.mock('pixi.js', () => {
         return graphic
     }
 
-    const makeApp = () => ({
-        init: vi.fn().mockResolvedValue(undefined),
-        canvas: document.createElement('canvas'),
-        stage: {
-            addChild: vi.fn(),
-            removeChild: vi.fn(),
-            removeChildren: vi.fn(),
-        },
-        renderer: { resize: vi.fn() },
-        destroy: vi.fn(),
-    })
+    const makeApp = function () {
+        return {
+            init: vi.fn().mockResolvedValue(undefined),
+            canvas: document.createElement('canvas'),
+            stage: {
+                addChild: vi.fn(),
+                removeChild: vi.fn(),
+                removeChildren: vi.fn(),
+            },
+            renderer: { resize: vi.fn() },
+            destroy: vi.fn(),
+        }
+    }
 
     return {
         Application: vi.fn(makeApp),
         Graphics: vi.fn(makeGraphics),
-        Container: vi.fn(() => ({
-            addChild: vi.fn(),
-            removeChild: vi.fn(),
-            removeChildren: vi.fn(),
-            destroy: vi.fn(),
-        })),
-        Sprite: vi.fn(() => ({ destroy: vi.fn(), texture: null })),
-        Text: vi.fn(() => ({ text: '', destroy: vi.fn() })),
+        Container: vi.fn(function () {
+            return {
+                addChild: vi.fn(),
+                removeChild: vi.fn(),
+                removeChildren: vi.fn(),
+                destroy: vi.fn(),
+            }
+        }),
+        Sprite: vi.fn(function () {
+            return { destroy: vi.fn(), texture: null }
+        }),
+        Text: vi.fn(function () {
+            return { text: '', destroy: vi.fn() }
+        }),
         Assets: { load: vi.fn() },
     }
 })
