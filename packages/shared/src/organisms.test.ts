@@ -1,11 +1,12 @@
 import { describe, it, expect } from 'vitest'
-import { GAMES, GameID } from './games'
+import { GAMES, GameID, type Game } from './games'
 import {
     ORGANISM_BY_GAME,
     getOrganism,
     getDepth,
     getGamesByDepth,
     getFeaturedGames,
+    getCatalogNumber,
     FEATURED_GAME_IDS,
     DEPTH_LABELS,
     type OrganismShape,
@@ -114,5 +115,38 @@ describe('organism registry', () => {
                 })
             }
         }
+    })
+})
+
+describe('getCatalogNumber', () => {
+    it('numbers every active game 1..N in depth-zone registry order', () => {
+        const catalog = [
+            ...getGamesByDepth('shallow'),
+            ...getGamesByDepth('mid'),
+            ...getGamesByDepth('abyssal'),
+        ]
+        catalog.forEach((g, i) => {
+            expect(getCatalogNumber(g.id)).toBe(i + 1)
+        })
+    })
+
+    it('returns undefined for an unknown id', () => {
+        expect(getCatalogNumber('not_a_game' as GameID)).toBeUndefined()
+    })
+
+    it('returns undefined for an inactive game in a custom games array', () => {
+        // Deactivate the first catalog game (bejeweled, shallow zone).
+        const games: Game[] = GAMES.map(g =>
+            g.id === GameID.BEJEWELED ? { ...g, isActive: false } : g
+        )
+        expect(getCatalogNumber(GameID.BEJEWELED, games)).toBeUndefined()
+        // Numbering stays contiguous — the inactive slot is skipped, not padded.
+        expect(getCatalogNumber(GameID.QUICK_MATH, games)).toBe(1)
+    })
+
+    it('assigns the pilot catalog numbers (snake 13, circuit_hacker 15, mine_grid 23)', () => {
+        expect(getCatalogNumber(GameID.SNAKE)).toBe(13)
+        expect(getCatalogNumber(GameID.CIRCUIT_HACKER)).toBe(15)
+        expect(getCatalogNumber(GameID.MINE_GRID)).toBe(23)
     })
 })

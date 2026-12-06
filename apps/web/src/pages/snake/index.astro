@@ -1,16 +1,16 @@
 ---
 import AppLayout from '@/layouts/AppLayout.astro'
 import SnakeScreen from '@/components/islands/games/SnakeScreen'
+import GameBar from '@/components/ui/GameBar.astro'
 ---
 
 <AppLayout
   title="Snake - Cetus Minigames"
   description="Grow your snake by eating food - survive for 60 seconds!"
-  navigation={[
-    { href: '/', label: 'Home' },
-    { href: '#', label: 'Snake' },
-  ]}
   includeFooter={false}
 >
+  <Fragment slot="header">
+    <GameBar />
+  </Fragment>
   <SnakeScreen client:load />
 </AppLayout>

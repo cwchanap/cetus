@@ -7,6 +7,7 @@ import { SpecimenCard } from '@cetus/ui/components/specimen-card'
 import { getAllGames } from '@cetus/shared/games'
 import {
   getGamesByDepth,
+  getCatalogNumber,
   getFeaturedGames,
   DEPTH_LABELS,
   type DepthZone,
@@ -16,15 +17,6 @@ const games = getAllGames()
 const featured = getFeaturedGames(games)
 const zones: DepthZone[] = ['shallow', 'mid', 'abyssal']
 const gameCount = games.length
-
-// Catalog numbers run 01..N (N = games.length), assigned within each zone in registry order.
-const catalogIndex = new Map<string, number>()
-let n = 1
-for (const z of zones) {
-  for (const g of getGamesByDepth(z, games)) {
-    catalogIndex.set(g.id, n++)
-  }
-}
 ---
 
 <AppLayout
@@ -74,9 +66,10 @@ for (const z of zones) {
           {
             featured.map(g => (
               <li class="min-w-[78%] snap-center sm:min-w-0">
+                {/* The homepage renders only active games, so the ?? 0 fallback is unreachable. */}
                 <SpecimenCard
                   game={g}
-                  catalogNumber={catalogIndex.get(g.id) ?? 0}
+                  catalogNumber={getCatalogNumber(g.id) ?? 0}
                 />
               </li>
             ))
@@ -120,7 +113,7 @@ for (const z of zones) {
                   <li>
                     <SpecimenCard
                       game={g}
-                      catalogNumber={catalogIndex.get(g.id) ?? 0}
+                      catalogNumber={getCatalogNumber(g.id) ?? 0}
                     />
                   </li>
                 ))}

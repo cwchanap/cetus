@@ -75,6 +75,25 @@ export function getGamesByDepth(
     return games.filter(g => g.depth === zone && g.isActive)
 }
 
+// Homepage catalog numbering: 1..N within each zone in registry order.
+const DEPTH_ORDER: DepthZone[] = ['shallow', 'mid', 'abyssal']
+
+export function getCatalogNumber(
+    id: GameID,
+    games: Game[] = GAMES
+): number | undefined {
+    let n = 1
+    for (const zone of DEPTH_ORDER) {
+        for (const g of getGamesByDepth(zone, games)) {
+            if (g.id === id) {
+                return n
+            }
+            n++
+        }
+    }
+    return undefined
+}
+
 export function getFeaturedGames(games: Game[] = GAMES): Game[] {
     const byId = new Map(games.map(g => [g.id, g]))
     return FEATURED_GAME_IDS.map(id => byId.get(id)).filter((g): g is Game =>
