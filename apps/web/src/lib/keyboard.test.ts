@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest'
-import { isEditableTarget } from './keyboard'
+import { describe, it, expect, afterEach } from 'vitest'
+import { isEditableTarget, isGameKeyBlocked } from './keyboard'
 
 describe('isEditableTarget', () => {
     it('recognizes form controls as editable keyboard targets', () => {
@@ -8,5 +8,61 @@ describe('isEditableTarget', () => {
         expect(isEditableTarget(document.createElement('select'))).toBe(true)
         expect(isEditableTarget(document.createElement('div'))).toBe(false)
         expect(isEditableTarget(null)).toBe(false)
+    })
+})
+
+describe('isGameKeyBlocked', () => {
+    afterEach(() => {
+        document.body.innerHTML = ''
+    })
+
+    /** Dispatch a real keydown on an element and return that event. */
+    function keyDownOn(target: Element): KeyboardEvent {
+        const event = new KeyboardEvent('keydown', {
+            key: 'p',
+            bubbles: true,
+        })
+        target.dispatchEvent(event)
+        return event
+    }
+
+    it('blocks keys while any dialog is open', () => {
+        const dialog = document.createElement('dialog')
+        document.body.append(dialog)
+        expect(isGameKeyBlocked(keyDownOn(document.body))).toBe(false)
+        dialog.setAttribute('open', '')
+        expect(isGameKeyBlocked(keyDownOn(document.body))).toBe(true)
+        dialog.removeAttribute('open')
+        expect(isGameKeyBlocked(keyDownOn(document.body))).toBe(false)
+    })
+
+    it('blocks already-handled events', () => {
+        const event = new KeyboardEvent('keydown', {
+            key: 'p',
+            cancelable: true,
+        })
+        event.preventDefault()
+        expect(isGameKeyBlocked(event)).toBe(true)
+    })
+
+    it('blocks editable targets', () => {
+        const input = document.createElement('input')
+        document.body.append(input)
+        expect(isGameKeyBlocked(keyDownOn(input))).toBe(true)
+    })
+
+    it('blocks button and anchor descendants', () => {
+        document.body.innerHTML =
+            '<button id="b">Go</button><a id="a" href="/">Home</a>'
+        expect(isGameKeyBlocked(keyDownOn(document.getElementById('b')!))).toBe(
+            true
+        )
+        expect(isGameKeyBlocked(keyDownOn(document.getElementById('a')!))).toBe(
+            true
+        )
+    })
+
+    it('lets plain targets through when nothing blocks them', () => {
+        expect(isGameKeyBlocked(keyDownOn(document.body))).toBe(false)
     })
 })

@@ -1,0 +1,441 @@
+/* Standard game shell (HPA-1293): layout bands, HUD, board sizing and the
+   persistent game sheet dialog. Composition, spacing and color roles follow
+   the approved mockup (standard-game-layout-mockup.html) expressed with the
+   existing --cetus-* tokens — never redeclared here (theme.css is the only
+   token source). */
+
+/* ---------- shell layout ---------- */
+
+.std-shell {
+  display: flex;
+  flex-direction: column;
+  /* The 56px GameBar renders above the shell, provided by the page. */
+  min-height: 100vh;
+  min-height: calc(100dvh - 56px);
+  color: var(--cetus-ink);
+}
+
+.std-kicker {
+  font: 500 10px/1.4 var(--font-mono);
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--cetus-accent);
+}
+
+/* title row */
+.std-trow {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 32px 14px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.std-trow-text {
+  min-width: 0;
+}
+
+.std-title {
+  font: 400 32px/1.05 var(--cetus-display-font);
+  margin: 6px 0 0;
+}
+
+.std-tools {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* title-row icon buttons come as plain <button>s from the island */
+.std-tools button {
+  width: 40px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--cetus-hairline);
+  border-radius: 6px;
+  background: var(--cetus-surface);
+  color: var(--cetus-ink-muted);
+  cursor: pointer;
+  padding: 0;
+}
+
+.std-tools button svg {
+  width: 17px;
+  height: 17px;
+}
+
+/* HUD strip */
+.std-hud {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 32px;
+  border-block: 1px solid var(--cetus-hairline);
+  min-width: 0;
+  min-height: 0;
+}
+
+.std-hud-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 36px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.std-stat {
+  min-width: 0;
+}
+
+.std-stat-label {
+  display: block;
+  font: 500 9.5px/1.4 var(--font-mono);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--cetus-ink-muted);
+}
+
+.std-stat-value {
+  font: 400 19px/1.2 var(--font-mono);
+  margin-top: 3px;
+}
+
+.std-stat-big {
+  font: 400 38px/1 var(--cetus-display-font);
+}
+
+/* thin clamped timer bar */
+.std-tbar {
+  height: 3px;
+  background: var(--cetus-hairline);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.std-tbar-fill {
+  display: block;
+  height: 100%;
+  background: var(--cetus-accent);
+}
+
+/* board stage: the flexible child; the host is a square sized by BOTH the
+   available inline and the remaining block size via container units */
+.std-stage {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  container-type: size;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px 16px;
+}
+
+.std-board-host {
+  width: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  aspect-ratio: 1;
+  border: 1px solid var(--cetus-hairline);
+  border-radius: 6px;
+  background: var(--cetus-surface);
+  overflow: hidden;
+  min-width: 0;
+  min-height: 0;
+}
+
+@supports (width: 1cqw) {
+  /* Container units unsupported → the width:100% + aspect-ratio fallback
+     above still shows a board capped to the stage. */
+  .std-board-host {
+    width: min(100cqw, 100cqh);
+  }
+}
+
+/* desktop-only keyboard hint */
+.std-hint {
+  font: 400 11px/1.4 var(--font-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--cetus-ink-muted);
+  text-align: center;
+  padding: 0 16px 14px;
+}
+
+/* control dock */
+.std-dock {
+  display: flex;
+  gap: 8px;
+  width: min(100%, 480px);
+  margin: 0 auto;
+  padding: 0 16px calc(14px + env(safe-area-inset-bottom, 0px));
+  min-width: 0;
+}
+
+/* phone: tighter bands, no hint (dock only) */
+@media (max-width: 640px) {
+  .std-trow {
+    padding: 14px 16px 10px;
+  }
+
+  .std-title {
+    font-size: 25px;
+  }
+
+  .std-hud {
+    padding: 10px 16px;
+  }
+
+  .std-hud-row {
+    gap: 22px;
+  }
+
+  .std-stat-big {
+    font-size: 32px;
+  }
+
+  .std-tools button {
+    width: 38px;
+    height: 38px;
+  }
+
+  .std-hint {
+    display: none;
+  }
+}
+
+/* ---------- game sheet dialog ---------- */
+
+dialog[data-game-sheet] {
+  width: min(430px, calc(100vw - 32px));
+  max-height: min(680px, calc(100dvh - 48px));
+  padding: 0;
+  border: 1px solid var(--cetus-hairline);
+  border-radius: 12px;
+  background: var(--cetus-surface);
+  color: var(--cetus-ink);
+}
+
+dialog[data-game-sheet]::backdrop {
+  background: rgba(2, 4, 8, 0.78);
+  backdrop-filter: blur(2px);
+}
+
+.std-sheet {
+  display: flex;
+  flex-direction: column;
+  max-height: min(680px, calc(100dvh - 48px));
+  min-height: 0;
+}
+
+/* the focused heading (tabIndex=-1, programmatic focus only) */
+.std-sheet-title {
+  font: 400 30px/1.1 var(--cetus-display-font);
+  margin: 0;
+  padding: 26px 26px 0;
+  outline: none;
+}
+
+.std-sheet-content {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 26px 26px;
+}
+
+.std-sheet-footer {
+  padding: 0 26px calc(20px + env(safe-area-inset-bottom, 0px));
+}
+
+/* sheet body pieces (shared by the content components) */
+
+.std-sheet-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding-top: 14px;
+}
+
+.std-label {
+  font: 500 9.5px/1.4 var(--font-mono);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--cetus-ink-muted);
+}
+
+.std-rules {
+  list-style: none;
+  margin: 18px 0 0;
+  padding: 0;
+  border-top: 1px solid var(--cetus-hairline);
+}
+
+.std-rules li {
+  display: flex;
+  gap: 14px;
+  align-items: baseline;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--cetus-hairline);
+  font-size: 14px;
+  color: var(--cetus-ink-muted);
+}
+
+.std-rule-no {
+  font: 500 11px/1.4 var(--font-mono);
+  letter-spacing: 0.1em;
+  color: var(--cetus-accent);
+  flex-shrink: 0;
+}
+
+.std-option {
+  margin-top: 18px;
+}
+
+.std-sheet-error {
+  margin-top: 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--cetus-accent-3);
+  border-radius: 6px;
+  color: var(--cetus-ink);
+}
+
+.std-sheet-settings {
+  margin-top: 18px;
+  border-top: 1px solid var(--cetus-hairline);
+  padding-top: 14px;
+}
+
+.std-score-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--cetus-hairline);
+}
+
+.std-score-value {
+  font: 400 54px/1 var(--cetus-display-font);
+}
+
+.std-record {
+  color: var(--cetus-accent-3);
+  font: 600 10px/1.4 var(--font-mono);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+.std-rows {
+  margin: 0;
+}
+
+.std-rows > div {
+  display: flex;
+  justify-content: space-between;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--cetus-hairline);
+}
+
+.std-rows dt {
+  font-size: 14px;
+  color: var(--cetus-ink-muted);
+}
+
+.std-rows dd {
+  margin: 0;
+  font: 400 14px/1.4 var(--font-mono);
+  color: var(--cetus-ink);
+}
+
+.std-save-status {
+  margin-top: 12px;
+  font: 400 11px/1.4 var(--font-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--cetus-ink-muted);
+}
+
+.std-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.std-pair {
+  display: flex;
+  gap: 8px;
+}
+
+.std-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 8px;
+  font:
+    600 15px/1.2 Inter,
+    system-ui,
+    sans-serif;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  padding: 0;
+}
+
+.std-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.std-btn-primary {
+  width: 100%;
+  height: 52px;
+  background: var(--cetus-accent);
+  color: var(--cetus-page-bg);
+}
+
+.std-btn-secondary {
+  flex: 1;
+  height: 44px;
+  border: 1px solid var(--cetus-hairline);
+  background: transparent;
+  color: var(--cetus-ink);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+/* phone: bottom sheet pinned to the bottom, rounded top corners,
+   safe-area padding, internal scroll */
+@media (max-width: 640px) {
+  dialog[data-game-sheet] {
+    width: 100vw;
+    max-width: 100vw;
+    margin: auto auto 0;
+    border-radius: 20px 20px 0 0;
+    border-bottom: 0;
+    max-height: calc(100dvh - 96px);
+  }
+
+  .std-sheet {
+    max-height: calc(100dvh - 96px);
+  }
+
+  .std-sheet-title {
+    padding: 14px 20px 0;
+    font-size: 26px;
+  }
+
+  .std-sheet-content {
+    padding: 0 20px 20px;
+  }
+
+  .std-sheet-footer {
+    padding: 0 20px calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+}
