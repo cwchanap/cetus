@@ -10,9 +10,11 @@ vi.mock('@/lib/services/scoreService', () => ({
     }),
 }))
 
-// Mock SnakeGame
+// Mock SnakeGame — the implementation must be a `function` (not an arrow)
+// so `new SnakeGame(...)` in the initializer constructs it under vitest
+// 5.1.2 (HPA-1293).
 vi.mock('@cetus/games/snake/SnakeGame', () => ({
-    SnakeGame: vi.fn().mockImplementation(function () {
+    SnakeGame: vi.fn(function mockedSnakeGame() {
         return {
             start: vi.fn(),
             pause: vi.fn(),
@@ -53,9 +55,10 @@ vi.mock('@cetus/games/snake/SnakeGame', () => ({
     },
 }))
 
-// Mock SnakeRenderer
+// Mock SnakeRenderer — function implementation so `new SnakeRenderer(...)`
+// constructs it under vitest 5.1.2 (HPA-1293).
 vi.mock('./SnakeRenderer', () => ({
-    SnakeRenderer: vi.fn().mockImplementation(function () {
+    SnakeRenderer: vi.fn(function mockedSnakeRenderer() {
         return {
             initialize: vi.fn().mockResolvedValue(undefined),
             render: vi.fn(),
@@ -139,16 +142,18 @@ describe('initSnakeGameFramework', () => {
     describe('initialization', () => {
         it('should return undefined when renderer initialization fails', async () => {
             const { SnakeRenderer } = await import('./SnakeRenderer')
-            vi.mocked(SnakeRenderer).mockImplementationOnce(function () {
-                return {
-                    initialize: vi
-                        .fn()
-                        .mockRejectedValue(new Error('PixiJS failed')),
-                    render: vi.fn(),
-                    cleanup: vi.fn(),
-                    getApp: vi.fn(() => null),
-                } as any
-            })
+            vi.mocked(SnakeRenderer).mockImplementationOnce(
+                function failedRenderer() {
+                    return {
+                        initialize: vi
+                            .fn()
+                            .mockRejectedValue(new Error('PixiJS failed')),
+                        render: vi.fn(),
+                        cleanup: vi.fn(),
+                        getApp: vi.fn(() => null),
+                    } as any
+                }
+            )
 
             const res = await initSnakeGameFramework(getContainer())
             expect(res).toBeUndefined()
@@ -327,6 +332,85 @@ describe('initSnakeGameFramework', () => {
             )
             expect(gameMock.resume).toHaveBeenCalled()
         })
+
+        describe('keyboard guard (isGameKeyBlocked)', () => {
+            async function getActiveGameMock() {
+                const { SnakeGame } =
+                    await import('@cetus/games/snake/SnakeGame')
+                result = await initSnakeGameFramework(getContainer())
+                const gameMock = vi.mocked(SnakeGame).mock.results[0].value
+                vi.mocked(gameMock.getState).mockReturnValue({
+                    ...gameMock.getState(),
+                    gameStarted: true,
+                    isGameOver: false,
+                    isPaused: false,
+                } as any)
+                return gameMock
+            }
+
+            it('does not steer from a focused button (and leaves the event unhandled)', async () => {
+                const gameMock = await getActiveGameMock()
+                const button = document.createElement('button')
+                document.body.append(button)
+                button.focus()
+
+                const event = new KeyboardEvent('keydown', {
+                    key: 'ArrowUp',
+                    cancelable: true,
+                    bubbles: true,
+                })
+                button.dispatchEvent(event)
+
+                expect(gameMock.changeDirection).not.toHaveBeenCalled()
+                // The guard bails BEFORE the game handler claims the key,
+                // so the button keeps its own keyboard activation.
+                expect(event.defaultPrevented).toBe(false)
+            })
+
+            it('does not steer from a link target', async () => {
+                const gameMock = await getActiveGameMock()
+                const anchor = document.createElement('a')
+                anchor.setAttribute('href', '/')
+                document.body.append(anchor)
+                anchor.focus()
+
+                anchor.dispatchEvent(
+                    new KeyboardEvent('keydown', {
+                        key: 'w',
+                        bubbles: true,
+                    })
+                )
+                expect(gameMock.changeDirection).not.toHaveBeenCalled()
+            })
+
+            it('does not toggle pause while a dialog is open', async () => {
+                const gameMock = await getActiveGameMock()
+                const dialog = document.createElement('dialog')
+                dialog.setAttribute('open', '')
+                document.body.append(dialog)
+
+                document.dispatchEvent(
+                    new KeyboardEvent('keydown', { key: 'p', bubbles: true })
+                )
+                expect(gameMock.pause).not.toHaveBeenCalled()
+                expect(gameMock.resume).not.toHaveBeenCalled()
+            })
+
+            it('still steers from the focused board host (no dialog open)', async () => {
+                const gameMock = await getActiveGameMock()
+                const host = getContainer()
+                host.setAttribute('tabindex', '-1')
+                host.focus()
+
+                host.dispatchEvent(
+                    new KeyboardEvent('keydown', {
+                        key: 'ArrowUp',
+                        bubbles: true,
+                    })
+                )
+                expect(gameMock.changeDirection).toHaveBeenCalledWith('up')
+            })
+        })
     })
 
     describe('callbacks pass-through', () => {
@@ -454,16 +538,18 @@ describe('initSnakeGameFramework', () => {
             const mockParentNode = { removeChild: mockRemoveChild }
             const mockCanvas = { style: {}, parentNode: mockParentNode }
 
-            vi.mocked(SnakeRenderer).mockImplementationOnce(function () {
-                return {
-                    initialize: vi
-                        .fn()
-                        .mockRejectedValue(new Error('PixiJS failed')),
-                    render: vi.fn(),
-                    cleanup: vi.fn(),
-                    getApp: vi.fn(() => ({ canvas: mockCanvas })),
-                } as any
-            })
+            vi.mocked(SnakeRenderer).mockImplementationOnce(
+                function canvasRenderer() {
+                    return {
+                        initialize: vi
+                            .fn()
+                            .mockRejectedValue(new Error('PixiJS failed')),
+                        render: vi.fn(),
+                        cleanup: vi.fn(),
+                        getApp: vi.fn(() => ({ canvas: mockCanvas })),
+                    } as any
+                }
+            )
 
             const res = await initSnakeGameFramework(getContainer())
             expect(res).toBeUndefined()
@@ -477,18 +563,20 @@ describe('initSnakeGameFramework', () => {
                 .mockImplementation(() => {})
             const mockCanvas = { style: {}, parentNode: null }
 
-            vi.mocked(SnakeRenderer).mockImplementationOnce(function () {
-                return {
-                    initialize: vi
-                        .fn()
-                        .mockRejectedValue(new Error('PixiJS failed')),
-                    render: vi.fn(),
-                    cleanup: vi.fn().mockImplementation(() => {
-                        throw new Error('cleanup error')
-                    }),
-                    getApp: vi.fn(() => ({ canvas: mockCanvas })),
-                } as any
-            })
+            vi.mocked(SnakeRenderer).mockImplementationOnce(
+                function throwingCleanupRenderer() {
+                    return {
+                        initialize: vi
+                            .fn()
+                            .mockRejectedValue(new Error('PixiJS failed')),
+                        render: vi.fn(),
+                        cleanup: vi.fn().mockImplementation(() => {
+                            throw new Error('cleanup error')
+                        }),
+                        getApp: vi.fn(() => ({ canvas: mockCanvas })),
+                    } as any
+                }
+            )
 
             const res = await initSnakeGameFramework(getContainer())
             expect(res).toBeUndefined()
@@ -550,16 +638,18 @@ describe('initSnakeGameFramework', () => {
     describe('branch coverage: non-Error throw', () => {
         it('should handle non-Error thrown during renderer.initialize (line 57 false branch)', async () => {
             const { SnakeRenderer } = await import('./SnakeRenderer')
-            vi.mocked(SnakeRenderer).mockImplementationOnce(function () {
-                return {
-                    initialize: vi
-                        .fn()
-                        .mockRejectedValue('string error not an Error'),
-                    render: vi.fn(),
-                    cleanup: vi.fn(),
-                    getApp: vi.fn(() => null),
-                } as any
-            })
+            vi.mocked(SnakeRenderer).mockImplementationOnce(
+                function stringErrorRenderer() {
+                    return {
+                        initialize: vi
+                            .fn()
+                            .mockRejectedValue('string error not an Error'),
+                        render: vi.fn(),
+                        cleanup: vi.fn(),
+                        getApp: vi.fn(() => null),
+                    } as any
+                }
+            )
 
             const res = await initSnakeGameFramework(getContainer())
             // Non-Error string → new Error(String(error)) path (line 57 false branch)

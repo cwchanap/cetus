@@ -16,6 +16,7 @@ import {
   type BaseGameStats,
 } from '@cetus/games'
 import { GameID } from '@cetus/shared/games'
+import { installDialogStubs } from '@/test/dialog-stubs'
 
 const { initSnakeGameFrameworkMock } = vi.hoisted(() => ({
   initSnakeGameFrameworkMock: vi.fn(),
@@ -60,18 +61,54 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
   }
 
   cleanup(): void {}
+
+  // The D-pad calls this on the real SnakeGame; the island test only needs
+  // to observe the call.
+  changeDirection = vi.fn()
 }
 
 type WindowWithSnakeGame = Window & {
   snakeGame?: { cleanup: () => void }
 }
 
+function sheetDialog(): HTMLDialogElement {
+  const dialog = document.querySelector('dialog[data-game-sheet]')
+  if (!dialog) {
+    throw new Error('sheet dialog missing')
+  }
+  return dialog as HTMLDialogElement
+}
+
+function boardHost(): HTMLElement {
+  const host = document.getElementById('snake-container')
+  if (!host) {
+    throw new Error('board host missing')
+  }
+  return host
+}
+
+async function renderStarted() {
+  const view = render(<SnakeScreen />)
+  await waitFor(() => {
+    expect(initSnakeGameFrameworkMock).toHaveBeenCalledTimes(1)
+  })
+  expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+  fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+  await waitFor(() => {
+    expect(sheetDialog().open).toBe(false)
+    expect(boardHost()).toHaveFocus()
+  })
+  return view
+}
+
 describe('SnakeScreen', () => {
   let stubGame: StubGame
   let cleanupMock: Mock
+  let restoreDialogStubs: () => void
 
   beforeEach(() => {
     vi.clearAllMocks()
+    restoreDialogStubs = installDialogStubs()
     stubGame = new StubGame(GameID.SNAKE, {
       duration: 60,
       pausable: true,
@@ -79,25 +116,36 @@ describe('SnakeScreen', () => {
       submitScore: vi.fn(async () => ({ success: true })),
     })
     cleanupMock = vi.fn()
-    initSnakeGameFrameworkMock.mockResolvedValue({
-      game: stubGame,
-      renderer: {},
-      cleanup: cleanupMock,
-      restart: () => stubGame.reset(),
-      getState: () => stubGame.getState(),
-      endGame: () => stubGame.end(),
-    })
+    // The mock mounts a real canvas on the host so tests can pin canvas
+    // identity across re-renders (a remount would produce a new element).
+    initSnakeGameFrameworkMock.mockImplementation(
+      async (container: HTMLElement) => {
+        const canvas = document.createElement('canvas')
+        container.appendChild(canvas)
+        return {
+          game: stubGame,
+          renderer: {},
+          cleanup: cleanupMock,
+          restart: () => stubGame.reset(),
+          getState: () => stubGame.getState(),
+          endGame: () => stubGame.end(),
+          canvas,
+        }
+      }
+    )
   })
 
   afterEach(() => {
     // Stops any timer interval a test started.
     stubGame?.destroy()
+    restoreDialogStubs()
+    document.body.innerHTML = ''
   })
 
   it('mounts the initializer on the ref host element and publishes the debug handle', async () => {
     const { container } = render(<SnakeScreen />)
 
-    // SSR/host markup keeps the frozen e2e selector.
+    // The shell host keeps the frozen e2e selector.
     const host = container.querySelector('#snake-container')
     expect(host).not.toBeNull()
 
@@ -108,73 +156,250 @@ describe('SnakeScreen', () => {
     expect((window as WindowWithSnakeGame).snakeGame).toBeDefined()
   })
 
-  it('starts the run through session actions and swaps start for end', async () => {
-    const { container } = render(<SnakeScreen />)
-    await waitFor(() => {
-      expect(initSnakeGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
+  it('shows the Start sheet first, disabled until the initializer mounts', async () => {
+    render(<SnakeScreen />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
+    const dialog = sheetDialog()
+    expect(dialog.open).toBe(true)
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Snake' })
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Start' })).toBeDisabled()
+    expect(screen.getAllByRole('listitem')).toHaveLength(3)
 
     await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-      expect(container.querySelector('#start-btn')).toHaveStyle({
-        display: 'none',
-      })
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
     })
-    expect(screen.getByRole('button', { name: 'End Game' })).toBeVisible()
   })
 
-  it('opens the overlay with the structured result stats after ending', async () => {
+  it('surfaces fatal init errors with a Retry that re-runs initialization', async () => {
+    initSnakeGameFrameworkMock.mockResolvedValue(undefined)
     render(<SnakeScreen />)
     await waitFor(() => {
-      expect(initSnakeGameFrameworkMock).toHaveBeenCalledTimes(1)
+      expect(screen.getByRole('alert')).toBeInTheDocument()
     })
+    expect(screen.getByRole('button', { name: 'Start' })).toBeDisabled()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-    })
-    stubGame.addScore(5, 'test')
-    fireEvent.click(screen.getByRole('button', { name: 'End Game' }))
-
-    const overlay = document.querySelector('#game-over-overlay')
-    await waitFor(() => {
-      expect(overlay).not.toHaveClass('hidden')
-    })
-    expect(document.querySelector('#final-score')?.textContent).toBe('5')
-    expect(document.querySelector('#final-length')?.textContent).toBe('7')
-    expect(document.querySelector('#final-foods')?.textContent).toBe('4')
-    expect(document.querySelector('#final-time')?.textContent).toBe('12s')
-  })
-
-  it('returns to idle from the overlay play-again button', async () => {
-    render(<SnakeScreen />)
-    await waitFor(() => {
-      expect(initSnakeGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
-
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'End Game' }))
-    await waitFor(() => {
-      expect(stubGame.getState().isGameOver).toBe(true)
-    })
-
-    fireEvent.click(
-      document.querySelector('#play-again-btn') as HTMLButtonElement
+    initSnakeGameFrameworkMock.mockImplementation(
+      async (container: HTMLElement) => {
+        container.appendChild(document.createElement('canvas'))
+        return {
+          game: stubGame,
+          renderer: {},
+          cleanup: cleanupMock,
+          restart: () => stubGame.reset(),
+          getState: () => stubGame.getState(),
+          endGame: () => stubGame.end(),
+        }
+      }
     )
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
 
-    // Legacy play-again reset to idle (overlay hidden); it never
-    // auto-restarted.
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    expect(initSnakeGameFrameworkMock).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('Start closes the dialog, focuses the board host and runs', async () => {
+    const { container } = await renderStarted()
+
+    expect(stubGame.getState().isActive).toBe(true)
+    expect(stubGame.getState().gameStarted).toBe(true)
+    // No board click needed: the host is already focused for arrow keys.
+    expect(container.querySelector('#snake-container')).toHaveFocus()
+    expect(screen.getByText('Score')).toBeInTheDocument()
+  })
+
+  it('keeps the canvas element identity across re-renders and resize', async () => {
+    await renderStarted()
+    const canvas = boardHost().querySelector('canvas')
+    expect(canvas).not.toBeNull()
+
+    // HUD re-render (score change) and a window resize must not remount.
+    stubGame.addScore(5, 'test')
+    fireEvent(window, new Event('resize'))
+    await waitFor(() => {
+      expect(screen.getByText('5')).toBeInTheDocument()
+    })
+    expect(boardHost().querySelector('canvas')).toBe(canvas)
+  })
+
+  it('the Pause tool opens the Pause sheet with the run paused', async () => {
+    await renderStarted()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')
+      expect(sheetDialog().open).toBe(true)
+    })
+    expect(stubGame.getState().isPaused).toBe(true)
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Paused' })
+    ).toBeInTheDocument()
+  })
+
+  it('Resume closes the dialog, resumes and refocuses the board host', async () => {
+    await renderStarted()
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    await waitFor(() => {
+      expect(stubGame.getState().isPaused).toBe(true)
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
+
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+      expect(stubGame.getState().isPaused).toBe(false)
+      expect(stubGame.getState().isActive).toBe(true)
+    })
+    expect(boardHost()).toHaveFocus()
+  })
+
+  it('P inside the Pause dialog resumes without the document handler', async () => {
+    await renderStarted()
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(true)
+    })
+    const documentListener = vi.fn()
+    document.addEventListener('keydown', documentListener)
+
+    const sheetBody = document.querySelector('.std-sheet-body')
+    if (!sheetBody) {
+      throw new Error('sheet body missing')
+    }
+    fireEvent.keyDown(sheetBody, { key: 'p' })
+
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(stubGame.getState().isPaused).toBe(false)
+    document.removeEventListener('keydown', documentListener)
+  })
+
+  it('Restart from Pause returns to the Start sheet without auto-start', async () => {
+    await renderStarted()
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(true)
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Restart' }))
+
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+      expect(sheetDialog().open).toBe(true)
+    })
+    expect(stubGame.getState().isActive).toBe(false)
+    expect(stubGame.getState().gameStarted).toBe(false)
+    expect(stubGame.getState().score).toBe(0)
+    expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+  })
+
+  it('End Game from the Pause sheet leads to Results via the finished run', async () => {
+    await renderStarted()
+    stubGame.addScore(5, 'test')
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(true)
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'End Game' }))
+
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    expect(stubGame.getState().isGameOver).toBe(true)
+    expect(document.querySelector('#final-score')?.textContent).toBe('5')
+    expect(screen.getByText('Final length')).toBeInTheDocument()
+    expect(screen.getByText('Food eaten')).toBeInTheDocument()
+    expect(screen.getByText('Survived')).toBeInTheDocument()
+  })
+
+  it('Results shows the score and the three terminal stats', async () => {
+    await renderStarted()
+    stubGame.addScore(9, 'test')
+    await stubGame.end()
+
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    expect(document.querySelector('#final-score')?.textContent).toBe('9')
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Run complete' })
+    ).toBeInTheDocument()
+    expect(screen.getByText('Final length')).toBeInTheDocument()
+    expect(screen.getByText('7')).toBeInTheDocument()
+    expect(screen.getByText('Food eaten')).toBeInTheDocument()
+    expect(screen.getByText('4')).toBeInTheDocument()
+    expect(screen.getByText('Survived')).toBeInTheDocument()
+    expect(screen.getByText('12s')).toBeInTheDocument()
+  })
+
+  it('Play again returns to the Start sheet with the game idle', async () => {
+    await renderStarted()
+    await stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
+
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
     expect(stubGame.getState().isActive).toBe(false)
     expect(stubGame.getState().isGameOver).toBe(false)
     expect(stubGame.getState().score).toBe(0)
+    expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+  })
+
+  it('Escape and backdrop never dismiss the mandatory Start sheet', () => {
+    render(<SnakeScreen />)
+    const dialog = sheetDialog()
+    expect(dialog.open).toBe(true)
+
+    // jsdom does not synthesize 'cancel' from Escape; dispatch the native
+    // event the browser would fire.
+    fireEvent(dialog, new Event('cancel', { cancelable: true }))
+    fireEvent.click(dialog)
+
+    expect(dialog.open).toBe(true)
+    expect(screen.getByRole('button', { name: 'Start' })).toBeInTheDocument()
+  })
+
+  it('the D-pad is disabled unless running and unobscured, and steers', async () => {
+    render(<SnakeScreen />)
+    const left = screen.getByRole('button', { name: 'Left' })
+    expect(left).toBeDisabled()
+
     await waitFor(() => {
-      expect(document.querySelector('#game-over-overlay')).toHaveClass('hidden')
+      expect(initSnakeGameFrameworkMock).toHaveBeenCalledTimes(1)
     })
+    // Still idle with the Start sheet open: disabled.
+    expect(left).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(left).toBeEnabled()
+    fireEvent.pointerDown(left, {
+      pointerId: 1,
+    })
+    expect(stubGame.changeDirection).toHaveBeenCalledWith('left')
+    fireEvent.pointerUp(left, {
+      pointerId: 1,
+    })
+
+    // Obscured by the Pause sheet (and not running): disabled again.
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(true)
+    })
+    expect(left).toBeDisabled()
   })
 
   it('cleans up listeners, debug handle and initializer on unmount', async () => {
@@ -187,9 +412,20 @@ describe('SnakeScreen', () => {
 
     expect(cleanupMock).toHaveBeenCalledTimes(1)
     expect((window as WindowWithSnakeGame).snakeGame).toBeUndefined()
-    // Session adapter (six events) and the initializer's end listener are gone.
+    // Session adapter events and any initializer listeners are gone.
     expect(stubGame.listenerCount('start')).toBe(0)
     expect(stubGame.listenerCount('end')).toBe(0)
     expect(stubGame.listenerCount('score-update')).toBe(0)
+  })
+
+  it('wires exactly one end listener while mounted (single toast owner)', async () => {
+    render(<SnakeScreen />)
+    await waitFor(() => {
+      expect(initSnakeGameFrameworkMock).toHaveBeenCalledTimes(1)
+    })
+    // The session adapter owns the only 'end' listener the island creates;
+    // the toast forwarder is attached once inside the real initializer
+    // (asserted there), never duplicated on the island side.
+    expect(stubGame.listenerCount('end')).toBe(1)
   })
 })

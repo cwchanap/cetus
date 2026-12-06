@@ -1,14 +1,22 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   createBaseGameSession,
   useGameSession,
   type GameSession,
   type GameSessionSnapshot,
 } from '@cetus/app-core'
-import { Badge, Card } from '@cetus/ui'
+import { GameID } from '@cetus/shared/games'
 import type { BaseGameState } from '@cetus/games'
 import type { SnakeState, SnakeStats } from '@cetus/games/snake/types'
-import { GameScreen } from '@/components/games/GameScreen'
+import { DirectionPad } from '@/components/games/standard/DirectionPad'
+import { GameSheet } from '@/components/games/standard/GameSheet'
+import {
+  PauseSheet,
+  ResultsSheet,
+  StartSheet,
+} from '@/components/games/standard/GameSheets'
+import { StandardGameShell } from '@/components/games/standard/StandardGameShell'
+import { useGameSheets } from '@/components/games/standard/useGameSheets'
 import type { SnakeInitResult } from '@/lib/games/snake/initFramework'
 
 interface SnakeProjected {
@@ -51,13 +59,21 @@ function createSnakeProjector() {
   }
 }
 
+const SNAKE_RULES = [
+  'Eat food to grow longer',
+  "Don't hit the walls or your own tail",
+  'Survive 60 seconds; each food scores 10',
+]
+
 /**
- * Snake route island (HPA-393 Stage 1 pilot). React owns the HUD, buttons
- * and overlay via `useGameSession`; the effect imports the browser
- * initializer, mounts it on the board ref and publishes `window.snakeGame`.
- * Teardown disposes the session, runs the initializer cleanup (render loop,
- * keyboard/unload listeners, Pixi renderer) once and clears the debug
- * handle only if it still points at this instance.
+ * Snake route island on the standard game shell (HPA-1293). React owns the
+ * HUD, sheets and D-pad via `useGameSession` + `useGameSheets`; the effect
+ * imports the browser initializer, mounts it on the shell's board host ref
+ * and publishes `window.snakeGame`. The board (canvas + renderer + run) is
+ * never unmounted while a sheet opens. Teardown disposes the session, runs
+ * the initializer cleanup (render loop, keyboard/unload listeners, Pixi
+ * renderer) once and clears the debug handle only if it still points at
+ * this instance.
  */
 export default function SnakeScreen() {
   const boardRef = useRef<HTMLDivElement>(null)
@@ -65,7 +81,13 @@ export default function SnakeScreen() {
   const [session, setSession] = useState<GameSession<SnakeProjected> | null>(
     null
   )
-  const { snapshot, actions } = useGameSession(session, IDLE_SNAKE_SNAPSHOT)
+  const [initError, setInitError] = useState(false)
+  // Re-running the mount effect re-runs initialization (Retry).
+  const [initAttempt, setInitAttempt] = useState(0)
+  const { snapshot, actions, capabilities } = useGameSession(
+    session,
+    IDLE_SNAKE_SNAPSHOT
+  )
 
   useEffect(() => {
     let disposed = false
@@ -77,27 +99,35 @@ export default function SnakeScreen() {
       if (!container) {
         return
       }
-      const { initSnakeGameFramework } =
-        await import('@/lib/games/snake/initFramework')
-      if (disposed) {
-        return
+      try {
+        const { initSnakeGameFramework } =
+          await import('@/lib/games/snake/initFramework')
+        if (disposed) {
+          return
+        }
+        const result = await initSnakeGameFramework(container)
+        if (disposed) {
+          result?.cleanup()
+          return
+        }
+        if (!result) {
+          // Fatal renderer failure — surfaced through the Start sheet.
+          setInitError(true)
+          return
+        }
+        init = result
+        initRef.current = result
+        createdSession = createBaseGameSession(
+          result.game,
+          createSnakeProjector()
+        )
+        ;(window as WindowWithSnakeGame).snakeGame = result
+        setSession(createdSession)
+      } catch {
+        if (!disposed) {
+          setInitError(true)
+        }
       }
-      const result = await initSnakeGameFramework(container)
-      if (disposed) {
-        result?.cleanup()
-        return
-      }
-      if (!result) {
-        return
-      }
-      init = result
-      initRef.current = result
-      createdSession = createBaseGameSession(
-        result.game,
-        createSnakeProjector()
-      )
-      ;(window as WindowWithSnakeGame).snakeGame = result
-      setSession(createdSession)
     }
     void mount()
 
@@ -111,192 +141,174 @@ export default function SnakeScreen() {
         delete (window as WindowWithSnakeGame).snakeGame
       }
     }
-  }, [])
+  }, [initAttempt])
 
-  const running = snapshot.status === 'running' || snapshot.status === 'paused'
-  const paused = snapshot.status === 'paused'
-  // BaseGame.start() clears a completed run itself, so a single start
-  // covers both first run and post-game-over restart (legacy behavior).
-  const startRun = () => {
+  const { state: sheetState, send } = useGameSheets({
+    status: snapshot.status,
+    pausable: capabilities.pausable,
+    pause: () => actions.pause(),
+    resume: () => actions.resume(),
+  })
+
+  const handleStart = () => {
     actions.start()
+    send({ type: 'started' })
   }
   const handlePause = () => {
-    if (paused) {
-      actions.resume()
-    } else {
-      actions.pause()
-    }
+    // The reducer never pauses on its own; the Pause tool pairs the sheet
+    // event with its own pause call. Keyboard P reconciles instead.
+    actions.pause()
+    send({ type: 'pause' })
   }
-  const handleEnd = () => {
+  const handleResume = () => {
+    send({ type: 'resume' })
+  }
+  // Restart (Pause) and Play again (Results): reset to the Start sheet —
+  // never a silent auto-start.
+  const handleRestart = () => {
+    actions.reset()
+    send({ type: 'playAgain' })
+  }
+  // The pre-shell End Game action, preserved: it ends the run through the
+  // game so Results arrives via the real finished transition.
+  const handleEndGame = () => {
     void initRef.current?.endGame()
   }
-  const handleReset = () => {
-    actions.reset()
+  const retryInit = () => {
+    setInitError(false)
+    setInitAttempt(attempt => attempt + 1)
   }
 
+  const running = snapshot.status === 'running'
   const resultStats = snapshot.result?.stats as SnakeStats | undefined
 
+  const sheet = sheetState.sheet
+  let sheetTitle: string
+  let sheetContent: ReactNode
+  switch (sheet) {
+    case 'pause':
+      sheetTitle = 'Paused'
+      sheetContent = (
+        <PauseSheet
+          onResume={handleResume}
+          onRestart={handleRestart}
+          onEndGame={handleEndGame}
+          resumeOnKeyP
+        />
+      )
+      break
+    case 'results':
+      sheetTitle = 'Run complete'
+      sheetContent = (
+        <ResultsSheet
+          outcome="Run complete"
+          score={snapshot.result?.score ?? snapshot.score}
+          stats={[
+            {
+              label: 'Final length',
+              value: resultStats?.maxLength ?? snapshot.projected.length,
+            },
+            {
+              label: 'Food eaten',
+              value: resultStats?.foodsEaten ?? snapshot.projected.foodsEaten,
+            },
+            {
+              label: 'Survived',
+              value: `${Math.floor(
+                resultStats?.timeElapsed ??
+                  INITIAL_TIME - snapshot.timeRemaining
+              )}s`,
+            },
+          ]}
+          onPlayAgain={handleRestart}
+        />
+      )
+      break
+    case 'start':
+    default:
+      sheetTitle = 'Snake'
+      sheetContent = (
+        <StartSheet
+          gameTitle="Snake"
+          rules={SNAKE_RULES}
+          onStart={handleStart}
+          startDisabled={session === null}
+          error={
+            initError ? (
+              <>
+                Could not load the game.{' '}
+                <button type="button" onClick={retryInit}>
+                  Retry
+                </button>
+              </>
+            ) : undefined
+          }
+        />
+      )
+  }
+
   return (
-    <GameScreen
-      gameId="snake"
+    <StandardGameShell
+      gameId={GameID.SNAKE}
       title="Snake"
-      description="Grow your snake by eating food - survive for 60 seconds!"
-      icon="🐍"
-      board={
-        <div
-          ref={boardRef}
-          id="snake-container"
-          className="border-2 border-cetus-hairline bg-black/50 rounded-lg"
-          style={{ width: 500, height: 500 }}
+      phase={snapshot.status}
+      tools={
+        running && capabilities.pausable ? (
+          <button type="button" aria-label="Pause" onClick={handlePause}>
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              aria-hidden="true"
+            >
+              <path d="M9 5v14M15 5v14" />
+            </svg>
+          </button>
+        ) : undefined
+      }
+      hud={[
+        { label: 'Score', value: snapshot.score, id: 'snake-score' },
+        {
+          label: 'Time',
+          value: Math.ceil(snapshot.timeRemaining),
+          id: 'snake-time',
+        },
+        {
+          label: 'Length',
+          value: snapshot.projected.length,
+          id: 'snake-length',
+        },
+      ]}
+      timerFraction={snapshot.timeRemaining / INITIAL_TIME}
+      board={null}
+      boardHostRef={boardRef}
+      // The frozen e2e id the renderer selector and coverage spec rely on.
+      boardId="snake-container"
+      hint="Arrows / WASD steer · P pauses"
+      dock={
+        <DirectionPad
+          onPress={direction =>
+            initRef.current?.game.changeDirection(direction)
+          }
+          layout={{ up: 'up', down: 'down', left: 'left', right: 'right' }}
+          disabled={!(running && sheet === null)}
+          className="hidden [@media(pointer:coarse)]:grid [@media(hover:none)]:grid"
         />
       }
-      statsProps={{
-        score: snapshot.score,
-        time: snapshot.timeRemaining,
-        initialTime: INITIAL_TIME,
-        children: (
-          <Badge variant="outline" className="px-4 py-2">
-            <span className="font-mono">
-              Length: <span id="snake-length">{snapshot.projected.length}</span>
-            </span>
-          </Badge>
-        ),
-      }}
-      controlsProps={{
-        running,
-        paused,
-        onStart: startRun,
-        onPause: handlePause,
-        onEnd: handleEnd,
-        onReset: handleReset,
-      }}
-      sidebarExtras={
-        <>
-          {/* Controls Guide */}
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ CONTROLS
-            </h3>
-            <div className="space-y-2 text-sm">
-              <div className="flex justify-between">
-                <span className="text-cetus-ink-muted">Move Up:</span>
-                <Badge variant="outline" className="px-2 py-1 text-xs">
-                  ↑ / W
-                </Badge>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-cetus-ink-muted">Move Down:</span>
-                <Badge variant="outline" className="px-2 py-1 text-xs">
-                  ↓ / S
-                </Badge>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-cetus-ink-muted">Move Left:</span>
-                <Badge variant="outline" className="px-2 py-1 text-xs">
-                  ← / A
-                </Badge>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-cetus-ink-muted">Move Right:</span>
-                <Badge variant="outline" className="px-2 py-1 text-xs">
-                  → / D
-                </Badge>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-cetus-ink-muted">Pause:</span>
-                <Badge variant="outline" className="px-2 py-1 text-xs">
-                  P
-                </Badge>
-              </div>
-            </div>
-          </Card>
-
-          {/* Game Info */}
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ GAME INFO
-            </h3>
-            <div className="space-y-2 text-sm">
-              <div className="flex justify-between">
-                <span className="text-cetus-ink-muted">Duration:</span>
-                <span className="text-white">60 seconds</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-cetus-ink-muted">Food Spawn:</span>
-                <span className="text-white">Every 1s</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-cetus-ink-muted">Points per Food:</span>
-                <span className="text-white">10</span>
-              </div>
-            </div>
-          </Card>
-
-          {/* Statistics */}
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ STATISTICS
-            </h3>
-            <div className="space-y-2 text-sm">
-              <div className="flex justify-between">
-                <span className="text-cetus-ink-muted">Foods Eaten:</span>
-                <span id="foods-eaten" className="text-white">
-                  {snapshot.projected.foodsEaten}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-cetus-ink-muted">Current Length:</span>
-                <span id="snake-length-stats" className="text-cetus-accent">
-                  {snapshot.projected.length}
-                </span>
-              </div>
-            </div>
-          </Card>
-
-          {/* How to Play */}
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ HOW TO PLAY
-            </h3>
-            <ul className="space-y-2 text-sm text-cetus-ink-muted">
-              <li>• Use arrow keys or WASD to move</li>
-              <li>• Eat food to grow longer</li>
-              <li>• Don't hit walls or yourself</li>
-              <li>• Survive for 60 seconds</li>
-              <li>• +10 points per food eaten</li>
-            </ul>
-          </Card>
-        </>
-      }
-      overlayProps={{
-        open: snapshot.status === 'finished',
-        score: snapshot.result?.score ?? 0,
-        // Legacy playAgainHandler reset and hid the overlay; it never
-        // auto-restarted.
-        onButtonClick: handleReset,
-      }}
-      finalStats={
-        <>
-          <div className="text-lg text-cetus-ink">
-            Max Length:{' '}
-            <span id="final-length" className="text-cetus-accent">
-              {resultStats?.maxLength ?? 3}
-            </span>
-          </div>
-          <div className="text-lg text-cetus-ink">
-            Foods Eaten:{' '}
-            <span id="final-foods" className="text-cetus-accent">
-              {resultStats?.foodsEaten ?? 0}
-            </span>
-          </div>
-          <div className="text-lg text-cetus-ink">
-            Time Survived:{' '}
-            <span id="final-time" className="text-cetus-accent-3">
-              {Math.floor(resultStats?.timeElapsed ?? 0)}s
-            </span>
-          </div>
-        </>
-      }
-    />
+      boardMaxPx={500}
+    >
+      {/* One persistent sheet dialog: content/title swap in place, the
+          board is never unmounted. Start/Results are mandatory. */}
+      <GameSheet
+        open={sheet !== null}
+        sheet={sheet ?? 'start'}
+        title={sheetTitle}
+        mandatory={sheet === 'start' || sheet === 'results'}
+        onDismiss={sheet === 'pause' ? () => send({ type: 'back' }) : undefined}
+      >
+        {sheetContent}
+      </GameSheet>
+    </StandardGameShell>
   )
 }
