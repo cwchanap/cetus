@@ -1,0 +1,286 @@
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { installDialogStubs } from '@/test/dialog-stubs'
+import { GameSheet } from './GameSheet'
+import {
+  PauseSheet,
+  ResultsSheet,
+  StartSheet,
+  type PauseSheetProps,
+  type ResultsSheetProps,
+  type StartSheetProps,
+} from './GameSheets'
+
+let restoreDialogStubs: () => void
+
+beforeEach(() => {
+  restoreDialogStubs = installDialogStubs()
+})
+
+afterEach(() => {
+  restoreDialogStubs()
+  document.body.innerHTML = ''
+})
+
+describe('StartSheet', () => {
+  function startProps(overrides: Partial<StartSheetProps> = {}) {
+    return {
+      gameTitle: 'Snake',
+      rules: ['Eat food to grow', 'Avoid walls and tail', 'Survive 60 seconds'],
+      onStart: vi.fn(),
+      ...overrides,
+    } satisfies StartSheetProps
+  }
+
+  it('renders the label, the three rules and Start', () => {
+    const props = startProps()
+    render(<StartSheet {...props} />)
+    expect(screen.getByText('Before you play')).toBeInTheDocument()
+    expect(screen.getByText('01')).toBeInTheDocument()
+    expect(screen.getByText('02')).toBeInTheDocument()
+    expect(screen.getByText('03')).toBeInTheDocument()
+    expect(screen.getByText('Eat food to grow')).toBeInTheDocument()
+    expect(screen.getByText('Survive 60 seconds')).toBeInTheDocument()
+
+    const start = screen.getByRole('button', { name: 'Start' })
+    expect(start).toHaveAttribute('id', 'start-btn')
+    expect(start).toBeEnabled()
+    fireEvent.click(start)
+    expect(props.onStart).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders best and the single option when supplied', () => {
+    render(
+      <StartSheet
+        {...startProps({ best: '2 140', option: <div>Difficulty</div> })}
+      />
+    )
+    expect(screen.getByText(/Best · 2 140/)).toBeInTheDocument()
+    expect(screen.getByText('Difficulty')).toBeInTheDocument()
+  })
+
+  it('disables Start while disabled or pending', () => {
+    const { rerender } = render(
+      <StartSheet {...startProps({ startDisabled: true })} />
+    )
+    expect(screen.getByRole('button', { name: 'Start' })).toBeDisabled()
+    rerender(<StartSheet {...startProps({ startPending: true })} />)
+    expect(screen.getByRole('button', { name: 'Start' })).toBeDisabled()
+  })
+
+  it('renders a custom start label', () => {
+    render(<StartSheet {...startProps({ startLabel: 'Begin the dive' })} />)
+    expect(
+      screen.getByRole('button', { name: 'Begin the dive' })
+    ).toBeInTheDocument()
+  })
+
+  it('renders the error with its retry above Start', () => {
+    render(
+      <StartSheet
+        {...startProps({
+          error: (
+            <>
+              Could not load the game.{' '}
+              <button type="button" onClick={() => {}}>
+                Retry
+              </button>
+            </>
+          ),
+        })}
+      />
+    )
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  })
+
+  it('shows How to play / Records only when their callbacks are supplied', () => {
+    const { rerender } = render(<StartSheet {...startProps()} />)
+    expect(
+      screen.queryByRole('button', { name: 'How to play' })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Records' })
+    ).not.toBeInTheDocument()
+
+    rerender(
+      <StartSheet {...startProps({ onHelp: vi.fn(), onRecords: vi.fn() })} />
+    )
+    expect(
+      screen.getByRole('button', { name: 'How to play' })
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Records' })).toBeInTheDocument()
+  })
+
+  it('wires the supplied help/records callbacks', () => {
+    const onHelp = vi.fn()
+    const onRecords = vi.fn()
+    render(<StartSheet {...startProps({ onHelp, onRecords })} />)
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Records' }))
+    expect(onHelp).toHaveBeenCalledTimes(1)
+    expect(onRecords).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('PauseSheet', () => {
+  function pauseProps(overrides: Partial<PauseSheetProps> = {}) {
+    return {
+      onResume: vi.fn(),
+      onRestart: vi.fn(),
+      ...overrides,
+    } satisfies PauseSheetProps
+  }
+
+  it('renders Resume, Restart and the supplied End Game action', () => {
+    const props = pauseProps({ onEndGame: vi.fn() })
+    render(<PauseSheet {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Restart' }))
+    fireEvent.click(screen.getByRole('button', { name: 'End Game' }))
+    expect(props.onResume).toHaveBeenCalledTimes(1)
+    expect(props.onRestart).toHaveBeenCalledTimes(1)
+    expect(props.onEndGame).toHaveBeenCalledTimes(1)
+  })
+
+  it('omits End Game when not supplied', () => {
+    render(<PauseSheet {...pauseProps()} />)
+    expect(
+      screen.queryByRole('button', { name: 'End Game' })
+    ).not.toBeInTheDocument()
+  })
+
+  it('handles P inside the dialog only when resumeOnKeyP is set', () => {
+    const enabled = pauseProps({ resumeOnKeyP: true })
+    const enabledRoot = render(<PauseSheet {...enabled} />)
+    fireEvent.keyDown(enabledRoot.container.firstElementChild!, { key: 'p' })
+    expect(enabled.onResume).toHaveBeenCalledTimes(1)
+
+    const disabled = pauseProps()
+    const disabledRoot = render(<PauseSheet {...disabled} />)
+    fireEvent.keyDown(disabledRoot.container.firstElementChild!, { key: 'p' })
+    expect(disabled.onResume).not.toHaveBeenCalled()
+  })
+
+  it('accepts the uppercase key', () => {
+    const props = pauseProps({ resumeOnKeyP: true })
+    const { container } = render(<PauseSheet {...props} />)
+    fireEvent.keyDown(container.firstElementChild!, { key: 'P' })
+    expect(props.onResume).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores P from editable and control targets', () => {
+    const props = pauseProps({
+      resumeOnKeyP: true,
+      children: <input aria-label="setting" />,
+    })
+    const { container } = render(<PauseSheet {...props} />)
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'p' })
+    expect(props.onResume).not.toHaveBeenCalled()
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Resume' }), {
+      key: 'p',
+    })
+    expect(props.onResume).not.toHaveBeenCalled()
+    expect(container).toBeInTheDocument()
+  })
+
+  it('ignores already-handled P events', () => {
+    const props = pauseProps({ resumeOnKeyP: true })
+    const { container } = render(<PauseSheet {...props} />)
+    const root = container.firstElementChild!
+    const event = new KeyboardEvent('keydown', {
+      key: 'p',
+      bubbles: true,
+      cancelable: true,
+    })
+    event.preventDefault()
+    act(() => {
+      root.dispatchEvent(event)
+    })
+    expect(props.onResume).not.toHaveBeenCalled()
+  })
+
+  it('stops the handled P event from bubbling into gameplay handlers', () => {
+    const props = pauseProps({ resumeOnKeyP: true })
+    const { container } = render(<PauseSheet {...props} />)
+    const documentSpy = vi.fn()
+    document.addEventListener('keydown', documentSpy)
+    try {
+      fireEvent.keyDown(container.firstElementChild!, { key: 'p' })
+      expect(props.onResume).toHaveBeenCalledTimes(1)
+      expect(documentSpy).not.toHaveBeenCalled()
+    } finally {
+      document.removeEventListener('keydown', documentSpy)
+    }
+  })
+
+  it('resumes from the GameSheet heading via the dialog-level handler', () => {
+    const onResume = vi.fn()
+    render(
+      <GameSheet open sheet="pause" title="Paused">
+        <PauseSheet resumeOnKeyP onResume={onResume} onRestart={vi.fn()} />
+      </GameSheet>
+    )
+    const heading = document.querySelector('.std-sheet-title')!
+    fireEvent.keyDown(heading, { key: 'p' })
+    expect(onResume).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('ResultsSheet', () => {
+  function resultsProps(overrides: Partial<ResultsSheetProps> = {}) {
+    return {
+      outcome: 'Run complete',
+      score: 190,
+      stats: [
+        { label: 'Final length', value: 22 },
+        { label: 'Food eaten', value: 19 },
+        { label: 'Survived', value: '60 s' },
+      ],
+      onPlayAgain: vi.fn(),
+      ...overrides,
+    } satisfies ResultsSheetProps
+  }
+
+  it('renders the score, the three stats and the actions', () => {
+    const props = resultsProps({ onRecords: vi.fn() })
+    render(<ResultsSheet {...props} />)
+
+    const score = document.getElementById('final-score')
+    expect(score).toHaveTextContent('190')
+    expect(screen.getByText('Final length')).toBeInTheDocument()
+    expect(screen.getByText('22')).toBeInTheDocument()
+    expect(screen.getByText('Food eaten')).toBeInTheDocument()
+    expect(screen.getByText('Survived')).toBeInTheDocument()
+    expect(screen.getByText('60 s')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
+    expect(props.onPlayAgain).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Records' }))
+    expect(props.onRecords).toHaveBeenCalledTimes(1)
+
+    const allGames = screen.getByRole('link', { name: 'All games' })
+    expect(allGames).toHaveAttribute('href', '/#catalog')
+  })
+
+  it('supports a custom all-games href and omits Records without a callback', () => {
+    render(<ResultsSheet {...resultsProps({ allGamesHref: '/games' })} />)
+    expect(
+      screen.queryByRole('button', { name: 'Records' })
+    ).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'All games' })).toHaveAttribute(
+      'href',
+      '/games'
+    )
+  })
+
+  it('renders the record and save-status lines when supplied', () => {
+    render(
+      <ResultsSheet
+        {...resultsProps({ record: 'New best', saveStatus: 'Score saved' })}
+      />
+    )
+    expect(screen.getByText('New best')).toBeInTheDocument()
+    expect(screen.getByText('Score saved')).toBeInTheDocument()
+  })
+})

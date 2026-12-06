@@ -21,3 +21,26 @@ export function isEditableTarget(target: EventTarget | null): boolean {
         target instanceof HTMLSelectElement
     )
 }
+
+/**
+ * Check if a keyboard event must not reach game document handlers: an open
+ * dialog owns the keyboard (native modal focus containment — the sheet's own
+ * handlers act instead), editable targets and button/anchor descendants act
+ * on their own keys, and already-handled events must never be reinterpreted
+ * as game input.
+ */
+export function isGameKeyBlocked(event: KeyboardEvent): boolean {
+    if (event.defaultPrevented) {
+        return true
+    }
+    if (document.querySelector('dialog[open]')) {
+        return true
+    }
+    if (isEditableTarget(event.target)) {
+        return true
+    }
+    return (
+        event.target instanceof Element &&
+        event.target.closest('button, a') !== null
+    )
+}

@@ -5,23 +5,10 @@
 // controllers touch. installFieldPlateDOM() fills the gaps and returns a
 // restore function for afterEach teardown.
 import { vi } from 'vitest'
+import { installDialogStubs } from './dialog-stubs'
 
 export function installFieldPlateDOM(): () => void {
-    // <dialog> methods: open is already an attribute reflector, so the
-    // methods only toggle the attribute and emit 'close' like the spec.
-    HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
-        this.open = true
-    }
-    HTMLDialogElement.prototype.show = function (this: HTMLDialogElement) {
-        this.open = true
-    }
-    HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
-        if (!this.open) {
-            return
-        }
-        this.open = false
-        this.dispatchEvent(new Event('close'))
-    }
+    const restoreDialogStubs = installDialogStubs()
 
     // Web Animations API — controllers cancel/replay feedback animations.
     Object.defineProperty(Element.prototype, 'animate', {
@@ -122,10 +109,7 @@ export function installFieldPlateDOM(): () => void {
     vi.stubGlobal('AudioContext', FakeAudioContext)
 
     return () => {
-        delete (HTMLDialogElement.prototype as Partial<HTMLDialogElement>)
-            .showModal
-        delete (HTMLDialogElement.prototype as Partial<HTMLDialogElement>).show
-        delete (HTMLDialogElement.prototype as Partial<HTMLDialogElement>).close
+        restoreDialogStubs()
         delete (Element.prototype as Partial<Element>).animate
         delete (Element.prototype as Partial<Element>).getAnimations
         delete (HTMLCanvasElement.prototype as Partial<HTMLCanvasElement>)

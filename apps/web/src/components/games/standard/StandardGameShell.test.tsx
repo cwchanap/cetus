@@ -1,0 +1,123 @@
+import { render, screen } from '@testing-library/react'
+import { GameID } from '@cetus/shared/games'
+import { describe, expect, it, vi } from 'vitest'
+import type { Ref, RefObject } from 'react'
+import {
+  gameKicker,
+  StandardGameShell,
+  type ShellHudItem,
+  type StandardGameShellProps,
+} from './StandardGameShell'
+
+function props(overrides: Partial<StandardGameShellProps> = {}) {
+  return {
+    gameId: GameID.SNAKE,
+    title: 'Snake',
+    phase: 'idle' as const,
+    hud: [{ label: 'Score', value: 0 }] satisfies ShellHudItem[],
+    board: <p>the board</p>,
+    ...overrides,
+  }
+}
+
+describe('gameKicker', () => {
+  it('composes the padded catalog number and depth zone', () => {
+    expect(gameKicker(GameID.SNAKE)).toBe('N°·13 · Mid-water')
+  })
+
+  it('falls back to the zone only when there is no catalog number', () => {
+    expect(gameKicker(GameID.SNAKE, [])).toBe('Mid-water')
+  })
+})
+
+describe('StandardGameShell', () => {
+  it('renders the kicker, title, board host and optional slots', () => {
+    render(
+      <StandardGameShell
+        {...props({
+          hint: <span>arrows steer · p pause</span>,
+          dock: <button type="button">Dock button</button>,
+          tools: (
+            <>
+              <button type="button">Help</button>
+              <button type="button">Records</button>
+            </>
+          ),
+        })}
+      />
+    )
+    expect(screen.getByText('N°·13 · Mid-water')).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Snake' })
+    ).toBeInTheDocument()
+    expect(screen.getByText('the board')).toBeInTheDocument()
+    expect(screen.getByText('arrows steer · p pause')).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Dock button' })
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Help' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Records' })).toBeInTheDocument()
+
+    const host = document.getElementById('game-board')
+    expect(host).not.toBeNull()
+    expect(host).toHaveAttribute('tabindex', '-1')
+  })
+
+  it('renders only the first four HUD items', () => {
+    const hud: ShellHudItem[] = Array.from({ length: 6 }, (_, i) => ({
+      label: `L${i + 1}`,
+      value: i + 1,
+    }))
+    render(<StandardGameShell {...props({ hud })} />)
+    expect(screen.getByText('L1')).toBeInTheDocument()
+    expect(screen.getByText('L4')).toBeInTheDocument()
+    expect(screen.queryByText('L5')).not.toBeInTheDocument()
+    expect(screen.queryByText('L6')).not.toBeInTheDocument()
+  })
+
+  it('clamps the timer bar and hides it without a fraction', () => {
+    const { rerender } = render(
+      <StandardGameShell {...props({ timerFraction: -0.5 })} />
+    )
+    expect(screen.getByRole('progressbar')).toHaveAttribute(
+      'aria-valuenow',
+      '0'
+    )
+    rerender(<StandardGameShell {...props({ timerFraction: 1.5 })} />)
+    expect(screen.getByRole('progressbar')).toHaveAttribute(
+      'aria-valuenow',
+      '100'
+    )
+    rerender(<StandardGameShell {...props({ timerFraction: null })} />)
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+    rerender(<StandardGameShell {...props({})} />)
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+  })
+
+  it('supports a custom board id and hands the host to boardHostRef', () => {
+    const objectRef = { current: null } as RefObject<HTMLElement | null>
+    const callbackRef = vi.fn()
+    const { rerender } = render(
+      <StandardGameShell
+        {...props({
+          boardId: 'snake-board',
+          boardHostRef: objectRef,
+        })}
+      />
+    )
+    const host = document.getElementById('snake-board')
+    expect(host).not.toBeNull()
+    expect(host).toHaveAttribute('tabindex', '-1')
+    expect(objectRef.current).toBe(host)
+
+    rerender(
+      <StandardGameShell
+        {...props({
+          boardId: 'snake-board',
+          boardHostRef: callbackRef as unknown as Ref<HTMLElement>,
+        })}
+      />
+    )
+    expect(callbackRef).toHaveBeenCalledWith(host)
+  })
+})

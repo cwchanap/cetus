@@ -1,0 +1,196 @@
+import {
+  useCallback,
+  useEffect,
+  useInsertionEffect,
+  useId,
+  useRef,
+  type JSX,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from 'react'
+import type { GameSheetId } from './sheetState'
+import './standard-shell.css'
+
+export interface GameSheetProps {
+  /** A sheet is active — the dialog should be shown. */
+  open: boolean
+  /** Identity of the active sheet; content is the latest sheet's content. */
+  sheet: GameSheetId
+  /** Accessible name; rendered as the focused heading (tabIndex -1). */
+  title: ReactNode
+  /** Stable id for aria-labelledby (default: useId). */
+  titleId?: string
+  /** Start/Results: Escape and backdrop cannot dismiss. */
+  mandatory?: boolean
+  /** Non-mandatory sheets: Escape/backdrop requested → island decides. */
+  onDismiss?: () => void
+  /** After the dialog actually closed. */
+  onClosed?: () => void
+  /** Scrollable content. */
+  children: ReactNode
+  /** Actions pinned below the content. */
+  footer?: ReactNode
+}
+
+/**
+ * ONE persistent native <dialog> for every game sheet: it stays mounted
+ * across sheet switches (content/title swap in place) so the board, its
+ * renderer and the run are never unmounted. showModal/close are synced in
+ * an effect. If another dialog is already in the top layer (the designed
+ * case: a reward dialog), opening defers until that dialog closes instead
+ * of stealing the top layer — the sheet content still updates immediately.
+ *
+ * Focus: on open and on sheet change the content scroll resets to top and
+ * the heading takes focus (preventScroll). Return-to-board focus after a
+ * close is the SHELL's job (phase-dependent); this component only reports
+ * closes via onClosed.
+ */
+export function GameSheet({
+  open,
+  sheet,
+  title,
+  titleId,
+  mandatory = false,
+  onDismiss,
+  onClosed,
+  children,
+  footer,
+}: GameSheetProps): JSX.Element {
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
+  const generatedId = useId()
+  const headingId = titleId ?? generatedId
+
+  // Latest-value refs: listeners (native and the deferred-open continuation)
+  // are attached across renders, so they must read committed props, never a
+  // stale closure (same publish-after-commit pattern as useGameSheets).
+  const openRef = useRef(open)
+  const mandatoryRef = useRef(mandatory)
+  const onDismissRef = useRef(onDismiss)
+  const onClosedRef = useRef(onClosed)
+  const detachForeignRef = useRef<(() => void) | null>(null)
+  useInsertionEffect(() => {
+    openRef.current = open
+    mandatoryRef.current = mandatory
+    onDismissRef.current = onDismiss
+    onClosedRef.current = onClosed
+  })
+
+  const focusHeading = useCallback(() => {
+    const content = contentRef.current
+    if (content) {
+      content.scrollTop = 0
+    }
+    headingRef.current?.focus({ preventScroll: true })
+  }, [])
+
+  // showModal/close sync + top-layer deferral. While deferred the JSX keeps
+  // the latest sheet content rendered, so the dialog opens showing it.
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog) {
+      return
+    }
+    openRef.current = open
+    if (!open) {
+      detachForeignRef.current?.()
+      detachForeignRef.current = null
+      if (dialog.open) {
+        dialog.close()
+      }
+      return
+    }
+    if (dialog.open) {
+      return
+    }
+    const foreign = document.querySelector('dialog[open]')
+    if (!foreign) {
+      dialog.showModal()
+      focusHeading()
+      return
+    }
+    const onForeignClose = () => {
+      detachForeignRef.current?.()
+      detachForeignRef.current = null
+      if (openRef.current && !dialog.open) {
+        dialog.showModal()
+        focusHeading()
+      }
+    }
+    foreign.addEventListener('close', onForeignClose)
+    detachForeignRef.current = () =>
+      foreign.removeEventListener('close', onForeignClose)
+  }, [open, focusHeading])
+
+  // On sheet change while open: reset scroll and focus the new heading
+  // (the sheet identity changed, the dialog did not close).
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!open || !dialog?.open) {
+      return
+    }
+    focusHeading()
+  }, [open, sheet, focusHeading])
+
+  // Native listeners: jsdom + React delegation are not guaranteed to deliver
+  // dialog cancel/close through synthetic handlers, and the test stubs
+  // dispatch plain Events.
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog) {
+      return
+    }
+    const onCancel = (event: Event) => {
+      // Escape never silently dismisses; mandatory sheets also ignore it.
+      event.preventDefault()
+      if (!mandatoryRef.current) {
+        onDismissRef.current?.()
+      }
+    }
+    const onClose = () => {
+      onClosedRef.current?.()
+    }
+    dialog.addEventListener('cancel', onCancel)
+    dialog.addEventListener('close', onClose)
+    return () => {
+      dialog.removeEventListener('cancel', onCancel)
+      dialog.removeEventListener('close', onClose)
+    }
+  }, [])
+
+  const handleBackdropClick = (event: ReactMouseEvent<HTMLDialogElement>) => {
+    // Backdrop clicks never close by themselves; non-mandatory sheets ask
+    // the island (which sends 'back' or keeps the sheet open).
+    if (event.target === dialogRef.current && !mandatory) {
+      onDismiss?.()
+    }
+  }
+
+  return (
+    <dialog
+      ref={dialogRef}
+      data-game-sheet=""
+      data-sheet={sheet}
+      aria-labelledby={headingId}
+      onClick={handleBackdropClick}
+    >
+      <div className="std-sheet">
+        <h2
+          ref={headingRef}
+          id={headingId}
+          className="std-sheet-title"
+          tabIndex={-1}
+        >
+          {title}
+        </h2>
+        <div ref={contentRef} className="std-sheet-content">
+          {children}
+        </div>
+        {footer !== undefined && (
+          <div className="std-sheet-footer">{footer}</div>
+        )}
+      </div>
+    </dialog>
+  )
+}
