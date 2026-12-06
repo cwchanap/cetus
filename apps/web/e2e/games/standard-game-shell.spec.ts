@@ -548,8 +548,11 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
         await shell.expectStartSheet()
 
         // Scenario 2 — the Help tool auto-pauses; Back resumes and the
-        // D-pad steers immediately on the next controlled tick. Input
-        // spies go on BEFORE Help opens (see the desktop scenario).
+        // keyboard ArrowUp steers immediately on the next controlled tick
+        // (the keyboard path must work when Help is closed — touch alone
+        // would pass a keyboard regression), with a retained D-pad tap as
+        // separate touch coverage. Input spies go on BEFORE Help opens
+        // (see the desktop scenario).
         await shell.start()
         await shell.expectNoSheet()
         await spySnakeGameInput(page)
@@ -583,10 +586,10 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
         await expect
             .poll(async () => (await snakeState(page))?.isPaused)
             .toBe(false)
-        // The same steering tap now reaches gameplay through the same spy
-        // (changeDirection 0 → 1; resume 1 is the sheet's own
-        // auto-resume): the spy works and the input path is open again.
-        await shell.dpad().press('up')
+        // The same keyboard steering key now reaches gameplay through the
+        // same spy (changeDirection 0 → 1; resume 1 is the sheet's own
+        // auto-resume): the spy works and the keyboard path is open again.
+        await page.keyboard.press('ArrowUp')
         await page.clock.runFor(TICK)
         expect(await snakeInputSpies(page)).toEqual({
             changeDirection: 1,
@@ -594,6 +597,16 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
             resume: 1,
         })
         expect((await snakeState(page))?.direction).toBe('up')
+        // Separate touch coverage: the D-pad still steers after the sheet
+        // interaction (perpendicular 'left' from 'up').
+        await shell.dpad().press('left')
+        await page.clock.runFor(TICK)
+        expect(await snakeInputSpies(page)).toEqual({
+            changeDirection: 2,
+            pause: 1,
+            resume: 1,
+        })
+        expect((await snakeState(page))?.direction).toBe('left')
         await restoreSnakeGameInput(page)
 
         // Scenario 3 — Pause → Help → Back returns to the Pause sheet,
