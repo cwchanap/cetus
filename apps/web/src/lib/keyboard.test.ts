@@ -49,6 +49,25 @@ describe('isGameKeyBlocked', () => {
         const input = document.createElement('input')
         document.body.append(input)
         expect(isGameKeyBlocked(keyDownOn(input))).toBe(true)
+
+        const textarea = document.createElement('textarea')
+        document.body.append(textarea)
+        expect(isGameKeyBlocked(keyDownOn(textarea))).toBe(true)
+
+        const select = document.createElement('select')
+        document.body.append(select)
+        expect(isGameKeyBlocked(keyDownOn(select))).toBe(true)
+
+        const editable = document.createElement('div')
+        editable.setAttribute('contenteditable', 'true')
+        // jsdom never computes isContentEditable from the attribute; give
+        // the fixture the value a real browser would derive.
+        Object.defineProperty(editable, 'isContentEditable', {
+            value: true,
+            configurable: true,
+        })
+        document.body.append(editable)
+        expect(isGameKeyBlocked(keyDownOn(editable))).toBe(true)
     })
 
     it('blocks button and anchor descendants', () => {
@@ -61,6 +80,37 @@ describe('isGameKeyBlocked', () => {
         }
         expect(isGameKeyBlocked(keyDownOn(button))).toBe(true)
         expect(isGameKeyBlocked(keyDownOn(anchor))).toBe(true)
+    })
+
+    it('blocks keys on descendants of a button or anchor', () => {
+        document.body.innerHTML =
+            '<button id="b"><span id="label">Go</span></button>'
+        const label = document.getElementById('label')
+        if (!label) {
+            throw new Error('label fixture missing')
+        }
+        expect(isGameKeyBlocked(keyDownOn(label))).toBe(true)
+    })
+
+    it('blocks keys inside an open dialog (including on its controls)', () => {
+        document.body.innerHTML =
+            '<dialog id="d" open><button id="inner">Resume</button></dialog>'
+        const inner = document.getElementById('inner')
+        const dialog = document.getElementById('d')
+        if (!inner || !dialog) {
+            throw new Error('dialog fixtures missing')
+        }
+        expect(isGameKeyBlocked(keyDownOn(inner))).toBe(true)
+        expect(isGameKeyBlocked(keyDownOn(dialog))).toBe(true)
+    })
+
+    it('lets a focused tabIndex=-1 board host through when no dialog is open', () => {
+        const host = document.createElement('div')
+        host.setAttribute('tabindex', '-1')
+        document.body.append(host)
+        host.focus()
+        expect(document.activeElement).toBe(host)
+        expect(isGameKeyBlocked(keyDownOn(host))).toBe(false)
     })
 
     it('lets plain targets through when nothing blocks them', () => {
