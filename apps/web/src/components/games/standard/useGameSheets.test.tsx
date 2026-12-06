@@ -1,5 +1,6 @@
 import { act, renderHook } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
+import { useLayoutEffect } from 'react'
 import { INITIAL_SHEET_STATE } from './sheetState'
 import { useGameSheets, type UseGameSheetsOptions } from './useGameSheets'
 
@@ -170,6 +171,33 @@ describe('useGameSheets', () => {
     expect(result.current.state).toEqual(INITIAL_SHEET_STATE)
     expect(finished.pause).not.toHaveBeenCalled()
     expect(finished.resume).not.toHaveBeenCalled()
+  })
+
+  it('a resume dispatched from a layout effect on the paused→finished commit never resumes the finished run', () => {
+    const paused = options({ status: 'paused' })
+    const finished = options({ status: 'finished' })
+    const { result, rerender } = renderHook(
+      (opts: Options) => {
+        const { send, state } = useGameSheets(opts)
+        // A consumer layout effect runs before the adapter's passive
+        // effects on the same commit — it must still dispatch against
+        // the freshly committed phase, not the previous one.
+        useLayoutEffect(() => {
+          if (opts.status === 'finished') {
+            send({ type: 'resume' })
+          }
+        })
+        return { send, state }
+      },
+      { initialProps: paused }
+    )
+    act(() => result.current.send({ type: 'pause' }))
+    expect(result.current.state).toEqual(PAUSE_SHEET)
+    rerender(finished)
+    expect(paused.resume).not.toHaveBeenCalled()
+    expect(finished.resume).not.toHaveBeenCalled()
+    // The run's completion still reconciles into Results afterwards.
+    expect(result.current.state).toEqual(RESULTS)
   })
 
   it('a late duplicate finished does not re-emit anything observable', () => {
