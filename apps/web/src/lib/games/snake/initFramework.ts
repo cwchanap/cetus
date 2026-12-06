@@ -2,6 +2,7 @@
 import { SnakeGame, DEFAULT_SNAKE_CONFIG } from '@cetus/games/snake/SnakeGame'
 import { SnakeRenderer, createSnakeRendererConfig } from './SnakeRenderer'
 import type { SnakeConfig, Direction } from '@cetus/games/snake/types'
+import type { GameSessionResult } from '@cetus/app-core'
 import type { BaseGameCallbacks } from '@cetus/games/core/types'
 import { handleGameError } from '@cetus/games/core/errors'
 
@@ -16,6 +17,14 @@ export interface SnakeInitResult {
     restart: () => void
     getState: () => ReturnType<SnakeGame['getState']>
     endGame: () => Promise<void>
+    /**
+     * Read-only accessor over the React session's finished result — null
+     * before a run finishes. OPTIONAL by design: initFramework cannot
+     * know the session (the SnakeScreen island creates it), so the island
+     * wires this from the session adapter it builds. E2E polls it to
+     * await a settled save (`saveStatus !== 'pending'`) before replaying.
+     */
+    getResult?: () => GameSessionResult | null
 }
 
 export async function initSnakeGameFramework(

@@ -202,6 +202,38 @@ describe('SnakeScreen', () => {
     expect((window as WindowWithSnakeGame).snakeGame).toBeDefined()
   })
 
+  // The debug handle's read-only session accessor (re-review round 4):
+  // E2E polls getResult() to await a settled save before replaying.
+  it('the debug handle exposes the session result — null before finish, the settled result after', async () => {
+    render(<SnakeScreen signedIn={false} />)
+    await waitFor(() => {
+      expect(initSnakeGameFrameworkMock).toHaveBeenCalledTimes(1)
+    })
+    const handle = (
+      window as Window & {
+        snakeGame?: {
+          getResult?: () => { score: number; saveStatus?: string } | null
+        }
+      }
+    ).snakeGame
+    expect(typeof handle?.getResult).toBe('function')
+    expect(handle?.getResult?.()).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    stubGame.addScore(15, 'test')
+    await stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    expect(handle?.getResult?.()).toMatchObject({
+      score: 15,
+      saveStatus: 'saved',
+    })
+  })
+
   it('shows the Start sheet first, disabled until the initializer mounts', async () => {
     render(<SnakeScreen signedIn={false} />)
 
@@ -963,12 +995,14 @@ describe('SnakeScreen', () => {
     })
   })
 
-  // Immediate resolution (re-review): the reset refresh resolves with an
-  // already-resolved promise in the same tick as the mark, so React can
-  // batch the loading and success updates into one render — no committed
-  // loading state. The judgment is object-identity-based (lastJudgedRef),
-  // so the qualifying value clears the mark regardless.
-  it('an immediately-resolved reset refresh with a qualifying score clears the mark', async () => {
+  // Fast reset-refresh resolution (re-review round 4, renamed to what
+  // it proves): the hook fetches inside an effect, so the pending render
+  // always commits before the promise's microtask — a one-render batch
+  // of loading+success is NOT reachable from a test. What this pins
+  // instead: the identity-based judgment (lastJudgedRef) clears the
+  // mark from the qualifying value of the reset refresh itself — no
+  // observed loading render and no later refresh is needed.
+  it('the reset refresh resolving with a qualifying score clears the mark — no later refresh needed', async () => {
     recordsClient.getBestScore
       .mockResolvedValueOnce({ bestScore: 5 }) // initial
       .mockResolvedValueOnce({ bestScore: 30 }) // reset refresh: the GET raced past the committed write
@@ -990,9 +1024,10 @@ describe('SnakeScreen', () => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
 
-    // Play again mid-save: the reset refresh resolves IMMEDIATELY with
-    // the committed 30 (≥ the pending 20) — the mark clears and Start
-    // trusts the value without ever showing '—'.
+    // Play again mid-save: the reset refresh resolves with the
+    // committed 30 (≥ the pending 20) — the mark clears from that value
+    // alone and Start trusts it (the judgment never waits for a later
+    // refresh).
     fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
@@ -1087,6 +1122,89 @@ describe('SnakeScreen', () => {
       2,
       expect.objectContaining({ data: { bestScore: 5 } })
     )
+  })
+
+  // Rule (b) requires the refresh to RESOLVE while the Records sheet is
+  // open (re-review round 4): leaving the sheet after a FAILED entry
+  // refresh disarms it — a later ordinary refresh returning a
+  // below-threshold score must keep the mark (only a Retry ON the sheet
+  // may clear below the threshold).
+  it('leaving Records after a failed entry refresh disarms the rule — a later below-threshold refresh keeps the mark', async () => {
+    recordsClient.getBestScore
+      .mockResolvedValueOnce({ bestScore: 5 }) // initial
+      .mockResolvedValueOnce({ bestScore: 5 }) // reset refresh: old score
+      .mockRejectedValueOnce(new Error('offline')) // Records-entry refresh FAILS
+      .mockResolvedValueOnce({ bestScore: 7 }) // run 2 settle: ordinary refresh, 7 < 20
+    render(<SnakeScreen signedIn />)
+    const startButton = await screen.findByRole('button', { name: 'Start' })
+    await waitFor(() => {
+      expect(screen.getByText('Best · 5')).toBeInTheDocument()
+    })
+
+    fireEvent.click(startButton)
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    // Run 1: pending 20, reset mid-save — the mark is set.
+    submitScoreMock.mockImplementationOnce(() => new Promise(() => {}))
+    stubGame.addScore(20, 'test')
+    void stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+      expect(recordsClient.getBestScore).toHaveBeenCalledTimes(2)
+    })
+    await act(async () => {}) // let the reset refresh resolve (old 5 — kept)
+    expect(screen.getByText('Best · —')).toBeInTheDocument()
+
+    // Records entry arms the rule; the entry refresh FAILS.
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Records' })
+    )
+    await waitFor(() => {
+      expect(
+        screen.getByText('Could not load your best score.')
+      ).toBeInTheDocument()
+    })
+
+    // Leave WITHOUT a successful resolution: the rule disarms.
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+    expect(screen.getByText('Best · —')).toBeInTheDocument()
+
+    // Run 2 settles normally: its settle refresh is now an ORDINARY
+    // refresh (rule (a) only) and returns 7 < the pending 20 — the mark
+    // must stay (had the flag stayed armed, rule (b) would have cleared).
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(captureBestBaselineMock).toHaveBeenNthCalledWith(2, null)
+    stubGame.addScore(4, 'test')
+    await stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+      expect(recordsClient.getBestScore).toHaveBeenCalledTimes(4)
+    })
+    await act(async () => {}) // let the settle refresh resolve + judge
+    fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+      expect(screen.getByText('Best · —')).toBeInTheDocument()
+    })
+
+    // The capture still sees null: the mark is intact.
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(captureBestBaselineMock).toHaveBeenNthCalledWith(3, null)
   })
 
   // Second pending replay (re-review): the threshold is the MAX over all

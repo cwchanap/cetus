@@ -175,6 +175,11 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
           result.game,
           createSnakeProjector()
         )
+        // E2E accessor (documented on SnakeInitResult): the session
+        // adapter owns the finished result, so the read-only getter is
+        // attached here, from the session this island created.
+        result.getResult = () =>
+          createdSession?.getCachedSnapshot().result ?? null
         ;(window as WindowWithSnakeGame).snakeGame = result
         setSession(createdSession)
       } catch {
@@ -243,10 +248,12 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
   const lastJudgedRef = useRef<BestScoreResponse | undefined>(undefined)
   // Armed when the Records sheet is entered while the mark is set; it is
   // consumed only by a resolved error-free data object that arrives
-  // after entry (rule (b)) — the sheet has then shown the authoritative
-  // server state, so Start may trust it again even below the pending
-  // score. A failed refresh leaves it armed so a later Retry's success
-  // can still clear the mark.
+  // while the sheet is open (rule (b)) — the sheet has then shown the
+  // authoritative server state, so Start may trust it again even below
+  // the pending score. A failed refresh leaves it armed so a later
+  // Retry's success (still on the sheet) can clear the mark; leaving
+  // the sheet before any resolution disarms it (see the sheet effect
+  // below), so a later ordinary refresh is judged by rule (a) only.
   const [recordsRefreshPending, setRecordsRefreshPending] = useState(false)
   // One freshness verdict shared by the Start display and the start
   // capture (they must never disagree): the stale mark poisons the
@@ -261,11 +268,12 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
     send({ type: 'started' })
   }
   // Every Records entry is this one wrapper, so the entry refresh is
-  // effect-free — no effect watches sheet transitions. Entry with the
-  // mark set arms recordsRefreshPending: the mark clears only when the
-  // entry refresh RESOLVES (the sheet then shows the authoritative
-  // server state) — a failed entry refresh keeps the mark until a
-  // Retry succeeds.
+  // effect-free — no effect watches the sheet for entry. Entry with the
+  // mark set arms recordsRefreshPending: the mark clears only when a
+  // refresh RESOLVES while the sheet is open (the sheet then shows the
+  // authoritative server state) — a failed entry refresh keeps the mark
+  // until a Retry succeeds on the sheet; leaving before any resolution
+  // disarms the rule again (effect below).
   const openRecords = () => {
     if (staleBest !== null) {
       setRecordsRefreshPending(true)
@@ -368,6 +376,19 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
   }, [best, staleBest, recordsRefreshPending])
 
   const sheet = sheetState.sheet
+  // Rule (b) covers only a refresh that RESOLVES while the Records sheet
+  // is open: leaving the sheet (Back, dismiss — any transition out)
+  // before an error-free object arrived disarms it, so a later ordinary
+  // refresh is judged by rule (a) only. When rule (b) already consumed
+  // the flag (mark cleared on the sheet), the disarm is a no-op. One
+  // effect on the sheet id — leaving has several send paths (Back,
+  // dismiss, a late finished/playAgain event) and watching the state
+  // keeps them all covered.
+  useEffect(() => {
+    if (sheet !== 'records') {
+      setRecordsRefreshPending(false)
+    }
+  }, [sheet])
   // With no active sheet the dialog stays mounted (open={false}) for close
   // and focus handling, but renders no sheet content and no title.
   let sheetTitle: ReactNode = null
