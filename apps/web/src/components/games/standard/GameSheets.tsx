@@ -7,7 +7,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from 'react'
-import type { UseRemoteDataResult } from '@cetus/app-core'
+import type { GameSessionResult, UseRemoteDataResult } from '@cetus/app-core'
 import { Button, buttonClassName } from '@cetus/ui'
 import type {
   BestScoreResponse,
@@ -15,6 +15,7 @@ import type {
 } from '@cetus/shared/api-dto'
 import { isEditableTarget } from '@/lib/keyboard'
 import { sheetKeyDownRegistry } from './GameSheet'
+import type { RecordDisplay } from './recordDisplay'
 import './standard-shell.css'
 
 /**
@@ -336,6 +337,85 @@ export function ResultsSheet(props: ResultsSheetProps): JSX.Element {
         </div>
       </div>
     </div>
+  )
+}
+
+/**
+ * The uniform Results record line (HPA-1293): previous best from the
+ * pre-run baseline plus the New best badge — the only record presentation
+ * any pilot game renders.
+ */
+export interface RecordLineProps {
+  display: RecordDisplay
+  score: number | string
+}
+
+export function RecordLine(props: RecordLineProps): JSX.Element | null {
+  const { display } = props
+  const label =
+    display.previousBestKind === 'known'
+      ? `Previous best: ${display.previousBest}`
+      : display.previousBestKind === 'none'
+        ? 'First recorded run'
+        : 'Previous best: —'
+  return (
+    <>
+      {label}
+      {display.isNewBest && (
+        // The run's score rides on the badge tooltip; the visible text is
+        // fixed ("New best") so every pilot renders the same line.
+        <span className="std-record-badge" title={`New best · ${props.score}`}>
+          New best
+        </span>
+      )}
+    </>
+  )
+}
+
+/** Short public reason for a known save failure code (UNAUTHENTICATED is
+ * a sign-in prompt instead, so it has no entry here). */
+const SAVE_FAILURE_REASONS: Partial<
+  Record<NonNullable<GameSessionResult['saveCode']>, string>
+> = {
+  SCORE_CONTEXT_UNAVAILABLE: 'score service unavailable',
+  NETWORK_ERROR: 'network error',
+}
+
+/**
+ * The uniform save-status line (HPA-1293): pending → neutral "Saving
+ * score…", saved → "Score saved", unconfirmed → a sign-in prompt for a
+ * guest or an UNAUTHENTICATED code and a not-saved message for other
+ * failures. An absent status renders NOTHING — it is never an error by
+ * itself and never a second score-error overlay.
+ */
+export interface SaveStatusLineProps {
+  status: GameSessionResult['saveStatus']
+  code?: GameSessionResult['saveCode']
+  signedIn: boolean
+  signInHref?: string
+}
+
+export function SaveStatusLine(props: SaveStatusLineProps): JSX.Element | null {
+  const { status, code, signedIn, signInHref = '/login' } = props
+  if (status === undefined) {
+    return null
+  }
+  if (status === 'pending') {
+    return <span>Saving score…</span>
+  }
+  if (status === 'saved') {
+    return <span>Score saved</span>
+  }
+  if (!signedIn || code === 'UNAUTHENTICATED') {
+    return (
+      <a href={signInHref} className="std-save-signin">
+        Sign in to save your scores
+      </a>
+    )
+  }
+  const reason = code === undefined ? undefined : SAVE_FAILURE_REASONS[code]
+  return (
+    <span>Score not saved{reason === undefined ? '' : ` — ${reason}`}</span>
   )
 }
 

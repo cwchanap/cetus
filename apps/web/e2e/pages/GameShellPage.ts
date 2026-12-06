@@ -242,6 +242,40 @@ export class GameShellPage {
             .locator('.std-label')
     }
 
+    /** The Results record line (previous best / New best badge). */
+    resultsRecord() {
+        return this.sheet.locator('.std-record')
+    }
+
+    /** The uniform save-status line of the open Results sheet. */
+    resultsSaveStatus() {
+        return this.sheet.locator('.std-save-status')
+    }
+
+    /**
+     * Settled-save gate: resolves once the session's finished result has
+     * left 'pending' (structured end committed). Interval polling — a
+     * paused fake clock cannot stall the wait, unlike rAF polling.
+     */
+    async waitForSaveSettled() {
+        await this.page.waitForFunction(
+            () => {
+                const result = (
+                    window as unknown as {
+                        snakeGame?: {
+                            getResult?: () => {
+                                saveStatus?: string
+                            } | null
+                        }
+                    }
+                ).snakeGame?.getResult?.()
+                return !!result && result.saveStatus !== 'pending'
+            },
+            undefined,
+            { polling: 250, timeout: 15000 }
+        )
+    }
+
     /**
      * Same-element gate: a live locator passes even if a sheet swap
      * replaced the <dialog>, so sheet-switch scenarios tag the element
