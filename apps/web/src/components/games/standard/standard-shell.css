@@ -9,8 +9,9 @@
 .std-shell {
   display: flex;
   flex-direction: column;
-  /* The 56px GameBar renders above the shell, provided by the page. */
-  min-height: 100vh;
+  /* The 56px GameBar renders above the shell, provided by the page — the
+     non-dvh fallback must subtract it too, not reserve 100vh + bar. */
+  min-height: calc(100vh - 56px);
   min-height: calc(100dvh - 56px);
   color: var(--cetus-ink);
 }
@@ -123,11 +124,14 @@
 }
 
 /* board stage: the flexible child; the host is a square sized by BOTH the
-   available inline and the remaining block size via container units */
+   available inline and the remaining block size via container units.
+   Usable floor (~260px board + padding): on short viewports the PAGE
+   scrolls vertically around a usable board instead of the stage collapsing
+   the board; smaller/landscape windows may scroll, never horizontally. */
 .std-stage {
   flex: 1 1 0;
   min-width: 0;
-  min-height: 0;
+  min-height: 288px;
   container-type: size;
   display: flex;
   align-items: center;
@@ -150,9 +154,10 @@
 
 @supports (width: 1cqw) {
   /* Container units unsupported → the width:100% + aspect-ratio fallback
-     above still shows a board capped to the stage. */
+     above still shows a board capped to the stage. --std-board-max is the
+     game's natural board size (boardMaxPx; default 560) that caps growth. */
   .std-board-host {
-    width: min(100cqw, 100cqh);
+    width: min(100cqw, 100cqh, var(--std-board-max, 560px));
   }
 }
 
@@ -373,41 +378,8 @@ dialog[data-game-sheet]::backdrop {
   gap: 8px;
 }
 
-.std-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 0;
-  border-radius: 8px;
-  font:
-    600 15px/1.2 Inter,
-    system-ui,
-    sans-serif;
-  letter-spacing: 0.02em;
-  cursor: pointer;
-  padding: 0;
-}
-
-.std-btn:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-.std-btn-primary {
-  width: 100%;
-  height: 52px;
-  background: var(--cetus-accent);
-  color: var(--cetus-page-bg);
-}
-
-.std-btn-secondary {
+.std-pair > * {
   flex: 1;
-  height: 44px;
-  border: 1px solid var(--cetus-hairline);
-  background: transparent;
-  color: var(--cetus-ink);
-  font-size: 13.5px;
-  font-weight: 500;
 }
 
 /* phone: bottom sheet pinned to the bottom, rounded top corners,
@@ -437,5 +409,11 @@ dialog[data-game-sheet]::backdrop {
 
   .std-sheet-footer {
     padding: 0 20px calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* The built-in action groups scroll inside the body: the bottom inset
+     must never overlap the last action (it can exceed the 20px padding). */
+  .std-actions {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
   }
 }

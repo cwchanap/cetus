@@ -113,14 +113,30 @@ export function GameSheet({
     const onForeignClose = () => {
       detachForeignRef.current?.()
       detachForeignRef.current = null
-      if (openRef.current && !dialog.open) {
-        dialog.showModal()
-        focusHeading()
+      if (!openRef.current || dialog.open) {
+        return
       }
+      // A replacement reward may already own the top layer — keep deferring
+      // behind it instead of stealing the top layer back.
+      const next = document.querySelector('dialog[open]')
+      if (next) {
+        next.addEventListener('close', onForeignClose)
+        detachForeignRef.current = () =>
+          next.removeEventListener('close', onForeignClose)
+        return
+      }
+      dialog.showModal()
+      focusHeading()
     }
     foreign.addEventListener('close', onForeignClose)
     detachForeignRef.current = () =>
       foreign.removeEventListener('close', onForeignClose)
+    // Navigating away (unmount) or an effect re-run must detach the
+    // listener so it can never showModal a detached dialog.
+    return () => {
+      detachForeignRef.current?.()
+      detachForeignRef.current = null
+    }
   }, [open, focusHeading])
 
   // On sheet change while open: reset scroll and focus the new heading

@@ -150,23 +150,54 @@ describe('PauseSheet', () => {
     ).not.toBeInTheDocument()
   })
 
-  it('handles P inside the dialog only when resumeOnKeyP is set', () => {
+  /** Checked query for the sheet body the P handler sits on. */
+  function sheetBody(): Element {
+    const body = document.querySelector('.std-sheet-body')
+    if (!body) {
+      throw new Error('sheet body missing')
+    }
+    return body
+  }
+
+  interface PauseDialogHarness {
+    openDialog: boolean
+    sheet: PauseSheetProps
+  }
+
+  function pauseInDialog({ openDialog, sheet }: PauseDialogHarness) {
+    return render(
+      <GameSheet open={openDialog} sheet="pause" title="Paused">
+        <PauseSheet {...sheet} />
+      </GameSheet>
+    )
+  }
+
+  it('resumes with P inside an open Pause dialog only when resumeOnKeyP is set', () => {
     const enabled = pauseProps({ resumeOnKeyP: true })
-    const enabledRoot = render(<PauseSheet {...enabled} />)
-    fireEvent.keyDown(enabledRoot.container.firstElementChild!, { key: 'p' })
+    pauseInDialog({ openDialog: true, sheet: enabled })
+    fireEvent.keyDown(sheetBody(), { key: 'p' })
     expect(enabled.onResume).toHaveBeenCalledTimes(1)
 
     const disabled = pauseProps()
-    const disabledRoot = render(<PauseSheet {...disabled} />)
-    fireEvent.keyDown(disabledRoot.container.firstElementChild!, { key: 'p' })
+    pauseInDialog({ openDialog: true, sheet: disabled })
+    fireEvent.keyDown(sheetBody(), { key: 'p' })
     expect(disabled.onResume).not.toHaveBeenCalled()
   })
 
   it('accepts the uppercase key', () => {
     const props = pauseProps({ resumeOnKeyP: true })
-    const { container } = render(<PauseSheet {...props} />)
-    fireEvent.keyDown(container.firstElementChild!, { key: 'P' })
+    pauseInDialog({ openDialog: true, sheet: props })
+    fireEvent.keyDown(sheetBody(), { key: 'P' })
     expect(props.onResume).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores modified P', () => {
+    const props = pauseProps({ resumeOnKeyP: true })
+    pauseInDialog({ openDialog: true, sheet: props })
+    fireEvent.keyDown(sheetBody(), { key: 'p', ctrlKey: true })
+    fireEvent.keyDown(sheetBody(), { key: 'p', metaKey: true })
+    fireEvent.keyDown(sheetBody(), { key: 'p', altKey: true })
+    expect(props.onResume).not.toHaveBeenCalled()
   })
 
   it('ignores P from editable and control targets', () => {
@@ -174,20 +205,43 @@ describe('PauseSheet', () => {
       resumeOnKeyP: true,
       children: <input aria-label="setting" />,
     })
-    const { container } = render(<PauseSheet {...props} />)
+    pauseInDialog({ openDialog: true, sheet: props })
     fireEvent.keyDown(screen.getByRole('textbox'), { key: 'p' })
     expect(props.onResume).not.toHaveBeenCalled()
     fireEvent.keyDown(screen.getByRole('button', { name: 'Resume' }), {
       key: 'p',
     })
     expect(props.onResume).not.toHaveBeenCalled()
-    expect(container).toBeInTheDocument()
+  })
+
+  it('a custom control handling P (preventDefault) blocks Resume', () => {
+    const props = pauseProps({
+      resumeOnKeyP: true,
+      children: (
+        <div
+          data-testid="custom-control"
+          tabIndex={-1}
+          onKeyDown={event => {
+            event.preventDefault()
+          }}
+        />
+      ),
+    })
+    pauseInDialog({ openDialog: true, sheet: props })
+    fireEvent.keyDown(screen.getByTestId('custom-control'), { key: 'p' })
+    expect(props.onResume).not.toHaveBeenCalled()
+  })
+
+  it('has no effect when the dialog is closed', () => {
+    const props = pauseProps({ resumeOnKeyP: true })
+    pauseInDialog({ openDialog: false, sheet: props })
+    fireEvent.keyDown(sheetBody(), { key: 'p' })
+    expect(props.onResume).not.toHaveBeenCalled()
   })
 
   it('ignores already-handled P events', () => {
     const props = pauseProps({ resumeOnKeyP: true })
-    const { container } = render(<PauseSheet {...props} />)
-    const root = container.firstElementChild!
+    pauseInDialog({ openDialog: true, sheet: props })
     const event = new KeyboardEvent('keydown', {
       key: 'p',
       bubbles: true,
@@ -195,35 +249,23 @@ describe('PauseSheet', () => {
     })
     event.preventDefault()
     act(() => {
-      root.dispatchEvent(event)
+      sheetBody().dispatchEvent(event)
     })
     expect(props.onResume).not.toHaveBeenCalled()
   })
 
   it('stops the handled P event from bubbling into gameplay handlers', () => {
     const props = pauseProps({ resumeOnKeyP: true })
-    const { container } = render(<PauseSheet {...props} />)
+    pauseInDialog({ openDialog: true, sheet: props })
     const documentSpy = vi.fn()
     document.addEventListener('keydown', documentSpy)
     try {
-      fireEvent.keyDown(container.firstElementChild!, { key: 'p' })
+      fireEvent.keyDown(sheetBody(), { key: 'p' })
       expect(props.onResume).toHaveBeenCalledTimes(1)
       expect(documentSpy).not.toHaveBeenCalled()
     } finally {
       document.removeEventListener('keydown', documentSpy)
     }
-  })
-
-  it('resumes from the GameSheet heading via the dialog-level handler', () => {
-    const onResume = vi.fn()
-    render(
-      <GameSheet open sheet="pause" title="Paused">
-        <PauseSheet resumeOnKeyP onResume={onResume} onRestart={vi.fn()} />
-      </GameSheet>
-    )
-    const heading = document.querySelector('.std-sheet-title')!
-    fireEvent.keyDown(heading, { key: 'p' })
-    expect(onResume).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -258,20 +300,27 @@ describe('ResultsSheet', () => {
     expect(props.onPlayAgain).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByRole('button', { name: 'Records' }))
     expect(props.onRecords).toHaveBeenCalledTimes(1)
-
-    const allGames = screen.getByRole('link', { name: 'All games' })
-    expect(allGames).toHaveAttribute('href', '/#catalog')
+    expect(
+      screen.getByRole('button', { name: 'All games' })
+    ).toBeInTheDocument()
   })
 
-  it('supports a custom all-games href and omits Records without a callback', () => {
-    render(<ResultsSheet {...resultsProps({ allGamesHref: '/games' })} />)
+  it('navigates to the all-games href from the All games button', () => {
+    render(<ResultsSheet {...resultsProps()} />)
+    // jsdom implements same-document hash navigation, so the default
+    // '/#catalog' href lands in the URL without a not-implemented error.
+    fireEvent.click(screen.getByRole('button', { name: 'All games' }))
+    expect(window.location.hash).toBe('#catalog')
+  })
+
+  it('omits Records without a callback', () => {
+    render(<ResultsSheet {...resultsProps()} />)
     expect(
       screen.queryByRole('button', { name: 'Records' })
     ).not.toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'All games' })).toHaveAttribute(
-      'href',
-      '/games'
-    )
+    expect(
+      screen.getByRole('button', { name: 'All games' })
+    ).toBeInTheDocument()
   })
 
   it('renders the record and save-status lines when supplied', () => {

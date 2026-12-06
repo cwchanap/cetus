@@ -94,6 +94,21 @@ describe('StandardGameShell', () => {
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
   })
 
+  it('caps the board host with boardMaxPx, defaulting to 560', () => {
+    const { rerender } = render(
+      <StandardGameShell {...props({ boardMaxPx: 500 })} />
+    )
+    const host = document.getElementById('game-board')
+    expect(host?.style.getPropertyValue('--std-board-max')).toBe('500px')
+
+    rerender(<StandardGameShell {...props()} />)
+    expect(
+      document
+        .getElementById('game-board')
+        ?.style.getPropertyValue('--std-board-max')
+    ).toBe('560px')
+  })
+
   it('supports a custom board id and hands the host to boardHostRef', () => {
     const objectRef = { current: null } as RefObject<HTMLElement | null>
     const callbackRef = vi.fn()

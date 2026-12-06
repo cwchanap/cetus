@@ -1,10 +1,5 @@
-import {
-  useEffect,
-  useInsertionEffect,
-  useRef,
-  type JSX,
-  type ReactNode,
-} from 'react'
+import type { JSX, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
+import { Button } from '@cetus/ui'
 import { isEditableTarget } from '@/lib/keyboard'
 import './standard-shell.css'
 
@@ -13,7 +8,8 @@ import './standard-shell.css'
  * Records arrive in a later slice. Each component exposes a `title` prop —
  * the node the island supplies to GameSheet as the focused heading (Start:
  * game title, Pause: 'Paused', Results: the outcome heading) — but renders
- * no heading itself: GameSheet owns the dialog heading.
+ * no heading itself: GameSheet owns the dialog heading. All actions use the
+ * shared @cetus/ui Button.
  */
 
 export interface StartSheetProps {
@@ -75,34 +71,40 @@ export function StartSheet(props: StartSheetProps): JSX.Element {
         </div>
       )}
       <div className="std-actions">
-        <button
+        <Button
           type="button"
           id="start-btn"
-          className="std-btn std-btn-primary"
+          variant="primary"
+          size="lg"
+          className="h-13 w-full"
           onClick={onStart}
           disabled={disabled}
         >
           {startLabel}
-        </button>
+        </Button>
         {(onHelp !== undefined || onRecords !== undefined) && (
           <div className="std-pair">
             {onHelp !== undefined && (
-              <button
+              <Button
                 type="button"
-                className="std-btn std-btn-secondary"
+                variant="outline"
+                size="lg"
+                className="flex-1"
                 onClick={onHelp}
               >
                 How to play
-              </button>
+              </Button>
             )}
             {onRecords !== undefined && (
-              <button
+              <Button
                 type="button"
-                className="std-btn std-btn-secondary"
+                variant="outline"
+                size="lg"
+                className="flex-1"
                 onClick={onRecords}
               >
                 Records
-              </button>
+              </Button>
             )}
           </div>
         )}
@@ -128,78 +130,71 @@ export interface PauseSheetProps {
 
 export function PauseSheet(props: PauseSheetProps): JSX.Element {
   const { onResume, onRestart, onEndGame, resumeOnKeyP, children } = props
-  const rootRef = useRef<HTMLDivElement>(null)
-  const onResumeRef = useRef(onResume)
-  useInsertionEffect(() => {
-    onResumeRef.current = onResume
-  })
 
-  // Keydown on the DIALOG content (the closest dialog when hosted in
-  // GameSheet, this root otherwise) — never a document-level handler, so
-  // isGameKeyBlocked's dialog guard and gameplay key handlers cannot fight.
-  useEffect(() => {
+  // React onKeyDown on the dialog content: a control's own React handler
+  // runs first (bubble order) and can preventDefault() to block Resume.
+  // Active only while an open ancestor dialog exists — never standalone,
+  // so gameplay document handlers never see a dialog-scoped key.
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (!resumeOnKeyP) {
       return
     }
-    const root = rootRef.current
-    if (!root) {
+    if (event.key !== 'p' && event.key !== 'P') {
       return
     }
-    // The union's addEventListener overloads don't unify — listen with a
-    // plain Event handler and narrow to KeyboardEvent inside.
-    const scope = root.closest('dialog') ?? root
-    const onKeyDown = (event: Event) => {
-      const keyEvent = event as KeyboardEvent
-      if (keyEvent.key !== 'p' && keyEvent.key !== 'P') {
-        return
-      }
-      if (
-        keyEvent.defaultPrevented ||
-        keyEvent.ctrlKey ||
-        keyEvent.metaKey ||
-        keyEvent.altKey
-      ) {
-        return
-      }
-      const target = keyEvent.target
-      if (isEditableTarget(target)) {
-        return
-      }
-      if (target instanceof Element && target.closest('button, a')) {
-        return
-      }
-      event.stopPropagation()
-      onResumeRef.current()
+    if (
+      event.defaultPrevented ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey
+    ) {
+      return
     }
-    scope.addEventListener('keydown', onKeyDown)
-    return () => scope.removeEventListener('keydown', onKeyDown)
-  }, [resumeOnKeyP])
+    if (isEditableTarget(event.target)) {
+      return
+    }
+    if (event.target instanceof Element && event.target.closest('button, a')) {
+      return
+    }
+    const dialog = event.currentTarget.closest('dialog')
+    if (!dialog?.open) {
+      return
+    }
+    event.stopPropagation()
+    onResume()
+  }
 
   return (
-    <div ref={rootRef} className="std-sheet-body">
+    <div className="std-sheet-body" onKeyDown={handleKeyDown}>
       <div className="std-actions">
-        <button
+        <Button
           type="button"
-          className="std-btn std-btn-primary"
+          variant="primary"
+          size="lg"
+          className="h-13 w-full"
           onClick={onResume}
         >
           Resume
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
-          className="std-btn std-btn-secondary"
+          variant="outline"
+          size="lg"
+          className="w-full"
           onClick={onRestart}
         >
           Restart
-        </button>
+        </Button>
         {onEndGame !== undefined && (
-          <button
+          <Button
             type="button"
-            className="std-btn std-btn-secondary"
+            variant="outline"
+            size="lg"
+            className="w-full"
             onClick={onEndGame}
           >
             End Game
-          </button>
+          </Button>
         )}
       </div>
       {children !== undefined && (
@@ -261,26 +256,38 @@ export function ResultsSheet(props: ResultsSheetProps): JSX.Element {
         <div className="std-save-status">{saveStatus}</div>
       )}
       <div className="std-actions">
-        <button
+        <Button
           type="button"
-          className="std-btn std-btn-primary"
+          variant="primary"
+          size="lg"
+          className="h-13 w-full"
           onClick={onPlayAgain}
         >
           Play again
-        </button>
+        </Button>
         <div className="std-pair">
           {onRecords !== undefined && (
-            <button
+            <Button
               type="button"
-              className="std-btn std-btn-secondary"
+              variant="outline"
+              size="lg"
+              className="flex-1"
               onClick={onRecords}
             >
               Records
-            </button>
+            </Button>
           )}
-          <a className="std-btn std-btn-secondary" href={allGamesHref}>
+          <Button
+            type="button"
+            variant="outline"
+            size="lg"
+            className="flex-1"
+            onClick={() => {
+              window.location.assign(allGamesHref)
+            }}
+          >
             All games
-          </a>
+          </Button>
         </div>
       </div>
     </div>
