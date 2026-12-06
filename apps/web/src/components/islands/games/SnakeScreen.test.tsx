@@ -212,14 +212,15 @@ describe('SnakeScreen', () => {
     expect(screen.getByText('Score')).toBeInTheDocument()
   })
 
-  it('keeps the canvas element identity across re-renders and resize', async () => {
+  it('keeps the canvas element identity across a HUD update', async () => {
     await renderStarted()
     const canvas = boardHost().querySelector('canvas')
     expect(canvas).not.toBeNull()
 
-    // HUD re-render (score change) and a window resize must not remount.
+    // A HUD re-render (score change) must not remount the canvas. Actual
+    // host resizing is left to the real-browser evidence check (jsdom has
+    // no layout engine — a dispatched resize event resizes nothing).
     stubGame.addScore(5, 'test')
-    fireEvent(window, new Event('resize'))
     await waitFor(() => {
       expect(screen.getByText('5')).toBeInTheDocument()
     })
@@ -277,6 +278,9 @@ describe('SnakeScreen', () => {
       expect(sheetDialog().open).toBe(false)
     })
     expect(stubGame.getState().isPaused).toBe(false)
+    // The resume was handled by the dialog's own P handler: the document
+    // handler must never have seen the key (no gameplay toggle through it).
+    expect(documentListener).not.toHaveBeenCalled()
     document.removeEventListener('keydown', documentListener)
   })
 

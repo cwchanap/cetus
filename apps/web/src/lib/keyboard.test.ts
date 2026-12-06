@@ -84,12 +84,14 @@ describe('isGameKeyBlocked', () => {
 
     it('blocks keys on descendants of a button or anchor', () => {
         document.body.innerHTML =
-            '<button id="b"><span id="label">Go</span></button>'
+            '<button id="b"><span id="label">Go</span></button><a id="a" href="/"><span id="link-label">Home</span></a>'
         const label = document.getElementById('label')
-        if (!label) {
-            throw new Error('label fixture missing')
+        const linkLabel = document.getElementById('link-label')
+        if (!label || !linkLabel) {
+            throw new Error('label fixtures missing')
         }
         expect(isGameKeyBlocked(keyDownOn(label))).toBe(true)
+        expect(isGameKeyBlocked(keyDownOn(linkLabel))).toBe(true)
     })
 
     it('lets keys through on data-game-key-passthrough descendants', () => {
