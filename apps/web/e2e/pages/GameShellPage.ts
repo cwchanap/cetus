@@ -1,0 +1,256 @@
+import { expect, type Locator, type Page } from '@playwright/test'
+
+/** Which game's shell instance the page object drives. */
+export interface GameShellTarget {
+    /** Game route, e.g. '/snake'. */
+    path: string
+    /** Board host id (default 'game-board'). */
+    boardId?: string
+}
+
+/** Kicker + title rendered by the shell's title row. */
+export interface ShellChrome {
+    kicker: string
+    title: string
+}
+
+/** Computed font families of the shell's three font roles. */
+export interface ComputedFonts {
+    body: string
+    title: string
+    hudValue: string
+}
+
+export type PadDirection = 'up' | 'down' | 'left' | 'right'
+
+export interface Box {
+    x: number
+    y: number
+    width: number
+    height: number
+}
+
+/** Assert a bounding box exists so specs can do typed geometry math. */
+export function requireBox(box: Box | null, what: string): asserts box is Box {
+    expect(box, what).not.toBeNull()
+}
+
+function requireViewport(
+    viewport: { width: number; height: number } | null
+): asserts viewport is { width: number; height: number } {
+    expect(viewport, 'test viewport is configured').not.toBeNull()
+}
+
+const PAD_BUTTON_NAMES: Record<PadDirection, string> = {
+    up: 'Up',
+    down: 'Down',
+    left: 'Left',
+    right: 'Right',
+}
+
+/**
+ * Shared page object for games on the standard shell (HPA-1293): 56px
+ * GameBar, title row (kicker + title), HUD + timer, square board host,
+ * hint/dock and ONE persistent sheet dialog (Start / Pause / Results …).
+ * Actions cover the sheets' shared buttons; game-specific input and state
+ * reads stay in the specs. Sheet truth is the native dialog's `open`
+ * property — the closed dialog stays mounted.
+ */
+export class GameShellPage {
+    readonly page: Page
+    readonly path: string
+    readonly boardId: string
+    readonly bar: Locator
+    readonly kicker: Locator
+    readonly title: Locator
+    readonly hud: Locator
+    readonly timerBar: Locator
+    readonly boardHost: Locator
+    readonly hint: Locator
+    readonly dock: Locator
+    readonly sheet: Locator
+
+    constructor(page: Page, target: GameShellTarget) {
+        this.page = page
+        this.path = target.path
+        this.boardId = target.boardId ?? 'game-board'
+        // The GameBar is the page's one banner (the dev toolbar injects
+        // its own generic <header> elements — never match by tag alone).
+        this.bar = page.getByRole('banner')
+        // Scope to the title row: sheets render their own .std-kicker.
+        this.kicker = page.locator('.std-trow .std-kicker')
+        // The shell title (the GameBar wordmark is an h1 too — scope by
+        // the shell's own class, never by heading level alone).
+        this.title = page.locator('h1.std-title')
+        this.hud = page.locator('.std-hud')
+        this.timerBar = page.getByRole('progressbar', { name: 'Timer' })
+        this.boardHost = page.locator(`#${this.boardId}`)
+        this.hint = page.locator('.std-hint')
+        this.dock = page.locator('.std-dock')
+        this.sheet = page.locator('dialog[data-game-sheet]')
+    }
+
+    async goto() {
+        await this.page.goto(this.path)
+    }
+
+    async expectShell({ kicker, title }: ShellChrome) {
+        await expect(this.kicker).toHaveText(kicker)
+        await expect(this.title).toHaveText(title)
+    }
+
+    async expectNoHorizontalOverflow() {
+        const overflow = await this.page.evaluate(() => ({
+            scrollWidth: document.documentElement.scrollWidth,
+            clientWidth: document.documentElement.clientWidth,
+        }))
+        expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth)
+    }
+
+    /**
+     * Geometry gate: the bar is exactly `barHeight` tall; the board is
+     * square, fully inside the viewport, and clear of the HUD above and
+     * the dock below.
+     */
+    async expectGeometry({ barHeight }: { barHeight: number }) {
+        const viewport = this.page.viewportSize()
+        requireViewport(viewport)
+        const bar = await this.bar.boundingBox()
+        const hud = await this.hud.boundingBox()
+        const board = await this.boardHost.boundingBox()
+        const dock = await this.dock.boundingBox()
+        requireBox(bar, 'GameBar is rendered')
+        requireBox(hud, 'HUD is rendered')
+        requireBox(board, 'board host is rendered')
+        requireBox(dock, 'dock is rendered')
+        expect(bar.height, 'GameBar height').toBe(barHeight)
+        expect(
+            Math.abs(board.width - board.height),
+            'board is square'
+        ).toBeLessThanOrEqual(1)
+        expect(board.x).toBeGreaterThanOrEqual(0)
+        expect(board.y).toBeGreaterThanOrEqual(bar.height)
+        expect(board.x + board.width).toBeLessThanOrEqual(viewport.width)
+        expect(board.y + board.height).toBeLessThanOrEqual(viewport.height)
+        expect(board.y).toBeGreaterThanOrEqual(hud.y + hud.height)
+        expect(board.y + board.height).toBeLessThanOrEqual(dock.y)
+    }
+
+    /** The run is gated behind the mandatory Start sheet's Start button. */
+    async start() {
+        const startButton = this.sheet.getByRole('button', {
+            name: 'Start',
+            exact: true,
+        })
+        // Disabled until the island hydrates and mounts the session.
+        await expect(startButton).toBeEnabled({ timeout: 15000 })
+        await startButton.click()
+    }
+
+    /** The shell returns focus to the board host while a run is live. */
+    async expectBoardFocused() {
+        await expect
+            .poll(() => this.page.evaluate(() => document.activeElement?.id))
+            .toBe(this.boardId)
+    }
+
+    /** Pause tool in the title row (rendered while a run is live). */
+    async openPause() {
+        await this.page
+            .getByRole('button', { name: 'Pause', exact: true })
+            .click()
+        await this.expectSheet('Paused')
+    }
+
+    async resume() {
+        await this.sheet
+            .getByRole('button', { name: 'Resume', exact: true })
+            .click()
+        await this.expectNoSheet()
+    }
+
+    /** Pause sheet → back to the (idle) Start sheet. */
+    async restart() {
+        await this.sheet
+            .getByRole('button', { name: 'Restart', exact: true })
+            .click()
+        await this.expectStartSheet()
+    }
+
+    /** Results sheet → back to the (idle) Start sheet. */
+    async playAgain() {
+        await this.sheet
+            .getByRole('button', { name: 'Play again', exact: true })
+            .click()
+        await this.expectStartSheet()
+    }
+
+    /** The dialog is open and named: Start uses the game title. */
+    async expectSheet(name: string, options?: { timeout?: number }) {
+        await expect(this.sheet).toBeVisible(options)
+        await expect(this.sheet).toHaveAccessibleName(name, options)
+    }
+
+    async expectNoSheet() {
+        await expect(this.sheet).not.toHaveJSProperty('open', true)
+    }
+
+    /** The Start sheet carries the game title as its heading. */
+    async expectStartSheet() {
+        const title = await this.title.textContent()
+        await this.expectSheet(title ?? '')
+    }
+
+    /**
+     * Computed families of the shell's font roles: body/UI text, the title
+     * row display font and a HUD numeric value (the big first value is
+     * display-font by design, so a non-big .std-stat-value is sampled).
+     */
+    async computedFonts(): Promise<ComputedFonts> {
+        return this.page.evaluate(() => {
+            const family = (selector: string) => {
+                const element = document.querySelector(selector)
+                return element
+                    ? getComputedStyle(element).fontFamily
+                    : 'missing'
+            }
+            return {
+                body: getComputedStyle(document.body).fontFamily,
+                title: family('.std-title'),
+                hudValue: family('.std-hud .std-stat-value:not(.std-stat-big)'),
+            }
+        })
+    }
+
+    /** Touch D-pad in the dock (visible only on coarse-pointer viewports). */
+    dpad() {
+        const pad = this.page.getByRole('group', { name: 'Direction pad' })
+        return {
+            locator: pad,
+            expectVisible: async () => {
+                await expect(pad).toBeVisible()
+            },
+            expectHidden: async () => {
+                await expect(pad).toBeHidden()
+            },
+            press: async (direction: PadDirection) => {
+                await pad
+                    .getByRole('button', {
+                        name: PAD_BUTTON_NAMES[direction],
+                        exact: true,
+                    })
+                    .tap()
+            },
+        }
+    }
+
+    /** Bar account affordances: guest link or signed-in trigger + menu. */
+    account() {
+        return {
+            signInLink: this.bar.getByRole('link', { name: 'Sign in' }),
+            trigger: this.page.locator('#user-menu-button'),
+            menu: this.page.locator('#user-menu'),
+            logout: this.page.locator('#dropdown-logout-btn'),
+        }
+    }
+}
