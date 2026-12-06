@@ -6,6 +6,7 @@ import {
   type GameSessionSnapshot,
 } from '@cetus/app-core'
 import { GameID } from '@cetus/shared/games'
+import type { BestScoreResponse } from '@cetus/shared/api-dto'
 import type { BaseGameState } from '@cetus/games'
 import type { SnakeState, SnakeStats } from '@cetus/games/snake/types'
 import { DirectionPad } from '@/components/games/standard/DirectionPad'
@@ -21,6 +22,7 @@ import {
 } from '@/components/games/standard/GameSheets'
 import {
   captureBestBaseline,
+  hasResolvedBest,
   useGameRecords,
   type BestBaseline,
 } from '@/components/games/standard/useGameRecords'
@@ -216,8 +218,29 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
   // Start never waits for it.
   const baselineRef = useRef<BestBaseline>({ status: 'unknown' })
 
+  // Save-settlement tracking across runs: a 'pending' result marks the
+  // save as outstanding; 'saved'/'unconfirmed' settles it with one
+  // refreshAll. A reset while the save is still in flight never sees the
+  // settle (the adapter drops the superseded run's late result), so the
+  // reset refreshes best-effort and marks the best possibly stale — the
+  // next baseline then stays 'unknown' (never a possibly-outdated number).
+  // The stale mark remembers the exact best result it was set with: a
+  // later SUCCESSFUL refresh resolves with a new result object, which
+  // clears the mark; a failed or in-flight refresh keeps the old result
+  // reference, so the staleness check below stays honest (evaluated
+  // synchronously at capture — no effect, no loading-flag race).
+  const settlementPendingRef = useRef(false)
+  const staleBestRef = useRef<{
+    data: BestScoreResponse | undefined
+  } | null>(null)
+
   const handleStart = () => {
-    baselineRef.current = captureBestBaseline(signedIn ? best : null)
+    const resolved = signedIn ? best : null
+    const marked = staleBestRef.current
+    baselineRef.current =
+      marked !== null && resolved?.data === marked.data
+        ? { status: 'unknown' }
+        : captureBestBaseline(resolved)
     actions.start()
     send({ type: 'started' })
   }
@@ -237,8 +260,15 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
     send({ type: 'resume' })
   }
   // Restart (Pause) and Play again (Results): reset to the Start sheet —
-  // never a silent auto-start.
+  // never a silent auto-start. With settlement still pending, the
+  // superseded run's settle event will never arrive, so refresh here as a
+  // best effort (Records entry also refreshes) and mark the best stale.
   const handleRestart = () => {
+    if (settlementPendingRef.current) {
+      settlementPendingRef.current = false
+      staleBestRef.current = { data: best.data }
+      refreshAll()
+    }
     actions.reset()
     send({ type: 'playAgain' })
   }
@@ -254,21 +284,35 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
 
   const running = snapshot.status === 'running'
   const resultStats = snapshot.result?.stats as SnakeStats | undefined
+  // Start's best display: the same freshness guard as the baseline
+  // capture (hasResolvedBest) — a cached best from a failed or in-flight
+  // fetch is unavailable and shows '—', never silently presented as
+  // current. The capture itself stays in the Start handler only.
+  const startBest = (() => {
+    const resolved = signedIn ? best : null
+    return hasResolvedBest(resolved) && resolved.data.bestScore !== null
+      ? String(resolved.data.bestScore)
+      : '—'
+  })()
 
   // Refresh the authoritative records once the run's save settles
   // ('saved'/'unconfirmed' arrive with the structured end event after the
   // score POST resolves). The settle is async adapter state, not a send
   // path, so one small effect is the honest place for this refresh —
-  // batched arrivals ('saved' as the first observed status) settle too.
+  // batched arrivals ('saved' as the first observed status) settle too,
+  // and 'pending' flags the in-flight save the reset path checks.
   const saveStatus = snapshot.result?.saveStatus
   const prevSaveStatusRef = useRef(saveStatus)
   useEffect(() => {
     const prev = prevSaveStatusRef.current
     prevSaveStatusRef.current = saveStatus
-    if (
+    if (saveStatus === 'pending') {
+      settlementPendingRef.current = true
+    } else if (
       (saveStatus === 'saved' || saveStatus === 'unconfirmed') &&
       prev !== saveStatus
     ) {
+      settlementPendingRef.current = false
       refreshAll()
     }
   }, [saveStatus, refreshAll])
@@ -326,13 +370,8 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
           <StartSheet
             gameTitle="Snake"
             rules={SNAKE_RULES}
-            best={
-              signedIn &&
-              best.data !== undefined &&
-              best.data.bestScore !== null
-                ? String(best.data.bestScore)
-                : '—'
-            }
+            // Freshness-checked above: known value or '—'.
+            best={startBest}
             onStart={handleStart}
             startDisabled={session === null}
             onHelp={() => send({ type: 'openHelp' })}
