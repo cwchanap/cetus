@@ -1,0 +1,304 @@
+// @vitest-environment node
+import { describe, expect, it } from 'vitest'
+import {
+    INITIAL_SHEET_STATE,
+    type SheetContext,
+    type SheetState,
+    reduceSheet,
+    reconcilePhase,
+} from './sheetState'
+
+const start = INITIAL_SHEET_STATE
+const board: SheetState = { sheet: null, origin: 'board', autoPaused: false }
+const pauseSheet: SheetState = {
+    sheet: 'pause',
+    origin: 'board',
+    autoPaused: false,
+}
+const results: SheetState = {
+    sheet: 'results',
+    origin: 'board',
+    autoPaused: false,
+}
+
+function ctx(overrides: Partial<SheetContext> = {}): SheetContext {
+    return { status: 'idle', pausable: true, ...overrides }
+}
+
+/** Reduces and asserts the identity/no-effects expectations in one call. */
+function reduce(
+    state: SheetState,
+    event: Parameters<typeof reduceSheet>[1],
+    context: SheetContext = ctx()
+) {
+    return reduceSheet(state, event, context)
+}
+
+describe('INITIAL_SHEET_STATE', () => {
+    it('opens the Start sheet over the board without auto-pause', () => {
+        expect(INITIAL_SHEET_STATE).toEqual({
+            sheet: 'start',
+            origin: 'board',
+            autoPaused: false,
+        })
+    })
+})
+
+describe('reduceSheet: started', () => {
+    it('closes Start into the board once the run is actually running', () => {
+        expect(reduce(start, { type: 'started' })).toEqual({
+            state: { sheet: null, origin: 'board', autoPaused: false },
+            effects: [],
+        })
+    })
+
+    it('returns the same object when already on the board', () => {
+        expect(reduce(board, { type: 'started' }).state).toBe(board)
+    })
+
+    it('overrides an open pause sheet', () => {
+        expect(reduce(pauseSheet, { type: 'started' }).state).toEqual(board)
+    })
+})
+
+describe('reduceSheet: pause', () => {
+    it('opens Pause on a running pausable game without effects', () => {
+        expect(
+            reduce(board, { type: 'pause' }, ctx({ status: 'running' }))
+        ).toEqual({
+            state: { sheet: 'pause', origin: 'board', autoPaused: false },
+            effects: [],
+        })
+    })
+
+    it('opens Pause for keyboard-P reconciliation on an already paused game', () => {
+        expect(
+            reduce(board, { type: 'pause' }, ctx({ status: 'paused' }))
+        ).toEqual({
+            state: { sheet: 'pause', origin: 'board', autoPaused: false },
+            effects: [],
+        })
+    })
+
+    it('is ignored without the pausable capability', () => {
+        expect(
+            reduce(
+                board,
+                { type: 'pause' },
+                ctx({ status: 'running', pausable: false })
+            ).state
+        ).toBe(board)
+    })
+
+    it('is ignored outside running/paused', () => {
+        for (const status of ['idle', 'finished'] as const) {
+            expect(
+                reduce(board, { type: 'pause' }, ctx({ status })).state
+            ).toBe(board)
+        }
+    })
+
+    it('is a no-op when the pause sheet is already open', () => {
+        expect(
+            reduce(pauseSheet, { type: 'pause' }, ctx({ status: 'running' }))
+                .state
+        ).toBe(pauseSheet)
+    })
+})
+
+describe('reduceSheet: resume', () => {
+    it('leaves Pause and requests resume only while the run is still paused', () => {
+        expect(
+            reduce(pauseSheet, { type: 'resume' }, ctx({ status: 'paused' }))
+        ).toEqual({
+            state: { sheet: null, origin: 'board', autoPaused: false },
+            effects: ['resume'],
+        })
+    })
+
+    it('never emits resume for a finished run', () => {
+        expect(
+            reduce(pauseSheet, { type: 'resume' }, ctx({ status: 'finished' }))
+        ).toEqual({
+            state: { sheet: null, origin: 'board', autoPaused: false },
+            effects: [],
+        })
+    })
+
+    it('closes Pause without resuming when the run already resumed', () => {
+        expect(
+            reduce(pauseSheet, { type: 'resume' }, ctx({ status: 'running' }))
+        ).toEqual({
+            state: { sheet: null, origin: 'board', autoPaused: false },
+            effects: [],
+        })
+    })
+
+    it('is a no-op from any other sheet', () => {
+        for (const state of [start, board, results]) {
+            expect(
+                reduce(state, { type: 'resume' }, ctx({ status: 'paused' }))
+                    .state
+            ).toBe(state)
+        }
+    })
+})
+
+describe('reduceSheet: back', () => {
+    it('behaves exactly like resume from the pause sheet', () => {
+        expect(
+            reduce(pauseSheet, { type: 'back' }, ctx({ status: 'paused' }))
+        ).toEqual({
+            state: { sheet: null, origin: 'board', autoPaused: false },
+            effects: ['resume'],
+        })
+        expect(
+            reduce(pauseSheet, { type: 'back' }, ctx({ status: 'finished' }))
+        ).toEqual({
+            state: { sheet: null, origin: 'board', autoPaused: false },
+            effects: [],
+        })
+    })
+
+    it('is a mandatory dismiss from Start, Results or no sheet', () => {
+        for (const state of [start, results, board]) {
+            expect(reduce(state, { type: 'back' })).toEqual({
+                state,
+                effects: [],
+            })
+            expect(reduce(state, { type: 'back' }).state).toBe(state)
+        }
+    })
+})
+
+describe('reduceSheet: finished', () => {
+    it('opens Results when the run actually finished', () => {
+        expect(
+            reduce(board, { type: 'finished' }, ctx({ status: 'finished' }))
+        ).toEqual({
+            state: { sheet: 'results', origin: 'board', autoPaused: false },
+            effects: [],
+        })
+    })
+
+    it('overrides an open pause sheet', () => {
+        expect(
+            reduce(
+                pauseSheet,
+                { type: 'finished' },
+                ctx({ status: 'finished' })
+            ).state
+        ).toEqual(results)
+    })
+
+    it('ignores a late duplicate finished for the same run', () => {
+        expect(
+            reduce(results, { type: 'finished' }, ctx({ status: 'finished' }))
+                .state
+        ).toBe(results)
+    })
+
+    it('ignores finished when the session is not finished (e.g. reset already ran)', () => {
+        expect(
+            reduce(start, { type: 'finished' }, ctx({ status: 'idle' })).state
+        ).toBe(start)
+    })
+})
+
+describe('reduceSheet: playAgain', () => {
+    it('returns from Results to Start without effects', () => {
+        expect(reduce(results, { type: 'playAgain' })).toEqual({
+            state: { sheet: 'start', origin: 'board', autoPaused: false },
+            effects: [],
+        })
+    })
+
+    it('is a no-op from any other sheet', () => {
+        for (const state of [start, board, pauseSheet]) {
+            expect(reduce(state, { type: 'playAgain' }).state).toBe(state)
+        }
+    })
+})
+
+describe('reduceSheet: reset', () => {
+    it('returns to Start when the session is idle', () => {
+        expect(
+            reduce(results, { type: 'reset' }, ctx({ status: 'idle' }))
+        ).toEqual({
+            state: { sheet: 'start', origin: 'board', autoPaused: false },
+            effects: [],
+        })
+        expect(
+            reduce(pauseSheet, { type: 'reset' }, ctx({ status: 'idle' }))
+        ).toEqual({
+            state: { sheet: 'start', origin: 'board', autoPaused: false },
+            effects: [],
+        })
+    })
+
+    it('returns the same object when already on Start', () => {
+        expect(
+            reduce(start, { type: 'reset' }, ctx({ status: 'idle' })).state
+        ).toBe(start)
+    })
+
+    it('is ignored while the session is not idle', () => {
+        for (const status of ['running', 'paused', 'finished'] as const) {
+            expect(
+                reduce(results, { type: 'reset' }, ctx({ status })).state
+            ).toBe(results)
+        }
+    })
+})
+
+describe('reduceSheet purity', () => {
+    it('never mutates the incoming state', () => {
+        const frozen = Object.freeze({ ...pauseSheet })
+        reduceSheet(frozen, { type: 'finished' }, ctx({ status: 'finished' }))
+        expect(frozen).toEqual(pauseSheet)
+    })
+})
+
+describe('reconcilePhase', () => {
+    it('maps into paused → pause event', () => {
+        expect(reconcilePhase('running', 'paused', board)).toEqual({
+            type: 'pause',
+        })
+    })
+
+    it('maps paused→running into resume only while the pause sheet is open', () => {
+        expect(reconcilePhase('paused', 'running', pauseSheet)).toEqual({
+            type: 'resume',
+        })
+        expect(reconcilePhase('paused', 'running', start)).toBeUndefined()
+        expect(reconcilePhase('paused', 'running', board)).toBeUndefined()
+    })
+
+    it('maps into finished → finished event from any sheet', () => {
+        for (const state of [start, pauseSheet, board, results]) {
+            expect(reconcilePhase('running', 'finished', state)).toEqual({
+                type: 'finished',
+            })
+        }
+    })
+
+    it('maps into idle → reset event', () => {
+        expect(reconcilePhase('finished', 'idle', results)).toEqual({
+            type: 'reset',
+        })
+        expect(reconcilePhase('paused', 'idle', pauseSheet)).toEqual({
+            type: 'reset',
+        })
+    })
+
+    it('is undefined for phase changes with no sheet consequence', () => {
+        expect(reconcilePhase('idle', 'running', start)).toBeUndefined()
+        expect(reconcilePhase('idle', 'running', board)).toBeUndefined()
+        expect(reconcilePhase('finished', 'running', start)).toBeUndefined()
+    })
+
+    it('is undefined when the phase did not change', () => {
+        expect(reconcilePhase('running', 'running', pauseSheet)).toBeUndefined()
+        expect(reconcilePhase('finished', 'finished', results)).toBeUndefined()
+    })
+})
