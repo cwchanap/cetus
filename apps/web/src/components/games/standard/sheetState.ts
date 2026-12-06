@@ -21,15 +21,16 @@ export interface SheetContext {
 }
 
 /**
- * Explicit sheet events. THIS slice implements: started | pause | resume |
- * back | finished | playAgain | reset. openHelp / openRecords arrive in the
- * next slice — do NOT add them now.
+ * Explicit sheet events: started | pause | resume | back | openHelp |
+ * openRecords | finished | playAgain | reset.
  */
 export type SheetEvent =
     | { type: 'started' }
     | { type: 'pause' }
     | { type: 'resume' }
     | { type: 'back' }
+    | { type: 'openHelp' }
+    | { type: 'openRecords' }
     | { type: 'finished' }
     | { type: 'playAgain' }
     | { type: 'reset' }
@@ -57,6 +58,13 @@ const RESULTS: SheetState = {
     sheet: 'results',
     origin: 'board',
     autoPaused: false,
+}
+
+/** Where `back` from Help/Records lands, by origin. */
+const ORIGIN_TARGETS: Record<Exclude<SheetOrigin, 'board'>, SheetState> = {
+    start: START,
+    pause: PAUSE,
+    results: RESULTS,
 }
 
 function unchanged(state: SheetState): SheetTransition {
@@ -103,9 +111,15 @@ export function reduceSheet(
             // The sheet only opens; an explicit Pause tool is paired by the
             // island with its own actions.pause() call — the reducer never
             // pauses. Keyboard-P reconciliation finds the game already paused.
+            // While Help/Records is open the event is that sheet's own
+            // auto-pause echo (or a game-initiated pause): the optional
+            // sheet stays and keeps its autoPaused flag, so back still
+            // resumes only a run this sheet paused.
             if (
                 !ctx.pausable ||
-                (ctx.status !== 'running' && ctx.status !== 'paused')
+                (ctx.status !== 'running' && ctx.status !== 'paused') ||
+                state.sheet === 'help' ||
+                state.sheet === 'records'
             ) {
                 return unchanged(state)
             }
@@ -116,14 +130,33 @@ export function reduceSheet(
                 return unchanged(state)
             }
             return leavePause(state, ctx)
+        case 'openHelp':
+        case 'openRecords':
+            return openOptional(
+                state,
+                event.type === 'openHelp' ? 'help' : 'records',
+                ctx
+            )
         case 'back':
             // From the pause sheet a back behaves exactly like resume; from
-            // every other sheet it is a mandatory dismiss (no-op here —
-            // Help/Records return semantics arrive in the next slice).
-            if (state.sheet !== 'pause') {
-                return unchanged(state)
+            // Help/Records it returns to the origin, resuming only a run
+            // that sheet auto-paused and that is still paused; from Start,
+            // Results or no sheet it is a mandatory no-op.
+            if (state.sheet === 'pause') {
+                return leavePause(state, ctx)
             }
-            return leavePause(state, ctx)
+            if (state.sheet === 'help' || state.sheet === 'records') {
+                return transition(
+                    state,
+                    state.origin === 'board'
+                        ? BOARD
+                        : ORIGIN_TARGETS[state.origin],
+                    state.autoPaused && ctx.status === 'paused'
+                        ? ['resume']
+                        : []
+                )
+            }
+            return unchanged(state)
         case 'finished':
             // Current-run completions only: ignore while Start is open (the
             // previous completion was already handled by playAgain/reset) or
@@ -157,6 +190,40 @@ export function reduceSheet(
  */
 function leavePause(state: SheetState, ctx: SheetContext): SheetTransition {
     return transition(state, BOARD, ctx.status === 'paused' ? ['resume'] : [])
+}
+
+/**
+ * Opening Help/Records. From Start/Pause/Results it records that sheet as
+ * the return origin (a manually paused run stays paused); from the board a
+ * running PAUSABLE game is auto-paused (a nonpausable game never pauses
+ * implicitly — time continues); switching between Help and Records keeps
+ * the origin and autoPaused flag and only swaps the sheet.
+ */
+function openOptional(
+    state: SheetState,
+    target: 'help' | 'records',
+    ctx: SheetContext
+): SheetTransition {
+    if (state.sheet === 'help' || state.sheet === 'records') {
+        return transition(state, {
+            sheet: target,
+            origin: state.origin,
+            autoPaused: state.autoPaused,
+        })
+    }
+    if (state.sheet !== null) {
+        return transition(state, {
+            sheet: target,
+            origin: state.sheet,
+            autoPaused: false,
+        })
+    }
+    const autoPaused = ctx.pausable && ctx.status === 'running'
+    return transition(
+        state,
+        { sheet: target, origin: 'board', autoPaused },
+        autoPaused ? ['pause'] : []
+    )
 }
 
 /**

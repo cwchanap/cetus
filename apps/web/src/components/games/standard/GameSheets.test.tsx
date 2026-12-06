@@ -3,9 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { installDialogStubs } from '@/test/dialog-stubs'
 import { GameSheet } from './GameSheet'
 import {
+  HelpSheet,
   PauseSheet,
   ResultsSheet,
   StartSheet,
+  type HelpSheetProps,
   type PauseSheetProps,
   type ResultsSheetProps,
   type StartSheetProps,
@@ -148,6 +150,18 @@ describe('PauseSheet', () => {
     expect(
       screen.queryByRole('button', { name: 'End Game' })
     ).not.toBeInTheDocument()
+  })
+
+  it('shows How to play only when onHelp is supplied and wires it', () => {
+    const { rerender } = render(<PauseSheet {...pauseProps()} />)
+    expect(
+      screen.queryByRole('button', { name: 'How to play' })
+    ).not.toBeInTheDocument()
+
+    const onHelp = vi.fn()
+    rerender(<PauseSheet {...pauseProps({ onHelp })} />)
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    expect(onHelp).toHaveBeenCalledTimes(1)
   })
 
   /** Checked query for the sheet body the P handler sits on. */
@@ -370,5 +384,64 @@ describe('ResultsSheet', () => {
     )
     expect(screen.getByText('New best')).toBeInTheDocument()
     expect(screen.getByText('Score saved')).toBeInTheDocument()
+  })
+})
+
+describe('HelpSheet', () => {
+  function helpProps(overrides: Partial<HelpSheetProps> = {}) {
+    return {
+      title: 'How to play',
+      sections: [
+        {
+          title: 'Rules',
+          content: <p>Steer; eat food; survive 60 seconds.</p>,
+        },
+        { title: 'Scoring', content: <p>Each food is worth 10 points.</p> },
+        { title: 'Controls', content: <p>Arrows/WASD, P, D-pad.</p> },
+      ],
+      onBack: vi.fn(),
+      ...overrides,
+    } satisfies HelpSheetProps
+  }
+
+  it('renders Rules expanded and Scoring/Controls collapsed', () => {
+    render(<HelpSheet {...helpProps()} />)
+    const details = document.querySelectorAll('details')
+    expect(details).toHaveLength(3)
+    expect(details[0].querySelector('summary')).toHaveTextContent('Rules')
+    expect(details[0]).toHaveAttribute('open')
+    expect(details[1].querySelector('summary')).toHaveTextContent('Scoring')
+    expect(details[1]).not.toHaveAttribute('open')
+    expect(details[2].querySelector('summary')).toHaveTextContent('Controls')
+    expect(details[2]).not.toHaveAttribute('open')
+  })
+
+  it('toggles a collapsed section open from its summary', () => {
+    render(<HelpSheet {...helpProps()} />)
+    const scoring = document.querySelectorAll('details')[1]
+    expect(scoring).not.toHaveAttribute('open')
+    fireEvent.click(screen.getByText('Scoring'))
+    expect(scoring).toHaveAttribute('open')
+  })
+
+  it('renders the note prominently when supplied and omits it otherwise', () => {
+    const { rerender } = render(<HelpSheet {...helpProps()} />)
+    expect(screen.queryByText(/time keeps running/)).not.toBeInTheDocument()
+
+    rerender(
+      <HelpSheet
+        {...helpProps({ note: 'This run is timed — time keeps running.' })}
+      />
+    )
+    expect(screen.getByText(/time keeps running/)).toBeInTheDocument()
+  })
+
+  it('wires Back and renders no game actions', () => {
+    const props = helpProps()
+    render(<HelpSheet {...props} />)
+    const back = screen.getByRole('button', { name: 'Back' })
+    expect(document.querySelectorAll('button')).toHaveLength(1)
+    fireEvent.click(back)
+    expect(props.onBack).toHaveBeenCalledTimes(1)
   })
 })

@@ -20,6 +20,21 @@ const results: SheetState = {
     origin: 'board',
     autoPaused: false,
 }
+const helpBoard: SheetState = {
+    sheet: 'help',
+    origin: 'board',
+    autoPaused: false,
+}
+const helpAutoPaused: SheetState = {
+    sheet: 'help',
+    origin: 'board',
+    autoPaused: true,
+}
+const recordsAutoPaused: SheetState = {
+    sheet: 'records',
+    origin: 'board',
+    autoPaused: true,
+}
 
 function ctx(overrides: Partial<SheetContext> = {}): SheetContext {
     return { status: 'idle', pausable: true, ...overrides }
@@ -144,6 +159,103 @@ describe('reduceSheet: resume', () => {
     })
 })
 
+describe('reduceSheet: openHelp/openRecords', () => {
+    it('opens Help from a running pausable board with auto-pause and a pause effect', () => {
+        expect(
+            reduce(board, { type: 'openHelp' }, ctx({ status: 'running' }))
+        ).toEqual({
+            state: helpAutoPaused,
+            effects: ['pause'],
+        })
+        expect(
+            reduce(board, { type: 'openRecords' }, ctx({ status: 'running' }))
+        ).toEqual({
+            state: recordsAutoPaused,
+            effects: ['pause'],
+        })
+    })
+
+    it('opens Help from an idle board without auto-pause', () => {
+        expect(reduce(board, { type: 'openHelp' })).toEqual({
+            state: helpBoard,
+            effects: [],
+        })
+    })
+
+    it('never pauses implicitly for a nonpausable game (origin board)', () => {
+        expect(
+            reduce(
+                board,
+                { type: 'openHelp' },
+                ctx({ status: 'running', pausable: false })
+            )
+        ).toEqual({ state: helpBoard, effects: [] })
+        expect(
+            reduce(
+                board,
+                { type: 'openRecords' },
+                ctx({ status: 'running', pausable: false })
+            )
+        ).toEqual({
+            state: { sheet: 'records', origin: 'board', autoPaused: false },
+            effects: [],
+        })
+    })
+
+    it('remembers a Start origin without effects', () => {
+        expect(reduce(start, { type: 'openHelp' })).toEqual({
+            state: { sheet: 'help', origin: 'start', autoPaused: false },
+            effects: [],
+        })
+    })
+
+    it('remembers a Pause origin — a manually paused run stays paused', () => {
+        expect(
+            reduce(pauseSheet, { type: 'openHelp' }, ctx({ status: 'paused' }))
+        ).toEqual({
+            state: { sheet: 'help', origin: 'pause', autoPaused: false },
+            effects: [],
+        })
+    })
+
+    it('remembers a Results origin without effects', () => {
+        expect(reduce(results, { type: 'openRecords' })).toEqual({
+            state: { sheet: 'records', origin: 'results', autoPaused: false },
+            effects: [],
+        })
+    })
+
+    it('switching Help↔Records keeps origin and autoPaused with no effects', () => {
+        expect(reduce(helpAutoPaused, { type: 'openRecords' })).toEqual({
+            state: recordsAutoPaused,
+            effects: [],
+        })
+        expect(reduce(recordsAutoPaused, { type: 'openHelp' })).toEqual({
+            state: helpAutoPaused,
+            effects: [],
+        })
+        const fromPause: SheetState = {
+            sheet: 'help',
+            origin: 'pause',
+            autoPaused: false,
+        }
+        expect(reduce(fromPause, { type: 'openRecords' })).toEqual({
+            state: { sheet: 'records', origin: 'pause', autoPaused: false },
+            effects: [],
+        })
+    })
+
+    it('is identity-stable and effect-free when the same sheet is already open', () => {
+        expect(reduce(helpAutoPaused, { type: 'openHelp' }).state).toBe(
+            helpAutoPaused
+        )
+        expect(
+            reduce(helpBoard, { type: 'openHelp' }, ctx({ status: 'running' }))
+                .effects
+        ).toEqual([])
+    })
+})
+
 describe('reduceSheet: back', () => {
     it('behaves exactly like resume from the pause sheet', () => {
         expect(
@@ -158,6 +270,48 @@ describe('reduceSheet: back', () => {
             state: { sheet: null, origin: 'board', autoPaused: false },
             effects: [],
         })
+    })
+
+    it('returns to the board and resumes only an auto-paused run still paused', () => {
+        expect(
+            reduce(helpAutoPaused, { type: 'back' }, ctx({ status: 'paused' }))
+        ).toEqual({ state: board, effects: ['resume'] })
+        expect(
+            reduce(
+                recordsAutoPaused,
+                { type: 'back' },
+                ctx({ status: 'paused' })
+            )
+        ).toEqual({ state: board, effects: ['resume'] })
+    })
+
+    it('returns to the board without resuming when the run already resumed', () => {
+        expect(
+            reduce(helpAutoPaused, { type: 'back' }, ctx({ status: 'running' }))
+        ).toEqual({ state: board, effects: [] })
+    })
+
+    it('returns to the origin sheet — Pause stays paused without a resume', () => {
+        const fromPause: SheetState = {
+            sheet: 'help',
+            origin: 'pause',
+            autoPaused: false,
+        }
+        expect(
+            reduce(fromPause, { type: 'back' }, ctx({ status: 'paused' }))
+        ).toEqual({ state: pauseSheet, effects: [] })
+    })
+
+    it('returns to the origin sheet — Start and Results', () => {
+        expect(
+            reduce({ ...helpBoard, origin: 'start' }, { type: 'back' })
+        ).toEqual({ state: start, effects: [] })
+        expect(
+            reduce(
+                { sheet: 'records', origin: 'results', autoPaused: false },
+                { type: 'back' }
+            )
+        ).toEqual({ state: results, effects: [] })
     })
 
     it('is a mandatory dismiss from Start, Results or no sheet', () => {
@@ -189,6 +343,23 @@ describe('reduceSheet: finished', () => {
                 ctx({ status: 'finished' })
             ).state
         ).toEqual(results)
+    })
+
+    it('overrides an open Help or Records sheet, clearing origin and auto-pause', () => {
+        expect(
+            reduce(
+                helpAutoPaused,
+                { type: 'finished' },
+                ctx({ status: 'finished' })
+            )
+        ).toEqual({ state: results, effects: [] })
+        expect(
+            reduce(
+                { sheet: 'records', origin: 'pause', autoPaused: false },
+                { type: 'finished' },
+                ctx({ status: 'finished' })
+            )
+        ).toEqual({ state: results, effects: [] })
     })
 
     it('ignores a late duplicate finished for the same run', () => {
@@ -273,6 +444,28 @@ describe('reduceSheet: reset', () => {
                 reduce(results, { type: 'reset' }, ctx({ status })).state
             ).toBe(results)
         }
+    })
+
+    it('returns to Start from an open Help sheet when the session is idle', () => {
+        expect(
+            reduce(helpAutoPaused, { type: 'reset' }, ctx({ status: 'idle' }))
+        ).toEqual({ state: start, effects: [] })
+    })
+})
+
+describe('reduceSheet: pause echo', () => {
+    it('keeps Help/Records open when the auto-pause lands (running→paused reconcile)', () => {
+        expect(
+            reduce(helpAutoPaused, { type: 'pause' }, ctx({ status: 'paused' }))
+                .state
+        ).toBe(helpAutoPaused)
+        expect(
+            reduce(
+                recordsAutoPaused,
+                { type: 'pause' },
+                ctx({ status: 'paused' })
+            ).state
+        ).toBe(recordsAutoPaused)
     })
 })
 

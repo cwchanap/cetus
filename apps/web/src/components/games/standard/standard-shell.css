@@ -309,6 +309,45 @@ dialog[data-game-sheet]::backdrop {
   border-top: 1px solid var(--cetus-hairline);
 }
 
+/* Help sheet: collapsible sections (native details/summary) */
+.std-help {
+  margin-top: 14px;
+  border-top: 1px solid var(--cetus-hairline);
+}
+
+.std-help details {
+  border-bottom: 1px solid var(--cetus-hairline);
+}
+
+.std-help summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 0;
+  cursor: pointer;
+  list-style: none;
+  font: 500 11px/1.4 var(--font-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--cetus-ink);
+}
+
+.std-help summary::-webkit-details-marker {
+  display: none;
+}
+
+.std-help-content {
+  padding-bottom: 12px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--cetus-ink-muted);
+}
+
+.std-help-content .std-rules {
+  margin-top: 0;
+  border-top: 0;
+}
+
 .std-rules li {
   display: flex;
   gap: 14px;
@@ -330,7 +369,8 @@ dialog[data-game-sheet]::backdrop {
   margin-top: 18px;
 }
 
-.std-sheet-error {
+.std-sheet-error,
+.std-sheet-note {
   margin-top: 14px;
   padding: 10px 14px;
   border: 1px solid var(--cetus-accent-3);

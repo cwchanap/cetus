@@ -8,7 +8,13 @@ import {
   afterEach,
 } from 'vitest'
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import {
   BaseGame,
   type BaseGameConfig,
@@ -240,6 +246,161 @@ describe('SnakeScreen', () => {
     expect(
       screen.getByRole('heading', { level: 2, name: 'Paused' })
     ).toBeInTheDocument()
+  })
+
+  it('renders the Help tool in every phase', async () => {
+    render(<SnakeScreen />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    const toolsRow = document.querySelector('.std-tools')
+    if (!toolsRow) {
+      throw new Error('tools row missing')
+    }
+    const helpTool = () =>
+      toolsRow.querySelector('button[aria-label="How to play"]')
+    expect(helpTool()).not.toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(helpTool()).not.toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')
+    })
+    expect(helpTool()).not.toBeNull()
+  })
+
+  it('the Help tool auto-pauses the run and Back resumes and refocuses the board', async () => {
+    await renderStarted()
+
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+      expect(sheetDialog().open).toBe(true)
+    })
+    expect(stubGame.getState().isPaused).toBe(true)
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'How to play' })
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+      expect(stubGame.getState().isPaused).toBe(false)
+      expect(stubGame.getState().isActive).toBe(true)
+    })
+    expect(boardHost()).toHaveFocus()
+  })
+
+  it('Escape on the auto-paused Help sheet goes back and resumes', async () => {
+    await renderStarted()
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+      expect(stubGame.getState().isPaused).toBe(true)
+    })
+
+    // jsdom does not synthesize 'cancel' from Escape; dispatch the native
+    // event the browser would fire.
+    fireEvent(sheetDialog(), new Event('cancel', { cancelable: true }))
+
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+      expect(stubGame.getState().isPaused).toBe(false)
+    })
+    expect(boardHost()).toHaveFocus()
+  })
+
+  it("the Start sheet's How to play opens Help and Back returns to Start", async () => {
+    render(<SnakeScreen />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+
+    // jsdom has no modal inertness: scope to the dialog — in the browser
+    // the title-row tool is inert under the modal, so only this button is
+    // clickable.
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'How to play' })
+    )
+
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+      expect(sheetDialog().open).toBe(true)
+    })
+    expect(stubGame.getState().isActive).toBe(false)
+    // Accordion: Rules expanded, Scoring and Controls collapsed.
+    const details = document.querySelectorAll('details')
+    expect(details).toHaveLength(3)
+    expect(details[0].querySelector('summary')).toHaveTextContent('Rules')
+    expect(details[0]).toHaveAttribute('open')
+    expect(details[1].querySelector('summary')).toHaveTextContent('Scoring')
+    expect(details[1]).not.toHaveAttribute('open')
+    expect(details[2].querySelector('summary')).toHaveTextContent('Controls')
+    expect(details[2]).not.toHaveAttribute('open')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+      expect(sheetDialog().open).toBe(true)
+    })
+    expect(screen.getByRole('button', { name: 'Start' })).toBeInTheDocument()
+  })
+
+  it('Help from the Pause sheet returns to Pause still paused', async () => {
+    await renderStarted()
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')
+      expect(stubGame.getState().isPaused).toBe(true)
+    })
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'How to play' })
+    )
+
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    // The dialog stays open (content swaps in place) and the run is still
+    // paused while navigating.
+    expect(sheetDialog().open).toBe(true)
+    expect(stubGame.getState().isPaused).toBe(true)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')
+    })
+    expect(sheetDialog().open).toBe(true)
+    expect(stubGame.getState().isPaused).toBe(true)
+    expect(screen.getByRole('button', { name: 'Resume' })).toBeInTheDocument()
+  })
+
+  it('a finished run overrides the open Help sheet', async () => {
+    await renderStarted()
+    stubGame.addScore(4, 'test')
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+
+    await stubGame.end()
+
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Run complete' })
+    ).toBeInTheDocument()
+    expect(document.querySelector('#final-score')?.textContent).toBe('4')
   })
 
   it('Resume closes the dialog, resumes and refocuses the board host', async () => {

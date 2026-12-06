@@ -13,12 +13,12 @@ import { sheetKeyDownRegistry } from './GameSheet'
 import './standard-shell.css'
 
 /**
- * Sheet content components (HPA-1293): Start, Pause, Results. Help and
- * Records arrive in a later slice. Each component exposes a `title` prop —
+ * Sheet content components (HPA-1293): Start, Pause, Results, Help.
+ * Records arrives in a later slice. Each component exposes a `title` prop —
  * the node the island supplies to GameSheet as the focused heading (Start:
- * game title, Pause: 'Paused', Results: the outcome heading) — but renders
- * no heading itself: GameSheet owns the dialog heading. All actions use the
- * shared @cetus/ui Button.
+ * game title, Pause: 'Paused', Results: the outcome heading, Help: 'How to
+ * play') — but renders no heading itself: GameSheet owns the dialog heading.
+ * All actions use the shared @cetus/ui Button.
  */
 
 export interface StartSheetProps {
@@ -130,6 +130,8 @@ export interface PauseSheetProps {
   onRestart(): void
   /** Existing End Game action. */
   onEndGame?(): void
+  /** Opens the Help sheet over the pause state (origin pause). */
+  onHelp?(): void
   /** Handle 'p'/'P' inside the dialog as Resume (never from editable or
    * control targets, never an already-handled event). */
   resumeOnKeyP?: boolean
@@ -138,7 +140,8 @@ export interface PauseSheetProps {
 }
 
 export function PauseSheet(props: PauseSheetProps): JSX.Element {
-  const { onResume, onRestart, onEndGame, resumeOnKeyP, children } = props
+  const { onResume, onRestart, onEndGame, onHelp, resumeOnKeyP, children } =
+    props
   const registerSheetKeyDown = useContext(sheetKeyDownRegistry)
 
   // Registered on GameSheet's heading+content wrapper via
@@ -221,6 +224,17 @@ export function PauseSheet(props: PauseSheetProps): JSX.Element {
             onClick={onEndGame}
           >
             End Game
+          </Button>
+        )}
+        {onHelp !== undefined && (
+          <Button
+            type="button"
+            variant="outline"
+            size="lg"
+            className="w-full"
+            onClick={onHelp}
+          >
+            How to play
           </Button>
         )}
       </div>
@@ -315,6 +329,55 @@ export function ResultsSheet(props: ResultsSheetProps): JSX.Element {
             </span>
           </a>
         </div>
+      </div>
+    </div>
+  )
+}
+
+export interface HelpSection {
+  title: string
+  content: ReactNode
+}
+
+export interface HelpSheetProps {
+  /** Pass-through: the island supplies it to GameSheet as the heading
+   * (default 'How to play'). */
+  title?: string
+  /** Collapsible sections — Rules, Scoring, Controls in that order. */
+  sections: HelpSection[]
+  /** Prominent note above the sections (e.g. a nonpausable-game warning). */
+  note?: ReactNode
+  onBack(): void
+}
+
+/**
+ * Help content: pure information — collapsible native details/summary
+ * sections (the first one starts expanded) and a Back action. No game
+ * actions beyond Back.
+ */
+export function HelpSheet(props: HelpSheetProps): JSX.Element {
+  const { sections, note, onBack } = props
+  return (
+    <div className="std-sheet-body">
+      {note !== undefined && <div className="std-sheet-note">{note}</div>}
+      <div className="std-help">
+        {sections.map((section, index) => (
+          <details key={section.title} open={index === 0}>
+            <summary>{section.title}</summary>
+            <div className="std-help-content">{section.content}</div>
+          </details>
+        ))}
+      </div>
+      <div className="std-actions">
+        <Button
+          type="button"
+          variant="outline"
+          size="lg"
+          className="w-full"
+          onClick={onBack}
+        >
+          Back
+        </Button>
       </div>
     </div>
   )
