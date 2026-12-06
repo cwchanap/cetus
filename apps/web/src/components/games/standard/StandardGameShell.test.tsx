@@ -134,11 +134,12 @@ describe('StandardGameShell', () => {
     // non-square; the layout grows and the page scrolls vertically.
     expect(fallback).not.toContain('max-height')
     expect(fallback).not.toMatch(/[^-\w]height\s*:/)
+    // Match and strip ONLY the container-units block, not every @supports.
     const containerQuery = shellCss.match(
-      /@supports\s*\([^)]*\)\s*\{[\s\S]*?\n\}/
+      /@supports\s*\(width:\s*1cqw\)\s*\{[\s\S]*?\n\}/
     )?.[0]
     if (!containerQuery) {
-      throw new Error('@supports board rule missing')
+      throw new Error('@supports (width: 1cqw) block missing')
     }
     expect(containerQuery).toContain('var(--std-board-max')
     // Size containment only behind @supports: in the non-CQ fallback the
@@ -146,8 +147,23 @@ describe('StandardGameShell', () => {
     // not clamp it into overflowing neighboring rows.
     expect(containerQuery).toContain('container-type')
     expect(
-      shellCss.replace(/@supports\s*\([^)]*\)\s*\{[\s\S]*?\n\}/g, '')
+      shellCss.replace(/@supports\s*\(width:\s*1cqw\)\s*\{[\s\S]*?\n\}/g, '')
     ).not.toContain('container-type')
+
+    // Stage flex basis: the FALLBACK stage sizes from its square board
+    // (content-based basis + usable floor) — a zero basis could size it
+    // from the floor and the free space instead, letting a wide, short
+    // viewport push the board into the hint/dock. The container-unit stage
+    // keeps the zero basis (size containment + two-axis fit need no
+    // intrinsic content size).
+    const fallbackStage = shellCss.match(/\.std-stage\s*\{[^}]*\}/)?.[0]
+    if (!fallbackStage) {
+      throw new Error('.std-stage fallback rule missing')
+    }
+    expect(fallbackStage).toContain('flex: 1 0 auto')
+    expect(fallbackStage).not.toContain('1 1 0')
+    expect(fallbackStage).toContain('min-height: 288px')
+    expect(containerQuery).toContain('flex: 1 1 0')
   })
 
   it('supports a custom board id and hands the host to boardHostRef', () => {

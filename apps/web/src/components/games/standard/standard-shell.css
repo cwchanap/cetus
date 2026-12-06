@@ -127,11 +127,13 @@
    in the fallback below, container units behind @supports). Usable floor
    (~260px board + padding): on short viewports the PAGE scrolls vertically
    around a usable board instead of the stage collapsing the board;
-   smaller/landscape windows may scroll, never horizontally. No size
-   containment here — in the fallback the stage must grow with its square
-   board, not clamp it into overflow (see @supports below). */
+   smaller/landscape windows may scroll, never horizontally. Content-based
+   basis and NO size containment here: the fallback stage must size from
+   (and grow with) its square board — a zero basis could size it from the
+   floor and the free space instead, letting a wide short viewport push the
+   board into the hint/dock (see @supports below). */
 .std-stage {
-  flex: 1 1 0;
+  flex: 1 0 auto;
   min-width: 0;
   min-height: 288px;
   display: flex;
@@ -160,13 +162,15 @@
 }
 
 @supports (width: 1cqw) {
-  /* Container-query path: size containment on the stage feeds the
-     100cqw/100cqh units; the board is sized by BOTH available inline and
-     remaining block size, capped by the same --std-board-max. Containment
-     lives here only — in the non-CQ fallback it would stop the square
-     board from growing the stage (overflowing neighboring rows instead of
-     scrolling the page). */
+  /* Container-query path: zero basis + size containment on the stage feed
+     the 100cqw/100cqh units; the board is sized by BOTH available inline
+     and remaining block size, capped by the same --std-board-max. The
+     288px floor is kept. Containment and the zero basis live here only —
+     in the non-CQ fallback they would stop the square board from growing
+     the stage (overflowing neighboring rows instead of scrolling the
+     page). */
   .std-stage {
+    flex: 1 1 0;
     container-type: size;
   }
 
