@@ -618,6 +618,17 @@ describe('RecordsSheet', () => {
     )
     expect(screen.getByText('No scores yet')).toBeInTheDocument()
     expect(screen.queryByRole('term')).not.toBeInTheDocument()
+
+    // Idle (no data, no error, not loading): neutral — never an empty
+    // claim, only response data can establish an empty board.
+    rerender(
+      <RecordsSheet
+        {...recordsProps({ leaderboard: remote<GameLeaderboardResponse>() })}
+      />
+    )
+    expect(screen.queryByText('No scores yet')).not.toBeInTheDocument()
+    expect(screen.queryByText('Loading…')).not.toBeInTheDocument()
+    expect(screen.queryByRole('term')).not.toBeInTheDocument()
   })
 
   it('signed-in: a failed leaderboard fetch shows its error but NOT the empty state', () => {
