@@ -22,7 +22,7 @@ export interface SheetContext {
 
 /**
  * Explicit sheet events: started | pause | resume | back | openHelp |
- * openRecords | finished | playAgain | reset.
+ * openRecords | finished | playAgain | pauseEnded | reset.
  */
 export type SheetEvent =
     | { type: 'started' }
@@ -33,6 +33,7 @@ export type SheetEvent =
     | { type: 'openRecords' }
     | { type: 'finished' }
     | { type: 'playAgain' }
+    | { type: 'pauseEnded' }
     | { type: 'reset' }
 
 /** Request for the adapter hook; never executed inside the reducer. */
@@ -92,11 +93,9 @@ function transition(
  * effects are requests for the adapter, never executed here.
  *
  * `finished` rule: a completion belongs to the CURRENT run only while the
- * Start sheet is not open. After playAgain/reset Start is open and the
- * previous completion has already been handled, and a genuine completion
- * always arrives from active play or an optional sheet — never while Start
- * is open — so a finished event while Start (or Results) is shown is a
- * stale duplicate for a handled run and is ignored.
+ * sheet state cannot prove it was already handled (see handledCompletion).
+ * Otherwise a genuine completion always overrides any open sheet —
+ * including Help/Records opened over the board or Pause during play.
  */
 export function reduceSheet(
     state: SheetState,
@@ -143,6 +142,19 @@ export function reduceSheet(
                 event.type === 'openHelp' ? 'help' : 'records',
                 ctx
             )
+        case 'pauseEnded':
+            // The session left the sheet's auto-pause on its own (the
+            // paused→running reconcile): the sheet no longer owns a pause,
+            // so a later game-driven pause must NOT be resumed by back.
+            // The sheet stays open.
+            if (!state.autoPaused) {
+                return unchanged(state)
+            }
+            return transition(state, {
+                sheet: state.sheet,
+                origin: state.origin,
+                autoPaused: false,
+            })
         case 'back':
             // From the pause sheet a back behaves exactly like resume; from
             // Help/Records it returns to the origin, resuming only a run
@@ -164,16 +176,9 @@ export function reduceSheet(
             }
             return unchanged(state)
         case 'finished':
-            // Current-run completions only: ignore while Start is open (the
-            // previous completion was already handled by playAgain/reset) or
-            // while Results is already shown (late duplicates / save-status
-            // replacements for the same run are not new completions).
-            // Otherwise Results overrides any open optional sheet.
-            if (
-                ctx.status !== 'finished' ||
-                state.sheet === 'results' ||
-                state.sheet === 'start'
-            ) {
+            // Current-run completions only (see handledCompletion for the
+            // duplicate proof). Otherwise Results overrides any open sheet.
+            if (ctx.status !== 'finished' || handledCompletion(state)) {
                 return unchanged(state)
             }
             return transition(state, RESULTS)
@@ -188,6 +193,23 @@ export function reduceSheet(
             }
             return transition(state, START)
     }
+}
+
+/**
+ * The sheet state proves a finished event duplicates an already-handled
+ * completion: Start or Results is open — or Help/Records covers one of
+ * them, which is only reachable after that handled completion (opened
+ * from the Start/Results sheet), never during a live run. Help/Records
+ * over the board or Pause opened during play cannot prove that, so a
+ * finished event there is a genuine completion.
+ */
+function handledCompletion(state: SheetState): boolean {
+    return (
+        state.sheet === 'start' ||
+        state.sheet === 'results' ||
+        ((state.sheet === 'help' || state.sheet === 'records') &&
+            (state.origin === 'start' || state.origin === 'results'))
+    )
 }
 
 /**
@@ -254,7 +276,14 @@ export function reconcilePhase(
             // A run that started by any path other than the Start button
             // (idle/finished → running) must not leave Start covering live
             // play — that would also strand the later finished event.
-            return state.sheet === 'start' ? { type: 'started' } : undefined
+            if (state.sheet === 'start') {
+                return { type: 'started' }
+            }
+            // An optional sheet that auto-paused the run loses that
+            // ownership once the session resumed on its own — its
+            // autoPaused flag must clear (without closing the sheet) or
+            // back would later resume a newer, independently made pause.
+            return state.autoPaused ? { type: 'pauseEnded' } : undefined
         case 'finished':
             return { type: 'finished' }
         case 'idle':
