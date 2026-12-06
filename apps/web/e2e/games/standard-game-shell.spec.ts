@@ -23,7 +23,8 @@ import { GameShellPage, requireBox } from '../pages/GameShellPage'
  * the reverse-direction rule and the wall-death terminal state
  * conclusive regardless of worker speed. Real input only (keyboard /
  * D-pad taps); the `window.snakeGame` debug handle is only read for
- * state assertions and used for no input.
+ * state assertions and — for the Help-sheet blocked-input checks —
+ * wrapped with counting spies; it never drives input.
  */
 
 const KICKER = 'N°·13 · Mid-water'
@@ -68,6 +69,95 @@ async function snakeState(page: Page) {
             maxLength: Number(state.maxLength),
             foodsEaten: Number(state.foodsEaten),
         }
+    })
+}
+
+/**
+ * Window shape for the debug handle plus this spec's counting spies on
+ * the game's input boundary.
+ */
+interface SnakeDebugWindow extends Window {
+    snakeGame?: {
+        game?: {
+            changeDirection: (...args: unknown[]) => void
+            pause: (...args: unknown[]) => void
+            resume: (...args: unknown[]) => void
+        }
+    }
+    __snakeInputSpies?: {
+        changeDirection: number
+        pause: number
+        resume: number
+    }
+    __snakeInputOriginal?: {
+        changeDirection: (...args: unknown[]) => void
+        pause: (...args: unknown[]) => void
+        resume: (...args: unknown[]) => void
+    }
+}
+
+/**
+ * Counting spies on the live game's input methods (via the debug
+ * handle), installed BEFORE Help opens: a blocked key would be
+ * swallowed invisibly by the paused guard in
+ * `SnakeGame.changeDirection`, so only a spy on the boundary can prove
+ * no key ever reaches gameplay. The sheet's own auto-pause/resume
+ * shares pause/resume, so assertions read as exact totals (one sheet
+ * auto-pause + one auto-resume + any pressed key). Always paired with
+ * restoreSnakeGameInput().
+ */
+async function spySnakeGameInput(page: Page) {
+    await page.evaluate(() => {
+        const w = window as SnakeDebugWindow
+        const game = w.snakeGame?.game
+        if (!game) {
+            throw new Error('snakeGame.game debug handle is not mounted')
+        }
+        const original = {
+            changeDirection: game.changeDirection,
+            pause: game.pause,
+            resume: game.resume,
+        }
+        const spies = { changeDirection: 0, pause: 0, resume: 0 }
+        const wrap = (name: 'changeDirection' | 'pause' | 'resume') => {
+            return (...args: unknown[]) => {
+                spies[name] += 1
+                original[name].apply(game, args)
+            }
+        }
+        w.__snakeInputSpies = spies
+        w.__snakeInputOriginal = original
+        game.changeDirection = wrap('changeDirection')
+        game.pause = wrap('pause')
+        game.resume = wrap('resume')
+    })
+}
+
+/** Current call counts of the spies installed by spySnakeGameInput(). */
+async function snakeInputSpies(page: Page) {
+    return page.evaluate(() => {
+        const spies = (window as SnakeDebugWindow).__snakeInputSpies
+        if (!spies) {
+            throw new Error('snake input spies are not installed')
+        }
+        return { ...spies }
+    })
+}
+
+/** Put the original input methods back on the game instance. */
+async function restoreSnakeGameInput(page: Page) {
+    await page.evaluate(() => {
+        const w = window as SnakeDebugWindow
+        const game = w.snakeGame?.game
+        const original = w.__snakeInputOriginal
+        if (!game || !original) {
+            return
+        }
+        game.changeDirection = original.changeDirection
+        game.pause = original.pause
+        game.resume = original.resume
+        delete w.__snakeInputSpies
+        delete w.__snakeInputOriginal
     })
 }
 
@@ -309,6 +399,11 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         await shell.start()
         await shell.expectNoSheet()
         await shell.expectBoardFocused()
+
+        // Spies go on BEFORE Help opens so the pressed keys below can be
+        // proven to never reach gameplay — the paused guard would swallow
+        // them without a trace.
+        await spySnakeGameInput(page)
         await shell.openHelpFromTools()
         await shell.expectHelpAccordion()
         await shell.expectSameSheetElement()
@@ -317,7 +412,9 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
             .toBe(true)
 
         // The modal blocks gameplay input: P cannot resume and steering
-        // keys are ignored while Help is open over the frozen run.
+        // keys are ignored while Help is open over the frozen run — no
+        // call reaches the game: changeDirection/resume stay 0 and pause
+        // stays at the sheet's own single auto-pause.
         await page.keyboard.press('p')
         await page.keyboard.press('ArrowUp')
         await page.clock.runFor(TICK)
@@ -325,6 +422,11 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         const blocked = await snakeState(page)
         expect(blocked?.isPaused).toBe(true)
         expect(blocked?.direction).toBe('right')
+        expect(await snakeInputSpies(page)).toEqual({
+            changeDirection: 0,
+            pause: 1,
+            resume: 0,
+        })
 
         await shell.helpBack()
         await shell.expectNoSheet()
@@ -333,9 +435,18 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         await expect
             .poll(async () => (await snakeState(page))?.isPaused)
             .toBe(false)
+        // The same steering key now reaches gameplay through the same spy
+        // (changeDirection 0 → 1; resume 1 is the sheet's own
+        // auto-resume): the spy works and the input path is open again.
         await page.keyboard.press('ArrowUp')
         await page.clock.runFor(TICK)
+        expect(await snakeInputSpies(page)).toEqual({
+            changeDirection: 1,
+            pause: 1,
+            resume: 1,
+        })
         expect((await snakeState(page))?.direction).toBe('up')
+        await restoreSnakeGameInput(page)
 
         // Scenario 3 — a manually paused run stays paused: Pause → Help →
         // Back lands on the Pause sheet again with no resume.
@@ -428,6 +539,7 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
         await shell.expectBackgroundInert()
         await shell.helpBack()
         await shell.expectStartSheet()
+        await shell.expectSameSheetElement()
         await shell.expectHeadingFocused()
 
         await shell.openHelpFromSheet()
@@ -436,9 +548,11 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
         await shell.expectStartSheet()
 
         // Scenario 2 — the Help tool auto-pauses; Back resumes and the
-        // D-pad steers immediately on the next controlled tick.
+        // D-pad steers immediately on the next controlled tick. Input
+        // spies go on BEFORE Help opens (see the desktop scenario).
         await shell.start()
         await shell.expectNoSheet()
+        await spySnakeGameInput(page)
         await shell.openHelpFromTools()
         await shell.expectHelpAccordion()
         await expect
@@ -446,7 +560,9 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
             .toBe(true)
 
         // The modal blocks gameplay input: P cannot resume and steering
-        // keys are ignored while Help is open over the frozen run.
+        // keys are ignored while Help is open over the frozen run — no
+        // call reaches the game: changeDirection/resume stay 0 and pause
+        // stays at the sheet's own single auto-pause.
         await page.keyboard.press('p')
         await page.keyboard.press('ArrowUp')
         await page.clock.runFor(TICK)
@@ -454,6 +570,11 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
         const blocked = await snakeState(page)
         expect(blocked?.isPaused).toBe(true)
         expect(blocked?.direction).toBe('right')
+        expect(await snakeInputSpies(page)).toEqual({
+            changeDirection: 0,
+            pause: 1,
+            resume: 0,
+        })
 
         await shell.helpBack()
         await shell.expectNoSheet()
@@ -462,9 +583,18 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
         await expect
             .poll(async () => (await snakeState(page))?.isPaused)
             .toBe(false)
+        // The same steering tap now reaches gameplay through the same spy
+        // (changeDirection 0 → 1; resume 1 is the sheet's own
+        // auto-resume): the spy works and the input path is open again.
         await shell.dpad().press('up')
         await page.clock.runFor(TICK)
+        expect(await snakeInputSpies(page)).toEqual({
+            changeDirection: 1,
+            pause: 1,
+            resume: 1,
+        })
         expect((await snakeState(page))?.direction).toBe('up')
+        await restoreSnakeGameInput(page)
 
         // Scenario 3 — Pause → Help → Back returns to the Pause sheet,
         // still paused, with no resume.
