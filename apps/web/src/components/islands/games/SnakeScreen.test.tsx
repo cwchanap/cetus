@@ -232,6 +232,10 @@ describe('SnakeScreen', () => {
       score: 15,
       saveStatus: 'saved',
     })
+    // Shallow copy per call (re-review round 5): a debug caller gets a
+    // fresh object and cannot mutate the cached result the app reads.
+    const first = handle?.getResult?.()
+    expect(handle?.getResult?.()).not.toBe(first)
   })
 
   it('shows the Start sheet first, disabled until the initializer mounts', async () => {
@@ -1205,6 +1209,87 @@ describe('SnakeScreen', () => {
       expect(sheetDialog().open).toBe(false)
     })
     expect(captureBestBaselineMock).toHaveBeenNthCalledWith(3, null)
+  })
+
+  // Overlap (final round): Back and a below-threshold resolved best land
+  // in the SAME committed render — the judging effect still sees the
+  // armed flag (the disarm effect only schedules an update for the next
+  // render), so rule (b) must consult the sheet state of that render.
+  // Records is closed there, so the ordinary below-threshold refresh
+  // keeps the mark.
+  it('Back and a below-threshold resolution in the same render keep the mark', async () => {
+    let resolveEntryRefresh: (value: { bestScore: number }) => void = () => {}
+    recordsClient.getBestScore
+      .mockResolvedValueOnce({ bestScore: 5 }) // initial
+      .mockResolvedValueOnce({ bestScore: 5 }) // reset refresh: old score
+      .mockImplementationOnce(
+        () =>
+          new Promise<{ bestScore: number }>(resolve => {
+            resolveEntryRefresh = resolve
+          })
+      ) // Records-entry refresh HELD until the act below
+    recordsClient.getLeaderboard.mockResolvedValue({
+      gameId: 'snake',
+      gameName: 'Snake',
+      leaderboard: [],
+    })
+    render(<SnakeScreen signedIn />)
+    const startButton = await screen.findByRole('button', { name: 'Start' })
+    await waitFor(() => {
+      expect(screen.getByText('Best · 5')).toBeInTheDocument()
+    })
+
+    fireEvent.click(startButton)
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    submitScoreMock.mockImplementationOnce(() => new Promise(() => {}))
+    stubGame.addScore(20, 'test')
+    void stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+      expect(recordsClient.getBestScore).toHaveBeenCalledTimes(2)
+    })
+    await act(async () => {}) // let the reset refresh resolve (old 5 — kept)
+    expect(screen.getByText('Best · —')).toBeInTheDocument()
+
+    // Records entry arms the rule; the entry refresh is HELD.
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Records' })
+    )
+    await waitFor(() => {
+      expect(recordsClient.getBestScore).toHaveBeenCalledTimes(3)
+    })
+
+    // One committed render carries BOTH the below-threshold resolution
+    // and the sheet change (Back): resolving the held refresh schedules
+    // the hook's setResult microtask first; the queued Back click runs
+    // right after it, with the data update already pending on the fiber
+    // — one render commits with the sheet closed and the flag still
+    // armed (the disarm effect has not run yet).
+    const back = screen.getByRole('button', { name: 'Back' })
+    await act(async () => {
+      resolveEntryRefresh({ bestScore: 7 })
+      queueMicrotask(() => back.click())
+    })
+
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+    // The sheet-closed ordinary refresh must NOT clear via rule (b).
+    expect(screen.getByText('Best · —')).toBeInTheDocument()
+
+    // The capture still sees null: the mark is intact.
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(captureBestBaselineMock).toHaveBeenNthCalledWith(2, null)
   })
 
   // Second pending replay (re-review): the threshold is the MAX over all

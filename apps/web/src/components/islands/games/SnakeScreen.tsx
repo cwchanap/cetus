@@ -177,9 +177,12 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
         )
         // E2E accessor (documented on SnakeInitResult): the session
         // adapter owns the finished result, so the read-only getter is
-        // attached here, from the session this island created.
-        result.getResult = () =>
-          createdSession?.getCachedSnapshot().result ?? null
+        // attached here, from the session this island created. Shallow
+        // copy: a debug caller must not mutate what the app reads.
+        result.getResult = () => {
+          const finished = createdSession?.getCachedSnapshot().result ?? null
+          return finished ? { ...finished } : null
+        }
         ;(window as WindowWithSnakeGame).snakeGame = result
         setSession(createdSession)
       } catch {
@@ -350,13 +353,18 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
     }
   }, [saveStatus, refreshAll])
 
+  const sheet = sheetState.sheet
   // Stale-mark judgment: whenever the mark is set and a resolved
   // error-free best data object arrives that differs from the last
   // judged one (fresh evidence, independent of any committed loading
   // render), clear the mark iff (a) the value reaches the pending
-  // score — the POST committed or a better record exists — or (b) a
-  // Records refresh resolved after entry. Otherwise keep the mark. A
-  // failed refresh keeps the old data object, so it is never judged.
+  // score — the POST committed or a better record exists — or (b) the
+  // Records rule is armed AND the sheet is open in this same committed
+  // render — Back and a below-threshold resolution can land in one
+  // batch, and the disarm effect below only schedules an update for the
+  // next render, so the sheet state of this render is the source of
+  // truth. Otherwise keep the mark. A failed refresh keeps the old data
+  // object, so it is never judged.
   useEffect(() => {
     if (staleBest === null || !hasResolvedBest(best)) {
       return
@@ -368,14 +376,13 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
     const qualifies =
       (best.data.bestScore !== null &&
         best.data.bestScore >= staleBest.pendingScore) ||
-      recordsRefreshPending
+      (recordsRefreshPending && sheet === 'records')
     if (qualifies) {
       setRecordsRefreshPending(false)
       setStaleBest(null)
     }
-  }, [best, staleBest, recordsRefreshPending])
+  }, [best, staleBest, recordsRefreshPending, sheet])
 
-  const sheet = sheetState.sheet
   // Rule (b) covers only a refresh that RESOLVES while the Records sheet
   // is open: leaving the sheet (Back, dismiss — any transition out)
   // before an error-free object arrived disarms it, so a later ordinary
