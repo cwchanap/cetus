@@ -28,19 +28,33 @@ describe('AppLayout theme prop (behavioral)', () => {
         expect(html).not.toContain('theme-abyssal')
     })
 
-    it('applies theme-web and no font-inter to the body for both themes', async () => {
+    it('applies exact theme class tokens on the body class attribute for both themes', async () => {
         for (const theme of ['abyssal', 'default'] as const) {
             const html = await container.renderToString(AppLayout, {
                 props: { theme, title: 'Test' },
                 locals: { user: null, session: null },
                 slots: { default: '<p>content</p>' },
             })
-            // Assert on the <body> tag itself, not the whole document: these
-            // classes must live on the body and nowhere else.
-            const body = html.match(/<body[^>]*>/)?.[0] ?? ''
-            expect(body, `theme=${theme} body tag`).toBeTruthy()
-            expect(body, `theme=${theme}`).toContain('theme-web')
-            expect(body, `theme=${theme}`).not.toContain('font-inter')
+            // Assert on the `class` attribute of the <body> tag — not the
+            // whole tag or document — so a token inside another attribute
+            // (e.g. data-theme="theme-web") can never satisfy the assertion.
+            const bodyTag = html.match(/<body[^>]*>/)?.[0] ?? ''
+            expect(bodyTag, `theme=${theme} body tag`).toBeTruthy()
+            const classAttr = bodyTag.match(/class="([^"]*)"/)?.[1] ?? ''
+            const tokens = classAttr.split(/\s+/).filter(Boolean)
+            expect(tokens, `theme=${theme} class tokens`).toContain('theme-web')
+            expect(tokens, `theme=${theme} class tokens`).not.toContain(
+                'font-inter'
+            )
+            if (theme === 'abyssal') {
+                expect(tokens, `theme=${theme} class tokens`).toContain(
+                    'theme-abyssal'
+                )
+            } else {
+                expect(tokens, `theme=${theme} class tokens`).not.toContain(
+                    'theme-abyssal'
+                )
+            }
         }
     })
 
