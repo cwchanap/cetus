@@ -150,6 +150,35 @@ describe('useGameRecords', () => {
     expect(result.current.leaderboard.error).toBeNull()
   })
 
+  it('invalidates and refetches the leaderboard when the auth identity changes in place', async () => {
+    const client = makeClient()
+    client.getLeaderboard.mockResolvedValue(boardResponse())
+    const { result, rerender } = renderHook(
+      ({ signedIn }: { signedIn: boolean }) =>
+        useGameRecords({
+          gameId: GameID.SNAKE,
+          signedIn,
+          leaderboardEnabled: true,
+          client,
+        }),
+      { initialProps: { signedIn: true } }
+    )
+    await waitFor(() => {
+      expect(result.current.leaderboard.data).toEqual(boardResponse())
+    })
+
+    // Sign-out mid-session: the key changes, so the data fetched under the
+    // old identity is discarded and the request re-runs.
+    rerender({ signedIn: false })
+    expect(result.current.leaderboard.data).toBeUndefined()
+    await waitFor(() => {
+      expect(client.getLeaderboard).toHaveBeenCalledTimes(2)
+    })
+    await waitFor(() => {
+      expect(result.current.leaderboard.data).toEqual(boardResponse())
+    })
+  })
+
   it('surfaces a leaderboard rejection as error with data undefined; refresh retries', async () => {
     const client = makeClient()
     const d = deferred<LeaderboardResponse>()
@@ -230,13 +259,13 @@ describe('captureBestBaseline', () => {
     ],
     ['guest null is unknown', null, { status: 'unknown' }],
     [
-      'loading is unknown',
-      bestResult({ loading: true }),
+      'loading with a cached numeric best is unknown (stale rejected)',
+      bestResult({ data: { bestScore: 42 }, loading: true }),
       { status: 'unknown' },
     ],
     [
-      'error is unknown',
-      bestResult({ error: new Error('offline') }),
+      'error with a cached numeric best is unknown (stale rejected)',
+      bestResult({ data: { bestScore: 42 }, error: new Error('offline') }),
       { status: 'unknown' },
     ],
     ['no data is unknown', bestResult(), { status: 'unknown' }],

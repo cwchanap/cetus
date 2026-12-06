@@ -58,9 +58,9 @@ function isGameLeaderboard(
  * behavior stays in useRemoteData; this hook adds no fetch state of its
  * own. getBestScore takes no signal today, so the best call relies on the
  * hook's generation guard (no API client change); the leaderboard forwards
- * the hook's signal. Keys carry the game; the best also keys by auth
- * identity — the public leaderboard query does not vary with auth, so it
- * keys by game + limit only.
+ * the hook's signal. Keys carry the game and the auth identity — an
+ * in-place sign-in/out invalidates both requests instead of serving data
+ * fetched under the other identity.
  */
 export function useGameRecords(
     options: UseGameRecordsOptions
@@ -90,7 +90,7 @@ export function useGameRecords(
             }
             return data
         },
-        ['records', 'leaderboard', gameId, leaderboardLimit],
+        ['records', 'leaderboard', gameId, leaderboardLimit, signedIn],
         leaderboardEnabled
     )
 
@@ -105,22 +105,36 @@ export function useGameRecords(
 }
 
 /**
- * Snapshot the authoritative best for the pre-run baseline: capture ONLY a
- * successfully resolved, non-loading, error-free result — a resolved null
- * is a KNOWN "no record yet" (a positive confirmed save may later be a New
- * best, unlike unknown), a resolved number (0 included) is that best, and
+ * The freshness guard shared by the Start display and the baseline
+ * capture: only a successfully resolved, non-loading, error-free result
+ * carries an authoritative best — cached data from a failed or in-flight
+ * fetch is stale and counts as unavailable.
+ */
+export function hasResolvedBest(
+    best: UseRemoteDataResult<BestScoreResponse> | null
+): best is UseRemoteDataResult<BestScoreResponse> & {
+    data: BestScoreResponse
+} {
+    return (
+        best !== null &&
+        !best.loading &&
+        best.error === null &&
+        best.data !== undefined
+    )
+}
+
+/**
+ * Snapshot the authoritative best for the pre-run baseline: capture ONLY
+ * a resolved result passing hasResolvedBest — a resolved null is a KNOWN
+ * "no record yet" (a positive confirmed save may later be a New best,
+ * unlike unknown), a resolved number (0 included) is that best, and
  * guests / unresolved / loading (stale) / failed fetches are 'unknown'.
  * Start never waits for this.
  */
 export function captureBestBaseline(
     best: UseRemoteDataResult<BestScoreResponse> | null
 ): BestBaseline {
-    if (
-        best === null ||
-        best.loading ||
-        best.error !== null ||
-        best.data === undefined
-    ) {
+    if (!hasResolvedBest(best)) {
         return { status: 'unknown' }
     }
     return best.data.bestScore === null
