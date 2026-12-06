@@ -598,6 +598,24 @@ describe('RecordsSheet', () => {
     expect(screen.queryByRole('term')).not.toBeInTheDocument()
   })
 
+  it('signed-in: a failed leaderboard fetch shows its error but NOT the empty state', () => {
+    // An error does not establish that the board is empty.
+    render(
+      <RecordsSheet
+        {...recordsProps({
+          leaderboard: remote<GameLeaderboardResponse>({
+            error: new Error('offline'),
+          }),
+        })}
+      />
+    )
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Could not load the leaderboard.'
+    )
+    expect(screen.queryByText('No scores yet')).not.toBeInTheDocument()
+    expect(screen.queryByRole('term')).not.toBeInTheDocument()
+  })
+
   it('guest: sign-in prompt links signInHref and no personal best block renders', () => {
     render(<RecordsSheet {...recordsProps({ signedIn: false, best: null })} />)
     const prompt = screen.getByRole('link', {

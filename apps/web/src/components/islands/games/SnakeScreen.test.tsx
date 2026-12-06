@@ -9,6 +9,7 @@ import {
 } from 'vitest'
 import '@testing-library/jest-dom/vitest'
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -144,6 +145,7 @@ async function renderStarted(signedIn = false) {
 describe('SnakeScreen', () => {
   let stubGame: StubGame
   let cleanupMock: Mock
+  let submitScoreMock: Mock
   let restoreDialogStubs: () => void
 
   beforeEach(() => {
@@ -152,11 +154,12 @@ describe('SnakeScreen', () => {
     recordsClient.getLeaderboard.mockReset()
     captureBestBaselineMock.mockReset()
     restoreDialogStubs = installDialogStubs()
+    submitScoreMock = vi.fn(async () => ({ success: true }))
     stubGame = new StubGame(GameID.SNAKE, {
       duration: 60,
       pausable: true,
       resettable: true,
-      submitScore: vi.fn(async () => ({ success: true })),
+      submitScore: submitScoreMock,
     })
     cleanupMock = vi.fn()
     // The mock mounts a real canvas on the host so tests can pin canvas
@@ -726,19 +729,162 @@ describe('SnakeScreen', () => {
     })
   })
 
-  it('signed-in Start shows the known best, or — when unavailable', async () => {
-    recordsClient.getBestScore.mockResolvedValue({ bestScore: 120 })
-    const first = render(<SnakeScreen signedIn />)
+  it('signed-in Start shows the known best, or — when unavailable (even with cached data)', async () => {
+    recordsClient.getBestScore
+      .mockResolvedValueOnce({ bestScore: 120 })
+      .mockRejectedValue(new Error('offline'))
+    render(<SnakeScreen signedIn />)
     await waitFor(() => {
       expect(recordsClient.getBestScore).toHaveBeenCalledWith('snake')
       expect(screen.getByText('Best · 120')).toBeInTheDocument()
     })
-    first.unmount()
 
-    recordsClient.getBestScore.mockRejectedValue(new Error('offline'))
+    // A failed refresh keeps the stale 120 visible in Records (with its
+    // error) — but Start must not present it as current: '—'.
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Records' })
+    )
+    await waitFor(() => {
+      expect(
+        screen.getByText('Could not load your best score.')
+      ).toBeInTheDocument()
+    })
+    expect(screen.getByText('120')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+    expect(screen.getByText('Best · —')).toBeInTheDocument()
+  })
+
+  it('a settled save refreshes once and the next Start captures the fresh best', async () => {
+    recordsClient.getBestScore
+      .mockResolvedValueOnce({ bestScore: null }) // initial: no record yet
+      .mockResolvedValue({ bestScore: 5 }) // settle refresh: save landed
     render(<SnakeScreen signedIn />)
+    const startButton = await screen.findByRole('button', { name: 'Start' })
     await waitFor(() => {
       expect(screen.getByText('Best · —')).toBeInTheDocument()
+    })
+
+    fireEvent.click(startButton)
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    // Baseline 1: the resolved null is a known no-record.
+    expect(captureBestBaselineMock).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ data: { bestScore: null } })
+    )
+
+    stubGame.addScore(5, 'test')
+    await stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    // The save settles ('saved'): exactly one refresh.
+    await waitFor(() => {
+      expect(recordsClient.getBestScore).toHaveBeenCalledTimes(2)
+    })
+
+    // Play again AFTER settlement: no extra refresh, no stale mark.
+    fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+    expect(recordsClient.getBestScore).toHaveBeenCalledTimes(2)
+    // The Start sheet shows the refreshed best, proving the fresh data
+    // landed before the next capture.
+    await waitFor(() => {
+      expect(screen.getByText('Best · 5')).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    // Baseline 2 comes from the fresh (settled) data, not the stale null.
+    expect(captureBestBaselineMock).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ data: { bestScore: 5 } })
+    )
+  })
+
+  it('Play again during a pending save refreshes best-effort and forces the next baseline unknown', async () => {
+    let resolveBestRefresh!: (value: { bestScore: number }) => void
+    recordsClient.getBestScore
+      .mockResolvedValueOnce({ bestScore: 5 })
+      .mockImplementationOnce(
+        () =>
+          new Promise<{ bestScore: number }>(resolve => {
+            resolveBestRefresh = resolve
+          })
+      )
+    render(<SnakeScreen signedIn />)
+    const startButton = await screen.findByRole('button', { name: 'Start' })
+    await waitFor(() => {
+      expect(screen.getByText('Best · 5')).toBeInTheDocument()
+    })
+
+    fireEvent.click(startButton)
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(captureBestBaselineMock).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ data: { bestScore: 5 } })
+    )
+
+    // Stalled save: the run finishes provisionally ('pending') and the
+    // structured end never arrives. The best-effort refresh below is
+    // stalled too, so the stale mark cannot clear early.
+    submitScoreMock.mockImplementationOnce(() => new Promise(() => {}))
+    stubGame.addScore(5, 'test')
+    void stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+
+    // Play again mid-save: the settle event will never arrive, so the
+    // reset itself refreshes best-effort and marks the best stale.
+    fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+    expect(recordsClient.getBestScore).toHaveBeenCalledTimes(2)
+
+    // The next Start must NOT trust the possibly-outdated cached best:
+    // the baseline capture returns 'unknown' (the capture is skipped).
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(captureBestBaselineMock).toHaveBeenCalledTimes(1)
+    expect(stubGame.getState().isActive).toBe(true)
+
+    // A later successful best refresh clears the mark: the run's next
+    // capture trusts the fresh data again.
+    await act(async () => {
+      resolveBestRefresh({ bestScore: 7 })
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Restart' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+    await waitFor(() => {
+      expect(screen.getByText('Best · 7')).toBeInTheDocument()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(captureBestBaselineMock).toHaveBeenCalledTimes(2)
+      expect(captureBestBaselineMock).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ data: { bestScore: 7 } })
+      )
     })
   })
 

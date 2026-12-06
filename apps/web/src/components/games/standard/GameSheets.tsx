@@ -18,8 +18,8 @@ import { sheetKeyDownRegistry } from './GameSheet'
 import './standard-shell.css'
 
 /**
- * Sheet content components (HPA-1293): Start, Pause, Results, Help.
- * Records arrives in a later slice. Each component exposes a `title` prop —
+ * Sheet content components (HPA-1293): Start, Pause, Results, Help and
+ * Records. Each component exposes a `title` prop —
  * the node the island supplies to GameSheet as the focused heading (Start:
  * game title, Pause: 'Paused', Results: the outcome heading, Help: 'How to
  * play') — but renders no heading itself: GameSheet owns the dialog heading.
@@ -471,9 +471,11 @@ export function RecordsSheet(props: RecordsSheetProps): JSX.Element {
       )}
       {leaderboard.loading && leaderboard.data === undefined ? (
         <p className="std-help-content">Loading…</p>
-      ) : entries.length === 0 ? (
+      ) : leaderboard.error === null && entries.length === 0 ? (
+        // Empty ONLY after a successful empty response — a failed fetch
+        // does not establish that the board is empty.
         <p className="std-help-content">No scores yet</p>
-      ) : (
+      ) : entries.length > 0 ? (
         <dl className="std-rows">
           {entries.map(entry => (
             <div key={entry.rank}>
@@ -484,7 +486,7 @@ export function RecordsSheet(props: RecordsSheetProps): JSX.Element {
             </div>
           ))}
         </dl>
-      )}
+      ) : null}
 
       <div className="std-actions">
         <Button
