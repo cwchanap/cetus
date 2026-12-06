@@ -134,11 +134,20 @@ describe('StandardGameShell', () => {
     // non-square; the layout grows and the page scrolls vertically.
     expect(fallback).not.toContain('max-height')
     expect(fallback).not.toMatch(/[^-\w]height\s*:/)
-    const containerQuery = shellCss.match(/@supports[^{]*\{[\s\S]*?\}/)?.[0]
+    const containerQuery = shellCss.match(
+      /@supports\s*\([^)]*\)\s*\{[\s\S]*?\n\}/
+    )?.[0]
     if (!containerQuery) {
       throw new Error('@supports board rule missing')
     }
     expect(containerQuery).toContain('var(--std-board-max')
+    // Size containment only behind @supports: in the non-CQ fallback the
+    // stage must grow with its square board (the page scrolls vertically),
+    // not clamp it into overflowing neighboring rows.
+    expect(containerQuery).toContain('container-type')
+    expect(
+      shellCss.replace(/@supports\s*\([^)]*\)\s*\{[\s\S]*?\n\}/g, '')
+    ).not.toContain('container-type')
   })
 
   it('supports a custom board id and hands the host to boardHostRef', () => {
