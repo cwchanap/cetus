@@ -82,6 +82,13 @@ function transition(
 /**
  * Pure sheet transition. Returns the SAME state object when nothing changes;
  * effects are requests for the adapter, never executed here.
+ *
+ * `finished` rule: a completion belongs to the CURRENT run only while the
+ * Start sheet is not open. After playAgain/reset Start is open and the
+ * previous completion has already been handled, and a genuine completion
+ * always arrives from active play or an optional sheet — never while Start
+ * is open — so a finished event while Start (or Results) is shown is a
+ * stale duplicate for a handled run and is ignored.
  */
 export function reduceSheet(
     state: SheetState,
@@ -118,9 +125,16 @@ export function reduceSheet(
             }
             return leavePause(state, ctx)
         case 'finished':
-            // Late duplicates / save-status replacements for the same run are
-            // not new completions; results overrides any open optional sheet.
-            if (ctx.status !== 'finished' || state.sheet === 'results') {
+            // Current-run completions only: ignore while Start is open (the
+            // previous completion was already handled by playAgain/reset) or
+            // while Results is already shown (late duplicates / save-status
+            // replacements for the same run are not new completions).
+            // Otherwise Results overrides any open optional sheet.
+            if (
+                ctx.status !== 'finished' ||
+                state.sheet === 'results' ||
+                state.sheet === 'start'
+            ) {
                 return unchanged(state)
             }
             return transition(state, RESULTS)

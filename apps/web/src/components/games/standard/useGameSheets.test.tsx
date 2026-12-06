@@ -85,14 +85,16 @@ describe('useGameSheets', () => {
   })
 
   it('resume never fires for a finished run', () => {
-    const opts = options({ status: 'running' })
-    const { result, rerender } = renderSheets(opts)
+    const first = options({ status: 'running' })
+    const { result, rerender } = renderSheets(first)
     act(() => result.current.send({ type: 'pause' }))
-    rerender(options({ status: 'finished' }))
+    const finished = options({ status: 'finished' })
+    rerender(finished)
     expect(result.current.state).toEqual(RESULTS)
     act(() => result.current.send({ type: 'resume' }))
     expect(result.current.state).toEqual(RESULTS)
-    expect(opts.resume).not.toHaveBeenCalled()
+    expect(first.resume).not.toHaveBeenCalled()
+    expect(finished.resume).not.toHaveBeenCalled()
   })
 
   it('executes effects through the latest callbacks without re-subscribing', () => {
@@ -107,21 +109,25 @@ describe('useGameSheets', () => {
   })
 
   it('reconciles running→paused (keyboard P) into Pause without calling pause()', () => {
-    const opts = options({ status: 'running' })
-    const { result, rerender } = renderSheets(opts)
+    const first = options({ status: 'running' })
+    const { result, rerender } = renderSheets(first)
     act(() => result.current.send({ type: 'started' }))
-    rerender(options({ status: 'paused' }))
+    const paused = options({ status: 'paused' })
+    rerender(paused)
     expect(result.current.state).toEqual(PAUSE_SHEET)
-    expect(opts.pause).not.toHaveBeenCalled()
+    expect(first.pause).not.toHaveBeenCalled()
+    expect(paused.pause).not.toHaveBeenCalled()
   })
 
   it('reconciles paused→running by closing Pause without resuming', () => {
-    const opts = options({ status: 'paused' })
-    const { result, rerender } = renderSheets(opts)
+    const first = options({ status: 'paused' })
+    const { result, rerender } = renderSheets(first)
     act(() => result.current.send({ type: 'pause' }))
-    rerender(options({ status: 'running' }))
+    const running = options({ status: 'running' })
+    rerender(running)
     expect(result.current.state).toEqual(BOARD)
-    expect(opts.resume).not.toHaveBeenCalled()
+    expect(first.resume).not.toHaveBeenCalled()
+    expect(running.resume).not.toHaveBeenCalled()
   })
 
   it('reconciles running→finished into Results over an open Pause', () => {
@@ -133,6 +139,7 @@ describe('useGameSheets', () => {
 
   it('reconciles finished→idle after reset back to Start', () => {
     const { result, rerender } = renderSheets(options({ status: 'running' }))
+    act(() => result.current.send({ type: 'started' }))
     rerender(options({ status: 'finished' }))
     expect(result.current.state).toEqual(RESULTS)
     rerender(options({ status: 'idle' }))
@@ -140,21 +147,43 @@ describe('useGameSheets', () => {
   })
 
   it('playAgain from Results returns to Start before the session resets', () => {
-    const { result } = renderSheets(options({ status: 'finished' }))
-    act(() => result.current.send({ type: 'finished' }))
+    const { result, rerender } = renderSheets(options({ status: 'running' }))
+    act(() => result.current.send({ type: 'started' }))
+    rerender(options({ status: 'finished' }))
     expect(result.current.state).toEqual(RESULTS)
     act(() => result.current.send({ type: 'playAgain' }))
     expect(result.current.state).toEqual(INITIAL_SHEET_STATE)
   })
 
+  it('ignores a stale finished after playAgain while status is still finished', () => {
+    const first = options({ status: 'running' })
+    const { result, rerender } = renderSheets(first)
+    act(() => result.current.send({ type: 'started' }))
+    const finished = options({ status: 'finished' })
+    rerender(finished)
+    expect(result.current.state).toEqual(RESULTS)
+    act(() => result.current.send({ type: 'playAgain' }))
+    expect(result.current.state).toEqual(INITIAL_SHEET_STATE)
+    // The previous completion was already handled (Start is open), so the
+    // duplicate finished must not reopen Results nor emit any effects.
+    act(() => result.current.send({ type: 'finished' }))
+    expect(result.current.state).toEqual(INITIAL_SHEET_STATE)
+    expect(finished.pause).not.toHaveBeenCalled()
+    expect(finished.resume).not.toHaveBeenCalled()
+  })
+
   it('a late duplicate finished does not re-emit anything observable', () => {
-    const opts = options({ status: 'running' })
-    const { result, rerender } = renderSheets(opts)
-    rerender(options({ status: 'finished' }))
+    const first = options({ status: 'running' })
+    const { result, rerender } = renderSheets(first)
+    act(() => result.current.send({ type: 'started' }))
+    const finished = options({ status: 'finished' })
+    rerender(finished)
     const resultsState = result.current.state
     act(() => result.current.send({ type: 'finished' }))
     expect(result.current.state).toBe(resultsState)
-    expect(opts.pause).not.toHaveBeenCalled()
-    expect(opts.resume).not.toHaveBeenCalled()
+    expect(first.pause).not.toHaveBeenCalled()
+    expect(first.resume).not.toHaveBeenCalled()
+    expect(finished.pause).not.toHaveBeenCalled()
+    expect(finished.resume).not.toHaveBeenCalled()
   })
 })

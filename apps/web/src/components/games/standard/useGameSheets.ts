@@ -45,13 +45,20 @@ export function useGameSheets({
     // Latest-value refs: callers may pass inline callbacks, and events must
     // always reduce against the current props/state without re-subscribing.
     const stateRef = useRef(state)
-    stateRef.current = state
     const ctxRef = useRef<SheetContext>({ status, pausable })
-    ctxRef.current = { status, pausable }
     const pauseRef = useRef(pause)
-    pauseRef.current = pause
     const resumeRef = useRef(resume)
-    resumeRef.current = resume
+
+    // Publish committed state/phase/callbacks after the render commits
+    // rather than during render, so a suspended or discarded render can
+    // never expose uncommitted values to `send`. Declared before the
+    // reconciliation effect below, which therefore always reads fresh ones.
+    useEffect(() => {
+        stateRef.current = state
+        ctxRef.current = { status, pausable }
+        pauseRef.current = pause
+        resumeRef.current = resume
+    })
 
     const send = useCallback((event: SheetEvent) => {
         const { state: next, effects } = reduceSheet(

@@ -198,6 +198,31 @@ describe('reduceSheet: finished', () => {
         ).toBe(results)
     })
 
+    it('ignores a completion while Start is open (run already handled by playAgain)', () => {
+        expect(
+            reduce(start, { type: 'finished' }, ctx({ status: 'finished' }))
+                .state
+        ).toBe(start)
+    })
+
+    it('ignores the stale run in finished → playAgain → finished (status still finished)', () => {
+        const first = reduceSheet(
+            board,
+            { type: 'finished' },
+            ctx({ status: 'finished' })
+        )
+        expect(first.state).toEqual(results)
+        const replayed = reduceSheet(first.state, { type: 'playAgain' }, ctx())
+        expect(replayed.state).toEqual(start)
+        const stale = reduceSheet(
+            replayed.state,
+            { type: 'finished' },
+            ctx({ status: 'finished' })
+        )
+        expect(stale.state).toBe(replayed.state)
+        expect(stale.effects).toEqual([])
+    })
+
     it('ignores finished when the session is not finished (e.g. reset already ran)', () => {
         expect(
             reduce(start, { type: 'finished' }, ctx({ status: 'idle' })).state
