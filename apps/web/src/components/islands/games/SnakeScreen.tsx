@@ -183,68 +183,71 @@ export default function SnakeScreen() {
   const resultStats = snapshot.result?.stats as SnakeStats | undefined
 
   const sheet = sheetState.sheet
-  let sheetTitle: string
-  let sheetContent: ReactNode
-  switch (sheet) {
-    case 'pause':
-      sheetTitle = 'Paused'
-      sheetContent = (
-        <PauseSheet
-          onResume={handleResume}
-          onRestart={handleRestart}
-          onEndGame={handleEndGame}
-          resumeOnKeyP
-        />
-      )
-      break
-    case 'results':
-      sheetTitle = 'Run complete'
-      sheetContent = (
-        <ResultsSheet
-          outcome="Run complete"
-          score={snapshot.result?.score ?? snapshot.score}
-          stats={[
-            {
-              label: 'Final length',
-              value: resultStats?.maxLength ?? snapshot.projected.length,
-            },
-            {
-              label: 'Food eaten',
-              value: resultStats?.foodsEaten ?? snapshot.projected.foodsEaten,
-            },
-            {
-              label: 'Survived',
-              value: `${Math.floor(
-                resultStats?.timeElapsed ??
-                  INITIAL_TIME - snapshot.timeRemaining
-              )}s`,
-            },
-          ]}
-          onPlayAgain={handleRestart}
-        />
-      )
-      break
-    case 'start':
-    default:
-      sheetTitle = 'Snake'
-      sheetContent = (
-        <StartSheet
-          gameTitle="Snake"
-          rules={SNAKE_RULES}
-          onStart={handleStart}
-          startDisabled={session === null}
-          error={
-            initError ? (
-              <>
-                Could not load the game.{' '}
-                <button type="button" onClick={retryInit}>
-                  Retry
-                </button>
-              </>
-            ) : undefined
-          }
-        />
-      )
+  // With no active sheet the dialog stays mounted (open={false}) for close
+  // and focus handling, but renders no sheet content and no title.
+  let sheetTitle: ReactNode = null
+  let sheetContent: ReactNode = null
+  if (sheet !== null) {
+    switch (sheet) {
+      case 'pause':
+        sheetTitle = 'Paused'
+        sheetContent = (
+          <PauseSheet
+            onResume={handleResume}
+            onRestart={handleRestart}
+            onEndGame={handleEndGame}
+            resumeOnKeyP
+          />
+        )
+        break
+      case 'results':
+        sheetTitle = 'Run complete'
+        sheetContent = (
+          <ResultsSheet
+            outcome="Run complete"
+            score={snapshot.result?.score ?? snapshot.score}
+            stats={[
+              {
+                label: 'Final length',
+                value: resultStats?.maxLength ?? snapshot.projected.length,
+              },
+              {
+                label: 'Food eaten',
+                value: resultStats?.foodsEaten ?? snapshot.projected.foodsEaten,
+              },
+              {
+                label: 'Survived',
+                value: `${Math.floor(
+                  resultStats?.timeElapsed ??
+                    INITIAL_TIME - snapshot.timeRemaining
+                )}s`,
+              },
+            ]}
+            onPlayAgain={handleRestart}
+          />
+        )
+        break
+      case 'start':
+        sheetTitle = 'Snake'
+        sheetContent = (
+          <StartSheet
+            gameTitle="Snake"
+            rules={SNAKE_RULES}
+            onStart={handleStart}
+            startDisabled={session === null}
+            error={
+              initError ? (
+                <>
+                  Could not load the game.{' '}
+                  <button type="button" onClick={retryInit}>
+                    Retry
+                  </button>
+                </>
+              ) : undefined
+            }
+          />
+        )
+    }
   }
 
   return (
