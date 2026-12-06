@@ -203,14 +203,17 @@ function PadButton<T extends string>({
   }
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
-    if (disabled || event.repeat) {
-      return
-    }
     if (event.key !== 'Enter' && event.key !== ' ') {
       return
     }
-    // Prevent the button's built-in click so activation dispatches once.
+    // Prevent the button's built-in click BEFORE discarding repeats: an
+    // un-prevented Enter repeat would let the browser synthesize a
+    // detail-0 click that the click-only path accepts, activating a
+    // remapped direction without a fresh key press.
     event.preventDefault()
+    if (disabled || event.repeat) {
+      return
+    }
     beginPress({ type: 'key', key: event.key })
   }
 

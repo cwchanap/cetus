@@ -175,6 +175,45 @@ describe('DirectionPad', () => {
     expect(pad.onPress).toHaveBeenCalledTimes(2)
   })
 
+  it('held-Enter repeats are prevented and never press again, even after a layout remap', () => {
+    const pad = props()
+    const { rerender } = render(<DirectionPad {...pad} />)
+    const up = screen.getByRole('button', { name: 'Up' })
+    fireEvent.keyDown(up, { key: 'Enter' })
+    expect(pad.onPress).toHaveBeenCalledTimes(1)
+    expect(pad.onPress).toHaveBeenCalledWith('n')
+
+    // A held repeat must be preventDefault'ed — otherwise the browser
+    // synthesizes the detail-0 click that the click-only path accepts.
+    const repeat = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      repeat: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    up.dispatchEvent(repeat)
+    expect(repeat.defaultPrevented).toBe(true)
+    expect(pad.onPress).toHaveBeenCalledTimes(1)
+
+    // Remapping the pad while Enter is held clears the hold; further
+    // repeats must not activate the remapped direction without a fresh
+    // key press, and the late keyup releases nothing extra.
+    rerender(<DirectionPad {...pad} layout={{ ...LAYOUT, up: 's' }} />)
+    expect(pad.onRelease).toHaveBeenCalledTimes(1)
+    expect(pad.onRelease).toHaveBeenCalledWith('n')
+    const repeatAfterRemap = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      repeat: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    up.dispatchEvent(repeatAfterRemap)
+    expect(repeatAfterRemap.defaultPrevented).toBe(true)
+    expect(pad.onPress).toHaveBeenCalledTimes(1)
+    fireEvent.keyUp(up, { key: 'Enter' })
+    expect(pad.onRelease).toHaveBeenCalledTimes(1)
+  })
+
   it('releases only on events matching the input that owns the press', () => {
     const pad = props()
     render(<DirectionPad {...pad} />)

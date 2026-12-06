@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+    useCallback,
+    useEffect,
+    useLayoutEffect,
+    useRef,
+    useState,
+} from 'react'
 import {
     INITIAL_SHEET_STATE,
     type GamePhase,
@@ -51,9 +57,13 @@ export function useGameSheets({
 
     // Publish committed state/phase/callbacks after the render commits
     // rather than during render, so a suspended or discarded render can
-    // never expose uncommitted values to `send`. Declared before the
-    // reconciliation effect below, which therefore always reads fresh ones.
-    useEffect(() => {
+    // never expose uncommitted values to `send`. This runs as a LAYOUT
+    // effect: layout effects precede passive effects and any consumer
+    // dispatch from their own layout effects on the same commit, so `send`
+    // can never reduce against the previous phase (e.g. resuming a run that
+    // just finished). Declared before the reconciliation effect below,
+    // which therefore always reads fresh values.
+    useLayoutEffect(() => {
         stateRef.current = state
         ctxRef.current = { status, pausable }
         pauseRef.current = pause
