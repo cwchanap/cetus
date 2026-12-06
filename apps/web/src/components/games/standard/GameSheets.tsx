@@ -339,9 +339,13 @@ export interface HelpSection {
   content: ReactNode
 }
 
+/** Default Help sheet heading: the island resolves it for GameSheet's
+ * focused heading (HelpSheet renders no heading itself). */
+export const HELP_SHEET_DEFAULT_TITLE = 'How to play'
+
 export interface HelpSheetProps {
   /** Pass-through: the island supplies it to GameSheet as the heading
-   * (default 'How to play'). */
+   * (default HELP_SHEET_DEFAULT_TITLE). */
   title?: string
   /** Collapsible sections — Rules, Scoring, Controls in that order. */
   sections: HelpSection[]

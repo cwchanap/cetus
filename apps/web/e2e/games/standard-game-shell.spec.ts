@@ -285,12 +285,18 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         // Scenario 1 — from the mandatory Start sheet: the sheet's own
         // "How to play" opens Help (Rules expanded, others collapsed),
         // Back and Escape both return to the SAME dialog on Start.
+        await shell.tagSheetElement()
         await shell.openHelpFromSheet()
         await shell.expectHelpAccordion()
-        await expect(shell.sheet.locator('.std-sheet-title')).toBeFocused()
+        await shell.expectSameSheetElement()
+        await shell.expectHeadingFocused()
+        // The modal keeps the background inert: a focus attempt on an
+        // outside control fails and the heading keeps focus.
+        await shell.expectBackgroundInert()
         await shell.helpBack()
         await shell.expectStartSheet()
-        await expect(shell.sheet.locator('.std-sheet-title')).toBeFocused()
+        await shell.expectSameSheetElement()
+        await shell.expectHeadingFocused()
 
         await shell.openHelpFromSheet()
         await shell.expectSheet('How to play')
@@ -305,12 +311,24 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         await shell.expectBoardFocused()
         await shell.openHelpFromTools()
         await shell.expectHelpAccordion()
+        await shell.expectSameSheetElement()
         await expect
             .poll(async () => (await snakeState(page))?.isPaused)
             .toBe(true)
 
+        // The modal blocks gameplay input: P cannot resume and steering
+        // keys are ignored while Help is open over the frozen run.
+        await page.keyboard.press('p')
+        await page.keyboard.press('ArrowUp')
+        await page.clock.runFor(TICK)
+        await shell.expectSheet('How to play')
+        const blocked = await snakeState(page)
+        expect(blocked?.isPaused).toBe(true)
+        expect(blocked?.direction).toBe('right')
+
         await shell.helpBack()
         await shell.expectNoSheet()
+        await shell.expectSameSheetElement()
         await shell.expectBoardFocused()
         await expect
             .poll(async () => (await snakeState(page))?.isPaused)
@@ -330,6 +348,7 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
             .toBe(true)
         await shell.helpBack()
         await shell.expectSheet('Paused')
+        await shell.expectHeadingFocused()
         await expect
             .poll(async () => (await snakeState(page))?.isPaused)
             .toBe(true)
@@ -399,11 +418,17 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
 
         // Scenario 1 — from the Start sheet: open Help, check the accordion
         // and return via Back and Escape to the same Start dialog.
+        await shell.tagSheetElement()
         await shell.openHelpFromSheet()
         await shell.expectHelpAccordion()
-        await expect(shell.sheet.locator('.std-sheet-title')).toBeFocused()
+        await shell.expectSameSheetElement()
+        await shell.expectHeadingFocused()
+        // The modal keeps the background inert: a focus attempt on an
+        // outside control fails and the heading keeps focus.
+        await shell.expectBackgroundInert()
         await shell.helpBack()
         await shell.expectStartSheet()
+        await shell.expectHeadingFocused()
 
         await shell.openHelpFromSheet()
         await shell.expectSheet('How to play')
@@ -420,8 +445,19 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
             .poll(async () => (await snakeState(page))?.isPaused)
             .toBe(true)
 
+        // The modal blocks gameplay input: P cannot resume and steering
+        // keys are ignored while Help is open over the frozen run.
+        await page.keyboard.press('p')
+        await page.keyboard.press('ArrowUp')
+        await page.clock.runFor(TICK)
+        await shell.expectSheet('How to play')
+        const blocked = await snakeState(page)
+        expect(blocked?.isPaused).toBe(true)
+        expect(blocked?.direction).toBe('right')
+
         await shell.helpBack()
         await shell.expectNoSheet()
+        await shell.expectSameSheetElement()
         await shell.expectBoardFocused()
         await expect
             .poll(async () => (await snakeState(page))?.isPaused)
@@ -440,6 +476,7 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
             .toBe(true)
         await shell.helpBack()
         await shell.expectSheet('Paused')
+        await shell.expectHeadingFocused()
         await expect
             .poll(async () => (await snakeState(page))?.isPaused)
             .toBe(true)

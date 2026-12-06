@@ -362,6 +362,87 @@ describe('reduceSheet: finished', () => {
         ).toEqual({ state: results, effects: [] })
     })
 
+    it('table: board/pause origins override, start/results origins ignore', () => {
+        for (const sheet of ['help', 'records'] as const) {
+            for (const origin of [
+                'board',
+                'pause',
+                'start',
+                'results',
+            ] as const) {
+                const covered: SheetState = {
+                    sheet,
+                    origin,
+                    autoPaused: origin === 'board',
+                }
+                const outcome = reduce(
+                    covered,
+                    { type: 'finished' },
+                    ctx({ status: 'finished' })
+                )
+                if (origin === 'start' || origin === 'results') {
+                    // The sheet state proves the completion was already
+                    // handled: a duplicate must be ignored in place.
+                    expect(outcome.state).toBe(covered)
+                    expect(outcome.effects).toEqual([])
+                } else {
+                    // The sheet opened during live play: a genuine
+                    // completion overrides it.
+                    expect(outcome).toEqual({ state: results, effects: [] })
+                }
+            }
+        }
+    })
+
+    it('ignores the stale run in finished → playAgain → Help over Start', () => {
+        const first = reduceSheet(
+            board,
+            { type: 'finished' },
+            ctx({ status: 'finished' })
+        )
+        expect(first.state).toEqual(results)
+        const replayed = reduceSheet(first.state, { type: 'playAgain' }, ctx())
+        expect(replayed.state).toEqual(start)
+        const help = reduceSheet(replayed.state, { type: 'openHelp' }, ctx())
+        expect(help.state).toEqual({
+            sheet: 'help',
+            origin: 'start',
+            autoPaused: false,
+        })
+        const stale = reduceSheet(
+            help.state,
+            { type: 'finished' },
+            ctx({ status: 'finished' })
+        )
+        expect(stale.state).toBe(help.state)
+        expect(stale.effects).toEqual([])
+    })
+
+    it('ignores a duplicate finished while Records covers Results', () => {
+        const first = reduceSheet(
+            board,
+            { type: 'finished' },
+            ctx({ status: 'finished' })
+        )
+        const records = reduceSheet(
+            first.state,
+            { type: 'openRecords' },
+            ctx({ status: 'finished' })
+        )
+        expect(records.state).toEqual({
+            sheet: 'records',
+            origin: 'results',
+            autoPaused: false,
+        })
+        const duplicate = reduceSheet(
+            records.state,
+            { type: 'finished' },
+            ctx({ status: 'finished' })
+        )
+        expect(duplicate.state).toBe(records.state)
+        expect(duplicate.effects).toEqual([])
+    })
+
     it('ignores a late duplicate finished for the same run', () => {
         expect(
             reduce(results, { type: 'finished' }, ctx({ status: 'finished' }))
@@ -469,6 +550,73 @@ describe('reduceSheet: pause echo', () => {
     })
 })
 
+describe('reduceSheet: pauseEnded', () => {
+    it('clears the auto-pause ownership without closing the sheet', () => {
+        expect(reduce(helpAutoPaused, { type: 'pauseEnded' })).toEqual({
+            state: { sheet: 'help', origin: 'board', autoPaused: false },
+            effects: [],
+        })
+        expect(reduce(recordsAutoPaused, { type: 'pauseEnded' })).toEqual({
+            state: { sheet: 'records', origin: 'board', autoPaused: false },
+            effects: [],
+        })
+    })
+
+    it('is identity-stable when no auto-pause is owned', () => {
+        const manual: SheetState = {
+            sheet: 'help',
+            origin: 'pause',
+            autoPaused: false,
+        }
+        expect(reduce(manual, { type: 'pauseEnded' }).state).toBe(manual)
+        expect(reduce(board, { type: 'pauseEnded' }).state).toBe(board)
+    })
+
+    it('full sequence: auto-pause → own resume → game pause → back does NOT resume', () => {
+        // Help auto-pauses the running board.
+        const opened = reduce(
+            board,
+            { type: 'openHelp' },
+            ctx({ status: 'running' })
+        )
+        expect(opened.state).toEqual(helpAutoPaused)
+        expect(opened.effects).toEqual(['pause'])
+        // The auto-pause echo lands (running→paused reconcile).
+        const paused = reduce(
+            opened.state,
+            { type: 'pause' },
+            ctx({ status: 'paused' })
+        )
+        expect(paused.state).toBe(opened.state)
+        // The session resumes on its own: the sheet loses pause ownership.
+        const resumed = reduceSheet(
+            paused.state,
+            { type: 'pauseEnded' },
+            ctx({ status: 'running' })
+        )
+        expect(resumed.state).toEqual({
+            sheet: 'help',
+            origin: 'board',
+            autoPaused: false,
+        })
+        // A later game-driven pause is independent of the sheet.
+        const pausedAgain = reduceSheet(
+            resumed.state,
+            { type: 'pause' },
+            ctx({ status: 'paused' })
+        )
+        expect(pausedAgain.state).toBe(resumed.state)
+        // Back must NOT resume it.
+        expect(
+            reduceSheet(
+                pausedAgain.state,
+                { type: 'back' },
+                ctx({ status: 'paused' })
+            )
+        ).toEqual({ state: board, effects: [] })
+    })
+})
+
 describe('reduceSheet purity', () => {
     it('never mutates the incoming state', () => {
         const frozen = Object.freeze({ ...pauseSheet })
@@ -490,6 +638,25 @@ describe('reconcilePhase', () => {
         })
         expect(reconcilePhase('paused', 'running', start)).toBeUndefined()
         expect(reconcilePhase('paused', 'running', board)).toBeUndefined()
+    })
+
+    it('maps paused→running into pauseEnded while an auto-pausing sheet is open', () => {
+        expect(reconcilePhase('paused', 'running', helpAutoPaused)).toEqual({
+            type: 'pauseEnded',
+        })
+        expect(reconcilePhase('paused', 'running', recordsAutoPaused)).toEqual({
+            type: 'pauseEnded',
+        })
+    })
+
+    it('maps paused→running into nothing when no auto-pause is owned', () => {
+        expect(
+            reconcilePhase('paused', 'running', {
+                sheet: 'help',
+                origin: 'board',
+                autoPaused: false,
+            })
+        ).toBeUndefined()
     })
 
     it('maps into finished → finished event from any sheet', () => {

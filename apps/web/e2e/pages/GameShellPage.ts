@@ -212,6 +212,44 @@ export class GameShellPage {
             .click()
     }
 
+    /**
+     * Same-element gate: a live locator passes even if a sheet swap
+     * replaced the <dialog>, so sheet-switch scenarios tag the element
+     * once and assert the tag survives (same pattern as the canvas
+     * mount probe in the results test).
+     */
+    async tagSheetElement() {
+        await this.page.evaluate(() => {
+            document
+                .querySelector('dialog[data-game-sheet]')
+                ?.setAttribute('data-e2e-probe', 'persistent')
+        })
+    }
+
+    /** The tagged dialog element is still the one in the DOM. */
+    async expectSameSheetElement() {
+        await expect(this.sheet).toHaveAttribute('data-e2e-probe', 'persistent')
+    }
+
+    /** GameSheet refocuses the dialog heading on open and sheet change. */
+    async expectHeadingFocused() {
+        await expect(this.sheet.locator('.std-sheet-title')).toBeFocused()
+    }
+
+    /**
+     * Modal inertness: while a sheet dialog is open, a focus attempt on a
+     * control OUTSIDE the dialog must fail — the heading keeps focus.
+     */
+    async expectBackgroundInert() {
+        await this.page.evaluate(() => {
+            const outside = [
+                ...document.querySelectorAll<HTMLElement>('a[href], button'),
+            ].filter(el => !el.closest('dialog'))
+            outside[0]?.focus()
+        })
+        await this.expectHeadingFocused()
+    }
+
     /** Help accordion: Rules expanded, Scoring/Controls collapsed. */
     async expectHelpAccordion() {
         const details = this.sheet.locator('details')
