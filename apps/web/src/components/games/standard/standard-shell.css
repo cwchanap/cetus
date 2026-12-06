@@ -140,8 +140,11 @@
 }
 
 .std-board-host {
-  width: 100%;
-  max-width: 100%;
+  /* Fallback path (no container units): square board capped by BOTH the
+     stage inline size and the game's natural board size (--std-board-max,
+     boardMaxPx; default 560) — the cap must hold here too, not only in
+     the container-query path below. */
+  width: min(100%, var(--std-board-max, 560px));
   max-height: 100%;
   aspect-ratio: 1;
   border: 1px solid var(--cetus-hairline);
@@ -153,9 +156,8 @@
 }
 
 @supports (width: 1cqw) {
-  /* Container units unsupported → the width:100% + aspect-ratio fallback
-     above still shows a board capped to the stage. --std-board-max is the
-     game's natural board size (boardMaxPx; default 560) that caps growth. */
+  /* Container-query path: sized by BOTH available inline and remaining
+     block size, capped by the same --std-board-max. */
   .std-board-host {
     width: min(100cqw, 100cqh, var(--std-board-max, 560px));
   }

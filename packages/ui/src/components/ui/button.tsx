@@ -39,6 +39,23 @@ const defaultClasses =
 const sciFiClasses =
   'relative overflow-hidden font-bold transition-colors focus:outline-none focus:ring-2 focus:ring-cetus-accent/50'
 
+/** The shared Button look, for elements that must not be a <button>
+ * (e.g. an anchor that keeps middle-click / open-in-new-tab semantics). */
+export function buttonClassName(
+  variant: ButtonVariant = 'default',
+  size: ButtonSize = 'default',
+  className?: string
+): string {
+  return cn(
+    defaultClasses,
+    sciFiClasses,
+    buttonVariants.variant[variant],
+    buttonVariants.size[size],
+    variant === 'primary' && 'hover-glow-cyan',
+    className
+  )
+}
+
 export function Button({
   variant = 'default',
   size = 'default',
@@ -47,17 +64,7 @@ export function Button({
   ...rest
 }: ButtonProps) {
   return (
-    <button
-      className={cn(
-        defaultClasses,
-        sciFiClasses,
-        buttonVariants.variant[variant],
-        buttonVariants.size[size],
-        variant === 'primary' && 'hover-glow-cyan',
-        className
-      )}
-      {...rest}
-    >
+    <button className={buttonClassName(variant, size, className)} {...rest}>
       <span className="relative z-10 flex items-center gap-2">{children}</span>
     </button>
   )

@@ -1,6 +1,8 @@
 import { render, screen } from '@testing-library/react'
 import { GameID } from '@cetus/shared/games'
 import { describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import type { Ref, RefObject } from 'react'
 import {
   gameKicker,
@@ -8,6 +10,16 @@ import {
   type ShellHudItem,
   type StandardGameShellProps,
 } from './StandardGameShell'
+
+// jsdom cannot evaluate the stylesheet: read it raw to pin the sizing rules.
+// (node:url string input — the jsdom global URL instance breaks fs.)
+const shellCss = readFileSync(
+  fileURLToPath(import.meta.url).replace(
+    /StandardGameShell\.test\.tsx$/,
+    'standard-shell.css'
+  ),
+  'utf8'
+)
 
 function props(overrides: Partial<StandardGameShellProps> = {}) {
   return {
@@ -107,6 +119,21 @@ describe('StandardGameShell', () => {
         .getElementById('game-board')
         ?.style.getPropertyValue('--std-board-max')
     ).toBe('560px')
+  })
+
+  it('caps the board with --std-board-max in BOTH sizing paths', () => {
+    // The natural-size cap must hold without container units too — not
+    // only behind @supports (width: 1cqw).
+    const fallback = shellCss.match(/\.std-board-host\s*\{[^}]*\}/)?.[0]
+    if (!fallback) {
+      throw new Error('.std-board-host fallback rule missing')
+    }
+    expect(fallback).toContain('var(--std-board-max')
+    const containerQuery = shellCss.match(/@supports[^{]*\{[\s\S]*?\}/)?.[0]
+    if (!containerQuery) {
+      throw new Error('@supports board rule missing')
+    }
+    expect(containerQuery).toContain('var(--std-board-max')
   })
 
   it('supports a custom board id and hands the host to boardHostRef', () => {

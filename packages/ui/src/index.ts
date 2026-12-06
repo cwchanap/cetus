@@ -26,7 +26,11 @@ export type {
     ToggleVariant,
     ToggleSize,
 } from './variants'
-export { Button, type ButtonProps } from './components/ui/button'
+export {
+    Button,
+    buttonClassName,
+    type ButtonProps,
+} from './components/ui/button'
 export { Card, type CardProps } from './components/ui/card'
 export { Badge, type BadgeProps } from './components/ui/badge'
 export { Heading, type HeadingProps } from './components/ui/heading'

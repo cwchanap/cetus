@@ -179,9 +179,31 @@ describe('PauseSheet', () => {
     expect(enabled.onResume).toHaveBeenCalledTimes(1)
 
     const disabled = pauseProps()
-    pauseInDialog({ openDialog: true, sheet: disabled })
-    fireEvent.keyDown(sheetBody(), { key: 'p' })
+    const disabledMount = pauseInDialog({ openDialog: true, sheet: disabled })
+    // Send P to the DISABLED instance's own sheet body — document-wide
+    // queries would hit the enabled mount rendered first.
+    const disabledBody =
+      disabledMount.container.querySelector('.std-sheet-body')
+    if (!disabledBody) {
+      throw new Error('disabled sheet body missing')
+    }
+    fireEvent.keyDown(disabledBody, { key: 'p' })
     expect(disabled.onResume).not.toHaveBeenCalled()
+  })
+
+  it('P with focus on the Pause heading resumes', () => {
+    const props = pauseProps({ resumeOnKeyP: true })
+    pauseInDialog({ openDialog: true, sheet: props })
+    // The heading lives OUTSIDE the sheet body — the handler must see keys
+    // from the whole open dialog, not only the body.
+    const heading = document.querySelector<HTMLElement>('.std-sheet-title')
+    if (!heading) {
+      throw new Error('sheet heading missing')
+    }
+    heading.focus()
+    expect(heading).toHaveFocus()
+    fireEvent.keyDown(heading, { key: 'p' })
+    expect(props.onResume).toHaveBeenCalledTimes(1)
   })
 
   it('accepts the uppercase key', () => {
@@ -300,17 +322,25 @@ describe('ResultsSheet', () => {
     expect(props.onPlayAgain).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByRole('button', { name: 'Records' }))
     expect(props.onRecords).toHaveBeenCalledTimes(1)
-    expect(
-      screen.getByRole('button', { name: 'All games' })
-    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'All games' })).toBeInTheDocument()
   })
 
-  it('navigates to the all-games href from the All games button', () => {
+  it('exposes All games as a real link with the default href', () => {
     render(<ResultsSheet {...resultsProps()} />)
-    // jsdom implements same-document hash navigation, so the default
-    // '/#catalog' href lands in the URL without a not-implemented error.
-    fireEvent.click(screen.getByRole('button', { name: 'All games' }))
-    expect(window.location.hash).toBe('#catalog')
+    // A real anchor keeps middle-click / open-in-new-tab semantics; jsdom
+    // cannot navigate on anchor clicks, so the href is the contract here.
+    expect(screen.getByRole('link', { name: 'All games' })).toHaveAttribute(
+      'href',
+      '/#catalog'
+    )
+  })
+
+  it('honours a custom allGamesHref on the All games link', () => {
+    render(<ResultsSheet {...resultsProps({ allGamesHref: '/games' })} />)
+    expect(screen.getByRole('link', { name: 'All games' })).toHaveAttribute(
+      'href',
+      '/games'
+    )
   })
 
   it('omits Records without a callback', () => {
@@ -318,9 +348,7 @@ describe('ResultsSheet', () => {
     expect(
       screen.queryByRole('button', { name: 'Records' })
     ).not.toBeInTheDocument()
-    expect(
-      screen.getByRole('button', { name: 'All games' })
-    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'All games' })).toBeInTheDocument()
   })
 
   it('renders the record and save-status lines when supplied', () => {

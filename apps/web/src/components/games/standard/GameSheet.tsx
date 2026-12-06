@@ -1,10 +1,13 @@
 import {
+  createContext,
   useCallback,
   useEffect,
   useInsertionEffect,
   useId,
   useRef,
+  useState,
   type JSX,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react'
@@ -31,6 +34,21 @@ export interface GameSheetProps {
   /** Actions pinned below the content. */
   footer?: ReactNode
 }
+
+/** Handler that sees keys from the whole open dialog. */
+type SheetKeyDownHandler = (event: ReactKeyboardEvent<HTMLElement>) => void
+
+/**
+ * Registers a keydown handler on the WHOLE open dialog: GameSheet attaches
+ * it to the .std-sheet wrapper that contains heading + content + footer, so
+ * keys focused on the heading reach it, while a control's own React handler
+ * still runs first (React bubble order) and can preventDefault() to block
+ * it. Consumers register via context (PauseSheet's P-to-resume); the null
+ * default applies to sheets rendered standalone (no dialog wrapper).
+ */
+export const sheetKeyDownRegistry = createContext<
+  ((handler: SheetKeyDownHandler | null) => void) | null
+>(null)
 
 /**
  * ONE persistent native <dialog> for every game sheet: it stays mounted
@@ -70,6 +88,19 @@ export function GameSheet({
   const onDismissRef = useRef(onDismiss)
   const onClosedRef = useRef(onClosed)
   const detachForeignRef = useRef<(() => void) | null>(null)
+  // Registered dialog-wide keydown handler (sheetKeyDownRegistry), attached
+  // at the .std-sheet wrapper below.
+  const [sheetKeyDown, setSheetKeyDown] = useState<SheetKeyDownHandler | null>(
+    null
+  )
+  // Functional form: passing the handler to the raw setter would make
+  // React treat it as a state UPDATER and call it with the previous state.
+  const registerSheetKeyDown = useCallback(
+    (handler: SheetKeyDownHandler | null) => {
+      setSheetKeyDown(() => handler)
+    },
+    []
+  )
   useInsertionEffect(() => {
     openRef.current = open
     mandatoryRef.current = mandatory
@@ -191,7 +222,12 @@ export function GameSheet({
       aria-labelledby={headingId}
       onClick={handleBackdropClick}
     >
-      <div className="std-sheet">
+      <div
+        className="std-sheet"
+        onKeyDown={event => {
+          sheetKeyDown?.(event)
+        }}
+      >
         <h2
           ref={headingRef}
           id={headingId}
@@ -201,7 +237,9 @@ export function GameSheet({
           {title}
         </h2>
         <div ref={contentRef} className="std-sheet-content">
-          {children}
+          <sheetKeyDownRegistry.Provider value={registerSheetKeyDown}>
+            {children}
+          </sheetKeyDownRegistry.Provider>
         </div>
         {footer !== undefined && (
           <div className="std-sheet-footer">{footer}</div>
