@@ -69,6 +69,7 @@ export class GameShellPage {
     readonly hint: Locator
     readonly dock: Locator
     readonly sheet: Locator
+    readonly startButton: Locator
 
     constructor(page: Page, target: GameShellTarget) {
         this.page = page
@@ -88,6 +89,10 @@ export class GameShellPage {
         this.hint = page.locator('.std-hint')
         this.dock = page.locator('.std-dock')
         this.sheet = page.locator('dialog[data-game-sheet]')
+        this.startButton = this.sheet.getByRole('button', {
+            name: 'Start',
+            exact: true,
+        })
     }
 
     async goto() {
@@ -136,15 +141,34 @@ export class GameShellPage {
         expect(board.y + board.height).toBeLessThanOrEqual(dock.y)
     }
 
+    /**
+     * Assert a locator's box lies entirely inside the viewport — used so
+     * a click can never be the scroll that first reveals an element
+     * (plan gate for the shell's Start button).
+     */
+    async expectFullyInView(locator: Locator, what: string) {
+        const viewport = this.page.viewportSize()
+        requireViewport(viewport)
+        const box = await locator.boundingBox()
+        requireBox(box, `${what} is rendered`)
+        expect(box.x, `${what} left edge`).toBeGreaterThanOrEqual(0)
+        expect(box.y, `${what} top edge`).toBeGreaterThanOrEqual(0)
+        expect(box.x + box.width, `${what} right edge`).toBeLessThanOrEqual(
+            viewport.width
+        )
+        expect(box.y + box.height, `${what} bottom edge`).toBeLessThanOrEqual(
+            viewport.height
+        )
+    }
+
     /** The run is gated behind the mandatory Start sheet's Start button. */
     async start() {
-        const startButton = this.sheet.getByRole('button', {
-            name: 'Start',
-            exact: true,
-        })
         // Disabled until the island hydrates and mounts the session.
-        await expect(startButton).toBeEnabled({ timeout: 15000 })
-        await startButton.click()
+        await expect(this.startButton).toBeEnabled({ timeout: 15000 })
+        // Plan gate: Start must already be fully in view — clicking may
+        // never be the scroll that first reveals it.
+        await this.expectFullyInView(this.startButton, 'Start button')
+        await this.startButton.click()
     }
 
     /** The shell returns focus to the board host while a run is live. */

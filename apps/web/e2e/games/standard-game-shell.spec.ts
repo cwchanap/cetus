@@ -14,6 +14,12 @@ import { GameShellPage, requireBox } from '../pages/GameShellPage'
  * (the snake starts mid-board heading right, so one ArrowUp turn dies at
  * the top wall in ~11 moves × 150ms — fully deterministic, food on the
  * path cannot save it).
+ *
+ * The account flow must keep its run alive while it works (the mandatory
+ * Start sheet leaves the bar inert until dismissed), so it freezes game
+ * time first with `page.clock` install + pauseAt: SnakeGame's Date.now-
+ * driven move tick and the GameTimer countdown cannot advance, so the run
+ * cannot end no matter how slowly the account steps complete.
  */
 
 const KICKER = 'N°·13 · Mid-water'
@@ -77,6 +83,15 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
 
         // Mandatory Start sheet, page behind it needs no scrolling.
         await shell.expectSheet(TITLE)
+
+        // Escape must not dismiss a mandatory sheet.
+        await page.keyboard.press('Escape')
+        await shell.expectSheet(TITLE)
+
+        // And Start sits fully in view before any click could scroll it
+        // into place.
+        await shell.expectFullyInView(shell.startButton, 'Start button')
+
         const scroll = await page.evaluate(() => ({
             scrollHeight: document.documentElement.scrollHeight,
             clientHeight: document.documentElement.clientHeight,
@@ -125,16 +140,37 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         })
         await expect(pauseTool).toBeVisible()
 
-        // Real input steers with no extra click: up, then left (both legal
-        // turns; the initial heading is right, so left alone is ignored).
+        // Reverse-direction rule, read via the debug handle: the initial
+        // heading is right, so the opposite 'left' is ignored — the model
+        // never turns, even past two move ticks (150ms each).
+        await page.keyboard.press('ArrowLeft')
+        await page.waitForTimeout(400)
+        expect((await snakeState(page))?.direction).toBe('right')
+
+        // A perpendicular turn steers with no extra click.
         await page.keyboard.press('ArrowUp')
         await pollDirection(page, 'up')
+
+        // Heading up, 'down' is now the ignored opposite...
+        await page.keyboard.press('ArrowDown')
+        await page.waitForTimeout(400)
+        expect((await snakeState(page))?.direction).toBe('up')
+
+        // ...and 'left' is a legal perpendicular turn.
         await page.keyboard.press('ArrowLeft')
         await pollDirection(page, 'left')
 
         // P pauses: the sheet opens and time freezes across a real wait.
         await page.keyboard.press('p')
         await shell.expectSheet('Paused')
+
+        // The playing layout holds the shell geometry gate while the run
+        // is live (plan gate: live board geometry on desktop too). The
+        // boxes are layout-static (the snake moves inside a fixed
+        // canvas), so they are read mid-run with the game paused — the
+        // check can never race the snake into a wall on a slow worker.
+        await shell.expectGeometry({ barHeight: BAR_HEIGHT })
+
         const frozen = await snakeState(page)
         const frozenHud = await page.locator('#snake-time').textContent()
         await page.waitForTimeout(1300)
@@ -247,7 +283,13 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
         await shell.start()
         await shell.expectNoSheet()
 
-        // A D-pad tap steers the real model (initial heading: right).
+        // Reverse-direction rule via the D-pad, read via the debug
+        // handle: the initial heading is right, so the opposite 'left' is
+        // ignored even past two move ticks; the perpendicular 'up'
+        // steers.
+        await shell.dpad().press('left')
+        await page.waitForTimeout(400)
+        expect((await snakeState(page))?.direction).toBe('right')
         await shell.dpad().press('up')
         await pollDirection(page, 'up')
 
@@ -258,6 +300,13 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
     test('account bar: guest link, signed-in trigger, clamped menu, logout', async ({
         page,
     }) => {
+        // Deterministic freeze (repo-proven page.clock pattern, see the
+        // 2048 spec): the mandatory Start sheet leaves the bar inert until
+        // dismissed, so the run must be live during the account steps.
+        // After pauseAt, SnakeGame's Date.now-driven move tick and the
+        // GameTimer countdown cannot advance — the run cannot end no
+        // matter how slowly the steps below complete.
+        await page.clock.install()
         await shell.goto()
         const account = shell.account()
 
@@ -277,21 +326,22 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
         expect(response.status()).toBe(200)
         await page.reload()
 
-        // The run is live for the account assertions (the mandatory Start
-        // sheet blocks bar clicks), so the logout reload raises the
-        // game's beforeunload guard — a real user confirms it.
-        page.on('dialog', dialog => {
-            void dialog.accept()
-        })
+        // Freeze game time 1s ahead, then start: the run stays alive (but
+        // motionless) for every account step below, so the logout reload
+        // raises the game's beforeunload guard — a real user confirms it.
+        await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000))
         await shell.start()
+        await shell.expectNoSheet()
 
-        const trigger = page.getByRole('button', {
-            name: `Account: ${LONG_DISPLAY_NAME}`,
-        })
-        await expect(trigger).toBeVisible()
+        // The shared helper's trigger locator is the real affordance; its
+        // compact accessible name carries the long display name.
+        await expect(account.trigger).toBeVisible()
+        await expect(account.trigger).toHaveAccessibleName(
+            `Account: ${LONG_DISPLAY_NAME}`
+        )
         const barBox = await shell.bar.boundingBox()
         requireBox(barBox, 'GameBar is rendered')
-        const triggerBox = await trigger.boundingBox()
+        const triggerBox = await account.trigger.boundingBox()
         requireBox(triggerBox, 'account trigger is rendered')
         expect(triggerBox.y).toBeGreaterThanOrEqual(barBox.y)
         expect(triggerBox.y + triggerBox.height).toBeLessThanOrEqual(
@@ -299,7 +349,7 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
         )
 
         // The open menu stays inside the 390px viewport.
-        await trigger.click()
+        await account.trigger.click()
         await expect(account.menu).toBeVisible()
         const menuBox = await account.menu.boundingBox()
         requireBox(menuBox, 'account menu is rendered')
@@ -307,7 +357,12 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
         expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(390)
         await shell.expectNoHorizontalOverflow()
 
-        // Logout works: the reload lands back on the guest bar.
+        // Logout works: the reload lands back on the guest bar. The live
+        // (frozen) run raises the game's beforeunload guard — a real user
+        // confirms it.
+        page.once('dialog', dialog => {
+            void dialog.accept()
+        })
         await account.logout.click()
         await expect(account.signInLink).toBeVisible({ timeout: 15000 })
     })
