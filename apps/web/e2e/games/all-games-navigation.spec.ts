@@ -65,7 +65,21 @@ test.describe('Game catalog navigation', () => {
                 await page.getByRole('link', { name: '← Catalogue' }).click()
                 await expect(page).toHaveURL('/#games')
             } else if (SHELL_GAMES.has(game.id)) {
-                // Standard shell: the GameBar wordmark links home.
+                // Standard shell: the mandatory Start sheet (showModal)
+                // leaves the GameBar inert until dismissed — start the run
+                // first, then follow the CETUS wordmark home. The live run
+                // raises the game's beforeunload guard on navigation; a
+                // real user confirms it.
+                await expect(page.locator('#start-btn')).toBeEnabled({
+                    timeout: 10000,
+                })
+                await page.locator('#start-btn').click()
+                await expect(
+                    page.locator('dialog[data-game-sheet]')
+                ).toBeHidden()
+                page.once('dialog', dialog => {
+                    void dialog.accept()
+                })
                 await page.getByRole('link', { name: 'C CETUS' }).click()
                 await expect(page).toHaveURL('/')
             } else {
