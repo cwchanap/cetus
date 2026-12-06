@@ -3,6 +3,16 @@ import { describe, it, expect, beforeAll } from 'vitest'
 import { createContainer } from '@/test/createContainer'
 import AppLayout from './AppLayout.astro'
 
+// Extract the <body> tag's class attribute as tokens. The `\s` boundary is
+// load-bearing: it keeps a lookalike attribute such as data-class="theme-web"
+// from matching. (This suite runs in the node env, so there is no DOMParser
+// to parse the HTML and read body.classList instead.)
+function getBodyClassTokens(html: string): string[] {
+    const bodyTag = html.match(/<body[^>]*>/)?.[0] ?? ''
+    const classAttr = bodyTag.match(/\sclass="([^"]*)"/)?.[1] ?? ''
+    return classAttr.split(/\s+/).filter(Boolean)
+}
+
 describe('AppLayout theme prop (behavioral)', () => {
     let container: Awaited<ReturnType<typeof createContainer>>
 
@@ -35,13 +45,10 @@ describe('AppLayout theme prop (behavioral)', () => {
                 locals: { user: null, session: null },
                 slots: { default: '<p>content</p>' },
             })
-            // Assert on the `class` attribute of the <body> tag — not the
-            // whole tag or document — so a token inside another attribute
-            // (e.g. data-theme="theme-web") can never satisfy the assertion.
-            const bodyTag = html.match(/<body[^>]*>/)?.[0] ?? ''
-            expect(bodyTag, `theme=${theme} body tag`).toBeTruthy()
-            const classAttr = bodyTag.match(/class="([^"]*)"/)?.[1] ?? ''
-            const tokens = classAttr.split(/\s+/).filter(Boolean)
+            // Assert only on the <body> tag's own class attribute (see
+            // getBodyClassTokens) so a token in another attribute can never
+            // satisfy the assertion.
+            const tokens = getBodyClassTokens(html)
             expect(tokens, `theme=${theme} class tokens`).toContain('theme-web')
             expect(tokens, `theme=${theme} class tokens`).not.toContain(
                 'font-inter'
@@ -56,6 +63,15 @@ describe('AppLayout theme prop (behavioral)', () => {
                 )
             }
         }
+    })
+
+    it('body class extraction ignores a data-class lookalike attribute', () => {
+        // Regression: data-class="theme-web …" alone must NOT satisfy the
+        // body class assertions above (review fix round 3).
+        const tokens = getBodyClassTokens(
+            '<body data-class="theme-web theme-abyssal" class="unrelated">'
+        )
+        expect(tokens).toEqual(['unrelated'])
     })
 
     it('loads Fraunces, Inter and JetBrains Mono for both themes (Orbitron URL removed)', async () => {
