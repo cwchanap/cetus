@@ -62,6 +62,7 @@ async function snakeState(page: Page) {
             direction: String(state.direction),
             gameStarted: state.gameStarted === true,
             isGameOver: state.isGameOver === true,
+            isPaused: state.isPaused === true,
             score: Number(state.score),
             timeRemaining: Number(state.timeRemaining),
             maxLength: Number(state.maxLength),
@@ -273,6 +274,66 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         await expect(shell.hint).toBeVisible()
         await expect(shell.hint).toHaveText('Arrows / WASD steer · P pauses')
     })
+
+    test('help sheet: accordion, origin return, auto-pause/resume, pause origin', async ({
+        page,
+    }) => {
+        await page.clock.install({ time: T0 })
+        await shell.goto()
+        await page.clock.pauseAt(PAUSE_AT)
+
+        // Scenario 1 — from the mandatory Start sheet: the sheet's own
+        // "How to play" opens Help (Rules expanded, others collapsed),
+        // Back and Escape both return to the SAME dialog on Start.
+        await shell.openHelpFromSheet()
+        await shell.expectHelpAccordion()
+        await expect(shell.sheet.locator('.std-sheet-title')).toBeFocused()
+        await shell.helpBack()
+        await shell.expectStartSheet()
+        await expect(shell.sheet.locator('.std-sheet-title')).toBeFocused()
+
+        await shell.openHelpFromSheet()
+        await shell.expectSheet('How to play')
+        await page.keyboard.press('Escape')
+        await shell.expectStartSheet()
+
+        // Scenario 2 — from active play: the Help tool auto-pauses the run
+        // and opens Help; Back closes the dialog, refocuses the board host,
+        // resumes the run and a gameplay key steers immediately.
+        await shell.start()
+        await shell.expectNoSheet()
+        await shell.expectBoardFocused()
+        await shell.openHelpFromTools()
+        await shell.expectHelpAccordion()
+        await expect
+            .poll(async () => (await snakeState(page))?.isPaused)
+            .toBe(true)
+
+        await shell.helpBack()
+        await shell.expectNoSheet()
+        await shell.expectBoardFocused()
+        await expect
+            .poll(async () => (await snakeState(page))?.isPaused)
+            .toBe(false)
+        await page.keyboard.press('ArrowUp')
+        await page.clock.runFor(TICK)
+        expect((await snakeState(page))?.direction).toBe('up')
+
+        // Scenario 3 — a manually paused run stays paused: Pause → Help →
+        // Back lands on the Pause sheet again with no resume.
+        await page.keyboard.press('p')
+        await shell.expectSheet('Paused')
+        await shell.openHelpFromSheet()
+        await shell.expectSheet('How to play')
+        await expect
+            .poll(async () => (await snakeState(page))?.isPaused)
+            .toBe(true)
+        await shell.helpBack()
+        await shell.expectSheet('Paused')
+        await expect
+            .poll(async () => (await snakeState(page))?.isPaused)
+            .toBe(true)
+    })
 })
 
 test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
@@ -327,6 +388,61 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
 
         await shell.expectGeometry({ barHeight: BAR_HEIGHT })
         await shell.expectNoHorizontalOverflow()
+    })
+
+    test('help sheet: accordion, origin return, auto-pause/resume, pause origin', async ({
+        page,
+    }) => {
+        await page.clock.install({ time: T0 })
+        await shell.goto()
+        await page.clock.pauseAt(PAUSE_AT)
+
+        // Scenario 1 — from the Start sheet: open Help, check the accordion
+        // and return via Back and Escape to the same Start dialog.
+        await shell.openHelpFromSheet()
+        await shell.expectHelpAccordion()
+        await expect(shell.sheet.locator('.std-sheet-title')).toBeFocused()
+        await shell.helpBack()
+        await shell.expectStartSheet()
+
+        await shell.openHelpFromSheet()
+        await shell.expectSheet('How to play')
+        await page.keyboard.press('Escape')
+        await shell.expectStartSheet()
+
+        // Scenario 2 — the Help tool auto-pauses; Back resumes and the
+        // D-pad steers immediately on the next controlled tick.
+        await shell.start()
+        await shell.expectNoSheet()
+        await shell.openHelpFromTools()
+        await shell.expectHelpAccordion()
+        await expect
+            .poll(async () => (await snakeState(page))?.isPaused)
+            .toBe(true)
+
+        await shell.helpBack()
+        await shell.expectNoSheet()
+        await shell.expectBoardFocused()
+        await expect
+            .poll(async () => (await snakeState(page))?.isPaused)
+            .toBe(false)
+        await shell.dpad().press('up')
+        await page.clock.runFor(TICK)
+        expect((await snakeState(page))?.direction).toBe('up')
+
+        // Scenario 3 — Pause → Help → Back returns to the Pause sheet,
+        // still paused, with no resume.
+        await shell.openPause()
+        await shell.openHelpFromSheet()
+        await shell.expectSheet('How to play')
+        await expect
+            .poll(async () => (await snakeState(page))?.isPaused)
+            .toBe(true)
+        await shell.helpBack()
+        await shell.expectSheet('Paused')
+        await expect
+            .poll(async () => (await snakeState(page))?.isPaused)
+            .toBe(true)
     })
 
     test('account bar: guest link, signed-in trigger, clamped menu, logout', async ({
