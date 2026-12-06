@@ -1,6 +1,15 @@
-import type { JSX, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
-import { Button } from '@cetus/ui'
+import {
+  useContext,
+  useEffect,
+  useInsertionEffect,
+  useRef,
+  type JSX,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from 'react'
+import { Button, buttonClassName } from '@cetus/ui'
 import { isEditableTarget } from '@/lib/keyboard'
+import { sheetKeyDownRegistry } from './GameSheet'
 import './standard-shell.css'
 
 /**
@@ -130,15 +139,15 @@ export interface PauseSheetProps {
 
 export function PauseSheet(props: PauseSheetProps): JSX.Element {
   const { onResume, onRestart, onEndGame, resumeOnKeyP, children } = props
+  const registerSheetKeyDown = useContext(sheetKeyDownRegistry)
 
-  // React onKeyDown on the dialog content: a control's own React handler
-  // runs first (bubble order) and can preventDefault() to block Resume.
-  // Active only while an open ancestor dialog exists — never standalone,
-  // so gameplay document handlers never see a dialog-scoped key.
-  const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (!resumeOnKeyP) {
-      return
-    }
+  // Registered on GameSheet's heading+content wrapper via
+  // sheetKeyDownRegistry, so P works from the WHOLE open dialog including
+  // the focused heading. A control's own React handler still runs first
+  // (React bubble order) and can preventDefault() to block Resume. Active
+  // only while an open ancestor dialog exists — never standalone — so
+  // gameplay document handlers never see a dialog-scoped key.
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
     if (event.key !== 'p' && event.key !== 'P') {
       return
     }
@@ -164,8 +173,26 @@ export function PauseSheet(props: PauseSheetProps): JSX.Element {
     onResume()
   }
 
+  // Latest-handler ref (publish-after-commit): the stable registration
+  // below reads fresh props (onResume) without re-registering per render.
+  const handlerRef = useRef(handleKeyDown)
+  useInsertionEffect(() => {
+    handlerRef.current = handleKeyDown
+  })
+
+  useEffect(() => {
+    if (registerSheetKeyDown === null || resumeOnKeyP !== true) {
+      return
+    }
+    const handler = (event: ReactKeyboardEvent<HTMLElement>) => {
+      handlerRef.current(event)
+    }
+    registerSheetKeyDown(handler)
+    return () => registerSheetKeyDown(null)
+  }, [registerSheetKeyDown, resumeOnKeyP])
+
   return (
-    <div className="std-sheet-body" onKeyDown={handleKeyDown}>
+    <div className="std-sheet-body">
       <div className="std-actions">
         <Button
           type="button"
@@ -277,17 +304,16 @@ export function ResultsSheet(props: ResultsSheetProps): JSX.Element {
               Records
             </Button>
           )}
-          <Button
-            type="button"
-            variant="outline"
-            size="lg"
-            className="flex-1"
-            onClick={() => {
-              window.location.assign(allGamesHref)
-            }}
+          {/* A real anchor keeps middle-click / open-in-new-tab; shared
+              Button look via buttonClassName. */}
+          <a
+            href={allGamesHref}
+            className={buttonClassName('outline', 'lg', 'flex-1')}
           >
-            All games
-          </Button>
+            <span className="relative z-10 flex items-center gap-2">
+              All games
+            </span>
+          </a>
         </div>
       </div>
     </div>
