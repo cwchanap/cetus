@@ -12,7 +12,7 @@ vi.mock('@/lib/services/scoreService', () => ({
 
 // Mock pixi.js so the renderer can initialize in jsdom
 vi.mock('pixi.js', () => {
-    const makeGraphics = () => {
+    const makeGraphics = function () {
         const g: Record<string, unknown> = { alpha: 1, x: 0, y: 0 }
         for (const m of [
             'clear',
@@ -29,15 +29,17 @@ vi.mock('pixi.js', () => {
         g['destroy'] = vi.fn()
         return g
     }
-    const makeContainer = () => ({
-        addChild: vi.fn(),
-        removeChild: vi.fn(),
-        removeChildren: vi.fn(),
-        destroy: vi.fn(),
-        x: 0,
-        y: 0,
-    })
-    const makeApp = () => {
+    const makeContainer = function () {
+        return {
+            addChild: vi.fn(),
+            removeChild: vi.fn(),
+            removeChildren: vi.fn(),
+            destroy: vi.fn(),
+            x: 0,
+            y: 0,
+        }
+    }
+    const makeApp = function () {
         const canvas = document.createElement('canvas')
         Object.assign(canvas, { width: 800, height: 600 })
         Object.defineProperty(canvas, 'style', {

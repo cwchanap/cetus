@@ -20,41 +20,43 @@ vi.mock('@/lib/services/scoreService', () => ({
 
 // Mock BubbleShooterGame
 vi.mock('@cetus/games/bubble-shooter/BubbleShooterGame', () => ({
-    BubbleShooterGame: vi.fn().mockImplementation(() => ({
-        start: vi.fn(),
-        pause: vi.fn(),
-        resume: vi.fn(),
-        end: vi.fn().mockResolvedValue(undefined),
-        reset: vi.fn(),
-        destroy: vi.fn(),
-        on: vi.fn(),
-        off: vi.fn(),
-        getState: vi.fn(() => ({
-            score: 0,
-            timeRemaining: 9999,
-            isActive: false,
-            isPaused: false,
-            isGameOver: false,
-            gameStarted: false,
-            grid: [],
-            shooter: { x: 300, y: 740 },
-            currentBubble: null,
-            nextBubble: null,
-            aimAngle: -Math.PI / 2,
-            projectile: null,
-            bubblesRemaining: 0,
-            shotsFired: 0,
-            bubblesPopped: 0,
-            largestCombo: 0,
-            needsRedraw: false,
-        })),
-        setAimAngle: vi.fn(),
-        shoot: vi.fn(),
-        update: vi.fn(),
-        markRendered: vi.fn(),
-        getConfig: vi.fn(() => ({ gameWidth: 600, gameHeight: 800 })),
-        getConstantsView: vi.fn(() => ({})),
-    })),
+    BubbleShooterGame: vi.fn().mockImplementation(function () {
+        return {
+            start: vi.fn(),
+            pause: vi.fn(),
+            resume: vi.fn(),
+            end: vi.fn().mockResolvedValue(undefined),
+            reset: vi.fn(),
+            destroy: vi.fn(),
+            on: vi.fn(),
+            off: vi.fn(),
+            getState: vi.fn(() => ({
+                score: 0,
+                timeRemaining: 9999,
+                isActive: false,
+                isPaused: false,
+                isGameOver: false,
+                gameStarted: false,
+                grid: [],
+                shooter: { x: 300, y: 740 },
+                currentBubble: null,
+                nextBubble: null,
+                aimAngle: -Math.PI / 2,
+                projectile: null,
+                bubblesRemaining: 0,
+                shotsFired: 0,
+                bubblesPopped: 0,
+                largestCombo: 0,
+                needsRedraw: false,
+            })),
+            setAimAngle: vi.fn(),
+            shoot: vi.fn(),
+            update: vi.fn(),
+            markRendered: vi.fn(),
+            getConfig: vi.fn(() => ({ gameWidth: 600, gameHeight: 800 })),
+            getConstantsView: vi.fn(() => ({})),
+        }
+    }),
     DEFAULT_BUBBLE_SHOOTER_CONFIG: {
         duration: Number.MAX_SAFE_INTEGER,
         pausable: true,
@@ -77,7 +79,7 @@ vi.mock('@cetus/games/bubble-shooter/BubbleShooterGame', () => ({
 
 // Mock BubbleShooterRenderer
 vi.mock('./BubbleShooterRenderer', () => ({
-    BubbleShooterRenderer: vi.fn().mockImplementation(() => {
+    BubbleShooterRenderer: vi.fn().mockImplementation(function () {
         const canvasListeners: Record<
             string,
             ((...args: unknown[]) => void)[]
@@ -314,15 +316,16 @@ describe('initBubbleShooterGameFramework', () => {
             const { BubbleShooterRenderer } =
                 await import('./BubbleShooterRenderer')
             vi.mocked(BubbleShooterRenderer).mockImplementationOnce(
-                () =>
-                    ({
+                function () {
+                    return {
                         initialize: vi
                             .fn()
                             .mockRejectedValue(new Error('PixiJS failed')),
                         render: vi.fn(),
                         cleanup: vi.fn(),
                         getApp: vi.fn(() => null),
-                    }) as any
+                    } as any
+                }
             )
             const res = await initBubbleShooterGameFramework()
             expect(res).toBeUndefined()
@@ -865,15 +868,16 @@ describe('initBubbleShooterGameFramework', () => {
             const canvas = document.createElement('canvas')
             parent.appendChild(canvas)
             vi.mocked(BubbleShooterRenderer).mockImplementationOnce(
-                () =>
-                    ({
+                function () {
+                    return {
                         initialize: vi
                             .fn()
                             .mockRejectedValue(new Error('PixiJS failed')),
                         render: vi.fn(),
                         cleanup: vi.fn(),
                         getApp: vi.fn(() => ({ canvas })),
-                    }) as any
+                    } as any
+                }
             )
             const res = await initBubbleShooterGameFramework()
             expect(res).toBeUndefined()
@@ -887,8 +891,8 @@ describe('initBubbleShooterGameFramework', () => {
             const canvas = document.createElement('canvas')
             parent.appendChild(canvas)
             vi.mocked(BubbleShooterRenderer).mockImplementationOnce(
-                () =>
-                    ({
+                function () {
+                    return {
                         initialize: vi
                             .fn()
                             .mockRejectedValue(new Error('PixiJS failed')),
@@ -897,7 +901,8 @@ describe('initBubbleShooterGameFramework', () => {
                             throw new Error('cleanup boom')
                         }),
                         getApp: vi.fn(() => ({ canvas })),
-                    }) as any
+                    } as any
+                }
             )
             const consoleSpy = vi
                 .spyOn(console, 'error')
@@ -1059,13 +1064,14 @@ describe('initBubbleShooterGameFramework', () => {
             const { BubbleShooterRenderer } =
                 await import('./BubbleShooterRenderer')
             vi.mocked(BubbleShooterRenderer).mockImplementationOnce(
-                () =>
-                    ({
+                function () {
+                    return {
                         initialize: vi.fn().mockResolvedValue(undefined),
                         render: vi.fn(),
                         cleanup: vi.fn(),
                         getApp: vi.fn(() => null),
-                    }) as any
+                    } as any
+                }
             )
             const res = await initBubbleShooterGameFramework()
             expect(res).toBeDefined()

@@ -17,7 +17,7 @@ import type { PathNavigatorState } from '@cetus/games/path-navigator/types'
 
 // Mock pixi.js Application/Container/Graphics to allow running in jsdom.
 vi.mock('pixi.js', () => {
-    const makeGraphics = () => {
+    const makeGraphics = function () {
         const g: Record<string, unknown> = { alpha: 1, x: 0, y: 0 }
         for (const m of [
             'clear',
@@ -35,18 +35,20 @@ vi.mock('pixi.js', () => {
         return g
     }
 
-    const makeContainer = () => ({
-        addChild: vi.fn(),
-        removeChild: vi.fn(),
-        removeChildren: vi.fn(),
-        destroy: vi.fn(),
-        x: 0,
-        y: 0,
-    })
+    const makeContainer = function () {
+        return {
+            addChild: vi.fn(),
+            removeChild: vi.fn(),
+            removeChildren: vi.fn(),
+            destroy: vi.fn(),
+            x: 0,
+            y: 0,
+        }
+    }
 
     const makeStage = () => ({ addChild: vi.fn() })
 
-    const makeApp = () => {
+    const makeApp = function () {
         const canvas = document.createElement('canvas')
         Object.assign(canvas, { width: 800, height: 600 })
         Object.defineProperty(canvas, 'style', {

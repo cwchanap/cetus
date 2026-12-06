@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { AchievementRarity } from '@cetus/shared/achievements'
 
 vi.mock('pixi.js', () => {
-    const makeGraphics = () => {
+    const makeGraphics = function () {
         const g: Record<string, unknown> = { alpha: 1, x: 0, y: 0 }
         for (const m of [
             'clear',
@@ -20,7 +20,7 @@ vi.mock('pixi.js', () => {
         g['destroy'] = vi.fn()
         return g
     }
-    const makeApp = () => {
+    const makeApp = function () {
         const canvas = document.createElement('canvas')
         Object.defineProperty(canvas, 'style', {
             value: { border: '', borderRadius: '', boxShadow: '' },
@@ -38,7 +38,9 @@ vi.mock('pixi.js', () => {
     }
     return {
         Application: vi.fn(makeApp),
-        Container: vi.fn(() => ({ addChild: vi.fn(), destroy: vi.fn() })),
+        Container: vi.fn(function () {
+            return { addChild: vi.fn(), destroy: vi.fn() }
+        }),
         Graphics: vi.fn(makeGraphics),
     }
 })

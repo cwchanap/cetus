@@ -14,19 +14,21 @@ vi.mock('pixi.js', () => {
     const makePosition = () => ({ set: vi.fn(), x: 0, y: 0 })
     const makeScale = () => ({ set: vi.fn(), x: 1, y: 1 })
 
-    const makeContainer = () => ({
-        addChild: vi.fn(),
-        removeChild: vi.fn(),
-        removeChildren: vi.fn(),
-        destroy: vi.fn(),
-        position: makePosition(),
-        pivot: makePosition(),
-        scale: makeScale(),
-        alpha: 1,
-        children: [] as unknown[],
-    })
+    const makeContainer = function () {
+        return {
+            addChild: vi.fn(),
+            removeChild: vi.fn(),
+            removeChildren: vi.fn(),
+            destroy: vi.fn(),
+            position: makePosition(),
+            pivot: makePosition(),
+            scale: makeScale(),
+            alpha: 1,
+            children: [] as unknown[],
+        }
+    }
 
-    const makeGraphics = () => {
+    const makeGraphics = function () {
         const g: Record<string, unknown> = { alpha: 1 }
         for (const m of ['roundRect', 'fill', 'stroke', 'rect', 'clear']) {
             g[m] = vi.fn(() => g)
@@ -34,11 +36,13 @@ vi.mock('pixi.js', () => {
         return g
     }
 
-    const makeText = () => ({
-        anchor: { set: vi.fn() },
-        position: makePosition(),
-        destroy: vi.fn(),
-    })
+    const makeText = function () {
+        return {
+            anchor: { set: vi.fn() },
+            position: makePosition(),
+            destroy: vi.fn(),
+        }
+    }
 
     const makeStage = () => ({
         addChild: vi.fn(),
@@ -46,7 +50,7 @@ vi.mock('pixi.js', () => {
         removeChildren: vi.fn(),
     })
 
-    const makeApp = () => {
+    const makeApp = function () {
         const appCanvas = document.createElement('canvas')
         Object.defineProperty(appCanvas, 'style', {
             value: { border: '', borderRadius: '', display: '' },
@@ -66,8 +70,12 @@ vi.mock('pixi.js', () => {
         Container: vi.fn(makeContainer),
         Graphics: vi.fn(makeGraphics),
         Text: vi.fn(makeText),
-        TextStyle: vi.fn(() => ({})),
-        BlurFilter: vi.fn(() => ({ destroy: vi.fn() })),
+        TextStyle: vi.fn(function () {
+            return {}
+        }),
+        BlurFilter: vi.fn(function () {
+            return { destroy: vi.fn() }
+        }),
         Assets: { load: vi.fn() },
     }
 })

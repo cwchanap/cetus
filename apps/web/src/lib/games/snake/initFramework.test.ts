@@ -12,34 +12,36 @@ vi.mock('@/lib/services/scoreService', () => ({
 
 // Mock SnakeGame
 vi.mock('@cetus/games/snake/SnakeGame', () => ({
-    SnakeGame: vi.fn().mockImplementation(() => ({
-        start: vi.fn(),
-        pause: vi.fn(),
-        resume: vi.fn(),
-        end: vi.fn().mockResolvedValue(undefined),
-        reset: vi.fn(),
-        destroy: vi.fn(),
-        on: vi.fn(),
-        off: vi.fn(),
-        getState: vi.fn(() => ({
-            score: 0,
-            timeRemaining: 60,
-            isActive: false,
-            isPaused: false,
-            isGameOver: false,
-            gameStarted: false,
-            snake: [{ x: 10, y: 10 }],
-            food: [],
-            direction: 'right',
-            needsRedraw: false,
-            foodsEaten: 0,
-            maxLength: 1,
-        })),
-        changeDirection: vi.fn(),
-        update: vi.fn(),
-        markRendered: vi.fn(),
-        getApp: vi.fn(() => null),
-    })),
+    SnakeGame: vi.fn().mockImplementation(function () {
+        return {
+            start: vi.fn(),
+            pause: vi.fn(),
+            resume: vi.fn(),
+            end: vi.fn().mockResolvedValue(undefined),
+            reset: vi.fn(),
+            destroy: vi.fn(),
+            on: vi.fn(),
+            off: vi.fn(),
+            getState: vi.fn(() => ({
+                score: 0,
+                timeRemaining: 60,
+                isActive: false,
+                isPaused: false,
+                isGameOver: false,
+                gameStarted: false,
+                snake: [{ x: 10, y: 10 }],
+                food: [],
+                direction: 'right',
+                needsRedraw: false,
+                foodsEaten: 0,
+                maxLength: 1,
+            })),
+            changeDirection: vi.fn(),
+            update: vi.fn(),
+            markRendered: vi.fn(),
+            getApp: vi.fn(() => null),
+        }
+    }),
     DEFAULT_SNAKE_CONFIG: {
         duration: 60,
         pausable: true,
@@ -53,17 +55,19 @@ vi.mock('@cetus/games/snake/SnakeGame', () => ({
 
 // Mock SnakeRenderer
 vi.mock('./SnakeRenderer', () => ({
-    SnakeRenderer: vi.fn().mockImplementation(() => ({
-        initialize: vi.fn().mockResolvedValue(undefined),
-        render: vi.fn(),
-        cleanup: vi.fn(),
-        getApp: vi.fn(() => ({
-            canvas: {
-                style: {},
-                parentNode: null,
-            },
-        })),
-    })),
+    SnakeRenderer: vi.fn().mockImplementation(function () {
+        return {
+            initialize: vi.fn().mockResolvedValue(undefined),
+            render: vi.fn(),
+            cleanup: vi.fn(),
+            getApp: vi.fn(() => ({
+                canvas: {
+                    style: {},
+                    parentNode: null,
+                },
+            })),
+        }
+    }),
     createSnakeRendererConfig: vi.fn(() => ({
         type: 'canvas',
         container: '#snake-container',
@@ -135,17 +139,16 @@ describe('initSnakeGameFramework', () => {
     describe('initialization', () => {
         it('should return undefined when renderer initialization fails', async () => {
             const { SnakeRenderer } = await import('./SnakeRenderer')
-            vi.mocked(SnakeRenderer).mockImplementationOnce(
-                () =>
-                    ({
-                        initialize: vi
-                            .fn()
-                            .mockRejectedValue(new Error('PixiJS failed')),
-                        render: vi.fn(),
-                        cleanup: vi.fn(),
-                        getApp: vi.fn(() => null),
-                    }) as any
-            )
+            vi.mocked(SnakeRenderer).mockImplementationOnce(function () {
+                return {
+                    initialize: vi
+                        .fn()
+                        .mockRejectedValue(new Error('PixiJS failed')),
+                    render: vi.fn(),
+                    cleanup: vi.fn(),
+                    getApp: vi.fn(() => null),
+                } as any
+            })
 
             const res = await initSnakeGameFramework(getContainer())
             expect(res).toBeUndefined()
@@ -451,17 +454,16 @@ describe('initSnakeGameFramework', () => {
             const mockParentNode = { removeChild: mockRemoveChild }
             const mockCanvas = { style: {}, parentNode: mockParentNode }
 
-            vi.mocked(SnakeRenderer).mockImplementationOnce(
-                () =>
-                    ({
-                        initialize: vi
-                            .fn()
-                            .mockRejectedValue(new Error('PixiJS failed')),
-                        render: vi.fn(),
-                        cleanup: vi.fn(),
-                        getApp: vi.fn(() => ({ canvas: mockCanvas })),
-                    }) as any
-            )
+            vi.mocked(SnakeRenderer).mockImplementationOnce(function () {
+                return {
+                    initialize: vi
+                        .fn()
+                        .mockRejectedValue(new Error('PixiJS failed')),
+                    render: vi.fn(),
+                    cleanup: vi.fn(),
+                    getApp: vi.fn(() => ({ canvas: mockCanvas })),
+                } as any
+            })
 
             const res = await initSnakeGameFramework(getContainer())
             expect(res).toBeUndefined()
@@ -475,19 +477,18 @@ describe('initSnakeGameFramework', () => {
                 .mockImplementation(() => {})
             const mockCanvas = { style: {}, parentNode: null }
 
-            vi.mocked(SnakeRenderer).mockImplementationOnce(
-                () =>
-                    ({
-                        initialize: vi
-                            .fn()
-                            .mockRejectedValue(new Error('PixiJS failed')),
-                        render: vi.fn(),
-                        cleanup: vi.fn().mockImplementation(() => {
-                            throw new Error('cleanup error')
-                        }),
-                        getApp: vi.fn(() => ({ canvas: mockCanvas })),
-                    }) as any
-            )
+            vi.mocked(SnakeRenderer).mockImplementationOnce(function () {
+                return {
+                    initialize: vi
+                        .fn()
+                        .mockRejectedValue(new Error('PixiJS failed')),
+                    render: vi.fn(),
+                    cleanup: vi.fn().mockImplementation(() => {
+                        throw new Error('cleanup error')
+                    }),
+                    getApp: vi.fn(() => ({ canvas: mockCanvas })),
+                } as any
+            })
 
             const res = await initSnakeGameFramework(getContainer())
             expect(res).toBeUndefined()
@@ -549,17 +550,16 @@ describe('initSnakeGameFramework', () => {
     describe('branch coverage: non-Error throw', () => {
         it('should handle non-Error thrown during renderer.initialize (line 57 false branch)', async () => {
             const { SnakeRenderer } = await import('./SnakeRenderer')
-            vi.mocked(SnakeRenderer).mockImplementationOnce(
-                () =>
-                    ({
-                        initialize: vi
-                            .fn()
-                            .mockRejectedValue('string error not an Error'),
-                        render: vi.fn(),
-                        cleanup: vi.fn(),
-                        getApp: vi.fn(() => null),
-                    }) as any
-            )
+            vi.mocked(SnakeRenderer).mockImplementationOnce(function () {
+                return {
+                    initialize: vi
+                        .fn()
+                        .mockRejectedValue('string error not an Error'),
+                    render: vi.fn(),
+                    cleanup: vi.fn(),
+                    getApp: vi.fn(() => null),
+                } as any
+            })
 
             const res = await initSnakeGameFramework(getContainer())
             // Non-Error string → new Error(String(error)) path (line 57 false branch)

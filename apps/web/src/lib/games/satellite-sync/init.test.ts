@@ -11,7 +11,9 @@ vi.mock('pixi.js', () => {
         destroy: vi.fn(),
     }
     return {
-        Application: vi.fn(() => mockApp),
+        Application: vi.fn(function () {
+            return mockApp
+        }),
         Graphics: vi.fn(function (this: unknown) {
             return {
                 clear: vi.fn(),

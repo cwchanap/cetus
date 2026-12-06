@@ -9,7 +9,7 @@ import {
 
 // Mock pixi.js for the renderer
 vi.mock('pixi.js', () => {
-    const makeGraphics = () => {
+    const makeGraphics = function () {
         const g: Record<string, unknown> = {
             alpha: 1,
             x: 0,
@@ -30,16 +30,18 @@ vi.mock('pixi.js', () => {
         return g
     }
 
-    const makeContainer = () => ({
-        addChild: vi.fn(),
-        removeChild: vi.fn(),
-        removeChildren: vi.fn(),
-        destroy: vi.fn(),
-        x: 0,
-        y: 0,
-    })
+    const makeContainer = function () {
+        return {
+            addChild: vi.fn(),
+            removeChild: vi.fn(),
+            removeChildren: vi.fn(),
+            destroy: vi.fn(),
+            x: 0,
+            y: 0,
+        }
+    }
 
-    const makeApp = () => {
+    const makeApp = function () {
         const canvas = document.createElement('canvas')
         Object.defineProperty(canvas, 'style', {
             value: { border: '', borderRadius: '', boxShadow: '' },
@@ -60,17 +62,21 @@ vi.mock('pixi.js', () => {
         Application: vi.fn(makeApp),
         Container: vi.fn(makeContainer),
         Graphics: vi.fn(makeGraphics),
-        FillGradient: vi.fn(() => ({
-            addColorStop: vi.fn(),
-            destroy: vi.fn(),
-            start: { x: 0, y: 0 },
-            end: { x: 0, y: 0 },
-        })),
-        Text: vi.fn(() => ({
-            text: '',
-            destroy: vi.fn(),
-            anchor: { set: vi.fn() },
-        })),
+        FillGradient: vi.fn(function () {
+            return {
+                addColorStop: vi.fn(),
+                destroy: vi.fn(),
+                start: { x: 0, y: 0 },
+                end: { x: 0, y: 0 },
+            }
+        }),
+        Text: vi.fn(function () {
+            return {
+                text: '',
+                destroy: vi.fn(),
+                anchor: { set: vi.fn() },
+            }
+        }),
         Assets: { load: vi.fn() },
     }
 })
@@ -376,7 +382,7 @@ describe('initEvaderGameFramework', () => {
             const parent = document.createElement('div')
             const canvas = document.createElement('canvas')
             parent.appendChild(canvas)
-            vi.mocked(Application).mockImplementationOnce(() => {
+            vi.mocked(Application).mockImplementationOnce(function () {
                 return {
                     init: vi.fn().mockRejectedValue(new Error('WebGL fail')),
                     canvas,
@@ -394,7 +400,7 @@ describe('initEvaderGameFramework', () => {
             const parent = document.createElement('div')
             const canvas = document.createElement('canvas')
             parent.appendChild(canvas)
-            vi.mocked(Application).mockImplementationOnce(() => {
+            vi.mocked(Application).mockImplementationOnce(function () {
                 return {
                     init: vi.fn().mockRejectedValue(new Error('WebGL fail')),
                     canvas,

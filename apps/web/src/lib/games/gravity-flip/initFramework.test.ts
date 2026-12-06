@@ -24,9 +24,9 @@ vi.mock('./GravityFlipRenderer', () => {
     }
 
     return {
-        GravityFlipRenderer: vi
-            .fn()
-            .mockImplementation(() => new MockGravityFlipRenderer()),
+        GravityFlipRenderer: vi.fn().mockImplementation(function () {
+            return new MockGravityFlipRenderer()
+        }),
         createGravityFlipRendererConfig: vi.fn(() => ({
             type: 'canvas',
             container: '#gravity-flip-canvas',
@@ -118,9 +118,9 @@ describe('initGravityFlipGameFramework', () => {
             render: vi.fn(),
             getApp: vi.fn(() => ({ canvas: document.createElement('canvas') })),
         }
-        vi.mocked(GravityFlipRenderer).mockImplementationOnce(
-            () => failedRenderer as unknown as GravityFlipRenderer
-        )
+        vi.mocked(GravityFlipRenderer).mockImplementationOnce(function () {
+            return failedRenderer as unknown as GravityFlipRenderer
+        })
 
         expect(
             await initGravityFlipGameFramework(getContainer())

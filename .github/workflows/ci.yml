@@ -55,6 +55,19 @@ jobs:
       - name: 🔎 Typecheck all workspaces
         run: bun run turbo run typecheck
 
+      - name: 🧭 Assert every Vitest project discovers tests
+        # A project that matches no files is skipped without failing the run
+        # (this hid the whole web suite and its coverage after the Vitest 5
+        # upgrade), so require each project to list at least one test file.
+        run: |
+          list=$(bunx vitest list --filesOnly)
+          for project in @cetus/web ui app-core shared games tokens api-client; do
+            grep -qF "[$project] " <<<"$list" || {
+              echo "::error::Vitest project '$project' discovered no test files"
+              exit 1
+            }
+          done
+
       - name: 🧪 Run unit tests
         run: bun run test:run
 

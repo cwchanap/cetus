@@ -10,7 +10,7 @@ import {
 
 // Mock pixi.js before imports
 vi.mock('pixi.js', () => {
-    const makeGraphics = () => {
+    const makeGraphics = function () {
         const g: Record<string, unknown> = {
             alpha: 1,
             position: { set: vi.fn(), x: 0, y: 0 },
@@ -31,21 +31,23 @@ vi.mock('pixi.js', () => {
         return g
     }
 
-    const makeContainer = () => ({
-        addChild: vi.fn(),
-        removeChild: vi.fn(),
-        removeChildren: vi.fn(),
-        destroy: vi.fn(),
-        position: { set: vi.fn(), x: 0, y: 0 },
-        pivot: { set: vi.fn(), x: 0, y: 0 },
-        scale: { set: vi.fn(), x: 1, y: 1 },
-        alpha: 1,
-        on: vi.fn(),
-        eventMode: null as unknown,
-        hitArea: null as unknown,
-    })
+    const makeContainer = function () {
+        return {
+            addChild: vi.fn(),
+            removeChild: vi.fn(),
+            removeChildren: vi.fn(),
+            destroy: vi.fn(),
+            position: { set: vi.fn(), x: 0, y: 0 },
+            pivot: { set: vi.fn(), x: 0, y: 0 },
+            scale: { set: vi.fn(), x: 1, y: 1 },
+            alpha: 1,
+            on: vi.fn(),
+            eventMode: null as unknown,
+            hitArea: null as unknown,
+        }
+    }
 
-    const makeApp = () => {
+    const makeApp = function () {
         const canvas = document.createElement('canvas')
         const stage = makeContainer()
         return {
@@ -61,22 +63,30 @@ vi.mock('pixi.js', () => {
         Application: vi.fn(makeApp),
         Container: vi.fn(makeContainer),
         Graphics: vi.fn(makeGraphics),
-        FillGradient: vi.fn(() => ({ destroy: vi.fn() })),
-        Rectangle: vi.fn((x: number, y: number, w: number, h: number) => ({
-            x,
-            y,
-            width: w,
-            height: h,
-        })),
+        FillGradient: vi.fn(function () {
+            return { destroy: vi.fn() }
+        }),
+        Rectangle: vi.fn(function (x: number, y: number, w: number, h: number) {
+            return {
+                x,
+                y,
+                width: w,
+                height: h,
+            }
+        }),
         Assets: { load: vi.fn().mockResolvedValue({}) },
-        Text: vi.fn(() => ({
-            text: '',
-            alpha: 1,
-            position: { set: vi.fn() },
-            destroy: vi.fn(),
-            anchor: { set: vi.fn() },
-        })),
-        Sprite: vi.fn(() => ({ destroy: vi.fn(), texture: null })),
+        Text: vi.fn(function () {
+            return {
+                text: '',
+                alpha: 1,
+                position: { set: vi.fn() },
+                destroy: vi.fn(),
+                anchor: { set: vi.fn() },
+            }
+        }),
+        Sprite: vi.fn(function () {
+            return { destroy: vi.fn(), texture: null }
+        }),
         FederatedPointerEvent: vi.fn(),
     }
 })

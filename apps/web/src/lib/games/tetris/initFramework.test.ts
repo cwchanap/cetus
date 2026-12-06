@@ -5,7 +5,7 @@ import type { BaseGameCallbacks } from '@cetus/games/core/types'
 // The real TetrisRenderer drives PixiJS; mock the module so the framework
 // wiring (canvas setup, previews, handlers) can run in jsdom.
 vi.mock('./TetrisRenderer', () => ({
-    TetrisRenderer: vi.fn().mockImplementation(() => {
+    TetrisRenderer: vi.fn().mockImplementation(function () {
         // Stable canvas object so assertions can read what init set on it.
         const canvas = {
             tabIndex: -1,
@@ -30,31 +30,33 @@ vi.mock('./TetrisRenderer', () => ({
 // Mock TetrisGame so tests can flip state and capture the framework's
 // enhanced callbacks.
 vi.mock('@cetus/games/tetris/TetrisGame', () => {
-    const TetrisGame = vi.fn().mockImplementation((_config, callbacks) => {
-        const instance = {
-            state: makeState(),
-            callbacksRef: { callbacks },
-            start: vi.fn(),
-            pause: vi.fn(),
-            resume: vi.fn(),
-            end: vi.fn().mockResolvedValue(undefined),
-            reset: vi.fn(),
-            destroy: vi.fn(),
-            on: vi.fn(),
-            off: vi.fn(),
-            update: vi.fn(),
-            markRendered: vi.fn(),
-            moveLeft: vi.fn(),
-            moveRight: vi.fn(),
-            softDrop: vi.fn(),
-            rotate: vi.fn(),
-            hardDrop: vi.fn(),
-            holdPiece: vi.fn(),
-            getState: vi.fn(),
-        }
-        instance.getState.mockImplementation(() => instance.state)
-        return instance
-    })
+    const TetrisGame = vi
+        .fn()
+        .mockImplementation(function (_config, callbacks) {
+            const instance = {
+                state: makeState(),
+                callbacksRef: { callbacks },
+                start: vi.fn(),
+                pause: vi.fn(),
+                resume: vi.fn(),
+                end: vi.fn().mockResolvedValue(undefined),
+                reset: vi.fn(),
+                destroy: vi.fn(),
+                on: vi.fn(),
+                off: vi.fn(),
+                update: vi.fn(),
+                markRendered: vi.fn(),
+                moveLeft: vi.fn(),
+                moveRight: vi.fn(),
+                softDrop: vi.fn(),
+                rotate: vi.fn(),
+                hardDrop: vi.fn(),
+                holdPiece: vi.fn(),
+                getState: vi.fn(),
+            }
+            instance.getState.mockImplementation(() => instance.state)
+            return instance
+        })
     return {
         TetrisGame,
         DEFAULT_TETRIS_CONFIG: {
@@ -214,14 +216,13 @@ describe('initTetrisGameFramework', () => {
     })
 
     it('returns undefined when renderer initialization fails', async () => {
-        vi.mocked(TetrisRenderer).mockImplementationOnce(
-            () =>
-                ({
-                    initialize: vi.fn().mockRejectedValue(new Error('boom')),
-                    cleanup: vi.fn(),
-                    getApp: vi.fn(() => ({ canvas: null })),
-                }) as never
-        )
+        vi.mocked(TetrisRenderer).mockImplementationOnce(function () {
+            return {
+                initialize: vi.fn().mockRejectedValue(new Error('boom')),
+                cleanup: vi.fn(),
+                getApp: vi.fn(() => ({ canvas: null })),
+            } as never
+        })
         result = await initTetrisGameFramework()
         expect(result).toBeUndefined()
         expect(handleGameError).toHaveBeenCalledWith(
