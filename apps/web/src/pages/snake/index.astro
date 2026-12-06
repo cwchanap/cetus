@@ -2,6 +2,8 @@
 import AppLayout from '@/layouts/AppLayout.astro'
 import SnakeScreen from '@/components/islands/games/SnakeScreen'
 import GameBar from '@/components/ui/GameBar.astro'
+
+const user = Astro.locals.user
 ---
 
 <AppLayout
@@ -12,5 +14,5 @@ import GameBar from '@/components/ui/GameBar.astro'
   <Fragment slot="header">
     <GameBar />
   </Fragment>
-  <SnakeScreen client:load />
+  <SnakeScreen client:load signedIn={Boolean(user)} />
 </AppLayout>

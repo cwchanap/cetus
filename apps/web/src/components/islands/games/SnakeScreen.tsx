@@ -14,10 +14,16 @@ import {
   HELP_SHEET_DEFAULT_TITLE,
   HelpSheet,
   PauseSheet,
+  RecordsSheet,
   ResultsSheet,
   StartSheet,
   type HelpSection,
 } from '@/components/games/standard/GameSheets'
+import {
+  captureBestBaseline,
+  useGameRecords,
+  type BestBaseline,
+} from '@/components/games/standard/useGameRecords'
 import { StandardGameShell } from '@/components/games/standard/StandardGameShell'
 import { useGameSheets } from '@/components/games/standard/useGameSheets'
 import type { SnakeInitResult } from '@/lib/games/snake/initFramework'
@@ -121,7 +127,7 @@ const SNAKE_HELP_SECTIONS: HelpSection[] = [
  * renderer) once and clears the debug handle only if it still points at
  * this instance.
  */
-export default function SnakeScreen() {
+export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
   const boardRef = useRef<HTMLDivElement>(null)
   const initRef = useRef<SnakeInitResult | null>(null)
   const [session, setSession] = useState<GameSession<SnakeProjected> | null>(
@@ -196,9 +202,30 @@ export default function SnakeScreen() {
     resume: () => actions.resume(),
   })
 
+  // Records data (HPA-1293): private best only while signed in, public
+  // leaderboard only while the Records sheet is open.
+  const { best, leaderboard, refreshAll } = useGameRecords({
+    gameId: GameID.SNAKE,
+    signedIn,
+    leaderboardEnabled: sheetState.sheet === 'records',
+  })
+
+  // Pre-run best snapshot for the Results record line (next task): taken
+  // at ACTUAL start from the authoritative fetch — a successful null is a
+  // known "no record yet" — and never replaced by post-submit values.
+  // Start never waits for it.
+  const baselineRef = useRef<BestBaseline>({ status: 'unknown' })
+
   const handleStart = () => {
+    baselineRef.current = captureBestBaseline(signedIn ? best : null)
     actions.start()
     send({ type: 'started' })
+  }
+  // Every Records entry is this one wrapper, so the entry refresh is
+  // effect-free — no effect watches sheet transitions.
+  const openRecords = () => {
+    refreshAll()
+    send({ type: 'openRecords' })
   }
   const handlePause = () => {
     // The reducer never pauses on its own; the Pause tool pairs the sheet
@@ -227,6 +254,24 @@ export default function SnakeScreen() {
 
   const running = snapshot.status === 'running'
   const resultStats = snapshot.result?.stats as SnakeStats | undefined
+
+  // Refresh the authoritative records once the run's save settles
+  // ('saved'/'unconfirmed' arrive with the structured end event after the
+  // score POST resolves). The settle is async adapter state, not a send
+  // path, so one small effect is the honest place for this refresh —
+  // batched arrivals ('saved' as the first observed status) settle too.
+  const saveStatus = snapshot.result?.saveStatus
+  const prevSaveStatusRef = useRef(saveStatus)
+  useEffect(() => {
+    const prev = prevSaveStatusRef.current
+    prevSaveStatusRef.current = saveStatus
+    if (
+      (saveStatus === 'saved' || saveStatus === 'unconfirmed') &&
+      prev !== saveStatus
+    ) {
+      refreshAll()
+    }
+  }, [saveStatus, refreshAll])
 
   const sheet = sheetState.sheet
   // With no active sheet the dialog stays mounted (open={false}) for close
@@ -271,6 +316,7 @@ export default function SnakeScreen() {
               },
             ]}
             onPlayAgain={handleRestart}
+            onRecords={openRecords}
           />
         )
         break
@@ -280,9 +326,17 @@ export default function SnakeScreen() {
           <StartSheet
             gameTitle="Snake"
             rules={SNAKE_RULES}
+            best={
+              signedIn &&
+              best.data !== undefined &&
+              best.data.bestScore !== null
+                ? String(best.data.bestScore)
+                : '—'
+            }
             onStart={handleStart}
             startDisabled={session === null}
             onHelp={() => send({ type: 'openHelp' })}
+            onRecords={openRecords}
             error={
               initError ? (
                 <>
@@ -301,6 +355,17 @@ export default function SnakeScreen() {
         sheetContent = (
           <HelpSheet
             sections={SNAKE_HELP_SECTIONS}
+            onBack={() => send({ type: 'back' })}
+          />
+        )
+        break
+      case 'records':
+        sheetTitle = 'Records'
+        sheetContent = (
+          <RecordsSheet
+            signedIn={signedIn}
+            best={signedIn ? best : null}
+            leaderboard={leaderboard}
             onBack={() => send({ type: 'back' })}
           />
         )
@@ -331,6 +396,18 @@ export default function SnakeScreen() {
             >
               <path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" />
               <circle cx="12" cy="17" r=".5" fill="currentColor" />
+            </svg>
+          </button>
+          <button type="button" aria-label="Records" onClick={openRecords}>
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              aria-hidden="true"
+            >
+              <path d="M8 21h8M12 17v4M17 4H7v6a5 5 0 0 0 10 0V4Z" />
+              <path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3" />
             </svg>
           </button>
           {running && capabilities.pausable ? (
@@ -387,7 +464,7 @@ export default function SnakeScreen() {
         title={sheetTitle}
         mandatory={sheet === 'start' || sheet === 'results'}
         onDismiss={
-          sheet === 'pause' || sheet === 'help'
+          sheet === 'pause' || sheet === 'help' || sheet === 'records'
             ? () => send({ type: 'back' })
             : undefined
         }

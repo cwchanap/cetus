@@ -212,6 +212,36 @@ export class GameShellPage {
             .click()
     }
 
+    /** Title-row Records tool — the only visible "Records" while no sheet
+     * is open (under the modal the tool is inert). */
+    async openRecordsFromTools() {
+        await this.tools
+            .getByRole('button', { name: 'Records', exact: true })
+            .click()
+        await this.expectSheet('Records')
+    }
+
+    /** The open sheet's own Records text button (Start / Results). */
+    async openRecordsFromSheet() {
+        await this.sheet
+            .getByRole('button', { name: 'Records', exact: true })
+            .click()
+        await this.expectSheet('Records')
+    }
+
+    /** Records sheet Back action — the caller asserts the landing state. */
+    async recordsBack() {
+        await this.helpBack()
+    }
+
+    /** The Personal best value cell of the open Records sheet. */
+    recordsBestValue() {
+        return this.sheet
+            .locator('.std-sheet-top')
+            .filter({ hasText: 'Personal best' })
+            .locator('.std-label')
+    }
+
     /**
      * Same-element gate: a live locator passes even if a sheet swap
      * replaced the <dialog>, so sheet-switch scenarios tag the element

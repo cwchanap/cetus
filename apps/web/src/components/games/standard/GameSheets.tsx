@@ -7,7 +7,12 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from 'react'
+import type { UseRemoteDataResult } from '@cetus/app-core'
 import { Button, buttonClassName } from '@cetus/ui'
+import type {
+  BestScoreResponse,
+  GameLeaderboardResponse,
+} from '@cetus/shared/api-dto'
 import { isEditableTarget } from '@/lib/keyboard'
 import { sheetKeyDownRegistry } from './GameSheet'
 import './standard-shell.css'
@@ -374,6 +379,115 @@ export function HelpSheet(props: HelpSheetProps): JSX.Element {
           </details>
         ))}
       </div>
+      <div className="std-actions">
+        <Button
+          type="button"
+          variant="outline"
+          size="lg"
+          className="w-full"
+          onClick={onBack}
+        >
+          Back
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+export interface RecordsSheetProps {
+  /** Pass-through: the island supplies it to GameSheet's heading
+   * (default 'Records'); rendered no heading here. */
+  title?: string
+  signedIn: boolean
+  /** Private best data; null for guests (the endpoint needs a session). */
+  best: UseRemoteDataResult<BestScoreResponse> | null
+  leaderboard: UseRemoteDataResult<GameLeaderboardResponse>
+  onBack(): void
+  signInHref?: string
+}
+
+/** Value cell of the Personal best row: loading, em-dash when unknown,
+ * 'No score yet' for a resolved null, the number otherwise — stale data
+ * stays visible (with its error below) while a refresh is in flight. */
+function bestLabel(best: UseRemoteDataResult<BestScoreResponse>): string {
+  if (best.loading && best.data === undefined) {
+    return 'Loading…'
+  }
+  if (best.data === undefined) {
+    return '—'
+  }
+  return best.data.bestScore === null
+    ? 'No score yet'
+    : String(best.data.bestScore)
+}
+
+/**
+ * Records content (HPA-1293): read-only personal best + public
+ * game-filtered leaderboard over data the island already fetched with
+ * useGameRecords — no submission and no API calls of its own. Guests see
+ * the public leaderboard and a sign-in prompt. Stale data stays visible
+ * with its error; Retry re-runs the hook's own refresh.
+ */
+export function RecordsSheet(props: RecordsSheetProps): JSX.Element {
+  const { signedIn, best, leaderboard, onBack, signInHref = '/login' } = props
+  const entries = leaderboard.data?.leaderboard ?? []
+
+  return (
+    <div className="std-sheet-body">
+      {signedIn && best !== null ? (
+        <>
+          <div className="std-sheet-top">
+            <span className="std-kicker">Personal best</span>
+            <span className="std-label">{bestLabel(best)}</span>
+          </div>
+          {best.error !== null && (
+            <div className="std-sheet-error" role="alert">
+              Could not load your best score.{' '}
+              <button type="button" onClick={best.refresh}>
+                Retry
+              </button>
+            </div>
+          )}
+        </>
+      ) : (
+        <a
+          href={signInHref}
+          className={buttonClassName('outline', 'lg', 'w-full')}
+        >
+          <span className="relative z-10">
+            Sign in to track your personal best
+          </span>
+        </a>
+      )}
+
+      <div className="std-sheet-top">
+        <span className="std-kicker">Leaderboard</span>
+      </div>
+      {leaderboard.error !== null && (
+        <div className="std-sheet-error" role="alert">
+          Could not load the leaderboard.{' '}
+          <button type="button" onClick={leaderboard.refresh}>
+            Retry
+          </button>
+        </div>
+      )}
+      {leaderboard.loading && leaderboard.data === undefined ? (
+        <p className="std-help-content">Loading…</p>
+      ) : entries.length === 0 ? (
+        <p className="std-help-content">No scores yet</p>
+      ) : (
+        <dl className="std-rows">
+          {entries.map(entry => (
+            <div key={entry.rank}>
+              <dt>
+                {entry.rank}. {entry.name}
+              </dt>
+              <dd>{entry.score}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+
       <div className="std-actions">
         <Button
           type="button"
