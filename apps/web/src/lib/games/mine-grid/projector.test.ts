@@ -14,14 +14,15 @@ function makeCell(overrides: Partial<MineGridCell> = {}): MineGridCell {
 
 function makeState(
     board: MineGridCell[][],
-    result: MineGridState['result'] = 'playing'
+    result: MineGridState['result'] = 'playing',
+    isGameOver = false
 ): MineGridState {
     return {
         score: 0,
         timeRemaining: 300,
         isActive: false,
         isPaused: false,
-        isGameOver: false,
+        isGameOver,
         gameStarted: false,
         difficulty: 'medium',
         board,
@@ -68,6 +69,18 @@ describe('createMineGridProjector', () => {
 
             expect(projected.correctFlags).toBe(1)
         }
+    })
+
+    it('counts correct flags for a finished state still reporting result playing', () => {
+        const project = createMineGridProjector()
+        const board = [
+            [
+                makeCell({ hasMine: true, flagged: true }),
+                makeCell({ flagged: true }),
+            ],
+        ]
+
+        expect(project(makeState(board, 'playing', true)).correctFlags).toBe(1)
     })
 
     it('returns a stable reference while nothing changes and a new one when correctFlags changes', () => {

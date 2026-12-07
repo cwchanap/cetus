@@ -85,8 +85,9 @@ export default function MineGridScreen() {
   const { snapshot, actions } = useGameSession(session, IDLE_MINE_GRID_SNAPSHOT)
 
   // The initializer restores Reveal internally on every fresh idle
-  // state-change; the island mirrors it whenever the session returns to
-  // idle (reset, replay, debug restart).
+  // state-change. Replay/reset mirror that explicitly (startRun/resetRun
+  // — they can bypass an idle render); this effect is the backstop for
+  // idle transitions initiated elsewhere (e.g. debug-handle restarts).
   useEffect(() => {
     if (snapshot.status === 'idle') {
       setActionMode('reveal')
@@ -143,13 +144,24 @@ export default function MineGridScreen() {
   const running = snapshot.status === 'running' || snapshot.status === 'paused'
   // BaseGame.start() clears a completed run itself, so a single start
   // covers both first run and post-game-over restart (legacy behavior).
+  // That replay resets and starts synchronously — React can jump finished
+  // → running without ever rendering the intermediate idle snapshot — so
+  // mirror the initializer's internal Reveal reset here instead of
+  // relying on the idle-status effect. A first start from idle keeps the
+  // mode the user picked.
   const startRun = () => {
+    if (snapshot.status === 'finished') {
+      setActionMode('reveal')
+    }
     actions.start()
   }
   // One reset only: onGameReset emits state-change, so the initializer's
   // derived control sync re-renders the fresh board and restores Reveal
-  // mode while the session adapter refreshes to idle.
+  // mode while the session adapter refreshes to idle. The explicit set
+  // keeps React in sync even when no idle render is observed (or the
+  // session was already idle). Play Again goes through here too.
   const resetRun = () => {
+    setActionMode('reveal')
     actions.reset()
   }
   // newGame() resets through reset() → onGameReset → emitStateChange —
@@ -162,7 +174,13 @@ export default function MineGridScreen() {
     }
   }
   const switchActionMode = (mode: ActionMode) => {
-    initRef.current?.setActionMode(mode)
+    // Guard the handle explicitly: fireEvent-style clicks reach a
+    // disabled button's handler, and a pre-init selection would desync
+    // React (Flag shown) from the initializer (which starts in Reveal).
+    if (!initRef.current) {
+      return
+    }
+    initRef.current.setActionMode(mode)
     setActionMode(mode)
   }
 
@@ -268,13 +286,17 @@ export default function MineGridScreen() {
             </h3>
             {/* Controlled by the island (HPA-1293): clicks go through the
                         initializer handle; right-click on a cell always flags
-                        regardless of this mode. */}
+                        regardless of this mode. Disabled until the async
+                        mount resolves — a pre-init selection would leave Flag
+                        visibly chosen while the initializer starts in
+                        Reveal. */}
             <div className="flex gap-2">
               <Button
                 id="reveal-mode-btn"
                 variant="outline"
                 size="sm"
                 aria-pressed={actionMode === 'reveal'}
+                disabled={!initialized}
                 onClick={() => switchActionMode('reveal')}
                 className="mine-grid-mode hover-glow-cyan"
               >
@@ -285,6 +307,7 @@ export default function MineGridScreen() {
                 variant="outline"
                 size="sm"
                 aria-pressed={actionMode === 'flag'}
+                disabled={!initialized}
                 onClick={() => switchActionMode('flag')}
                 className="mine-grid-mode hover-glow-cyan"
               >
