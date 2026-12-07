@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { signInTestUser } from '../helpers/test-auth'
+import { clearGameScoresBeforeRun, signInTestUser } from '../helpers/test-auth'
 import { GameShellPage, requireBox } from '../pages/GameShellPage'
 
 /**
@@ -574,7 +574,9 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         for (const stat of ['Final length', 'Food eaten', 'Survived']) {
             const row = rows.filter({ hasText: stat })
             await expect(row).toBeVisible()
-            await expect(row.locator('dd')).not.toHaveText('')
+            const value = row.locator('dd')
+            await expect(value).toBeVisible()
+            await expect(value).not.toHaveText('')
         }
     })
 
@@ -764,6 +766,10 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
     }) => {
         const RECORDS_NAME = 'Records Pilot E2E'
         await signInTestUser(page)
+        // The leaderboard is a shared top-10; stale rows from previous runs
+        // (the E2E DB is never wiped) would crowd this run's row off it —
+        // the query orders by score only, with no tiebreaker.
+        await clearGameScoresBeforeRun('snake')
         // Deterministic display name for the leaderboard-row assertion
         // (GameBar and the leaderboard render SSR/query-side).
         const response = await page.request.post('/api/user/profile', {
@@ -962,6 +968,8 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
     }) => {
         const RECORDS_NAME = 'Records Phone E2E'
         await signInTestUser(page)
+        // Same stale-leaderboard de-flood as the desktop records test.
+        await clearGameScoresBeforeRun('snake')
         // Deterministic display name for the leaderboard-row assertion
         // (GameBar and the leaderboard render SSR/query-side).
         const response = await page.request.post('/api/user/profile', {
