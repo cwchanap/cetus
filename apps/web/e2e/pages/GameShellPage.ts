@@ -253,13 +253,17 @@ export class GameShellPage {
     }
 
     /**
-     * Settled-save gate: resolves once the session's finished result has
-     * left 'pending' (structured end committed). Interval polling — a
+     * Settled-save gate: resolves once the session's finished result
+     * carries an explicit terminal save status (structured end
+     * committed) — an ABSENT status is NOT settled: the end may not
+     * have committed yet, so it must never pass for a confirmed save.
+     * Pass `expected` to wait for one specific terminal status (e.g.
+     * 'saved' before asserting a New-best badge). Interval polling — a
      * paused fake clock cannot stall the wait, unlike rAF polling.
      */
-    async waitForSaveSettled() {
+    async waitForSaveSettled(expected?: 'saved' | 'unconfirmed') {
         await this.page.waitForFunction(
-            () => {
+            expectedStatus => {
                 const result = (
                     window as unknown as {
                         snakeGame?: {
@@ -269,9 +273,13 @@ export class GameShellPage {
                         }
                     }
                 ).snakeGame?.getResult?.()
-                return !!result && result.saveStatus !== 'pending'
+                const status = result?.saveStatus
+                if (status === undefined || status === 'pending') {
+                    return false
+                }
+                return expectedStatus === undefined || status === expectedStatus
             },
-            undefined,
+            expected,
             { polling: 250, timeout: 15000 }
         )
     }

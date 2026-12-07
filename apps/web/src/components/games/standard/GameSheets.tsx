@@ -301,8 +301,15 @@ export function ResultsSheet(props: ResultsSheetProps): JSX.Element {
           </div>
         ))}
       </dl>
+      {/* Persistent polite live region: the island always mounts this
+          slot while Results is open, so a pending → saved/unconfirmed
+          update announces without reopening the sheet or moving focus.
+          An absent status renders it empty — neutral, nothing to
+          announce. */}
       {saveStatus !== undefined && (
-        <div className="std-save-status">{saveStatus}</div>
+        <div className="std-save-status" role="status" aria-live="polite">
+          {saveStatus}
+        </div>
       )}
       <div className="std-actions">
         <Button
