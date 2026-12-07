@@ -54,6 +54,7 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
   const rewardDialogRef = useRef<HTMLDialogElement | null>(null)
   const rewardContainerRef = useRef<HTMLDivElement | null>(null)
   const rewardBusyRef = useRef(false)
+  const rewardCancelledRef = useRef(false)
   const dismissRewardRef = useRef<(() => void) | null>(null)
   const rewardCardDoneRef = useRef<(() => void) | null>(null)
 
@@ -71,14 +72,27 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
     })
   }, [])
 
+  // Unmount releases the queue wait as CANCELLED: the drain below can
+  // then exit without dequeuing another reward into a dead island (a
+  // plain resolve would make it present the next card against nothing).
+  useEffect(
+    () => () => {
+      rewardCancelledRef.current = true
+      rewardCardDoneRef.current?.()
+      rewardCardDoneRef.current = null
+    },
+    []
+  )
+
   const processRewardQueue = useCallback(async () => {
     if (rewardBusyRef.current) {
       return
     }
     rewardBusyRef.current = true
     while (
-      achievementQueueRef.current.length > 0 ||
-      challengeQueueRef.current.length > 0
+      !rewardCancelledRef.current &&
+      (achievementQueueRef.current.length > 0 ||
+        challengeQueueRef.current.length > 0)
     ) {
       const nextAchievement = achievementQueueRef.current.shift()
       if (nextAchievement) {
@@ -86,6 +100,9 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
           kind: 'achievement',
           achievement: nextAchievement,
         })
+        if (rewardCancelledRef.current) {
+          break
+        }
       }
       const nextChallenge = challengeQueueRef.current.shift()
       if (nextChallenge) {
@@ -104,6 +121,9 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
               newLevel: isLast ? nextChallenge.newLevel : undefined,
             },
           })
+          if (rewardCancelledRef.current) {
+            break
+          }
         }
       }
     }
@@ -131,7 +151,13 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
     let entranceFrame = 0
     let entranceTimer: number | undefined
     let exitTimer: number | undefined
+    let resolveEntrance: (() => void) | null = null
+    let resolveExit: (() => void) | null = null
     let resolveDismissed: (() => void) | null = null
+    // Presentational-only display marker: a monotonic counter bumped on
+    // every card activation, so E2E can tell a NEW display from the same
+    // card still exiting even when both cards share a display name.
+    dialog.dataset.seq = String(Number(dialog.dataset.seq ?? '0') + 1)
     dialog.showModal()
 
     const dismissed = new Promise<void>(resolve => {
@@ -152,6 +178,7 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
 
     const run = async () => {
       await new Promise<void>(resolve => {
+        resolveEntrance = resolve
         entranceFrame = requestAnimationFrame(() => {
           if (cancelled) {
             return
@@ -171,7 +198,8 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
         container.style.transform = 'scale(0.9)'
         container.style.opacity = '0'
       }
-      await new Promise(resolve => {
+      await new Promise<void>(resolve => {
+        resolveExit = resolve
         exitTimer = window.setTimeout(resolve, 500)
       })
       if (cancelled) {
@@ -188,14 +216,17 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
     return () => {
       cancelled = true
       dismissRewardRef.current = null
-      // Unmount must cancel ALL scheduled card work: the entrance frame,
-      // the entrance/exit timers and the auto-dismiss — a card dismissed
-      // before its first frame can otherwise still mutate its detached
-      // container. Releasing the dismissal wait lets `run` exit at its
-      // cancelled checks. The queue wait (rewardCardDoneRef) is left
-      // pending on purpose: resolving it would advance the queue for a
-      // dead island.
+      // Unmount must settle EVERY pending wait so both routines run to
+      // their cancelled exits instead of suspending forever: the
+      // dismissal wait, the entrance ramp (frame not yet fired) and the
+      // exit ramp (timer just cleared). It must also cancel ALL scheduled
+      // card work — a card dismissed before its first frame can otherwise
+      // still mutate its detached container. The queue wait is released
+      // as cancelled by the mount-scope effect above, so the drain exits
+      // without dequeuing another reward.
       resolveDismissed?.()
+      resolveEntrance?.()
+      resolveExit?.()
       if (autoDismissTimer !== undefined) {
         window.clearTimeout(autoDismissTimer)
       }
