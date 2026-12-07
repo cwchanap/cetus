@@ -27,6 +27,21 @@ import { GameShellPage, requireBox } from '../pages/GameShellPage'
  * with counting spies) and for the record-line scenarios (head/food
  * reads decide each steering turn toward one food; the keys stay real);
  * it never drives input.
+ *
+ * Deterministic food layout (record-line runs): a scenario-level
+ * `page.addInitScript` BEFORE navigation replaces `Math.random` with a
+ * seeded function whose every draw returns the same constant, so
+ * `generateFoodPosition` always computes cell (1,1) — floor(0.09 × 20)
+ * = 1 on both axes — regardless of how many draws `generateId` or any
+ * other code consumed in between (call-count-drift proof). When (1,1)
+ * is occupied at spawn time, the game's bounded retry exhausts on the
+ * same value and its fallback scan yields (0,0). Both record runs steer
+ * real keys against that known layout: greedy travel to (1,1) eats
+ * exactly one food (score 10), then a downward kill runs into the
+ * bottom wall — the descending path never revisits (1,1) and the
+ * respawned food at the (0,0) fallback is never touched, so each run
+ * scores EXACTLY 10. The seed and the resulting scores are asserted
+ * via exact score checks in the scenario.
  */
 
 const KICKER = 'N°·13 · Mid-water'
@@ -42,6 +57,15 @@ const PAUSE_AT = T0 + 600_000
  * so a 200ms runFor fires at least one move tick at any phase.
  */
 const TICK = 200
+/**
+ * Seeded Math.random replacement value for the record-line runs: with
+ * the 20×20 grid, every draw computing cell (1,1) — see the header.
+ * floor(0.09 × 20) = 1 on both axes (and 0.09 × 20 is comfortably
+ * above 1, so no float edge).
+ */
+const SEEDED_RANDOM_VALUE = 0.09
+/** Exact score of a record-line run under the seeded layout. */
+const SEEDED_RUN_SCORE = 10
 
 /** A display name long enough to stress the compact trigger + menu clamp. */
 const LONG_DISPLAY_NAME =
@@ -95,19 +119,27 @@ const KEY_FOR_DIRECTION: Record<string, string> = {
 }
 
 /**
- * Steer the live snake onto one food with real arrow keys, reading the
- * head/food cells from the debug handle to decide each turn (greedy,
- * never reversing): the loop exits once at least one food is eaten
- * (score ≥ 10) — the New-best precondition of the record-line scenario.
+ * Steer the live snake onto the seeded food cell with real arrow keys,
+ * reading the head/food cells from the debug handle to decide each turn
+ * (greedy, never reversing): the loop exits once the run's score has
+ * reached SEEDED_RUN_SCORE (exactly one food under the seeded layout —
+ * the New-best precondition). The score is checked BEFORE the game-over
+ * state: the food and a wall can be reached within one control window,
+ * and an already-eaten score is the intended outcome even then. A death
+ * WITHOUT the score means the deterministic layout diverged.
  */
 async function eatOneFood(page: Page) {
     for (let step = 0; step < 60; step += 1) {
         const state = await snakeState(page)
-        if (!state || state.isGameOver) {
-            throw new Error('run ended before food was eaten')
-        }
-        if (state.score >= 10) {
+        // Score FIRST (see the doc comment): eating and a wall hit can
+        // land inside one 200ms control window.
+        if (state && state.score >= SEEDED_RUN_SCORE) {
             return
+        }
+        if (!state || state.isGameOver) {
+            throw new Error(
+                `run ended with score ${state?.score ?? 'unknown'} (< ${SEEDED_RUN_SCORE}): the deterministic seeded food layout diverged — re-verify the fixture`
+            )
         }
         if (!state.head || !state.food) {
             throw new Error('snake head/food state unavailable')
@@ -128,6 +160,19 @@ async function eatOneFood(page: Page) {
         await page.clock.runFor(TICK)
     }
     throw new Error('steering did not reach the food within 60 ticks')
+}
+
+/**
+ * Kill the finished-eating run deterministically: steer DOWN into the
+ * bottom wall. Under the seeded layout the head sits at (1,1) (or (0,1)
+ * after an in-window overshoot) heading left, and the only live food
+ * (respawned at the (0,0) fallback) is never on the descending path —
+ * so the run dies with EXACTLY SEEDED_RUN_SCORE. The caller asserts the
+ * Run complete sheet.
+ */
+async function steerToWallDeath(page: Page) {
+    await page.keyboard.press('ArrowDown')
+    await page.clock.runFor(4000)
 }
 
 /**
@@ -428,34 +473,35 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         // run's baseline is a resolved "no record yet" (none).
         await signInTestUser(page)
         await page.clock.install({ time: T0 })
+        // Deterministic food layout: seeded Math.random installed BEFORE
+        // navigation (see the header) so both runs score EXACTLY
+        // SEEDED_RUN_SCORE with real steering inputs.
+        await page.addInitScript(value => {
+            Math.random = () => value
+        }, SEEDED_RANDOM_VALUE)
         await shell.goto()
         await page.clock.pauseAt(PAUSE_AT)
-        await shell.start()
-        await shell.expectNoSheet()
 
-        // Eat one food (real keys; head/food read from the debug handle)
-        // so the confirmed save is positive — the New-best precondition.
-        await eatOneFood(page)
-        await page.keyboard.press('ArrowUp')
-        await page.clock.runFor(4000)
-        await shell.expectSheet('Run complete', { timeout: DEATH_TIMEOUT })
-        const first = await snakeState(page)
-        expect(first?.isGameOver).toBe(true)
-        expect(first?.score ?? 0).toBeGreaterThan(0)
+        /** One seeded run: eat the (1,1) food, die heading down, score 10. */
+        const runSeededDeath = async () => {
+            await shell.start()
+            await shell.expectNoSheet()
+            await eatOneFood(page)
+            await steerToWallDeath(page)
+            await shell.expectSheet('Run complete', { timeout: DEATH_TIMEOUT })
+            const state = await snakeState(page)
+            expect(state?.isGameOver).toBe(true)
+            // Exact seeded score: one food, no drift — the whole
+            // scenario's determinism rests on this line failing loudly
+            // if the layout ever diverges.
+            expect(state?.score).toBe(SEEDED_RUN_SCORE)
+        }
 
-        // The save settles before the assertions: wait on the debug
-        // getter, then read the settled status through it.
-        await shell.waitForSaveSettled()
-        const settled = await page.evaluate(() =>
-            (
-                window as unknown as {
-                    snakeGame?: {
-                        getResult?: () => { saveStatus?: string } | null
-                    }
-                }
-            ).snakeGame?.getResult?.()
-        )
-        expect(settled?.saveStatus).toBe('saved')
+        await runSeededDeath()
+
+        // The save settles to a CONFIRMED save before the assertions:
+        // wait on the debug getter (absent status is not settled).
+        await shell.waitForSaveSettled('saved')
 
         // Baseline none + confirmed positive save: First recorded run,
         // the New best badge, and the saved confirmation — never an error.
@@ -467,23 +513,21 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         // The settle refresh surfaced the saved best before the next
         // start captures its baseline from it.
         await expect(
-            shell.sheet.getByText(`Best · ${first?.score}`)
+            shell.sheet.getByText(`Best · ${SEEDED_RUN_SCORE}`)
         ).toBeVisible({ timeout: 15000 })
 
-        // Second run: straight wall death — score 0 or a food on the
-        // path (10), both ≤ the first run's score. Lower-or-equal: the
-        // previous best shows WITHOUT a New best badge.
-        await shell.start()
-        await shell.expectNoSheet()
-        await page.keyboard.press('ArrowUp')
-        await page.clock.runFor(4000)
-        await shell.expectSheet('Run complete', { timeout: DEATH_TIMEOUT })
-        const second = await snakeState(page)
-        expect(second?.isGameOver).toBe(true)
-        expect(second?.score ?? 0).toBeLessThanOrEqual(first?.score ?? 0)
+        // Second run: the same seeded choreography scores EXACTLY the
+        // first run's value — lower-or-equal, so the previous best shows
+        // WITHOUT a New best badge (an equal saved score never qualifies).
+        await runSeededDeath()
+
+        // The second run's own save must be confirmed BEFORE the badge
+        // assertion — an unsettled (pending) run could mask a badge that
+        // appears after save.
+        await shell.waitForSaveSettled('saved')
 
         await expect(shell.resultsRecord()).toContainText(
-            `Previous best: ${first?.score}`
+            `Previous best: ${SEEDED_RUN_SCORE}`
         )
         await expect(shell.resultsRecord().getByText('New best')).toHaveCount(0)
     })
@@ -503,18 +547,9 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         const final = await snakeState(page)
         expect(final?.isGameOver).toBe(true)
 
-        // The guest POST resolves (401 → unconfirmed) before asserting.
-        await shell.waitForSaveSettled()
-        const settled = await page.evaluate(() =>
-            (
-                window as unknown as {
-                    snakeGame?: {
-                        getResult?: () => { saveStatus?: string } | null
-                    }
-                }
-            ).snakeGame?.getResult?.()
-        )
-        expect(settled?.saveStatus).toBe('unconfirmed')
+        // The guest POST resolves (401 → unconfirmed) before asserting;
+        // an absent status is NOT settled and must not pass the gate.
+        await shell.waitForSaveSettled('unconfirmed')
 
         // Guest/UNAUTHENTICATED → a sign-in prompt, never a failure alert
         // and never an error-styled not-saved message.
@@ -528,11 +563,19 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         // Unknown baseline renders the neutral em-dash line.
         await expect(shell.resultsRecord()).toHaveText('Previous best: —')
 
-        // The result is never hidden for the save failure.
+        // The result is never hidden for the save failure: the score and
+        // all three stats are VISIBLY rendered, not merely present.
+        await expect(page.locator('#final-score')).toBeVisible()
         await expect(page.locator('#final-score')).toHaveText(
             String(final?.score)
         )
-        await expect(shell.sheet.locator('.std-rows > div')).toHaveCount(3)
+        const rows = shell.sheet.locator('.std-rows > div')
+        await expect(rows).toHaveCount(3)
+        for (const stat of ['Final length', 'Food eaten', 'Survived']) {
+            const row = rows.filter({ hasText: stat })
+            await expect(row).toBeVisible()
+            await expect(row.locator('dd')).not.toHaveText('')
+        }
     })
 
     test('fine pointer: no D-pad, keyboard hint visible', async () => {
