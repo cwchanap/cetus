@@ -103,26 +103,41 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
           break
         }
       }
-      const nextChallenge = challengeQueueRef.current.shift()
-      if (nextChallenge) {
+      const headChallenge = challengeQueueRef.current[0]
+      if (headChallenge) {
         const completedChallenges = Array.isArray(
-          nextChallenge.completedChallenges
+          headChallenge.completedChallenges
         )
-          ? nextChallenge.completedChallenges
+          ? headChallenge.completedChallenges
           : []
-        for (let i = 0; i < completedChallenges.length; i++) {
-          const isLast = i === completedChallenges.length - 1
-          await showReward({
-            kind: 'challenge',
-            view: {
-              challenge: completedChallenges[i],
-              levelUp: isLast ? nextChallenge.levelUp : false,
-              newLevel: isLast ? nextChallenge.newLevel : undefined,
-            },
-          })
-          if (generation !== rewardGenerationRef.current) {
-            break
+        if (completedChallenges.length === 0) {
+          challengeQueueRef.current.shift()
+          continue
+        }
+        const [next, ...remaining] = completedChallenges
+        const isLast = remaining.length === 0
+        // Take ONE card per iteration — a batch's remaining cards stay in
+        // the queue, so an invalidated drain (Strict Mode replay) leaves
+        // them resumable by the replacement drain; the payload is only
+        // dequeued once its last card has been taken.
+        if (isLast) {
+          challengeQueueRef.current.shift()
+        } else {
+          challengeQueueRef.current[0] = {
+            ...headChallenge,
+            completedChallenges: remaining,
           }
+        }
+        await showReward({
+          kind: 'challenge',
+          view: {
+            challenge: next,
+            levelUp: isLast ? headChallenge.levelUp : false,
+            newLevel: isLast ? headChallenge.newLevel : undefined,
+          },
+        })
+        if (generation !== rewardGenerationRef.current) {
+          break
         }
       }
     }
@@ -139,22 +154,26 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
   // drain exits without dequeuing another reward (a plain resolve would
   // make it present the next card against nothing); it also clears the
   // busy flag so the new lifetime never inherits a stuck queue. Setup
-  // kicks the drain on EVERY lifetime — a Strict Mode replay (setup ->
-  // cleanup -> setup without unmounting) finds no backlog to re-consume,
-  // so without this kick rewards stranded by the invalidated drain would
-  // wait for the next notification. The pending-card gate inside
+  // kicks the drain on EVERY modal lifetime — a Strict Mode replay
+  // (setup -> cleanup -> setup without unmounting) finds no backlog to
+  // re-consume, so without this kick rewards stranded by the invalidated
+  // drain would wait for the next notification. MODAL ONLY: in legacy
+  // mode a kick would steal the legacy queues' next cards into the never
+  // mounted modal presentation, losing them. The pending-card gate inside
   // processRewardQueue keeps that kick from dequeuing behind a card whose
   // presentation is still outstanding (the released-but-set wait ref is
   // the signal); that card's presentation completes under the new
   // lifetime and its completion kick resumes the queue there.
   useEffect(() => {
-    void processRewardQueue()
+    if (modal) {
+      void processRewardQueue()
+    }
     return () => {
       rewardGenerationRef.current += 1
       rewardCardDoneRef.current?.()
       rewardBusyRef.current = false
     }
-  }, [processRewardQueue])
+  }, [modal, processRewardQueue])
 
   // Modal lifecycle: identical pacing to the legacy overlay (entrance
   // ramp -> dismissal wait -> exit ramp), but showModal() starts it and

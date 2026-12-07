@@ -582,6 +582,123 @@ describe('AppNotifications modal reward presentation', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('Strict Mode replay resumes a pre-hydration challenge batch: both cards display in order', async () => {
+    // A challenge payload consumed by the first lifetime is dequeued card
+    // by card: when the replay invalidates the drain mid-batch, the batch's
+    // remaining cards must still be queued so the replayed lifetime can
+    // resume them — no lost card, no duplicate, no stale timers.
+    const showModal = vi.spyOn(HTMLDialogElement.prototype, 'showModal')
+    window.__cetusNotificationBacklog = {
+      achievements: [],
+      challenges: [
+        challengeUpdate({
+          completedChallenges: [
+            {
+              id: 'c1',
+              name: 'Warm Up',
+              description: 'Play 2 games today',
+              icon: '🎮',
+              xpReward: 10,
+            },
+            {
+              id: 'c2',
+              name: 'Marathon',
+              description: 'Play 5 games today',
+              icon: '🏃',
+              xpReward: 20,
+            },
+          ],
+          xpEarned: 30,
+          levelUp: true,
+          newLevel: 3,
+        }),
+      ],
+    }
+    render(
+      <StrictMode>
+        <AppNotifications modal />
+      </StrictMode>
+    )
+
+    expect(rewardDialog().open).toBe(true)
+    expect(rewardDialog().querySelector('#challenge-name')).toHaveTextContent(
+      'Warm Up'
+    )
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    })
+    await advance(16)
+    await advance(700)
+    await advance(500)
+
+    expect(rewardDialog().open).toBe(true)
+    expect(rewardDialog().querySelector('#challenge-name')).toHaveTextContent(
+      'Marathon'
+    )
+    // Level-up is only flagged on the batch's last card.
+    expect(screen.getByText(/LEVEL UP/i).parentElement).not.toHaveClass(
+      'hidden'
+    )
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    })
+    await advance(16)
+    await advance(700)
+    await advance(500)
+
+    expect(rewardDialog().open).toBe(false)
+    // No duplicate delivery: exactly one showModal per card.
+    expect(showModal).toHaveBeenCalledTimes(2)
+    // No stale timers after the queue drained.
+    expect(vi.getTimerCount()).toBe(0)
+    showModal.mockRestore()
+  })
+
+  it('Strict Mode legacy replay keeps the two-card backlog on the legacy path', async () => {
+    // The setup-time drain kick is modal-only: on a legacy Strict Mode
+    // mount the replayed lifetime must NOT steal queued cards into the
+    // never-mounted modal presentation — both cards display through the
+    // legacy overlay path exactly as before the modal option existed.
+    window.__cetusNotificationBacklog = {
+      achievements: [
+        achievement(),
+        achievement({ id: 'a2', name: 'Second specimen' }),
+      ],
+      challenges: [],
+    }
+    render(
+      <StrictMode>
+        <AppNotifications />
+      </StrictMode>
+    )
+
+    expect(
+      screen.getByRole('button', { name: 'Dismiss achievement' })
+    ).toHaveTextContent('First specimen')
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Dismiss achievement' })
+      )
+    })
+    // Exit ramp + the legacy 1s queue gap, then card 2 through the SAME
+    // legacy path.
+    await advance(16)
+    await advance(700)
+    await advance(500)
+    await advance(1000)
+
+    expect(
+      screen.getByRole('button', { name: 'Dismiss achievement' })
+    ).toHaveTextContent('Second specimen')
+    expect(document.getElementById('achievement-award-overlay')).not.toBeNull()
+    expect(
+      document.querySelector('dialog[data-cetus-reward-dialog]')
+    ).toBeNull()
+  })
+
   it('achievement cards expose a visible Continue button that dismisses through the same path', async () => {
     render(<AppNotifications modal />)
     act(() => {
