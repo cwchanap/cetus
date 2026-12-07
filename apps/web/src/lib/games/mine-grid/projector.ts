@@ -9,7 +9,10 @@ export interface MineGridProjected {
     difficulty: MineGridDifficulty
     flagsPlaced: number
     revealedSafeCells: number
-    /** Cells with `hasMine && flagged`, counted only once the run is terminal. */
+    /**
+     * Cells with `hasMine && flagged`, counted only once the run is
+     * terminal (`result !== 'playing'` or the base `isGameOver` flag).
+     */
     correctFlags: number
 }
 
@@ -33,21 +36,22 @@ export const IDLE_MINE_GRID_SNAPSHOT: GameSessionSnapshot<MineGridProjected> = {
  * Project the Mine Grid HUD fields with a stable reference for unchanged
  * values — the session adapter requires it to keep `useSyncExternalStore`
  * from notifying on every fresh `getState()` object. Correct flags are
- * read off the board only when the run is terminal (`result !== 'playing'`;
- * the terminal state-change can precede `isGameOver`), never derived from
- * flag actions.
+ * read off the board only when the run is terminal — `result !== 'playing'`
+ * OR the base `isGameOver` flag is set (either ordering of the two
+ * terminal signals must count) — never derived from flag actions.
  */
 export function createMineGridProjector() {
     let cached: MineGridProjected = IDLE_MINE_GRID_SNAPSHOT.projected
     return (state: BaseGameState): MineGridProjected => {
         const mineGridState = state as MineGridState
-        // Only a genuinely terminal result counts (the terminal
-        // state-change can precede isGameOver); anything else — including
-        // a foreign state without a board — projects 0.
+        // Terminal = the result left 'playing' OR the base run-over flag
+        // is set (a finished state can still report `result: 'playing'`);
+        // a foreign state without a board still projects 0.
+        const terminal =
+            mineGridState.result !== 'playing' ||
+            mineGridState.isGameOver === true
         const correctFlags =
-            mineGridState.result === 'cleared' ||
-            mineGridState.result === 'mine' ||
-            mineGridState.result === 'timeout'
+            terminal && Array.isArray(mineGridState.board)
                 ? mineGridState.board.reduce(
                       (count, row) =>
                           count +
