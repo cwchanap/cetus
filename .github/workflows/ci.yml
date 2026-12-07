@@ -58,18 +58,9 @@ jobs:
       - name: 🧭 Assert every Vitest project discovers tests
         # A project that matches no files is skipped without failing the run
         # (this hid the whole web suite and its coverage after the Vitest 5
-        # upgrade), so require each project to list at least one test file.
-        # Keep this project list in sync with the projects in vitest.config.ts.
-        run: |
-          list=$(NO_COLOR=1 bunx vitest list --filesOnly)
-          failed=0
-          for project in @cetus/web ui app-core shared games tokens api-client; do
-            if ! grep -qF "[$project] " <<<"$list"; then
-              echo "::error::Vitest project '$project' discovered no test files"
-              failed=1
-            fi
-          done
-          exit "$failed"
+        # upgrade). Derive the projects and discovered files through Vitest
+        # itself, then compare them with the runtime test files tracked in git.
+        run: bun scripts/check-vitest-discovery.ts
 
       - name: 🧪 Run unit tests
         run: bun run test:run
