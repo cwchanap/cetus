@@ -37,6 +37,8 @@ export default defineConfig({
                 '**/*.native.tsx',
             ],
         },
+        // Keep these project names in sync with the CI discovery guard in
+        // .github/workflows/ci.yml.
         projects: [
             'apps/web/vitest.config.ts',
             {
