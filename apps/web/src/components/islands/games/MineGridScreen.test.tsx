@@ -149,15 +149,19 @@ describe('MineGridScreen', () => {
     ]) {
       expect(container.querySelector(`#${id}`)).not.toBeNull()
     }
-    // The difficulty buttons start disabled: the initializer mounts only
-    // after its async mount, and the e2e clicks #easy-btn once without
-    // retrying — a pre-init click would be lost. React enables them as
-    // soon as the initializer handle has resolved.
-    for (const id of ['easy-btn', 'medium-btn', 'hard-btn']) {
+    // The difficulty AND mode buttons start disabled: the initializer
+    // mounts only after its async mount, and an eager pre-init selection
+    // would desync React from the initializer's Reveal default. React
+    // enables them as soon as the initializer handle has resolved.
+    for (const id of [
+      'easy-btn',
+      'medium-btn',
+      'hard-btn',
+      'reveal-mode-btn',
+      'flag-mode-btn',
+    ]) {
       expect(container.querySelector(`#${id}`)).toBeDisabled()
     }
-    expect(container.querySelector('#reveal-mode-btn')).toBeEnabled()
-    expect(container.querySelector('#flag-mode-btn')).toBeEnabled()
 
     await waitFor(() => {
       expect(initMineGridGameFrameworkMock).toHaveBeenCalledTimes(1)
@@ -166,6 +170,8 @@ describe('MineGridScreen', () => {
     expect((window as WindowWithMineGridGame).mineGridGame).toBeDefined()
     await waitFor(() => {
       expect(container.querySelector('#easy-btn')).toBeEnabled()
+      expect(container.querySelector('#reveal-mode-btn')).toBeEnabled()
+      expect(container.querySelector('#flag-mode-btn')).toBeEnabled()
     })
   })
 
@@ -280,6 +286,27 @@ describe('MineGridScreen', () => {
     )
   })
 
+  it('ignores mode clicks before initialization', () => {
+    const { container } = render(<MineGridScreen />)
+
+    // Disabled pre-init (see the mount test); fireEvent still reaches a
+    // disabled button's handler, so the switchActionMode guard is what
+    // keeps this a real no-op instead of a stale selection.
+    fireEvent.click(
+      container.querySelector('#flag-mode-btn') as HTMLButtonElement
+    )
+
+    expect(setActionModeMock).not.toHaveBeenCalled()
+    expect(container.querySelector('#flag-mode-btn')).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    )
+    expect(container.querySelector('#reveal-mode-btn')).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+  })
+
   it('restores Reveal mode when the session returns to idle', async () => {
     const { container } = render(<MineGridScreen />)
     await waitFor(() => {
@@ -305,6 +332,48 @@ describe('MineGridScreen', () => {
     expect(container.querySelector('#flag-mode-btn')).toHaveAttribute(
       'aria-pressed',
       'false'
+    )
+  })
+
+  it('restores Reveal on replay through Start without an idle render', async () => {
+    const { container } = render(<MineGridScreen />)
+    await waitFor(() => {
+      expect(initMineGridGameFrameworkMock).toHaveBeenCalledTimes(1)
+    })
+
+    fireEvent.click(
+      container.querySelector('#flag-mode-btn') as HTMLButtonElement
+    )
+    expect(container.querySelector('#flag-mode-btn')).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
+    await waitFor(() => {
+      expect(stubGame.getState().isActive).toBe(true)
+    })
+    stubGame.end()
+    await waitFor(() => {
+      expect(stubGame.getState().isGameOver).toBe(true)
+    })
+
+    // Replay: start() clears the finished run and starts synchronously,
+    // so React jumps finished → running without committing the idle
+    // snapshot — the explicit replay reset (not the idle effect) must
+    // mirror the initializer's Reveal restore.
+    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
+    await waitFor(() => {
+      expect(stubGame.getState().isActive).toBe(true)
+      expect(stubGame.getState().isGameOver).toBe(false)
+    })
+    expect(container.querySelector('#flag-mode-btn')).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    )
+    expect(container.querySelector('#reveal-mode-btn')).toHaveAttribute(
+      'aria-pressed',
+      'true'
     )
   })
 
