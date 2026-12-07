@@ -478,6 +478,8 @@ describe('AppNotifications modal reward presentation', () => {
     const dialog = rewardDialog()
     expect(dialog).toBeInTheDocument()
     expect(dialog.open).toBe(true)
+    // The dialog carries the active reward's accessible name.
+    expect(dialog).toHaveAccessibleName('First specimen')
     // Same card markup and identifiers as the legacy overlay, inside the
     // dialog.
     expect(
@@ -486,6 +488,26 @@ describe('AppNotifications modal reward presentation', () => {
     // No duplicate legacy overlays in modal mode.
     expect(document.getElementById('achievement-award-overlay')).toBeNull()
     expect(document.getElementById('challenge-complete-overlay')).toBeNull()
+  })
+
+  it('achievement cards expose a visible Continue button that dismisses through the same path', async () => {
+    render(<AppNotifications modal />)
+    act(() => {
+      bridge()([achievement()])
+    })
+
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeInTheDocument()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    })
+    await advance(16)
+    await advance(700)
+    await advance(500)
+
+    expect(rewardDialog().open).toBe(false)
+    expect(
+      screen.queryByRole('button', { name: 'Dismiss achievement' })
+    ).not.toBeInTheDocument()
   })
 
   it('calls showModal once per card; Continue-less dismissal shows the next queued achievement in the same dialog', async () => {
@@ -547,6 +569,11 @@ describe('AppNotifications modal reward presentation', () => {
     expect(rewardDialog().querySelector('#challenge-name')).toHaveTextContent(
       'Warm Up'
     )
+    // The dialog carries the challenge's accessible name and is the ONLY
+    // modal: no nested dialog role/aria-modal inside it.
+    expect(rewardDialog()).toHaveAccessibleName('Warm Up')
+    expect(rewardDialog().querySelector('[role="dialog"]')).toBeNull()
+    expect(rewardDialog().querySelector('[aria-modal]')).toBeNull()
   })
 
   it('starts the auto-dismiss timer only when the card is shown', async () => {

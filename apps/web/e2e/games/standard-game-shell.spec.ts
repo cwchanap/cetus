@@ -903,7 +903,7 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         await shell.expectRewardTopLayer()
 
         await reward
-            .getByRole('button', { name: 'Dismiss achievement' })
+            .getByRole('button', { name: 'Continue', exact: true })
             .click()
         // Exit ramp, then the dialog closes and native focus restoration
         // hands focus back to the sheet heading.
@@ -913,7 +913,7 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         await shell.expectHeadingFocused()
     })
 
-    test('reward while running defers the Pause sheet until the reward is dismissed', async ({
+    test('reward-first then Results: the run finishes under the reward; Results stays closed until dismissal', async ({
         page,
     }) => {
         test.setTimeout(60_000)
@@ -925,27 +925,36 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         await shell.expectNoSheet()
         await shell.expectBoardFocused()
 
+        // Set the death path BEFORE the reward opens: with the reward
+        // modal up, game keys are blocked (any open dialog owns the
+        // keyboard), so steering must happen while the board has focus.
+        await page.keyboard.press('ArrowUp')
         await bridgeWindow(page).showAchievement(REWARD_ACHIEVEMENT)
         const reward = shell.rewardDialog()
         await expect(reward).toBeVisible()
-        await page.clock.runFor(1000)
+        // Entrance ramp under the paused clock.
+        await page.clock.runFor(800)
         await expect(
             reward.locator('#achievement-award-container')
         ).toBeVisible()
+        await shell.expectRewardTopLayer()
 
-        // P pauses the run and requests the Pause sheet; the reward owns
-        // the top layer, so the sheet must NOT open under it.
-        await page.keyboard.press('p')
+        // Advance the clock so the run dies while the reward is open
+        // (kept under the 5s auto-dismiss: 800 + 3000 fake ms since show).
+        await page.clock.runFor(3000)
         await expect(reward).toBeVisible()
         await shell.expectRewardTopLayer()
+        // Results is deferred: NO game sheet dialog while the reward is
+        // open.
         await shell.expectNoSheet()
 
         await reward
-            .getByRole('button', { name: 'Dismiss achievement' })
+            .getByRole('button', { name: 'Continue', exact: true })
             .click()
-        // Exit timer + the deferred sheet's own showModal, under fake time.
-        await page.clock.runFor(1000)
-        await shell.expectSheet('Paused', { timeout: 15000 })
+        // Exit ramp + close under fake time; the close event releases the
+        // deferred Results sheet, which focuses its heading.
+        await page.clock.runFor(1300)
+        await shell.expectSheet('Run complete', { timeout: DEATH_TIMEOUT })
         await shell.expectHeadingFocused()
     })
 
