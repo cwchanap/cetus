@@ -9,8 +9,12 @@ import { resolve } from 'path'
 type VitestUserConfig = Parameters<typeof defineConfig>[0]
 
 const vitestConfig: VitestUserConfig = {
-    // `getViteConfig` resolves the Vite root to process.cwd(), so under the root
-    // workspace config (cwd = repo root) the `src/**` globs below matched
+    // This sets Vite/Vitest's root. `getViteConfig` still resolves Astro's
+    // own config against process.cwd() unless the same root is passed through
+    // its second `inlineConfig` argument, so when the root workspace config
+    // runs this project (cwd = repo root) Astro's config/plugins still are not
+    // loaded from apps/web and the manual virtual-module aliases below remain
+    // necessary. Without this Vite root, the `src/**` globs below matched
     // nothing: the project silently ran zero tests and reported 0% coverage.
     root: __dirname,
     // Islands (.tsx) compile with the automatic JSX runtime in both the Astro
