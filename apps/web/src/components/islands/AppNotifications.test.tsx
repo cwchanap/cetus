@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import '@testing-library/jest-dom/vitest'
 import { fireEvent, render, screen, act } from '@testing-library/react'
+import { StrictMode } from 'react'
 import {
   AchievementRarity,
   type AchievementNotification,
@@ -488,6 +489,47 @@ describe('AppNotifications modal reward presentation', () => {
     // No duplicate legacy overlays in modal mode.
     expect(document.getElementById('achievement-award-overlay')).toBeNull()
     expect(document.getElementById('challenge-complete-overlay')).toBeNull()
+  })
+
+  it('Strict Mode replay keeps the drain alive: a reward queued after mount displays and drains', async () => {
+    // Strict Mode replays mount effects (setup -> cleanup -> setup) without
+    // unmounting; the replayed cleanup must not leave the new lifetime
+    // cancelled — rewards queued AFTER the replay must display and drain.
+    render(
+      <StrictMode>
+        <AppNotifications modal />
+      </StrictMode>
+    )
+    act(() => {
+      bridge()([
+        achievement(),
+        achievement({ id: 'a2', name: 'Second specimen' }),
+      ])
+    })
+
+    expect(rewardDialog().open).toBe(true)
+    expect(
+      rewardDialog().querySelector('#achievement-award-container')
+    ).toHaveTextContent('First specimen')
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    })
+    await advance(16)
+    await advance(700)
+    await advance(500)
+
+    expect(
+      rewardDialog().querySelector('#achievement-award-container')
+    ).toHaveTextContent('Second specimen')
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    })
+    await advance(16)
+    await advance(700)
+    await advance(500)
+    expect(rewardDialog().open).toBe(false)
   })
 
   it('achievement cards expose a visible Continue button that dismisses through the same path', async () => {
