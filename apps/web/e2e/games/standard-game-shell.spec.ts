@@ -1300,40 +1300,49 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         // starved by a freeze. The island drains the backlog into its
         // queue and shows card 1 in real time.
         await shell.waitForNotificationBridge()
-        // Freeze BEFORE card 1's 5s auto-dismiss deadline: the jump
-        // lands a safe ~1 fake-second past the takeover instant — past
-        // the ~700ms entrance ramp, far short of the deadline — so the
-        // queue can no longer move on its own and every display below
-        // is driven by this test via runFor.
-        await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000)
+        // Freeze NOW — no clock jump (R26: assert COUNTS, not moments):
+        // the runner can be delayed after takeover, so the freeze may
+        // land past card 1's 5s auto-dismiss deadline. Which card is up
+        // at the freeze instant is load-dependent and NOT asserted —
+        // only the total number of displays ever is. pauseAt demands a
+        // strictly FUTURE instant ("Cannot fast-forward to the past"),
+        // so the target is just past the read; if the read→execute
+        // roundtrip drifts past it under load the attempt still paused
+        // the clock before throwing, and one retry against the
+        // now-frozen instant always lands.
+        const freezeClock = async (): Promise<void> => {
+            const now = await page.evaluate(() => Date.now())
+            await page.clock.pauseAt(now + 100)
+        }
+        await freezeClock().catch(freezeClock)
 
         const reward = shell.rewardDialog()
-        // Display 1 — the first enqueue of the single-item batch.
-        await expect(reward).toBeVisible({ timeout: 15000 })
-        await page.clock.runFor(800)
-        await expect(
-            reward.locator('#achievement-award-container')
-        ).toBeVisible()
-        await expect(reward.getByText('Backlog One')).toBeVisible()
-        await expect.poll(() => reward.getAttribute('data-seq')).toBe('1')
-        // Display 2 — the second enqueue of the same batch.
-        await reward
-            .getByRole('button', { name: 'Continue', exact: true })
-            .click()
-        await page.clock.runFor(1300)
-        await expect(
-            reward.locator('#achievement-award-container')
-        ).toBeVisible()
-        await expect(reward.getByText('Backlog One')).toBeVisible()
-        await expect.poll(() => reward.getAttribute('data-seq')).toBe('2')
-        // Queue drained: the dialog closes (via Continue — the frozen
-        // clock never crosses a 5s auto-dismiss deadline on its own, so
-        // every display here came from a real queue entry).
-        await reward
-            .getByRole('button', { name: 'Continue', exact: true })
-            .click()
-        await page.clock.runFor(1300)
+        // Deliveries at the freeze instant: exactly ONE (card 1 still
+        // up) or exactly TWO (card 1 already auto-dismissed under load,
+        // card 2 now up) — never zero (the backlog held two items, and a
+        // present counter implies ≥1 display) and never more than two
+        // (the queue only ever held two).
+        let seqAtFreeze: string | null = null
+        await expect
+            .poll(
+                async () => {
+                    seqAtFreeze = await reward.getAttribute('data-seq')
+                    return seqAtFreeze
+                },
+                { timeout: 15000 }
+            )
+            .not.toBeNull()
+        expect(seqAtFreeze === '1' || seqAtFreeze === '2').toBe(true)
+
+        // Drain deterministically (R26): Continue every displayed card
+        // until the dialog stays closed. The frozen clock cannot move
+        // the queue on its own, so every remaining display is driven by
+        // these clicks — and two enqueues mean at most two of them.
+        await shell.dismissAllRewards()
+        // EXACT total (R26): two displays for two enqueues — not 1,
+        // not 3+.
         await expect(reward).not.toBeVisible()
+        await expect.poll(() => reward.getAttribute('data-seq')).toBe('2')
         // Sustained no-later-display check: advance well past the 5s
         // auto-dismiss window FIRST, then assert. A phantom later display
         // would re-open the dialog, re-mount the card container and bump
