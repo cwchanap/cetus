@@ -385,12 +385,22 @@ describe('SnakeScreen', () => {
       expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
     })
 
-    // Both clicks land: the game's active guard must swallow the second
-    // start so the run never double-starts (onGameStart fires only for an
-    // effective start, past the guard).
+    // Both clicks must reach a LIVE button: the first click sends
+    // 'started' and the screen renders no sheet content once the sheet
+    // closes, so a separate fireEvent afterwards would hit the cached
+    // (now detached) node and never reach React. Dispatching both inside
+    // one act() keeps the started transition uncommitted until the batch
+    // ends — a controlled pending window in which the second click lands
+    // on the still-mounted button and exercises the screen's reentry plus
+    // the game's active guard (onGameStart fires only for an effective
+    // start, past the guard).
     const start = screen.getByRole('button', { name: 'Start' })
-    fireEvent.click(start)
-    fireEvent.click(start)
+    const clickOnce = () =>
+      start.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    act(() => {
+      clickOnce()
+      clickOnce()
+    })
     await waitFor(() => {
       expect(sheetDialog().open).toBe(false)
     })

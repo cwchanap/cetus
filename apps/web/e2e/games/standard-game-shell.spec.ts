@@ -582,6 +582,11 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         // assertion — an unsettled (pending) run could mask a badge that
         // appears after save.
         await shell.waitForSaveSettled('saved')
+        // Full stability gate (parity with the other run-finishing
+        // scenarios): drain any reward the second save could have queued
+        // BEFORE the record assertions — the modal would otherwise sit
+        // over the Results sheet when the test ends.
+        await shell.dismissAllRewards()
 
         await expect(shell.resultsRecord()).toContainText(
             `Previous best: ${SEEDED_RUN_SCORE}`
@@ -920,6 +925,38 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         await shell.expectHeadingFocused()
     })
 
+    test('a real backdrop click dismisses the reward and restores focus to the sheet', async ({
+        page,
+    }) => {
+        test.setTimeout(60_000)
+        await page.clock.install({ time: T0 })
+        await shell.goto()
+        await shell.waitForNotificationBridge()
+        await page.clock.pauseAt(PAUSE_AT)
+        await shell.expectSheet(TITLE, { timeout: 30_000 })
+        await shell.expectHeadingFocused()
+
+        await bridgeWindow(page).showAchievement(REWARD_ACHIEVEMENT)
+        const reward = shell.rewardDialog()
+        await expect(reward).toBeVisible()
+        // Entrance ramp under the paused clock.
+        await page.clock.runFor(800)
+        await expect(
+            reward.locator('#achievement-award-container')
+        ).toBeVisible()
+
+        // A real input event on the ::backdrop (viewport corner, well
+        // outside the centered card) targets the dialog element itself —
+        // the card click-target paths stay untouched.
+        await page.mouse.click(10, 10)
+        // Exit ramp under the paused clock, then the dialog closes and
+        // native focus restoration hands focus back to the sheet heading.
+        await page.clock.runFor(1300)
+        await expect(reward).not.toBeVisible({ timeout: 15000 })
+        await shell.expectSheet(TITLE)
+        await shell.expectHeadingFocused()
+    })
+
     test('reward-first then Results: the run finishes under the reward; Results stays closed until dismissal', async ({
         page,
     }) => {
@@ -1130,32 +1167,60 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         await expect(shell.sheet).toHaveAttribute('data-sheet', 'start')
     })
 
-    test('auto-dismiss: with the clock running, a reward closes itself after 5s and restores focus', async ({
+    test('auto-dismiss: dismissal starts at the 5s deadline, completes after the exit animation, restores focus', async ({
         page,
     }) => {
         test.setTimeout(60_000)
         await page.clock.install({ time: T0 })
         await shell.goto()
         await shell.waitForNotificationBridge()
-        // NO pauseAt: the clock keeps RUNNING so the reward's own 5s
-        // auto-dismiss timer must fire on its own (fake time only advances
-        // via runFor, so the 5s wait stays deterministic).
+        // Pause BEFORE showing: with a running clock, fake time tracks
+        // real time, so the round-trip assertions would drift across the
+        // 5s deadline and the boundaries below would be unobservable
+        // (seen as flake in a first run). Frozen, the show time is exact
+        // and the auto-dismiss timer still fires THROUGH the island's own
+        // scheduled callback when the clock crosses its deadline — the
+        // test never touches the dismissal path itself.
+        await page.clock.pauseAt(PAUSE_AT)
         await shell.expectSheet(TITLE, { timeout: 30_000 })
         await shell.expectHeadingFocused()
 
         await bridgeWindow(page).showAchievement(REWARD_ACHIEVEMENT)
         const reward = shell.rewardDialog()
         await expect(reward).toBeVisible()
-        // Entrance ramp.
+        // Entrance ramp (700ms) — the card is fully shown.
         await page.clock.runFor(800)
         await expect(
             reward.locator('#achievement-award-container')
         ).toBeVisible()
+        // The island sets the card's inline opacity itself (entrance 1 →
+        // exit 0), so the frozen clock can watch dismissal begin exactly
+        // at the deadline without depending on real CSS transitions.
+        const cardOpacity = () =>
+            page.evaluate(
+                () =>
+                    document.getElementById('achievement-award-container')
+                        ?.style.opacity ?? ''
+            )
+        await expect.poll(cardOpacity).toBe('1')
 
-        // The reward is never touched: the 5s auto-dismiss (started at
-        // show) fires, then the 500ms exit ramp closes the dialog.
-        await page.clock.runFor(4600)
-        await page.clock.runFor(700)
+        // Just BEFORE the 5s deadline (4900ms after show): dismissal has
+        // NOT begun — a materially early timer would already have faded
+        // the card here.
+        await page.clock.runFor(4100)
+        await expect(reward).toHaveJSProperty('open', true)
+        await expect(cardOpacity()).resolves.toBe('1')
+
+        // At the deadline (5050ms after show > 5000): the island's own
+        // auto-dismiss timer fired — exit styles applied while the dialog
+        // is STILL open (the 500ms exit ramp is running).
+        await page.clock.runFor(150)
+        await expect(reward).toHaveJSProperty('open', true)
+        await expect(cardOpacity()).resolves.toBe('0')
+
+        // The exit ramp completes and the dialog closes: dismissal
+        // completes only AFTER the exit animation, never before it.
+        await page.clock.runFor(600)
         await expect(reward).not.toBeVisible()
         // Native focus restoration hands focus back to the previously
         // focused element: the Start sheet's heading (still open).
@@ -1192,11 +1257,21 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
             ]
             const push = () => {
                 const show = window.showAchievementAward
-                if (typeof show === 'function') {
+                // Head-stub proof: the backlog key exists only while the
+                // AppLayout stub owns the bridge — the hydrated island
+                // deletes it when it takes over. Enqueueing twice through
+                // the SAME batch (existing queue semantics: two displays
+                // per batch) fills 4 queue entries, so the drain must
+                // deliver exactly one display per queued item.
+                if (
+                    typeof show === 'function' &&
+                    '__cetusNotificationBacklog' in window
+                ) {
                     // The stub's declared payload type is the shared
                     // AchievementNotification[] — the plain literal matches
                     // it at runtime; the cast is compile-time only (erased
                     // before this script is serialized into the page).
+                    show(items as Parameters<typeof show>[0])
                     show(items as Parameters<typeof show>[0])
                     return
                 }
@@ -1223,11 +1298,29 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         await reward
             .getByRole('button', { name: 'Continue', exact: true })
             .click()
+        // Second batch: the same two names again — displays 3 and 4.
+        await expect(reward.getByText('Backlog One')).toBeVisible({
+            timeout: 15000,
+        })
+        await expect.poll(() => reward.getAttribute('data-seq')).toBe('3')
+        await reward
+            .getByRole('button', { name: 'Continue', exact: true })
+            .click()
+        await expect(reward.getByText('Backlog Two')).toBeVisible({
+            timeout: 15000,
+        })
+        await expect.poll(() => reward.getAttribute('data-seq')).toBe('4')
+        await reward
+            .getByRole('button', { name: 'Continue', exact: true })
+            .click()
         await expect(reward).not.toBeVisible({ timeout: 15000 })
-        // Exactly once per enqueued item: no third display ever comes.
+        // Exactly one display per queued item — 4 queue entries, no 5th
+        // display ever comes: the seq counter must stay at '4' through a
+        // real-time window long enough for a phantom re-open (poll timeout
+        // below), and the dialog must stay closed with it.
         await expect
-            .poll(() => reward.getAttribute('data-seq'), { timeout: 3000 })
-            .toBe('2')
+            .poll(() => reward.getAttribute('data-seq'), { timeout: 5000 })
+            .toBe('4')
         await expect(reward).not.toBeVisible()
     })
 
@@ -1416,8 +1509,32 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
         await page.clock.install({ time: T0 })
         await shell.goto()
         await shell.waitForNotificationBridge()
+        // A NONZERO device inset (a phone home-indicator): a zero-inset
+        // viewport would pass even if the layout ignored env(safe-area
+        // -inset-bottom). The shell's sheet action row consumes the env()
+        // term (css: padding-bottom: env(safe-area-inset-bottom, 0px)).
+        const SAFE_AREA_BOTTOM = 34
+        const cdp = await page.context().newCDPSession(page)
+        await cdp.send('Emulation.setSafeAreaInsetsOverride', {
+            insets: { bottom: SAFE_AREA_BOTTOM },
+        })
         await page.clock.pauseAt(PAUSE_AT)
         await shell.expectSheet(TITLE, { timeout: 30_000 })
+
+        // The layout consumed the override: the Start sheet's action row
+        // pads itself by exactly the emulated inset.
+        await expect
+            .poll(() =>
+                page.evaluate(() => {
+                    const actions = document.querySelector<HTMLElement>(
+                        'dialog[data-game-sheet] .std-actions'
+                    )
+                    return actions
+                        ? getComputedStyle(actions).paddingBottom
+                        : null
+                })
+            )
+            .toBe(`${SAFE_AREA_BOTTOM}px`)
 
         await bridgeWindow(page).showAchievement(REWARD_ACHIEVEMENT)
         const reward = shell.rewardDialog()
@@ -1432,14 +1549,18 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
         await shell.expectRewardTopLayer()
         await shell.expectSheet(TITLE)
 
-        // The Continue button sits fully inside the 390×844 viewport (the
-        // safe area is 0 in tests, so any overlap would be a dialog-styling
-        // defect) — a tap can never need a scroll to reach it.
+        // The Continue button sits fully inside the 390×844 viewport AND
+        // clears the device's bottom inset before the tap — a tap can
+        // never need a scroll or land inside the inset zone.
         const continueButton = reward.getByRole('button', {
             name: 'Continue',
             exact: true,
         })
-        await shell.expectFullyInView(continueButton, 'reward Continue button')
+        await shell.expectFullyInView(
+            continueButton,
+            'reward Continue button',
+            SAFE_AREA_BOTTOM
+        )
 
         await continueButton.click()
         // Exit ramp, then the Start sheet remains with its heading focused.

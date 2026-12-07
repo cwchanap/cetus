@@ -146,9 +146,12 @@ export class GameShellPage {
     /**
      * Assert a locator's box lies entirely inside the viewport — used so
      * a click can never be the scroll that first reveals an element
-     * (plan gate for the shell's Start button).
+     * (plan gate for the shell's Start button). `bottomInset` tightens
+     * the bottom bound to viewport.height - inset, for assertions against
+     * a nonzero emulated device safe area (a control must clear the
+     * inset, not merely the viewport edge).
      */
-    async expectFullyInView(locator: Locator, what: string) {
+    async expectFullyInView(locator: Locator, what: string, bottomInset = 0) {
         const viewport = this.page.viewportSize()
         requireViewport(viewport)
         const box = await locator.boundingBox()
@@ -159,7 +162,7 @@ export class GameShellPage {
             viewport.width
         )
         expect(box.y + box.height, `${what} bottom edge`).toBeLessThanOrEqual(
-            viewport.height
+            viewport.height - bottomInset
         )
     }
 
