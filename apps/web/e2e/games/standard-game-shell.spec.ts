@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { clearGameScoresBeforeRun, signInTestUser } from '../helpers/test-auth'
+import { signInTestUser } from '../helpers/test-auth'
 import { GameShellPage, requireBox } from '../pages/GameShellPage'
 
 /**
@@ -281,7 +281,9 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         await shell.expectShell({ kicker: KICKER, title: TITLE })
 
         // Mandatory Start sheet, page behind it needs no scrolling.
-        await shell.expectSheet(TITLE)
+        // Hydration-gated: under parallel workers the island can take
+        // longer than the 5s default to hydrate and showModal.
+        await shell.expectSheet(TITLE, { timeout: 30_000 })
 
         // Escape must not dismiss a mandatory sheet.
         await page.keyboard.press('Escape')
@@ -764,12 +766,13 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
     test('records sheet (signed-in): personal best equals the saved run, leaderboard has the user', async ({
         page,
     }) => {
+        // Full deterministic run + leaderboard assertions under parallel
+        // workers: the sibling worker's page can background this one and
+        // stall the real-time game loop, so keep explicit timeout headroom
+        // (same as the guest records scenario).
+        test.setTimeout(90_000)
         const RECORDS_NAME = 'Records Pilot E2E'
         await signInTestUser(page)
-        // The leaderboard is a shared top-10; stale rows from previous runs
-        // (the E2E DB is never wiped) would crowd this run's row off it —
-        // the query orders by score only, with no tiebreaker.
-        await clearGameScoresBeforeRun('snake')
         // Deterministic display name for the leaderboard-row assertion
         // (GameBar and the leaderboard render SSR/query-side).
         const response = await page.request.post('/api/user/profile', {
@@ -966,10 +969,10 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
     test('records sheet (phone): bottom sheet with the saved run data, Back works', async ({
         page,
     }) => {
+        // Same headroom as the desktop records scenarios.
+        test.setTimeout(90_000)
         const RECORDS_NAME = 'Records Phone E2E'
         await signInTestUser(page)
-        // Same stale-leaderboard de-flood as the desktop records test.
-        await clearGameScoresBeforeRun('snake')
         // Deterministic display name for the leaderboard-row assertion
         // (GameBar and the leaderboard render SSR/query-side).
         const response = await page.request.post('/api/user/profile', {

@@ -70,4 +70,17 @@ for (const statement of statements.filter(isIndexStatement)) {
     await client.execute(statement)
 }
 
+// Stale score rows from E2E users accumulate across runs and the top-10
+// leaderboard orders by score only, with no tiebreaker — old equal-score
+// rows crowd every fresh run's own row off the board. This file is shared
+// with local development, so only test users' rows are removed (every E2E
+// user factory creates @example.com addresses). Runs once per E2E run,
+// here, before the dev server and any Playwright worker start, so no
+// in-run rows can be deleted. A failure throws (like every statement
+// above) rather than aborting silently — the webServer command fails
+// loudly and the run cannot start with the flood left behind.
+await client.execute(
+    "DELETE FROM game_scores WHERE user_id IN (SELECT id FROM user WHERE email LIKE '%@example.com')"
+)
+
 console.log(`[init-e2e-db] initialized ${dbPath}`)

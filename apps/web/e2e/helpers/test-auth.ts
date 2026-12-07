@@ -92,26 +92,3 @@ export async function signInTestUser(page: Page): Promise<string> {
     )
     return email
 }
-
-// UTC timestamp in SQLite CURRENT_TIMESTAMP format (second precision),
-// captured when this run's module graph loads.
-const RUN_STARTED_AT = new Date().toISOString().slice(0, 19).replace('T', ' ')
-
-/**
- * Delete `gameId` score rows created BEFORE this Playwright run started.
- *
- * `init-e2e-db.ts` never wipes data, so score rows accumulate across runs;
- * the leaderboard query orders by score only with a top-10 cutoff, so stale
- * equal-score rows eventually crowd every fresh run's own row off the board.
- * The records-sheet scenarios call this before their leaderboard assertions.
- * In-run rows (created_at >= RUN_STARTED_AT) are never touched, so parallel
- * tests cannot delete one another's rows; per-user best reads are unaffected
- * (every test signs in as a fresh user).
- */
-export async function clearGameScoresBeforeRun(gameId: string): Promise<void> {
-    const client = await getDbClient()
-    await client.execute({
-        sql: 'DELETE FROM game_scores WHERE game_id = ? AND created_at < ?',
-        args: [gameId, RUN_STARTED_AT],
-    })
-}
