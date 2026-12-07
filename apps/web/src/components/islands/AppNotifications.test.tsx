@@ -532,6 +532,56 @@ describe('AppNotifications modal reward presentation', () => {
     expect(rewardDialog().open).toBe(false)
   })
 
+  it('Strict Mode replay drains a pre-hydration backlog of two rewards in order', async () => {
+    // The first lifetime consumes the backlog and starts draining card 1;
+    // the Strict Mode replay invalidates that drain mid-card. The replayed
+    // lifetime must still present card 1 AND resume the queue for card 2
+    // — no stranded rewards, no duplicate delivery, no stale timers.
+    const showModal = vi.spyOn(HTMLDialogElement.prototype, 'showModal')
+    window.__cetusNotificationBacklog = {
+      achievements: [
+        achievement(),
+        achievement({ id: 'a2', name: 'Second specimen' }),
+      ],
+      challenges: [],
+    }
+    render(
+      <StrictMode>
+        <AppNotifications modal />
+      </StrictMode>
+    )
+
+    expect(rewardDialog().open).toBe(true)
+    expect(
+      rewardDialog().querySelector('#achievement-award-container')
+    ).toHaveTextContent('First specimen')
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    })
+    await advance(16)
+    await advance(700)
+    await advance(500)
+
+    expect(rewardDialog().open).toBe(true)
+    expect(
+      rewardDialog().querySelector('#achievement-award-container')
+    ).toHaveTextContent('Second specimen')
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    })
+    await advance(16)
+    await advance(700)
+    await advance(500)
+
+    expect(rewardDialog().open).toBe(false)
+    // No duplicate delivery: exactly one showModal per card.
+    expect(showModal).toHaveBeenCalledTimes(2)
+    // No stale timers after the queue drained.
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('achievement cards expose a visible Continue button that dismisses through the same path', async () => {
     render(<AppNotifications modal />)
     act(() => {
