@@ -1736,6 +1736,12 @@ describe('SnakeScreen', () => {
     })
     render(<SnakeScreen signedIn />)
     const startButton = await screen.findByRole('button', { name: 'Start' })
+    // The session commits a tick after init resolves — the button is
+    // disabled until then, so wait for enabled (renderStarted's race
+    // fix) instead of clicking the bare element.
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
     fireEvent.click(startButton)
     await waitFor(() => {
       expect(sheetDialog().open).toBe(false)
@@ -1760,6 +1766,11 @@ describe('SnakeScreen', () => {
     submitScoreMock.mockImplementationOnce(() => new Promise(() => {}))
     render(<SnakeScreen signedIn />)
     const startButton = await screen.findByRole('button', { name: 'Start' })
+    // Same readiness wait as renderStarted: the button stays disabled
+    // until the session commits, and a dropped click only times out.
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
     fireEvent.click(startButton)
     await waitFor(() => {
       expect(sheetDialog().open).toBe(false)

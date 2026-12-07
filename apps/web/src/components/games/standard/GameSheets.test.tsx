@@ -398,6 +398,51 @@ describe('ResultsSheet', () => {
     expect(screen.getByText('New best')).toBeInTheDocument()
     expect(screen.getByText('Score saved')).toBeInTheDocument()
   })
+
+  it('announces save updates from a persistent polite status region', () => {
+    // The save-status slot mounts as role="status"/aria-live="polite"
+    // and STAYS that one element while Results is open: a pending →
+    // saved update re-renders inside it (announced politely) without
+    // remounting the region or moving focus.
+    const { rerender } = render(
+      <ResultsSheet
+        {...resultsProps({
+          saveStatus: <SaveStatusLine status="pending" signedIn />,
+        })}
+      />
+    )
+    const region = screen.getByRole('status')
+    expect(region).toHaveAttribute('aria-live', 'polite')
+    expect(region).toHaveTextContent('Saving score…')
+
+    rerender(
+      <ResultsSheet
+        {...resultsProps({
+          saveStatus: <SaveStatusLine status="saved" signedIn />,
+        })}
+      />
+    )
+    expect(screen.getByRole('status')).toBe(region)
+    expect(region).toHaveTextContent('Score saved')
+  })
+
+  it('keeps the status region mounted but empty for an absent status', () => {
+    render(
+      <ResultsSheet
+        {...resultsProps({
+          saveStatus: <SaveStatusLine status={undefined} signedIn />,
+        })}
+      />
+    )
+    const region = screen.getByRole('status')
+    expect(region).toHaveAttribute('aria-live', 'polite')
+    expect(region).toBeEmptyDOMElement()
+  })
+
+  it('renders no status region without a saveStatus slot', () => {
+    render(<ResultsSheet {...resultsProps()} />)
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
 })
 
 describe('HelpSheet', () => {
