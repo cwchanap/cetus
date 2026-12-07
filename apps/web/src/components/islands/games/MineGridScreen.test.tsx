@@ -25,6 +25,9 @@ const { initMineGridGameFrameworkMock } = vi.hoisted(() => ({
   initMineGridGameFrameworkMock: vi.fn(),
 }))
 
+const setActionModeMock = vi.fn()
+const selectDifficultyMock = vi.fn()
+
 vi.mock('@/lib/games/mine-grid/initFramework', () => ({
   initMineGridGameFramework: initMineGridGameFrameworkMock,
 }))
@@ -112,10 +115,14 @@ describe('MineGridScreen', () => {
       submitScore: vi.fn(async () => ({ success: true })),
     })
     cleanupMock = vi.fn()
+    setActionModeMock.mockClear()
+    selectDifficultyMock.mockReset()
     initMineGridGameFrameworkMock.mockResolvedValue({
       game: stubGame,
       renderer: {},
       getGame: () => stubGame,
+      setActionMode: setActionModeMock,
+      selectDifficulty: selectDifficultyMock,
       cleanup: cleanupMock,
       getState: () => stubGame.getState(),
     })
@@ -142,10 +149,10 @@ describe('MineGridScreen', () => {
     ]) {
       expect(container.querySelector(`#${id}`)).not.toBeNull()
     }
-    // The difficulty buttons start disabled: the initializer wires them
-    // only after its async mount, and the e2e clicks #easy-btn once without
-    // retrying — a pre-init click would be lost. Init enables them as soon
-    // as the handlers are attached.
+    // The difficulty buttons start disabled: the initializer mounts only
+    // after its async mount, and the e2e clicks #easy-btn once without
+    // retrying — a pre-init click would be lost. React enables them as
+    // soon as the initializer handle has resolved.
     for (const id of ['easy-btn', 'medium-btn', 'hard-btn']) {
       expect(container.querySelector(`#${id}`)).toBeDisabled()
     }
@@ -157,6 +164,9 @@ describe('MineGridScreen', () => {
     })
     expect(initMineGridGameFrameworkMock).toHaveBeenCalledWith(host)
     expect((window as WindowWithMineGridGame).mineGridGame).toBeDefined()
+    await waitFor(() => {
+      expect(container.querySelector('#easy-btn')).toBeEnabled()
+    })
   })
 
   it('renders the idle HUD projection byte-equal to the legacy spans', async () => {
@@ -188,6 +198,114 @@ describe('MineGridScreen', () => {
     expect(screen.getByRole('button', { name: 'Reset' })).toBeVisible()
     expect(screen.queryByRole('button', { name: 'End Game' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull()
+  })
+
+  it('selects difficulty through the handle; React owns aria-pressed', async () => {
+    const { container } = render(<MineGridScreen />)
+    await waitFor(() => {
+      expect(initMineGridGameFrameworkMock).toHaveBeenCalledTimes(1)
+    })
+    selectDifficultyMock.mockImplementation(
+      (difficulty: MineGridDifficulty) => {
+        mutateState(stubGame, { difficulty })
+        return true
+      }
+    )
+
+    fireEvent.click(container.querySelector('#easy-btn') as HTMLButtonElement)
+
+    expect(selectDifficultyMock).toHaveBeenCalledWith('easy')
+    await waitFor(() => {
+      expect(container.querySelector('#difficulty')?.textContent).toBe('Easy')
+    })
+    expect(container.querySelector('#easy-btn')).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    expect(container.querySelector('#medium-btn')).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    )
+  })
+
+  it('disables the difficulty buttons while a run is live', async () => {
+    const { container } = render(<MineGridScreen />)
+    await waitFor(() => {
+      expect(initMineGridGameFrameworkMock).toHaveBeenCalledTimes(1)
+    })
+    await waitFor(() => {
+      expect(container.querySelector('#easy-btn')).toBeEnabled()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
+    await waitFor(() => {
+      expect(stubGame.getState().isActive).toBe(true)
+    })
+
+    for (const id of ['easy-btn', 'medium-btn', 'hard-btn']) {
+      expect(container.querySelector(`#${id}`)).toBeDisabled()
+    }
+  })
+
+  it('switches the action mode through the handle; React owns aria-pressed', async () => {
+    const { container } = render(<MineGridScreen />)
+    await waitFor(() => {
+      expect(initMineGridGameFrameworkMock).toHaveBeenCalledTimes(1)
+    })
+
+    fireEvent.click(
+      container.querySelector('#flag-mode-btn') as HTMLButtonElement
+    )
+    expect(setActionModeMock).toHaveBeenCalledWith('flag')
+    expect(container.querySelector('#flag-mode-btn')).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    expect(container.querySelector('#reveal-mode-btn')).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    )
+
+    fireEvent.click(
+      container.querySelector('#reveal-mode-btn') as HTMLButtonElement
+    )
+    expect(setActionModeMock).toHaveBeenCalledWith('reveal')
+    expect(container.querySelector('#reveal-mode-btn')).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    expect(container.querySelector('#flag-mode-btn')).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    )
+  })
+
+  it('restores Reveal mode when the session returns to idle', async () => {
+    const { container } = render(<MineGridScreen />)
+    await waitFor(() => {
+      expect(initMineGridGameFrameworkMock).toHaveBeenCalledTimes(1)
+    })
+
+    fireEvent.click(
+      container.querySelector('#flag-mode-btn') as HTMLButtonElement
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
+    await waitFor(() => {
+      expect(stubGame.getState().isActive).toBe(true)
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
+    await waitFor(() => {
+      expect(stubGame.getState().gameStarted).toBe(false)
+    })
+
+    expect(container.querySelector('#reveal-mode-btn')).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    expect(container.querySelector('#flag-mode-btn')).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    )
   })
 
   it('projects difficulty/flag/safe mutations into the stats spans', async () => {

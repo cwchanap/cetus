@@ -21,6 +21,10 @@ export interface MineGridInitResult {
     renderer: MineGridRenderer
     getGame: () => MineGridGame
     getState: () => ReturnType<MineGridGame['getState']>
+    /** Explicit mode handle (HPA-1293): no DOM attribute writes. */
+    setActionMode: (mode: 'reveal' | 'flag') => void
+    /** Applies the idle preset via game.newGame; rejects live runs. */
+    selectDifficulty: (difficulty: MineGridDifficulty) => boolean
     restart: () => void
     cleanup: () => void
 }
@@ -63,53 +67,14 @@ export async function initMineGridGameFramework(
         trackedListeners.push({ target, type, handler })
     }
 
-    const setDifficultyButtonsDisabled = (disabled: boolean): void => {
-        for (const id of ['easy-btn', 'medium-btn', 'hard-btn']) {
-            const button = document.getElementById(
-                id
-            ) as HTMLButtonElement | null
-            if (button) {
-                button.disabled = disabled
-            }
-        }
-    }
-
-    // `aria-pressed` is the single source of truth for the selected difficulty
-    // button — the page's scoped CSS keys the primary styling off it, so this
-    // only toggles the attribute (no class swapping).
-    const setDifficultySelection = (difficulty: MineGridDifficulty): void => {
-        for (const candidate of ['easy', 'medium', 'hard'] as const) {
-            const button = document.getElementById(
-                `${candidate}-btn`
-            ) as HTMLButtonElement | null
-            if (!button) {
-                continue
-            }
-            button.setAttribute(
-                'aria-pressed',
-                String(candidate === difficulty)
-            )
-        }
-    }
-
     const setActionMode = (mode: 'reveal' | 'flag'): void => {
         actionMode = mode
-        document
-            .getElementById('reveal-mode-btn')
-            ?.setAttribute('aria-pressed', String(mode === 'reveal'))
-        document
-            .getElementById('flag-mode-btn')
-            ?.setAttribute('aria-pressed', String(mode === 'flag'))
     }
 
-    // React owns the HUD/buttons/overlay (HPA-393): the callbacks keep the
-    // bespoke controls derived from live state — the difficulty lock and
-    // selection follow every state-change (start, game over, a mid-run
-    // reset emitted via onGameReset rather than onEnd), and a fresh idle
-    // state restores Reveal mode.
+    // React owns the difficulty/mode buttons' aria-pressed/disabled state
+    // (HPA-1293): the initializer only derives the internal action mode —
+    // a fresh idle state restores Reveal.
     const syncControls = (state: MineGridState): void => {
-        setDifficultyButtonsDisabled(state.isActive && !state.isGameOver)
-        setDifficultySelection(state.difficulty)
         if (!state.isActive && !state.isGameOver) {
             setActionMode('reveal')
         }
@@ -120,11 +85,6 @@ export async function initMineGridGameFramework(
             const mineGridState = state as MineGridState
             renderer.render(mineGridState)
             syncControls(mineGridState)
-        },
-        // end() flips isActive without emitting state-change, so re-sync
-        // here or the difficulty buttons stay locked after game over.
-        onEnd: () => {
-            syncControls(game.getState())
         },
     }
 
@@ -137,27 +97,10 @@ export async function initMineGridGameFramework(
     // toasts (HPA-393); replaces the former per-game toast bridge.
     const removeForwarder = forwardBaseGameResults(game)
 
-    const revealModeButton = document.getElementById('reveal-mode-btn')
-    const flagModeButton = document.getElementById('flag-mode-btn')
-
-    const revealModeHandler: EventListener = () => setActionMode('reveal')
-    const flagModeHandler: EventListener = () => setActionMode('flag')
-
-    listen(revealModeButton, 'click', revealModeHandler)
-    listen(flagModeButton, 'click', flagModeHandler)
-
-    for (const difficulty of ['easy', 'medium', 'hard'] as const) {
-        listen(
-            document.getElementById(`${difficulty}-btn`),
-            'click',
-            // newGame() resets through reset() → onGameReset →
-            // emitStateChange, which re-renders and re-derives the
-            // controls — no manual render/emit per click.
-            () => {
-                game.newGame(difficulty)
-            }
-        )
-    }
+    // A live run must never be reset by a preset change: newGame() is the
+    // existing idle-preset reset and rejects active runs itself.
+    const selectDifficulty = (difficulty: MineGridDifficulty): boolean =>
+        game.newGame(difficulty)
 
     renderer.setCellActionCallback((row, col, action) => {
         if (action === 'flag' || actionMode === 'flag') {
@@ -178,8 +121,6 @@ export async function initMineGridGameFramework(
 
     renderer.render(game.getState())
     setActionMode('reveal')
-    setDifficultyButtonsDisabled(false)
-    setDifficultySelection(game.getState().difficulty)
 
     let cleanedUp = false
     const cleanup = (): void => {
@@ -200,6 +141,8 @@ export async function initMineGridGameFramework(
         renderer,
         getGame: () => game,
         getState: () => game.getState(),
+        setActionMode,
+        selectDifficulty,
         // Frozen debug-handle contract (window.mineGridGame): reset()
         // re-renders and re-derives the controls through the onGameReset
         // state-change — no separate presentation sync needed.
