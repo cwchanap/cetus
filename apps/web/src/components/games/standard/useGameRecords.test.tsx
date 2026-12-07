@@ -205,6 +205,39 @@ describe('useGameRecords', () => {
     expect(result.current.leaderboard.error).toBeNull()
   })
 
+  it('surfaces a best rejection as error; a failed refresh keeps the stale best and refresh retries', async () => {
+    const client = makeClient()
+    client.getBestScore.mockResolvedValueOnce({ bestScore: 120 })
+    client.getBestScore.mockRejectedValueOnce(new Error('offline'))
+    client.getBestScore.mockResolvedValueOnce({ bestScore: 200 })
+    const { result } = renderSignedIn(client)
+
+    await waitFor(() => {
+      expect(result.current.best.data).toEqual({ bestScore: 120 })
+    })
+
+    act(() => {
+      result.current.best.refresh()
+    })
+    await waitFor(() => {
+      expect(result.current.best.error).toBeInstanceOf(Error)
+    })
+    // The last good value survives the failed refetch — stale data stays
+    // visible alongside the error, exactly like the leaderboard.
+    expect(result.current.best.data).toEqual({ bestScore: 120 })
+    expect(result.current.best.loading).toBe(false)
+
+    // Refresh retries the fetch and recovers with the fresh value.
+    act(() => {
+      result.current.best.refresh()
+    })
+    expect(client.getBestScore).toHaveBeenCalledTimes(3)
+    await waitFor(() => {
+      expect(result.current.best.data).toEqual({ bestScore: 200 })
+    })
+    expect(result.current.best.error).toBeNull()
+  })
+
   it('keeps stale leaderboard data alongside the error of a failed refresh', async () => {
     const client = makeClient()
     const first = boardResponse([{ ...BOARD_ENTRY, score: 10 }])

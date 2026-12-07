@@ -601,6 +601,20 @@ describe('RecordsSheet', () => {
     expect(screen.getByText('No score yet')).toBeInTheDocument()
   })
 
+  it('signed-in: a resolved zero best renders the number 0, never No score yet', () => {
+    // 0 is a real best (the baseline treats it as known 0): only a null
+    // response is "no record yet".
+    render(
+      <RecordsSheet
+        {...recordsProps({
+          best: remote<BestScoreResponse>({ data: { bestScore: 0 } }),
+        })}
+      />
+    )
+    expect(screen.getByText('0')).toBeInTheDocument()
+    expect(screen.queryByText('No score yet')).not.toBeInTheDocument()
+  })
+
   it('signed-in: unresolved best shows Loading…, unknown shows an em dash', () => {
     const { rerender } = render(
       <RecordsSheet
