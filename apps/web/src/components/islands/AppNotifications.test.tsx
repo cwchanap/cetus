@@ -6,6 +6,7 @@ import {
   type AchievementNotification,
 } from '@cetus/shared/achievements'
 import type { ChallengeUpdatesPayload } from '@cetus/shared/api-dto'
+import { installDialogStubs } from '@/test/dialog-stubs'
 import { AppNotifications } from './AppNotifications'
 
 const achievement = (
@@ -429,5 +430,248 @@ describe('AppNotifications challenge focus trap', () => {
     expect(document.activeElement).toBe(continueButton)
 
     restoreOffsetParent()
+  })
+})
+
+const rewardDialog = () =>
+  document.querySelector<HTMLDialogElement>(
+    'dialog[data-cetus-reward-dialog]'
+  ) as HTMLDialogElement
+
+/** Non-null bridge access without non-null assertions (lint-neutral). */
+const bridge = () => {
+  const show = window.showAchievementAward
+  if (!show) {
+    throw new Error('notification bridge is not registered')
+  }
+  return show
+}
+
+describe('AppNotifications modal reward presentation', () => {
+  let restoreDialogStubs: () => void
+
+  beforeEach(() => {
+    restoreDialogStubs = installDialogStubs()
+  })
+
+  afterEach(() => {
+    restoreDialogStubs()
+  })
+
+  it('legacy presentation never renders the reward dialog', () => {
+    render(<AppNotifications />)
+    act(() => {
+      bridge()([achievement()])
+      window.showChallengeComplete?.(challengeUpdate())
+    })
+    expect(
+      document.querySelector('dialog[data-cetus-reward-dialog]')
+    ).toBeNull()
+  })
+
+  it('renders the active achievement inside the open reward dialog', () => {
+    render(<AppNotifications modal />)
+    act(() => {
+      bridge()([achievement()])
+    })
+
+    const dialog = rewardDialog()
+    expect(dialog).toBeInTheDocument()
+    expect(dialog.open).toBe(true)
+    // Same card markup and identifiers as the legacy overlay, inside the
+    // dialog.
+    expect(
+      dialog.querySelector('#achievement-award-container')
+    ).toHaveTextContent('First specimen')
+    // No duplicate legacy overlays in modal mode.
+    expect(document.getElementById('achievement-award-overlay')).toBeNull()
+    expect(document.getElementById('challenge-complete-overlay')).toBeNull()
+  })
+
+  it('calls showModal once per card; Continue-less dismissal shows the next queued achievement in the same dialog', async () => {
+    const showModal = vi.spyOn(HTMLDialogElement.prototype, 'showModal')
+    render(<AppNotifications modal />)
+    act(() => {
+      bridge()([
+        achievement(),
+        achievement({ id: 'a2', name: 'Second specimen' }),
+      ])
+    })
+
+    expect(showModal).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Dismiss achievement' })
+      )
+    })
+    // Entrance (rAF frame + 700ms), exit ramp (500ms), then the next card
+    // opens in the SAME dialog.
+    await advance(16)
+    await advance(700)
+    await advance(500)
+
+    expect(showModal).toHaveBeenCalledTimes(2)
+    expect(
+      rewardDialog().querySelector('#achievement-award-container')
+    ).toHaveTextContent('Second specimen')
+    showModal.mockRestore()
+  })
+
+  it('shows a challenge arriving during an achievement only after the achievement is dismissed', async () => {
+    render(<AppNotifications modal />)
+    act(() => {
+      bridge()([achievement()])
+    })
+    act(() => {
+      window.showChallengeComplete?.(challengeUpdate())
+    })
+
+    // The dialog shows the achievement; the challenge waits in its queue.
+    expect(
+      rewardDialog().querySelector('#achievement-award-container')
+    ).not.toBeNull()
+    expect(rewardDialog().querySelector('#challenge-complete-card')).toBeNull()
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Dismiss achievement' })
+      )
+    })
+    await advance(16)
+    await advance(700)
+    await advance(500)
+
+    expect(
+      rewardDialog().querySelector('#challenge-complete-card')
+    ).not.toBeNull()
+    expect(rewardDialog().querySelector('#challenge-name')).toHaveTextContent(
+      'Warm Up'
+    )
+  })
+
+  it('starts the auto-dismiss timer only when the card is shown', async () => {
+    render(<AppNotifications modal />)
+    act(() => {
+      bridge()([
+        achievement(),
+        achievement({ id: 'a2', name: 'Second specimen' }),
+      ])
+    })
+
+    // The first card auto-dismisses 5s after ITS show...
+    await advance(16)
+    await advance(700)
+    await advance(5000)
+    await advance(500)
+    // ...and the queued card did NOT burn its timer while waiting: it
+    // survives its own full 5s window after it actually shows.
+    await advance(4999)
+    expect(
+      rewardDialog().querySelector('#achievement-award-container')
+    ).toHaveTextContent('Second specimen')
+    await advance(1)
+    await advance(500)
+    expect(rewardDialog().open).toBe(false)
+    expect(
+      screen.queryByRole('button', { name: 'Dismiss achievement' })
+    ).not.toBeInTheDocument()
+  })
+
+  it('dismisses through the same path on dialog cancel (Escape)', async () => {
+    render(<AppNotifications modal />)
+    act(() => {
+      bridge()([achievement()])
+    })
+
+    // Native cancel listener (jsdom does not synthesize Escape-on-dialog).
+    await act(async () => {
+      rewardDialog().dispatchEvent(new Event('cancel'))
+    })
+    await advance(16)
+    await advance(700)
+    await advance(500)
+
+    expect(rewardDialog().open).toBe(false)
+    expect(
+      screen.queryByRole('button', { name: 'Dismiss achievement' })
+    ).not.toBeInTheDocument()
+  })
+
+  it('dismisses on a backdrop click', async () => {
+    render(<AppNotifications modal />)
+    act(() => {
+      bridge()([achievement()])
+    })
+
+    // A ::backdrop click targets the dialog element itself.
+    await act(async () => {
+      fireEvent.click(rewardDialog())
+    })
+    await advance(16)
+    await advance(700)
+    await advance(500)
+
+    expect(rewardDialog().open).toBe(false)
+  })
+
+  it('Continue dismisses a challenge and the next batch card follows in the same dialog', async () => {
+    render(<AppNotifications modal />)
+    act(() => {
+      window.showChallengeComplete?.(
+        challengeUpdate({
+          completedChallenges: [
+            {
+              id: 'c1',
+              name: 'Warm Up',
+              description: 'Play 2 games today',
+              icon: '🎮',
+              xpReward: 10,
+            },
+            {
+              id: 'c2',
+              name: 'Marathon',
+              description: 'Play 5 games today',
+              icon: '🏃',
+              xpReward: 20,
+            },
+          ],
+          xpEarned: 30,
+          levelUp: true,
+          newLevel: 3,
+        })
+      )
+    })
+
+    expect(
+      rewardDialog().querySelector('#challenge-complete-card')
+    ).not.toBeNull()
+    expect(rewardDialog().querySelector('#challenge-name')).toHaveTextContent(
+      'Warm Up'
+    )
+    // Level-up is only flagged on the last card of the batch.
+    expect(screen.getByText(/LEVEL UP/i).parentElement).toHaveClass('hidden')
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    })
+    await advance(16)
+    await advance(700)
+    await advance(500)
+
+    expect(rewardDialog().querySelector('#challenge-name')).toHaveTextContent(
+      'Marathon'
+    )
+    expect(screen.getByText(/LEVEL UP/i).parentElement).not.toHaveClass(
+      'hidden'
+    )
+    expect(screen.getByText('3')).toHaveAttribute('id', 'new-level')
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    })
+    await advance(16)
+    await advance(700)
+    await advance(500)
+    expect(rewardDialog().open).toBe(false)
   })
 })

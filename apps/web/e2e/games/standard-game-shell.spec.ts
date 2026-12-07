@@ -264,6 +264,55 @@ async function restoreSnakeGameInput(page: Page) {
     })
 }
 
+/**
+ * Realistic reward payloads (the exact shapes the score service passes
+ * through the bridge — AchievementNotification / ChallengeUpdatesPayload).
+ */
+const REWARD_ACHIEVEMENT = {
+    id: 'shell_reward_probe',
+    name: 'Signal in the Deep',
+    description: 'Score your first Snake points',
+    icon: '🐍',
+    rarity: 'common',
+}
+
+const REWARD_CHALLENGE = {
+    completedChallenges: [
+        {
+            id: 'shell_challenge_probe',
+            name: 'Warm Current',
+            description: 'Play a Snake run',
+            icon: '🌊',
+            xpReward: 10,
+        },
+    ],
+    xpEarned: 10,
+    levelUp: false,
+}
+
+/** The AppNotifications bridge, typed loosely so the spec payloads stay
+ * plain literals (the real bridge types live in env.d.ts / shared). */
+function bridgeWindow(page: Page) {
+    return {
+        showAchievement: (payload: unknown) =>
+            page.evaluate(payload => {
+                ;(
+                    window as Window & {
+                        showAchievementAward?: (a: unknown[]) => void
+                    }
+                ).showAchievementAward?.([payload])
+            }, payload),
+        showChallenge: (payload: unknown) =>
+            page.evaluate(payload => {
+                ;(
+                    window as Window & {
+                        showChallengeComplete?: (c: unknown) => void
+                    }
+                ).showChallengeComplete?.(payload)
+            }, payload),
+    }
+}
+
 test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
     test.use({ viewport: { width: 1280, height: 800 } })
 
@@ -504,6 +553,12 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         // The save settles to a CONFIRMED save before the assertions:
         // wait on the debug getter (absent status is not settled).
         await shell.waitForSaveSettled('saved')
+
+        // The fresh user's first save earns the real First Bite achievement
+        // and its reward dialog opens above Results; under the paused fake
+        // clock it never auto-dismisses, so dismiss it before interacting
+        // with the sheet again.
+        await shell.dismissAllRewards()
 
         // Baseline none + confirmed positive save: First recorded run,
         // the New best badge, and the saved confirmation — never an error.
@@ -793,6 +848,13 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         const final = await snakeState(page)
         expect(final?.isGameOver).toBe(true)
 
+        // The fresh user's first save earns the real First Bite achievement
+        // and its reward dialog opens above Results; under the paused fake
+        // clock it never auto-dismisses, so settle + dismiss BEFORE the
+        // Records click (an inert sheet would block it forever).
+        await shell.waitForSaveSettled('saved')
+        await shell.dismissAllRewards()
+
         // Results → Records: the personal best equals the just-saved score
         // (refreshed after the save settles and again on Records entry).
         await shell.openRecordsFromSheet()
@@ -804,6 +866,136 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         await expect(
             rows.filter({ hasText: RECORDS_NAME }).first()
         ).toContainText(String(final?.score))
+    })
+
+    test('reward modal opens above the Start sheet; dismissal returns focus to the sheet heading', async ({
+        page,
+    }) => {
+        // Hydration gate + two animation rounds: explicit headroom so a
+        // busy machine cannot turn this into a test-level timeout.
+        test.setTimeout(60_000)
+        // Fake clock so the reward's own auto-dismiss/animation timers are
+        // deterministic (the Start sheet has no game timers yet).
+        await page.clock.install({ time: T0 })
+        await shell.goto()
+        await shell.waitForNotificationBridge()
+        await page.clock.pauseAt(PAUSE_AT)
+        await shell.expectSheet(TITLE, { timeout: 30_000 })
+        await shell.expectHeadingFocused()
+
+        await bridgeWindow(page).showAchievement(REWARD_ACHIEVEMENT)
+
+        const reward = shell.rewardDialog()
+        await expect(reward).toBeVisible()
+        // Entrance ramp under the paused clock — advance deterministically.
+        await page.clock.runFor(1000)
+        await expect(
+            reward.locator('#achievement-award-container')
+        ).toBeVisible()
+        await expect(reward.getByText('Signal in the Deep')).toBeVisible()
+        // Legacy div overlays are unmounted on this modal-presentation
+        // route.
+        await expect(page.locator('#achievement-award-overlay')).toHaveCount(0)
+
+        // The reward is the top-layer modal: the Start sheet stays open
+        // underneath but its controls are inert.
+        await shell.expectSheet(TITLE)
+        await shell.expectRewardTopLayer()
+
+        await reward
+            .getByRole('button', { name: 'Dismiss achievement' })
+            .click()
+        // Exit ramp, then the dialog closes and native focus restoration
+        // hands focus back to the sheet heading.
+        await page.clock.runFor(1000)
+        await expect(reward).not.toBeVisible({ timeout: 15000 })
+        await shell.expectSheet(TITLE)
+        await shell.expectHeadingFocused()
+    })
+
+    test('reward while running defers the Pause sheet until the reward is dismissed', async ({
+        page,
+    }) => {
+        test.setTimeout(60_000)
+        await page.clock.install({ time: T0 })
+        await shell.goto()
+        await shell.waitForNotificationBridge()
+        await page.clock.pauseAt(PAUSE_AT)
+        await shell.start()
+        await shell.expectNoSheet()
+        await shell.expectBoardFocused()
+
+        await bridgeWindow(page).showAchievement(REWARD_ACHIEVEMENT)
+        const reward = shell.rewardDialog()
+        await expect(reward).toBeVisible()
+        await page.clock.runFor(1000)
+        await expect(
+            reward.locator('#achievement-award-container')
+        ).toBeVisible()
+
+        // P pauses the run and requests the Pause sheet; the reward owns
+        // the top layer, so the sheet must NOT open under it.
+        await page.keyboard.press('p')
+        await expect(reward).toBeVisible()
+        await shell.expectRewardTopLayer()
+        await shell.expectNoSheet()
+
+        await reward
+            .getByRole('button', { name: 'Dismiss achievement' })
+            .click()
+        // Exit timer + the deferred sheet's own showModal, under fake time.
+        await page.clock.runFor(1000)
+        await shell.expectSheet('Paused', { timeout: 15000 })
+        await shell.expectHeadingFocused()
+    })
+
+    test('challenge reward opens above Results; Escape dismisses; Results stays open', async ({
+        page,
+    }) => {
+        // Full deterministic run + reward rounds: explicit headroom (same
+        // rationale as the sibling seeded-run scenarios).
+        test.setTimeout(60_000)
+        await page.clock.install({ time: T0 })
+        await shell.goto()
+        await shell.waitForNotificationBridge()
+        await page.clock.pauseAt(PAUSE_AT)
+        await shell.start()
+        await shell.expectNoSheet()
+
+        // Deterministic wall-death finish (same shape as the results test).
+        await page.keyboard.press('ArrowUp')
+        await page.clock.runFor(4000)
+        await shell.expectSheet('Run complete', { timeout: DEATH_TIMEOUT })
+
+        await bridgeWindow(page).showChallenge(REWARD_CHALLENGE)
+        const reward = shell.rewardDialog()
+        await expect(reward).toBeVisible()
+        await page.clock.runFor(1000)
+        await expect(reward.locator('#challenge-complete-card')).toBeVisible()
+        await shell.expectRewardTopLayer()
+
+        await page.keyboard.press('Escape')
+        await page.clock.runFor(1000)
+        await expect(reward).not.toBeVisible()
+        await shell.expectSheet('Run complete')
+    })
+
+    test('legacy route (sudoku) keeps the div overlay reward presentation', async ({
+        page,
+    }) => {
+        // Island hydration gate under parallel workers.
+        test.setTimeout(60_000)
+        await page.goto('/sudoku')
+        await shell.waitForNotificationBridge()
+        await bridgeWindow(page).showAchievement(REWARD_ACHIEVEMENT)
+
+        // Legacy presentation: the fixed overlay flips to display:flex and
+        // no reward dialog exists.
+        const overlay = page.locator('#achievement-award-overlay')
+        await expect(overlay).toHaveCSS('display', 'flex')
+        await expect(
+            page.locator('dialog[data-cetus-reward-dialog]')
+        ).toHaveCount(0)
     })
 })
 

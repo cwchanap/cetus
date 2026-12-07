@@ -322,6 +322,81 @@ export class GameShellPage {
         await this.expectHeadingFocused()
     }
 
+    /** The native reward dialog (modal reward presentation; opt-in routes
+     * only — legacy routes never render it). */
+    rewardDialog() {
+        return this.page.locator('dialog[data-cetus-reward-dialog]')
+    }
+
+    /**
+     * Dismiss modal rewards until none is left. Real achievements fire
+     * through the score flow on signed-in runs (a fresh user's first save
+     * always earns First Bite), and under a paused fake clock their 5s
+     * auto-dismiss never fires — the sheet underneath stays inert until
+     * every card is dismissed. A single save can queue an achievement AND
+     * a challenge; the island serializes them through this one dialog.
+     * Idle routes (no reward within the first window) return untouched.
+     */
+    async dismissAllRewards() {
+        const reward = this.rewardDialog()
+        let appearTimeout = 8000
+        for (;;) {
+            const appeared = await reward
+                .waitFor({ state: 'visible', timeout: appearTimeout })
+                .then(() => true)
+                .catch(() => false)
+            if (!appeared) {
+                return
+            }
+            // Achievement cards dismiss via the card itself; challenge
+            // cards via Continue — both run the same dismissal path.
+            await reward
+                .getByRole('button', { name: /Dismiss achievement|Continue/ })
+                .first()
+                .click()
+            // Drive the exit ramp + close under the paused fake clock (a
+            // clock.runFor without an installed clock throws — there the
+            // real timers finish the ramp on their own).
+            await this.page.clock.runFor(1000).catch(() => undefined)
+            await expect(reward).not.toBeVisible({ timeout: 10000 })
+            // A queued next card re-opens the same dialog right after the
+            // close; a shorter window is enough for the re-check.
+            appearTimeout = 3000
+        }
+    }
+
+    /** Gate for driving the real notification bridge: AppNotifications
+     * replaces the AppLayout head stubs and drops the backlog when it
+     * hydrates, so before this the stub would only buffer the call. */
+    async waitForNotificationBridge() {
+        await this.page.waitForFunction(
+            () => !('__cetusNotificationBacklog' in window),
+            undefined,
+            { timeout: 30_000 }
+        )
+    }
+
+    /** The reward dialog is the top-layer modal: a forced focus attempt on
+     * a control outside it fails — focus stays inside the reward. */
+    async expectRewardTopLayer() {
+        await this.page.evaluate(() => {
+            const outside = document.querySelector<HTMLElement>(
+                'dialog[data-game-sheet] button, .std-dock button'
+            )
+            outside?.focus()
+        })
+        await expect
+            .poll(() =>
+                this.page.evaluate(
+                    () =>
+                        document.activeElement?.closest(
+                            'dialog[data-cetus-reward-dialog]'
+                        ) !== null
+                )
+            )
+            .toBe(true)
+    }
+
     /** Help accordion: Rules expanded, Scoring/Controls collapsed. */
     async expectHelpAccordion() {
         const details = this.sheet.locator('details')
