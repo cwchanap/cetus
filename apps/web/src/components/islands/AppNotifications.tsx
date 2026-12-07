@@ -72,23 +72,14 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
     })
   }, [])
 
-  // Per-lifetime cancellation: cleanup invalidates the CURRENT generation
-  // and releases the queue wait, so an in-flight drain exits without
-  // dequeuing another reward into a dead island (a plain resolve would
-  // make it present the next card against nothing). A replayed mount
-  // (React Strict Mode: setup -> cleanup -> setup without unmounting)
-  // starts uncancelled — its drains capture the fresh generation, unlike
-  // a boolean flag that stayed true forever after the replay.
-  useEffect(
-    () => () => {
-      rewardGenerationRef.current += 1
-      rewardCardDoneRef.current?.()
-      rewardCardDoneRef.current = null
-    },
-    []
-  )
-
   const processRewardQueue = useCallback(async () => {
+    // A card is awaiting (or finishing) its presentation — never dequeue
+    // a second reward behind it. After a Strict Mode replay this wait
+    // belongs to the previous lifetime's card; the replayed lifetime
+    // presents that card and the queue resumes from its completion kick.
+    if (rewardCardDoneRef.current) {
+      return
+    }
     if (rewardBusyRef.current) {
       return
     }
@@ -135,8 +126,35 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
         }
       }
     }
-    rewardBusyRef.current = false
+    // Only the CURRENT generation's drain may clear the busy flag — an
+    // invalidated drain must not clobber the flag of the drain that
+    // replaced it (cleanup already reset it for the new lifetime).
+    if (generation === rewardGenerationRef.current) {
+      rewardBusyRef.current = false
+    }
   }, [showReward])
+
+  // Per-lifetime drain ownership. Cleanup invalidates the CURRENT
+  // generation and releases the queue wait as cancelled, so an in-flight
+  // drain exits without dequeuing another reward (a plain resolve would
+  // make it present the next card against nothing); it also clears the
+  // busy flag so the new lifetime never inherits a stuck queue. Setup
+  // kicks the drain on EVERY lifetime — a Strict Mode replay (setup ->
+  // cleanup -> setup without unmounting) finds no backlog to re-consume,
+  // so without this kick rewards stranded by the invalidated drain would
+  // wait for the next notification. The pending-card gate inside
+  // processRewardQueue keeps that kick from dequeuing behind a card whose
+  // presentation is still outstanding (the released-but-set wait ref is
+  // the signal); that card's presentation completes under the new
+  // lifetime and its completion kick resumes the queue there.
+  useEffect(() => {
+    void processRewardQueue()
+    return () => {
+      rewardGenerationRef.current += 1
+      rewardCardDoneRef.current?.()
+      rewardBusyRef.current = false
+    }
+  }, [processRewardQueue])
 
   // Modal lifecycle: identical pacing to the legacy overlay (entrance
   // ramp -> dismissal wait -> exit ramp), but showModal() starts it and
@@ -217,6 +235,11 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
       setModalReward(null)
       rewardCardDoneRef.current?.()
       rewardCardDoneRef.current = null
+      // Card boundary: the live drain resumes through the resolved wait
+      // above; after a Strict Mode replay that drain is dead, so this
+      // kick restarts the queue for the remaining rewards under the new
+      // lifetime (no-op while a drain is already running).
+      void processRewardQueue()
     }
 
     void run()
@@ -248,7 +271,7 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
         window.clearTimeout(exitTimer)
       }
     }
-  }, [modalReward])
+  }, [modalReward, processRewardQueue])
 
   // Escape: native cancel never silently closes the reward; it goes
   // through the same dismissal path (native listener — jsdom and React
