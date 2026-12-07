@@ -603,16 +603,37 @@ describe('RecordsSheet', () => {
 
   it('signed-in: a resolved zero best renders the number 0, never No score yet', () => {
     // 0 is a real best (the baseline treats it as known 0): only a null
-    // response is "no record yet".
+    // response is "no record yet". A ranked leaderboard row can also
+    // carry a real 0 — it must render as a score, not as missing data.
     render(
       <RecordsSheet
         {...recordsProps({
           best: remote<BestScoreResponse>({ data: { bestScore: 0 } }),
+          leaderboard: remote<GameLeaderboardResponse>({
+            data: {
+              ...BOARD,
+              leaderboard: [
+                {
+                  rank: 1,
+                  name: 'Zero',
+                  username: null,
+                  score: 0,
+                  created_at: '2026-01-01T00:00:00.000Z',
+                  image: null,
+                },
+              ],
+            },
+          }),
         })}
       />
     )
-    expect(screen.getByText('0')).toBeInTheDocument()
+    expect(screen.getByText('Personal best')).toBeInTheDocument()
+    // Both the best label and the ranked row's score render the real 0.
+    expect(screen.getAllByText('0')).toHaveLength(2)
     expect(screen.queryByText('No score yet')).not.toBeInTheDocument()
+    // The ranked row: name as the term, the 0 score as its definition.
+    expect(screen.getByRole('term')).toHaveTextContent('1. Zero')
+    expect(screen.getByRole('definition')).toHaveTextContent('0')
   })
 
   it('signed-in: unresolved best shows Loading…, unknown shows an em dash', () => {
