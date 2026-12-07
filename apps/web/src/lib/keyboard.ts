@@ -27,19 +27,14 @@ export function isEditableTarget(target: EventTarget | null): boolean {
  * dialog owns the keyboard (native modal focus containment — the sheet's own
  * handlers act instead), editable targets and button/anchor descendants act
  * on their own keys, and already-handled events must never be reinterpreted
- * as game input. The native reward dialog (AppNotifications' modal reward
- * presentation) is EXEMPT: it does not pause the run and acts only on
- * Escape through its own cancel listener, so the live game beneath it keeps
- * its keyboard (steering, P to pause — a pause sheet requested under it
- * defers per GameSheet's foreign-dialog ruling).
+ * as game input. ANY open dialog blocks — the modal reward dialog included
+ * (dialog keys must not steer the board or toggle P beneath it).
  */
 export function isGameKeyBlocked(event: KeyboardEvent): boolean {
     if (event.defaultPrevented) {
         return true
     }
-    if (
-        document.querySelector('dialog[open]:not([data-cetus-reward-dialog])')
-    ) {
+    if (document.querySelector('dialog[open]')) {
         return true
     }
     if (isEditableTarget(event.target)) {
