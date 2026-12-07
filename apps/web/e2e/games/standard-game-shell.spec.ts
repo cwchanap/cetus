@@ -1232,12 +1232,14 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         page,
     }) => {
         test.setTimeout(60_000)
+        await page.clock.install({ time: T0 })
         // Enqueue through the AppLayout stubs BEFORE the island hydrates:
         // the init script polls for the stub functions and fills
-        // window.__cetusNotificationBacklog with both items on a fresh
-        // load (hydration at idle comes much later, so both pushes ride
-        // the backlog the island drains on mount). No fake clock here: the
-        // poll itself must run on real timers.
+        // window.__cetusNotificationBacklog with ONE achievement enqueued
+        // TWICE on a fresh load (stub semantics: one display per enqueue
+        // → two backlog items → exactly two displays). Hydration is
+        // client:idle and comes long after the load event, so both pushes
+        // ride the backlog the island drains on mount.
         await page.addInitScript(() => {
             const items = [
                 {
@@ -1247,30 +1249,23 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
                     icon: '🐍',
                     rarity: 'common',
                 },
-                {
-                    id: 'backlog_probe_b',
-                    name: 'Backlog Two',
-                    description: 'Queued before hydration',
-                    icon: '🐍',
-                    rarity: 'common',
-                },
             ]
             const push = () => {
                 const show = window.showAchievementAward
                 // Head-stub proof: the backlog key exists only while the
                 // AppLayout stub owns the bridge — the hydrated island
-                // deletes it when it takes over. Enqueueing twice through
-                // the SAME batch (existing queue semantics: two displays
-                // per batch) fills 4 queue entries, so the drain must
-                // deliver exactly one display per queued item.
+                // deletes it when it takes over. Two stub calls with the
+                // one-item batch fill 2 queue entries, so the drain must
+                // deliver exactly one display per enqueued item.
                 if (
                     typeof show === 'function' &&
                     '__cetusNotificationBacklog' in window
                 ) {
                     // The stub's declared payload type is the shared
-                    // AchievementNotification[] — the plain literal matches
-                    // it at runtime; the cast is compile-time only (erased
-                    // before this script is serialized into the page).
+                    // AchievementNotification[] — the plain literal
+                    // matches it at runtime; the cast is compile-time
+                    // only (erased before this script is serialized into
+                    // the page).
                     show(items as Parameters<typeof show>[0])
                     show(items as Parameters<typeof show>[0])
                     return
@@ -1280,48 +1275,78 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
             push()
         })
         await shell.goto()
-        // The island replaced the stubs with the real bridge (the backlog
-        // key is gone) — delivery below happened through its drain.
-        await shell.waitForNotificationBridge()
+        // Right after load — the island (client:idle) has not hydrated —
+        // the stub must still own the bridge with exactly the two
+        // enqueued items in its backlog: both calls demonstrably went
+        // through the head stub, not the island's bridge.
+        expect(
+            await page.evaluate(() => ({
+                stubOwnsBridge: '__cetusNotificationBacklog' in window,
+                backlogAchievements:
+                    window.__cetusNotificationBacklog?.achievements.length ??
+                    -1,
+            }))
+        ).toEqual({ stubOwnsBridge: true, backlogAchievements: 2 })
+
+        // Freeze BEFORE the drain can show anything: every display below
+        // happens at this exact fake instant, so card auto-dismiss
+        // deadlines are deterministic and only ever move via runFor (the
+        // hydration network fetches — idle callback + dynamic imports —
+        // still proceed in real time under the frozen clock).
+        await page.clock.pauseAt(T0 + 30_000)
+        // Takeover gate from the NODE side: expect.poll runs its evaluate
+        // calls from the test runner, so the frozen page clock cannot
+        // stall it the way it would stall a rAF-polling waitForFunction.
+        // Once the key is gone the island owns the bridge and has already
+        // drained the backlog into its queue.
+        await expect
+            .poll(
+                () =>
+                    page.evaluate(
+                        () => !('__cetusNotificationBacklog' in window)
+                    ),
+                { timeout: 30_000 }
+            )
+            .toBe(true)
 
         const reward = shell.rewardDialog()
+        // Display 1 — the first enqueue of the single-item batch.
         await expect(reward).toBeVisible({ timeout: 15000 })
+        await page.clock.runFor(800)
+        await expect(
+            reward.locator('#achievement-award-container')
+        ).toBeVisible()
         await expect(reward.getByText('Backlog One')).toBeVisible()
         await expect.poll(() => reward.getAttribute('data-seq')).toBe('1')
+        // Display 2 — the second enqueue of the same batch.
         await reward
             .getByRole('button', { name: 'Continue', exact: true })
             .click()
-        await expect(reward.getByText('Backlog Two')).toBeVisible({
-            timeout: 15000,
-        })
+        await page.clock.runFor(1300)
+        await expect(
+            reward.locator('#achievement-award-container')
+        ).toBeVisible()
+        await expect(reward.getByText('Backlog One')).toBeVisible()
         await expect.poll(() => reward.getAttribute('data-seq')).toBe('2')
+        // Queue drained: the dialog closes (via Continue — the frozen
+        // clock never crosses a 5s auto-dismiss deadline on its own, so
+        // every display here came from a real queue entry).
         await reward
             .getByRole('button', { name: 'Continue', exact: true })
             .click()
-        // Second batch: the same two names again — displays 3 and 4.
-        await expect(reward.getByText('Backlog One')).toBeVisible({
-            timeout: 15000,
-        })
-        await expect.poll(() => reward.getAttribute('data-seq')).toBe('3')
-        await reward
-            .getByRole('button', { name: 'Continue', exact: true })
-            .click()
-        await expect(reward.getByText('Backlog Two')).toBeVisible({
-            timeout: 15000,
-        })
-        await expect.poll(() => reward.getAttribute('data-seq')).toBe('4')
-        await reward
-            .getByRole('button', { name: 'Continue', exact: true })
-            .click()
-        await expect(reward).not.toBeVisible({ timeout: 15000 })
-        // Exactly one display per queued item — 4 queue entries, no 5th
-        // display ever comes: the seq counter must stay at '4' through a
-        // real-time window long enough for a phantom re-open (poll timeout
-        // below), and the dialog must stay closed with it.
-        await expect
-            .poll(() => reward.getAttribute('data-seq'), { timeout: 5000 })
-            .toBe('4')
+        await page.clock.runFor(1300)
         await expect(reward).not.toBeVisible()
+        // Sustained no-later-display check: advance well past the 5s
+        // auto-dismiss window FIRST, then assert. A phantom later display
+        // would re-open the dialog, re-mount the card container and bump
+        // data-seq during the advance — all three must stay put AFTER it
+        // (and stay put forever: the clock is paused from here on).
+        await page.clock.runFor(6000)
+        await expect(reward).not.toBeVisible()
+        await expect.poll(() => reward.getAttribute('data-seq')).toBe('2')
+        await expect(
+            reward.locator('#achievement-award-container')
+        ).toHaveCount(0)
     })
 
     test('legacy route (sudoku) keeps the div overlay reward presentation', async ({
