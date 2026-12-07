@@ -348,21 +348,47 @@ export class GameShellPage {
             if (!appeared) {
                 return
             }
-            // Achievement cards dismiss via the card itself; challenge
-            // cards via Continue — both run the same dismissal path.
+            // Identity of the active card: a queued next card re-opens the
+            // SAME dialog, so it must be told apart from the same card
+            // still exiting.
+            const before = await this.activeRewardCardName()
+            // Both modal card kinds carry a visible Continue button and
+            // both run the same dismissal path.
             await reward
-                .getByRole('button', { name: /Dismiss achievement|Continue/ })
-                .first()
+                .getByRole('button', { name: 'Continue', exact: true })
                 .click()
-            // Drive the exit ramp + close under the paused fake clock (a
-            // clock.runFor without an installed clock throws — there the
-            // real timers finish the ramp on their own).
-            await this.page.clock.runFor(1000).catch(() => undefined)
-            await expect(reward).not.toBeVisible({ timeout: 10000 })
-            // A queued next card re-opens the same dialog right after the
+            // Drive the FULL dismissal under the paused fake clock: a
+            // dismissal during the entrance waits out the remaining ramp
+            // (~1.2s incl. the frame and the 500ms exit), so advance past
+            // it (a clock.runFor without an installed clock throws — there
+            // the real timers finish the ramp on their own).
+            await this.page.clock.runFor(1300).catch(() => undefined)
+            // Done when the dialog stays closed OR the active card changed
+            // (a queued card re-opened it before Playwright could observe
+            // the close) — never race the re-open.
+            await expect
+                .poll(
+                    async () =>
+                        !(await reward.isVisible()) ||
+                        (await this.activeRewardCardName()) !== before,
+                    { timeout: 10000 }
+                )
+                .toBe(true)
+            // A queued next card re-opens the dialog right after the
             // close; a shorter window is enough for the re-check.
             appearTimeout = 3000
         }
+    }
+
+    /** Accessible identity of the card currently shown in the reward
+     * dialog (achievement name span or challenge heading); null while no
+     * card is up. */
+    private async activeRewardCardName(): Promise<string | null> {
+        return this.rewardDialog()
+            .locator('[data-name], #challenge-name')
+            .first()
+            .textContent({ timeout: 500 })
+            .catch(() => null)
     }
 
     /** Gate for driving the real notification bridge: AppNotifications

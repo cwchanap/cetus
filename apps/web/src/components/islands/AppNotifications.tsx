@@ -128,6 +128,10 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
 
     let cancelled = false
     let autoDismissTimer: number | undefined
+    let entranceFrame = 0
+    let entranceTimer: number | undefined
+    let exitTimer: number | undefined
+    let resolveDismissed: (() => void) | null = null
     dialog.showModal()
 
     const dismissed = new Promise<void>(resolve => {
@@ -138,6 +142,7 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
           resolve()
         }
       }
+      resolveDismissed = resolveOnce
       autoDismissTimer = window.setTimeout(resolveOnce, 5000)
       dismissRewardRef.current = () => {
         window.clearTimeout(autoDismissTimer)
@@ -147,12 +152,15 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
 
     const run = async () => {
       await new Promise<void>(resolve => {
-        requestAnimationFrame(() => {
+        entranceFrame = requestAnimationFrame(() => {
+          if (cancelled) {
+            return
+          }
           if (container) {
             container.style.transform = 'scale(1)'
             container.style.opacity = '1'
           }
-          setTimeout(resolve, 700)
+          entranceTimer = window.setTimeout(resolve, 700)
         })
       })
       await dismissed
@@ -163,7 +171,9 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
         container.style.transform = 'scale(0.9)'
         container.style.opacity = '0'
       }
-      await new Promise(resolve => setTimeout(resolve, 500))
+      await new Promise(resolve => {
+        exitTimer = window.setTimeout(resolve, 500)
+      })
       if (cancelled) {
         return
       }
@@ -178,8 +188,25 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
     return () => {
       cancelled = true
       dismissRewardRef.current = null
+      // Unmount must cancel ALL scheduled card work: the entrance frame,
+      // the entrance/exit timers and the auto-dismiss — a card dismissed
+      // before its first frame can otherwise still mutate its detached
+      // container. Releasing the dismissal wait lets `run` exit at its
+      // cancelled checks. The queue wait (rewardCardDoneRef) is left
+      // pending on purpose: resolving it would advance the queue for a
+      // dead island.
+      resolveDismissed?.()
       if (autoDismissTimer !== undefined) {
         window.clearTimeout(autoDismissTimer)
+      }
+      if (entranceFrame) {
+        cancelAnimationFrame(entranceFrame)
+      }
+      if (entranceTimer !== undefined) {
+        window.clearTimeout(entranceTimer)
+      }
+      if (exitTimer !== undefined) {
+        window.clearTimeout(exitTimer)
       }
     }
   }, [modalReward])
@@ -486,6 +513,15 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
     }
   }
 
+  // The dialog carries the active reward's accessible name — it is the
+  // single modal exposed to assistive technology (no nested dialog role
+  // on the card inside).
+  const rewardDialogLabel = modalReward
+    ? modalReward.kind === 'achievement'
+      ? modalReward.achievement.name
+      : modalReward.view.challenge.name
+    : undefined
+
   // Window bridge: take over from the AppLayout inline stubs, replay any
   // calls that arrived before hydration (the backlog the stubs fill), and
   // clean up on unmount so there is never a second owner of these globals.
@@ -578,6 +614,7 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
         <dialog
           ref={rewardDialogRef}
           data-cetus-reward-dialog=""
+          aria-label={rewardDialogLabel}
           onClick={handleRewardDialogClick}
           className="m-auto bg-transparent backdrop:bg-black/70 backdrop:backdrop-blur-sm"
         >
@@ -585,21 +622,29 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
             <div
               ref={rewardContainerRef}
               id="achievement-award-container"
-              className="relative mx-4 transform scale-75 opacity-0 transition-all duration-700 ease-out pointer-events-auto flex items-center justify-center"
+              className="relative mx-4 transform scale-75 opacity-0 transition-all duration-700 ease-out pointer-events-auto flex flex-col items-center justify-center"
             >
               <AchievementAwardCard
                 achievement={modalReward.achievement}
                 onDismiss={dismissReward}
               />
+              {/* Modal presentation always exposes a visible Continue
+                  button (parity with the challenge card); the card itself
+                  stays a click/Enter dismiss target. */}
+              <button
+                type="button"
+                className="mt-4 px-5 py-2 rounded-full bg-cetus-accent text-white font-semibold shadow-lg shadow-cetus-accent/40 hover:opacity-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-cetus-accent/60 focus-visible:ring-offset-2 focus-visible:ring-offset-transparent transition"
+                onClick={dismissReward}
+              >
+                Continue
+              </button>
             </div>
           )}
           {modalReward?.kind === 'challenge' && (
+            // The dialog itself is the only modal — no nested dialog role.
             <div
               id="challenge-complete-card"
               className="relative max-w-md w-full"
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="challenge-name"
               tabIndex={-1}
             >
               <ChallengeCompleteCard

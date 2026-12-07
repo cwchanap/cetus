@@ -120,25 +120,18 @@ describe('isGameKeyBlocked', () => {
         expect(isGameKeyBlocked(keyDownOn(dialog))).toBe(true)
     })
 
-    it('lets keys through while only the native reward dialog is open', () => {
-        // The reward dialog does not pause the run and acts only on Escape
-        // through its own cancel listener — the live game beneath it keeps
-        // its keyboard (HPA-1293 reward presentation).
+    it('blocks game keys while only the native reward dialog is open', () => {
+        // Modal focus containment is absolute (HPA-1293): while the modal
+        // reward dialog is up, no dialog key may steer the board or toggle
+        // P beneath it — the game defers until the reward dismisses.
         document.body.innerHTML =
             '<dialog id="reward" open data-cetus-reward-dialog></dialog>'
         const reward = document.getElementById('reward')
         if (!reward) {
             throw new Error('reward fixture missing')
         }
-        expect(isGameKeyBlocked(keyDownOn(document.body))).toBe(false)
-        expect(isGameKeyBlocked(keyDownOn(reward))).toBe(false)
-    })
-
-    it('blocks keys when a regular sheet is open alongside the reward dialog', () => {
-        document.body.innerHTML =
-            '<dialog id="sheet" open></dialog>' +
-            '<dialog id="reward" open data-cetus-reward-dialog></dialog>'
         expect(isGameKeyBlocked(keyDownOn(document.body))).toBe(true)
+        expect(isGameKeyBlocked(keyDownOn(reward))).toBe(true)
     })
 
     it('lets a focused tabIndex=-1 board host through when no dialog is open', () => {
