@@ -16,11 +16,19 @@ export default defineConfig({
         coverage: {
             provider: 'v8',
             reportsDirectory: 'coverage',
-            include: ['apps/web/src/**', 'packages/*/src/**'],
+            include: [
+                'apps/web/src/**',
+                // Project-filtered coverage resolves this pattern against
+                // apps/web when only @cetus/web runs.
+                'src/**',
+                'packages/*/src/**',
+            ],
             exclude: [
                 'e2e/**',
                 'node_modules/**',
                 '**/*.config.*',
+                '**/src/test/**',
+                '**/*.md',
                 // These names are type-only in apps/web; in packages the same
                 // names carry executable config factories and route handlers,
                 // so they must stay measured.
@@ -37,8 +45,6 @@ export default defineConfig({
                 '**/*.native.tsx',
             ],
         },
-        // Keep these project names in sync with the CI discovery guard in
-        // .github/workflows/ci.yml.
         projects: [
             'apps/web/vitest.config.ts',
             {
