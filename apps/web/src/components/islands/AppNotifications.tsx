@@ -27,7 +27,182 @@ interface ChallengeView {
   newLevel?: number
 }
 
-export function AppNotifications() {
+/** The card currently presented in the modal reward dialog. */
+type ModalReward =
+  | { kind: 'achievement'; achievement: AchievementNotification }
+  | { kind: 'challenge'; view: ChallengeView }
+
+export interface AppNotificationsProps {
+  /**
+   * Present rewards in ONE native modal dialog instead of the legacy
+   * fixed overlays (standard-shell routes, opt-in via AppLayout's
+   * `rewardModal`). Default false keeps the legacy div presentation
+   * byte-identical — the field-plate controllers observe its ids,
+   * classes and styles.
+   */
+  modal?: boolean
+}
+
+export function AppNotifications({ modal = false }: AppNotificationsProps) {
+  // --- Modal reward presentation (standard-shell routes only) ---
+  // ONE persistent dialog serializes both queues: achievements drain
+  // first, then each challenge payload card-by-card, re-checking both
+  // queues after every card. The card markup inside is the same the
+  // legacy overlays render (same ids and classes), so styling and
+  // identifiers survive the presentation switch.
+  const [modalReward, setModalReward] = useState<ModalReward | null>(null)
+  const rewardDialogRef = useRef<HTMLDialogElement | null>(null)
+  const rewardContainerRef = useRef<HTMLDivElement | null>(null)
+  const rewardBusyRef = useRef(false)
+  const dismissRewardRef = useRef<(() => void) | null>(null)
+  const rewardCardDoneRef = useRef<(() => void) | null>(null)
+
+  const dismissReward = useCallback(() => {
+    dismissRewardRef.current?.()
+  }, [])
+
+  const showReward = useCallback((reward: ModalReward) => {
+    // The queue parks until the presentation effect has shown, animated
+    // and closed the card — resolution happens after dialog.close(), so
+    // the next showModal can never race the previous card's exit.
+    return new Promise<void>(resolve => {
+      rewardCardDoneRef.current = resolve
+      setModalReward(reward)
+    })
+  }, [])
+
+  const processRewardQueue = useCallback(async () => {
+    if (rewardBusyRef.current) {
+      return
+    }
+    rewardBusyRef.current = true
+    while (
+      achievementQueueRef.current.length > 0 ||
+      challengeQueueRef.current.length > 0
+    ) {
+      const nextAchievement = achievementQueueRef.current.shift()
+      if (nextAchievement) {
+        await showReward({
+          kind: 'achievement',
+          achievement: nextAchievement,
+        })
+      }
+      const nextChallenge = challengeQueueRef.current.shift()
+      if (nextChallenge) {
+        const completedChallenges = Array.isArray(
+          nextChallenge.completedChallenges
+        )
+          ? nextChallenge.completedChallenges
+          : []
+        for (let i = 0; i < completedChallenges.length; i++) {
+          const isLast = i === completedChallenges.length - 1
+          await showReward({
+            kind: 'challenge',
+            view: {
+              challenge: completedChallenges[i],
+              levelUp: isLast ? nextChallenge.levelUp : false,
+              newLevel: isLast ? nextChallenge.newLevel : undefined,
+            },
+          })
+        }
+      }
+    }
+    rewardBusyRef.current = false
+  }, [showReward])
+
+  // Modal lifecycle: identical pacing to the legacy overlay (entrance
+  // ramp -> dismissal wait -> exit ramp), but showModal() starts it and
+  // close() ends it — the close event is what lets a deferred game sheet
+  // open (GameSheet's foreign-dialog deferral). All card timers start
+  // only after showModal() actually happened, so a queued reward never
+  // burns its auto-dismiss while waiting.
+  useEffect(() => {
+    if (!modalReward) {
+      return
+    }
+    const dialog = rewardDialogRef.current
+    if (!dialog) {
+      return
+    }
+    const container = rewardContainerRef.current
+
+    let cancelled = false
+    let autoDismissTimer: number | undefined
+    dialog.showModal()
+
+    const dismissed = new Promise<void>(resolve => {
+      let resolved = false
+      const resolveOnce = () => {
+        if (!resolved) {
+          resolved = true
+          resolve()
+        }
+      }
+      autoDismissTimer = window.setTimeout(resolveOnce, 5000)
+      dismissRewardRef.current = () => {
+        window.clearTimeout(autoDismissTimer)
+        resolveOnce()
+      }
+    })
+
+    const run = async () => {
+      await new Promise<void>(resolve => {
+        requestAnimationFrame(() => {
+          if (container) {
+            container.style.transform = 'scale(1)'
+            container.style.opacity = '1'
+          }
+          setTimeout(resolve, 700)
+        })
+      })
+      await dismissed
+      if (cancelled) {
+        return
+      }
+      if (container) {
+        container.style.transform = 'scale(0.9)'
+        container.style.opacity = '0'
+      }
+      await new Promise(resolve => setTimeout(resolve, 500))
+      if (cancelled) {
+        return
+      }
+      dialog.close()
+      setModalReward(null)
+      rewardCardDoneRef.current?.()
+      rewardCardDoneRef.current = null
+    }
+
+    void run()
+
+    return () => {
+      cancelled = true
+      dismissRewardRef.current = null
+      if (autoDismissTimer !== undefined) {
+        window.clearTimeout(autoDismissTimer)
+      }
+    }
+  }, [modalReward])
+
+  // Escape: native cancel never silently closes the reward; it goes
+  // through the same dismissal path (native listener — jsdom and React
+  // delegation are not guaranteed to deliver dialog cancel synthetically,
+  // same as GameSheet).
+  useEffect(() => {
+    const dialog = rewardDialogRef.current
+    if (!dialog) {
+      return
+    }
+    const onCancel = (event: Event) => {
+      event.preventDefault()
+      dismissReward()
+    }
+    dialog.addEventListener('cancel', onCancel)
+    return () => {
+      dialog.removeEventListener('cancel', onCancel)
+    }
+  }, [dismissReward])
+
   // --- Achievement award queue (port of the AchievementAward controller) ---
   const [achievement, setAchievement] =
     useState<AchievementNotification | null>(null)
@@ -55,11 +230,15 @@ export function AppNotifications() {
         return
       }
       achievementQueueRef.current.push(...achievements)
+      if (modal) {
+        void processRewardQueue()
+        return
+      }
       if (!achievementBusyRef.current) {
         processAchievementQueue()
       }
     },
-    [processAchievementQueue]
+    [modal, processAchievementQueue, processRewardQueue]
   )
 
   // Single-achievement lifecycle: animate in, wait for dismissal (click,
@@ -192,11 +371,15 @@ export function AppNotifications() {
         return
       }
       challengeQueueRef.current.push(challengeUpdates)
+      if (modal) {
+        void processRewardQueue()
+        return
+      }
       if (!challengeBusyRef.current) {
         void processChallengeQueue()
       }
     },
-    [processChallengeQueue]
+    [modal, processChallengeQueue, processRewardQueue]
   )
 
   // Focus management, focus trap and keyboard dismissal while a challenge
@@ -295,6 +478,14 @@ export function AppNotifications() {
     }
   }
 
+  const handleRewardDialogClick = (event: MouseEvent<HTMLDialogElement>) => {
+    // A native ::backdrop click lands on the dialog element itself; card
+    // clicks bubble with a different target and are preserved.
+    if (event.target === rewardDialogRef.current) {
+      dismissReward()
+    }
+  }
+
   // Window bridge: take over from the AppLayout inline stubs, replay any
   // calls that arrived before hydration (the backlog the stubs fill), and
   // clean up on unmount so there is never a second owner of these globals.
@@ -317,51 +508,94 @@ export function AppNotifications() {
 
   return (
     <>
-      {/* Achievement Award Overlay */}
-      <div
-        ref={awardOverlayRef}
-        id="achievement-award-overlay"
-        className="fixed inset-0 z-50 flex items-center justify-center pointer-events-none"
-        style={{ display: 'none' }}
-      >
-        {/* Backdrop */}
-        <div
-          ref={awardBackdropRef}
-          id="achievement-award-backdrop"
-          className="absolute inset-0 bg-black/70 backdrop-blur-sm opacity-0 transition-opacity duration-500 pointer-events-none"
-        />
-
-        {/* Achievement Award Container */}
-        <div
-          ref={awardContainerRef}
-          id="achievement-award-container"
-          className="relative mx-4 transform scale-75 opacity-0 transition-all duration-700 ease-out pointer-events-auto flex items-center justify-center"
-        >
-          {achievement && (
-            <AchievementAwardCard
-              achievement={achievement}
-              onDismiss={dismissCurrentAchievement}
+      {!modal && (
+        <>
+          {/* Achievement Award Overlay */}
+          <div
+            ref={awardOverlayRef}
+            id="achievement-award-overlay"
+            className="fixed inset-0 z-50 flex items-center justify-center pointer-events-none"
+            style={{ display: 'none' }}
+          >
+            {/* Backdrop */}
+            <div
+              ref={awardBackdropRef}
+              id="achievement-award-backdrop"
+              className="absolute inset-0 bg-black/70 backdrop-blur-sm opacity-0 transition-opacity duration-500 pointer-events-none"
             />
-          )}
-        </div>
-      </div>
 
-      {/* Challenge Complete Overlay */}
-      <div
-        id="challenge-complete-overlay"
-        className={cn('fixed inset-0 z-50', !challengeView && 'hidden')}
-        aria-hidden={!challengeView}
-        onClick={handleChallengeOverlayClick}
-      >
-        <div
-          className="absolute inset-0 bg-black/80 backdrop-blur-sm"
-          data-overlay-backdrop="true"
-        />
-        <div className="relative flex items-center justify-center min-h-screen p-4">
-          {challengeView && (
+            {/* Achievement Award Container */}
+            <div
+              ref={awardContainerRef}
+              id="achievement-award-container"
+              className="relative mx-4 transform scale-75 opacity-0 transition-all duration-700 ease-out pointer-events-auto flex items-center justify-center"
+            >
+              {achievement && (
+                <AchievementAwardCard
+                  achievement={achievement}
+                  onDismiss={dismissCurrentAchievement}
+                />
+              )}
+            </div>
+          </div>
+
+          {/* Challenge Complete Overlay */}
+          <div
+            id="challenge-complete-overlay"
+            className={cn('fixed inset-0 z-50', !challengeView && 'hidden')}
+            aria-hidden={!challengeView}
+            onClick={handleChallengeOverlayClick}
+          >
+            <div
+              className="absolute inset-0 bg-black/80 backdrop-blur-sm"
+              data-overlay-backdrop="true"
+            />
+            <div className="relative flex items-center justify-center min-h-screen p-4">
+              {challengeView && (
+                <div
+                  id="challenge-complete-card"
+                  ref={challengeCardRef}
+                  className="relative max-w-md w-full"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-labelledby="challenge-name"
+                  tabIndex={-1}
+                >
+                  <ChallengeCompleteCard
+                    challenge={challengeView.challenge}
+                    levelUp={challengeView.levelUp}
+                    newLevel={challengeView.newLevel}
+                    onContinue={dismissChallenge}
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+        </>
+      )}
+
+      {modal && (
+        <dialog
+          ref={rewardDialogRef}
+          data-cetus-reward-dialog=""
+          onClick={handleRewardDialogClick}
+          className="m-auto bg-transparent backdrop:bg-black/70 backdrop:backdrop-blur-sm"
+        >
+          {modalReward?.kind === 'achievement' && (
+            <div
+              ref={rewardContainerRef}
+              id="achievement-award-container"
+              className="relative mx-4 transform scale-75 opacity-0 transition-all duration-700 ease-out pointer-events-auto flex items-center justify-center"
+            >
+              <AchievementAwardCard
+                achievement={modalReward.achievement}
+                onDismiss={dismissReward}
+              />
+            </div>
+          )}
+          {modalReward?.kind === 'challenge' && (
             <div
               id="challenge-complete-card"
-              ref={challengeCardRef}
               className="relative max-w-md w-full"
               role="dialog"
               aria-modal="true"
@@ -369,15 +603,15 @@ export function AppNotifications() {
               tabIndex={-1}
             >
               <ChallengeCompleteCard
-                challenge={challengeView.challenge}
-                levelUp={challengeView.levelUp}
-                newLevel={challengeView.newLevel}
-                onContinue={dismissChallenge}
+                challenge={modalReward.view.challenge}
+                levelUp={modalReward.view.levelUp}
+                newLevel={modalReward.view.newLevel}
+                onContinue={dismissReward}
               />
             </div>
           )}
-        </div>
-      </div>
+        </dialog>
+      )}
     </>
   )
 }
