@@ -4,18 +4,13 @@ import { initMineGridGameFramework } from './initFramework'
 import type { MineGridStats } from '@cetus/games/mine-grid/types'
 
 function setupDOM(): void {
-    // React owns the HUD/shared buttons/overlay (HPA-393); the initializer
-    // keeps only the bespoke difficulty/mode selectors next to the board
-    // host the island ref-passes.
+    // React owns the HUD/shared buttons/overlay and the difficulty/mode
+    // controls (HPA-1293); the initializer only mounts the board the
+    // island ref-passes.
     document.body.innerHTML = `
         <div id="mine-grid-container">
             <div id="mine-grid-board"></div>
         </div>
-        <button id="easy-btn">Easy</button>
-        <button id="medium-btn">Medium</button>
-        <button id="hard-btn">Hard</button>
-        <button id="reveal-mode-btn" aria-pressed="true">Reveal</button>
-        <button id="flag-mode-btn" aria-pressed="false">Flag</button>
     `
 }
 
@@ -23,53 +18,9 @@ function getContainer(): HTMLElement {
     return document.getElementById('mine-grid-container') as HTMLElement
 }
 
-function difficultyButtonsEnabled(): boolean {
-    return ['easy-btn', 'medium-btn', 'hard-btn'].every(
-        id => !(document.getElementById(id) as HTMLButtonElement).disabled
-    )
-}
-
 async function settleEnd(): Promise<void> {
     await Promise.resolve()
     await Promise.resolve()
-}
-
-async function finishClear(
-    handle: NonNullable<Awaited<ReturnType<typeof initMineGridGameFramework>>>
-): Promise<void> {
-    handle.game.start()
-    handle.game.revealCell(0, 0)
-
-    for (const [row, cells] of handle.game.getState().board.entries()) {
-        for (const [col, cell] of cells.entries()) {
-            if (!cell.hasMine && !cell.revealed && !cell.flagged) {
-                handle.game.revealCell(row, col)
-            }
-        }
-    }
-
-    await settleEnd()
-}
-
-async function finishMine(
-    handle: NonNullable<Awaited<ReturnType<typeof initMineGridGameFramework>>>
-): Promise<void> {
-    handle.game.start()
-    handle.game.revealCell(0, 0)
-    const mine = handle.game
-        .getState()
-        .board.flatMap((row, rowIndex) =>
-            row.map((cell, colIndex) => ({
-                cell,
-                row: rowIndex,
-                col: colIndex,
-            }))
-        )
-        .find(({ cell }) => cell.hasMine)
-
-    expect(mine).toBeDefined()
-    handle.game.revealCell(mine!.row, mine!.col)
-    await settleEnd()
 }
 
 describe('initMineGridGameFramework', () => {
@@ -105,6 +56,32 @@ describe('initMineGridGameFramework', () => {
         expect(consoleError).toHaveBeenCalled()
     })
 
+    it('never queries the moved control ids from the document', async () => {
+        // The renderer resolves its board through querySelector; the only
+        // former getElementById callers were the removed control listeners.
+        const container = getContainer()
+        const getElementById = vi.spyOn(document, 'getElementById')
+        const h = await initMineGridGameFramework(container)
+        if (!h) {
+            throw new Error('initMineGridGameFramework failed')
+        }
+        handle = h
+
+        h.setActionMode('flag')
+        h.selectDifficulty('easy')
+        h.restart()
+
+        for (const id of [
+            'reveal-mode-btn',
+            'flag-mode-btn',
+            'easy-btn',
+            'medium-btn',
+            'hard-btn',
+        ]) {
+            expect(getElementById).not.toHaveBeenCalledWith(id)
+        }
+    })
+
     it('initializes Medium without starting a run', async () => {
         handle = await initMineGridGameFramework(getContainer())
 
@@ -119,40 +96,11 @@ describe('initMineGridGameFramework', () => {
         ).toHaveLength(100)
     })
 
-    it('starts the game and disables the difficulty controls while active', async () => {
-        handle = await initMineGridGameFramework(getContainer())
-
-        handle!.game.start()
-
-        expect(handle!.game.getState().isActive).toBe(true)
-        expect(difficultyButtonsEnabled()).toBe(false)
-    })
-
-    it('re-enables the difficulty controls after clear/mine/timeout/reset', async () => {
-        handle = await initMineGridGameFramework(getContainer())
-        await finishClear(handle!)
-        expect(difficultyButtonsEnabled()).toBe(true)
-
-        handle!.restart()
-        await finishMine(handle!)
-        expect(difficultyButtonsEnabled()).toBe(true)
-
-        handle!.restart()
-        vi.useFakeTimers()
-        handle!.game.start()
-        await vi.advanceTimersByTimeAsync(300_000)
-        await settleEnd()
-        expect(difficultyButtonsEnabled()).toBe(true)
-
-        handle!.restart()
-        expect(difficultyButtonsEnabled()).toBe(true)
-    })
-
     it('changes idle difficulty on the same game instance', async () => {
         handle = await initMineGridGameFramework(getContainer())
         const game = handle!.game
 
-        document.getElementById('easy-btn')!.click()
+        expect(handle!.selectDifficulty('easy')).toBe(true)
 
         expect(handle!.game).toBe(game)
         expect(game.getState().difficulty).toBe('easy')
@@ -166,21 +114,26 @@ describe('initMineGridGameFramework', () => {
         const stateChangeListener = vi.fn()
         handle!.game.on('state-change', stateChangeListener)
 
-        document.getElementById('hard-btn')!.click()
+        expect(handle!.selectDifficulty('hard')).toBe(true)
 
         expect(stateChangeListener).toHaveBeenCalled()
         expect(handle!.game.getState().difficulty).toBe('hard')
     })
 
-    it('does not change difficulty while active', async () => {
-        handle = await initMineGridGameFramework(getContainer())
-        handle!.game.start()
-        document.getElementById('easy-btn')!.click()
+    it('rejects selectDifficulty while a run is live and leaves the state untouched', async () => {
+        const h = await initMineGridGameFramework(getContainer())
+        if (!h) {
+            throw new Error('initMineGridGameFramework failed')
+        }
+        handle = h
+        h.game.start()
 
-        expect(handle!.game.getState().difficulty).toBe('medium')
-        expect(
-            (document.getElementById('easy-btn') as HTMLButtonElement).disabled
-        ).toBe(true)
+        expect(h.selectDifficulty('easy')).toBe(false)
+
+        const state = handle!.game.getState()
+        expect(state.difficulty).toBe('medium')
+        expect(state.isActive).toBe(true)
+        expect(state.timeRemaining).toBe(300)
     })
 
     it('routes primary actions to revealCell in Reveal mode', async () => {
@@ -198,12 +151,12 @@ describe('initMineGridGameFramework', () => {
         expect(revealCell).toHaveBeenCalledWith(0, 0)
     })
 
-    it('routes primary actions to toggleFlag in Flag mode', async () => {
+    it('routes primary actions to toggleFlag after setActionMode("flag")', async () => {
         handle = await initMineGridGameFramework(getContainer())
         const toggleFlag = vi
             .spyOn(handle!.game, 'toggleFlag')
             .mockReturnValue(true)
-        document.getElementById('flag-mode-btn')!.click()
+        handle!.setActionMode('flag')
         handle!.game.start()
 
         fireEvent.click(
@@ -213,14 +166,24 @@ describe('initMineGridGameFramework', () => {
         )
 
         expect(toggleFlag).toHaveBeenCalledWith(0, 0)
-        expect(document.getElementById('flag-mode-btn')).toHaveAttribute(
-            'aria-pressed',
-            'true'
+    })
+
+    it('routes primary actions back to revealCell after setActionMode("reveal")', async () => {
+        handle = await initMineGridGameFramework(getContainer())
+        const revealCell = vi
+            .spyOn(handle!.game, 'revealCell')
+            .mockReturnValue(true)
+        handle!.setActionMode('flag')
+        handle!.setActionMode('reveal')
+        handle!.game.start()
+
+        fireEvent.click(
+            document.querySelector<HTMLButtonElement>(
+                '#mine-grid-board .mine-grid-cell'
+            )!
         )
-        expect(document.getElementById('reveal-mode-btn')).toHaveAttribute(
-            'aria-pressed',
-            'false'
-        )
+
+        expect(revealCell).toHaveBeenCalledWith(0, 0)
     })
 
     it('routes delegated contextmenu flag independent of mode', async () => {
@@ -241,38 +204,56 @@ describe('initMineGridGameFramework', () => {
 
         expect(event.defaultPrevented).toBe(true)
         expect(toggleFlag).toHaveBeenCalledWith(0, 0)
+
+        handle!.setActionMode('flag')
+        const flagModeEvent = new MouseEvent('contextmenu', {
+            bubbles: true,
+            cancelable: true,
+        })
+        cell.dispatchEvent(flagModeEvent)
+
+        expect(flagModeEvent.defaultPrevented).toBe(true)
+        expect(toggleFlag).toHaveBeenCalledTimes(2)
     })
 
     it('restart restores Reveal mode and the idle state', async () => {
         handle = await initMineGridGameFramework(getContainer())
-        document.getElementById('flag-mode-btn')!.click()
+        handle!.setActionMode('flag')
         handle!.restart()
 
-        expect(document.getElementById('reveal-mode-btn')).toHaveAttribute(
-            'aria-pressed',
-            'true'
-        )
-        expect(document.getElementById('flag-mode-btn')).toHaveAttribute(
-            'aria-pressed',
-            'false'
-        )
         expect(handle!.game.getState().isActive).toBe(false)
-        expect(difficultyButtonsEnabled()).toBe(true)
+
+        // Behavioral proof of the mode reset: a cell click now reveals.
+        const revealCell = vi
+            .spyOn(handle!.game, 'revealCell')
+            .mockReturnValue(true)
+        handle!.game.start()
+        fireEvent.click(
+            document.querySelector<HTMLButtonElement>(
+                '#mine-grid-board .mine-grid-cell'
+            )!
+        )
+
+        expect(revealCell).toHaveBeenCalledWith(0, 0)
     })
 
-    it('keeps the difficulty selection in sync with the preset', async () => {
+    it('selectDifficulty on a new game resets the mode to Reveal', async () => {
         handle = await initMineGridGameFramework(getContainer())
+        handle!.setActionMode('flag')
+        expect(handle!.selectDifficulty('easy')).toBe(true)
 
-        document.getElementById('hard-btn')!.click()
+        // Behavioral proof of the mode reset: a cell click now reveals.
+        const revealCell = vi
+            .spyOn(handle!.game, 'revealCell')
+            .mockReturnValue(true)
+        handle!.game.start()
+        fireEvent.click(
+            document.querySelector<HTMLButtonElement>(
+                '#mine-grid-board .mine-grid-cell'
+            )!
+        )
 
-        expect(document.getElementById('hard-btn')).toHaveAttribute(
-            'aria-pressed',
-            'true'
-        )
-        expect(document.getElementById('medium-btn')).toHaveAttribute(
-            'aria-pressed',
-            'false'
-        )
+        expect(revealCell).toHaveBeenCalledWith(0, 0)
     })
 
     it('finishes runs with the game state reporting the result', async () => {
@@ -336,9 +317,6 @@ describe('initMineGridGameFramework', () => {
             await settleEnd()
 
             expect(handle!.game.getState().isGameOver).toBe(true)
-            // The bespoke controls unlock again once the run is over; the
-            // overlay stats themselves are React-owned (island test).
-            expect(difficultyButtonsEnabled()).toBe(true)
         }
     })
 
@@ -367,17 +345,21 @@ describe('initMineGridGameFramework', () => {
         })
     })
 
-    it('cleans up DOM listeners, renderer, and game once', async () => {
+    it('cleans up listeners, renderer, and game once', async () => {
         handle = await initMineGridGameFramework(getContainer())
         const rendererDestroy = vi.spyOn(handle!.renderer, 'destroy')
         const gameDestroy = vi.spyOn(handle!.game, 'destroy')
 
+        handle!.game.start()
         handle!.cleanup()
         handle!.cleanup()
-        document.getElementById('easy-btn')!.click()
+        // The tracked beforeunload listener is gone: an active run no
+        // longer guards unload after cleanup.
+        const unload = new Event('beforeunload', { cancelable: true })
+        window.dispatchEvent(unload)
 
         expect(rendererDestroy).toHaveBeenCalledTimes(1)
         expect(gameDestroy).toHaveBeenCalledTimes(1)
-        expect(handle!.game.getState().gameStarted).toBe(false)
+        expect(unload.defaultPrevented).toBe(false)
     })
 })

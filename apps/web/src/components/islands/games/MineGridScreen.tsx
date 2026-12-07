@@ -3,63 +3,27 @@ import {
   createBaseGameSession,
   useGameSession,
   type GameSession,
-  type GameSessionSnapshot,
 } from '@cetus/app-core'
 import { Badge, Button, Card } from '@cetus/ui'
-import type { BaseGameState } from '@cetus/games'
 import {
   MINE_GRID_PRESETS,
   type MineGridDifficulty,
-  type MineGridState,
   type MineGridStats,
 } from '@cetus/games/mine-grid/types'
 import { GameScreen } from '@/components/games/GameScreen'
+import {
+  createMineGridProjector,
+  IDLE_MINE_GRID_SNAPSHOT,
+  INITIAL_TIME,
+  type MineGridProjected,
+} from '@/lib/games/mine-grid/projector'
 import type { MineGridInitResult } from '@/lib/games/mine-grid/initFramework'
-
-interface MineGridProjected {
-  difficulty: MineGridDifficulty
-  flagsPlaced: number
-  revealedSafeCells: number
-}
 
 type WindowWithMineGridGame = Window & {
   mineGridGame?: MineGridInitResult
 }
 
-const INITIAL_TIME = 300
-
-/** Stable null-session default so SSR markup matches the legacy route. */
-const IDLE_MINE_GRID_SNAPSHOT: GameSessionSnapshot<MineGridProjected> = {
-  status: 'idle',
-  score: 0,
-  timeRemaining: INITIAL_TIME,
-  projected: { difficulty: 'medium', flagsPlaced: 0, revealedSafeCells: 0 },
-  result: null,
-}
-
-/**
- * Project the Mine Grid HUD fields with a stable reference for unchanged
- * values — the session adapter requires it to keep `useSyncExternalStore`
- * from notifying on every fresh `getState()` object.
- */
-function createMineGridProjector() {
-  let cached: MineGridProjected = IDLE_MINE_GRID_SNAPSHOT.projected
-  return (state: BaseGameState): MineGridProjected => {
-    const mineGridState = state as MineGridState
-    if (
-      cached.difficulty !== mineGridState.difficulty ||
-      cached.flagsPlaced !== mineGridState.flagsPlaced ||
-      cached.revealedSafeCells !== mineGridState.revealedSafeCells
-    ) {
-      cached = {
-        difficulty: mineGridState.difficulty,
-        flagsPlaced: mineGridState.flagsPlaced,
-        revealedSafeCells: mineGridState.revealedSafeCells,
-      }
-    }
-    return cached
-  }
-}
+type ActionMode = 'reveal' | 'flag'
 
 function capitalize(value: string): string {
   return value.charAt(0).toUpperCase() + value.slice(1)
@@ -101,20 +65,33 @@ function getOutcomeTitle(result: MineGridStats['result']): string {
  * Mine Grid route island (HPA-393 Stage 2). React owns the HUD, shared
  * buttons and overlay via `useGameSession`; the effect imports the browser
  * initializer, mounts it on the board ref and publishes
- * `window.mineGridGame`. The difficulty/mode selectors stay initializer-
- * wired custom controls (HPA-393 recipe: bespoke interactive controls are
- * not shared chrome) — the island renders their exact legacy markup and
- * the `aria-pressed`/disabled state keeps being managed by the
- * initializer. Teardown disposes the session, runs the initializer
- * cleanup (cell listeners, selectors, unload warning, renderer) once and
- * clears the debug handle only if it still points at this instance.
+ * `window.mineGridGame`. The difficulty/mode buttons are controlled by the
+ * island (HPA-1293): React renders their `aria-pressed`/disabled state and
+ * forwards clicks through the explicit initializer handle
+ * (`selectDifficulty`/`setActionMode`) — the initializer keeps the cell
+ * listeners, unload warning and board rendering. Teardown disposes the
+ * session, runs the initializer cleanup (cell listeners, unload warning,
+ * renderer) once and clears the debug handle only if it still points at
+ * this instance.
  */
 export default function MineGridScreen() {
   const boardRef = useRef<HTMLDivElement>(null)
+  const initRef = useRef<MineGridInitResult | null>(null)
   const [session, setSession] = useState<GameSession<MineGridProjected> | null>(
     null
   )
+  const [initialized, setInitialized] = useState(false)
+  const [actionMode, setActionMode] = useState<ActionMode>('reveal')
   const { snapshot, actions } = useGameSession(session, IDLE_MINE_GRID_SNAPSHOT)
+
+  // The initializer restores Reveal internally on every fresh idle
+  // state-change; the island mirrors it whenever the session returns to
+  // idle (reset, replay, debug restart).
+  useEffect(() => {
+    if (snapshot.status === 'idle') {
+      setActionMode('reveal')
+    }
+  }, [snapshot.status])
 
   useEffect(() => {
     let disposed = false
@@ -140,6 +117,8 @@ export default function MineGridScreen() {
         return
       }
       init = result
+      initRef.current = result
+      setInitialized(true)
       createdSession = createBaseGameSession(
         result.game,
         createMineGridProjector()
@@ -152,6 +131,7 @@ export default function MineGridScreen() {
     return () => {
       disposed = true
       createdSession?.dispose()
+      initRef.current = null
       init?.cleanup()
       const debugHandle = (window as WindowWithMineGridGame).mineGridGame
       if (debugHandle === init) {
@@ -168,9 +148,22 @@ export default function MineGridScreen() {
   }
   // One reset only: onGameReset emits state-change, so the initializer's
   // derived control sync re-renders the fresh board and restores Reveal
-  // mode/difficulty while the session adapter refreshes to idle.
+  // mode while the session adapter refreshes to idle.
   const resetRun = () => {
     actions.reset()
+  }
+  // newGame() resets through reset() → onGameReset → emitStateChange —
+  // the projector re-derives the difficulty and re-renders the board with
+  // no manual sync. The handle rejects live runs, so a `true` return also
+  // means the initializer restored Reveal internally.
+  const selectDifficulty = (difficulty: MineGridDifficulty) => {
+    if (initRef.current?.selectDifficulty(difficulty)) {
+      setActionMode('reveal')
+    }
+  }
+  const switchActionMode = (mode: ActionMode) => {
+    initRef.current?.setActionMode(mode)
+    setActionMode(mode)
   }
 
   const resultStats = snapshot.result?.stats as MineGridStats | undefined
@@ -245,45 +238,27 @@ export default function MineGridScreen() {
             <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
               ▸ DIFFICULTY
             </h3>
-            {/* Wired by the initializer (bespoke custom control):
-                            clicking swaps the idle preset through
-                            game.newGame; disabled while a run is active.
-                            They also START disabled: the initializer wires
-                            them only after its async mount, so an eager
-                            pre-init click would be silently lost — init
-                            enables them (setDifficultyButtonsDisabled(false))
-                            as soon as the handlers are attached. */}
+            {/* Controlled by the island (HPA-1293): clicks go through the
+                        initializer handle (selectDifficulty swaps the idle
+                        preset via game.newGame); React owns aria-pressed and
+                        disabled — buttons stay disabled until the async mount
+                        succeeds and while a run is live, so an eager pre-init
+                        click would be silently lost. */}
             <div className="grid grid-cols-3 gap-2">
-              <Button
-                id="easy-btn"
-                variant="outline"
-                size="sm"
-                aria-pressed="false"
-                disabled
-                className="mine-grid-difficulty hover-glow-cyan"
-              >
-                Easy
-              </Button>
-              <Button
-                id="medium-btn"
-                variant="outline"
-                size="sm"
-                aria-pressed="true"
-                disabled
-                className="mine-grid-difficulty hover-glow-cyan"
-              >
-                Medium
-              </Button>
-              <Button
-                id="hard-btn"
-                variant="outline"
-                size="sm"
-                aria-pressed="false"
-                disabled
-                className="mine-grid-difficulty hover-glow-cyan"
-              >
-                Hard
-              </Button>
+              {(['easy', 'medium', 'hard'] as const).map(difficulty => (
+                <Button
+                  key={difficulty}
+                  id={`${difficulty}-btn`}
+                  variant="outline"
+                  size="sm"
+                  aria-pressed={snapshot.projected.difficulty === difficulty}
+                  disabled={!initialized || running}
+                  onClick={() => selectDifficulty(difficulty)}
+                  className="mine-grid-difficulty hover-glow-cyan"
+                >
+                  {capitalize(difficulty)}
+                </Button>
+              ))}
             </div>
           </Card>
 
@@ -291,13 +266,16 @@ export default function MineGridScreen() {
             <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
               ▸ ACTION MODE
             </h3>
-            {/* Wired by the initializer (bespoke custom control). */}
+            {/* Controlled by the island (HPA-1293): clicks go through the
+                        initializer handle; right-click on a cell always flags
+                        regardless of this mode. */}
             <div className="flex gap-2">
               <Button
                 id="reveal-mode-btn"
                 variant="outline"
                 size="sm"
-                aria-pressed="true"
+                aria-pressed={actionMode === 'reveal'}
+                onClick={() => switchActionMode('reveal')}
                 className="mine-grid-mode hover-glow-cyan"
               >
                 Reveal
@@ -306,7 +284,8 @@ export default function MineGridScreen() {
                 id="flag-mode-btn"
                 variant="outline"
                 size="sm"
-                aria-pressed="false"
+                aria-pressed={actionMode === 'flag'}
+                onClick={() => switchActionMode('flag')}
                 className="mine-grid-mode hover-glow-cyan"
               >
                 Flag

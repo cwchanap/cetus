@@ -18,8 +18,9 @@ import MineGridScreen from '@/components/islands/games/MineGridScreen'
 <style is:global>
   /* Selected difficulty/mode buttons mirror the React Button `primary`
      variant from @cetus/ui (the pre-port Button.astro contract).
-     `aria-pressed` is the single trigger for both a11y state and styling,
-     so initFramework only toggles the attribute — no class swapping.
+     `aria-pressed` is the single trigger for both a11y state and styling;
+     the MineGridScreen island owns the attribute (React state), so no
+     class swapping is needed.
      `hover-glow-cyan` is a global class on the buttons themselves.
      The buttons are rendered by the MineGridScreen island, so these
      selectors must stay global (HPA-393 island migration). */
