@@ -137,4 +137,37 @@ describe('AppLayout theme prop (behavioral)', () => {
         expect(html).not.toContain('achievement-card-template')
         expect(html).not.toContain('challenge-card-template')
     })
+
+    describe('rewardModal prop (HPA-1293)', () => {
+        const renderLayout = async (rewardModal?: boolean) =>
+            container.renderToString(AppLayout, {
+                props:
+                    rewardModal === undefined
+                        ? { title: 'Test' }
+                        : { title: 'Test', rewardModal },
+                locals: { user: null, session: null },
+                slots: { default: '<p>content</p>' },
+            })
+
+        const islandProps = (html: string) =>
+            html.match(/props="([^"]*)"/)?.[1] ?? ''
+
+        it('defaults to the legacy island: modal=false forwarded, overlay shells SSRd', async () => {
+            const html = await renderLayout()
+            // Astro serializes the island prop explicitly (encoded false).
+            expect(islandProps(html)).toContain('&quot;modal&quot;:[0,false]')
+            expect(html).toContain('id="achievement-award-overlay"')
+            expect(html).not.toContain('data-cetus-reward-dialog')
+        })
+
+        it('forwards rewardModal as the island modal prop: dialog SSRd, legacy overlays unmounted', async () => {
+            const html = await renderLayout(true)
+            expect(islandProps(html)).toContain('&quot;modal&quot;:[0,true]')
+            expect(html).toContain('data-cetus-reward-dialog')
+            // In modal mode the legacy overlay divs are unmounted (no
+            // duplicate live regions), per the presentation contract.
+            expect(html).not.toContain('id="achievement-award-overlay"')
+            expect(html).not.toContain('id="challenge-complete-overlay"')
+        })
+    })
 })

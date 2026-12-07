@@ -10,6 +10,11 @@ export interface Props {
   includeFooter?: boolean
   navigation?: Array<{ href: string; label: string }>
   theme?: 'default' | 'abyssal'
+  /** Present reward notifications in ONE native modal dialog instead of
+   * the legacy fixed overlays (standard-shell routes only; the field
+   * plates keep the default div presentation their controllers
+   * observe). */
+  rewardModal?: boolean
 }
 
 const {
@@ -18,6 +23,7 @@ const {
   includeFooter = true,
   navigation,
   theme = 'abyssal',
+  rewardModal = false,
   ...props
 } = Astro.props
 
@@ -96,8 +102,10 @@ const themeInitScript = `
     <slot name="notifications">
       <!-- Web-owned notification island: registers window.showAchievementAward
            and window.showChallengeComplete for the score service. Hydrates
-           at idle — the head stub buffers calls until the island mounts. -->
-      <AppNotifications client:idle />
+           at idle — the head stub buffers calls until the island mounts.
+           rewardModal switches the island to its native reward-dialog
+           presentation for standard-shell routes. -->
+      <AppNotifications client:idle modal={rewardModal} />
     </slot>
 
     <script>
