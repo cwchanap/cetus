@@ -348,10 +348,12 @@ export class GameShellPage {
             if (!appeared) {
                 return
             }
-            // Identity of the active card: a queued next card re-opens the
-            // SAME dialog, so it must be told apart from the same card
-            // still exiting.
-            const before = await this.activeRewardCardName()
+            // Structural identity of THIS display: the island bumps the
+            // dialog's monotonic data-seq counter on every card
+            // activation. Display names can repeat across queued rewards,
+            // so a name comparison could never tell a queued re-open from
+            // the same card still exiting.
+            const before = await this.rewardDisplaySeq()
             // Both modal card kinds carry a visible Continue button and
             // both run the same dismissal path.
             await reward
@@ -363,14 +365,14 @@ export class GameShellPage {
             // it (a clock.runFor without an installed clock throws — there
             // the real timers finish the ramp on their own).
             await this.page.clock.runFor(1300).catch(() => undefined)
-            // Done when the dialog stays closed OR the active card changed
-            // (a queued card re-opened it before Playwright could observe
-            // the close) — never race the re-open.
+            // Done when the dialog stays closed OR a NEW display opened
+            // (the seq counter moved before the poll could observe the
+            // close) — never race the re-open.
             await expect
                 .poll(
                     async () =>
                         !(await reward.isVisible()) ||
-                        (await this.activeRewardCardName()) !== before,
+                        (await this.rewardDisplaySeq()) !== before,
                     { timeout: 10000 }
                 )
                 .toBe(true)
@@ -380,14 +382,12 @@ export class GameShellPage {
         }
     }
 
-    /** Accessible identity of the card currently shown in the reward
-     * dialog (achievement name span or challenge heading); null while no
-     * card is up. */
-    private async activeRewardCardName(): Promise<string | null> {
+    /** Monotonic display counter the island bumps on every card
+     * activation (presentational-only); null while the attribute is
+     * missing. */
+    private async rewardDisplaySeq(): Promise<string | null> {
         return this.rewardDialog()
-            .locator('[data-name], #challenge-name')
-            .first()
-            .textContent({ timeout: 500 })
+            .getAttribute('data-seq', { timeout: 500 })
             .catch(() => null)
     }
 

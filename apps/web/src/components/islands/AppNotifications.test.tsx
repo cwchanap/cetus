@@ -701,4 +701,114 @@ describe('AppNotifications modal reward presentation', () => {
     await advance(500)
     expect(rewardDialog().open).toBe(false)
   })
+
+  it('bumps the presentational data-seq display counter on every card', async () => {
+    render(<AppNotifications modal />)
+    act(() => {
+      bridge()([
+        achievement(),
+        achievement({ id: 'a2', name: 'Second specimen' }),
+      ])
+    })
+
+    expect(rewardDialog().dataset.seq).toBe('1')
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    })
+    // Entrance (rAF frame + 700ms), exit ramp (500ms), then the next
+    // card activates in the SAME dialog with the counter bumped again.
+    await advance(16)
+    await advance(700)
+    await advance(500)
+
+    expect(rewardDialog().dataset.seq).toBe('2')
+  })
+
+  it('unmount during the entrance ramp cancels the card: nothing further shows and no timers stay pending', async () => {
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason)
+    }
+    process.on('unhandledRejection', onUnhandled)
+    const showModal = vi.spyOn(HTMLDialogElement.prototype, 'showModal')
+    const { unmount } = render(<AppNotifications modal />)
+    act(() => {
+      bridge()([
+        achievement(),
+        achievement({ id: 'a2', name: 'Second specimen' }),
+      ])
+    })
+    // Card 1 shown; the entrance rAF has NOT fired yet — the fake-timer
+    // queue holds it plus the 5s auto-dismiss timer.
+    expect(showModal).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(2)
+    // A cancelled card must never complete its presentation (close).
+    const closeEvents: Event[] = []
+    rewardDialog().addEventListener('close', event => closeEvents.push(event))
+
+    unmount()
+    // Let the cancelled routines run to their exits.
+    await act(async () => {
+      await Promise.resolve()
+    })
+    await act(async () => {
+      vi.runAllTimers()
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    expect(vi.getTimerCount()).toBe(0)
+    // The queued card was NOT dequeued into the dead island.
+    expect(showModal).toHaveBeenCalledTimes(1)
+    expect(closeEvents).toEqual([])
+    expect(unhandled).toEqual([])
+    process.off('unhandledRejection', onUnhandled)
+    showModal.mockRestore()
+  })
+
+  it('unmount during the exit ramp cancels the card: nothing further shows and no timers stay pending', async () => {
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason)
+    }
+    process.on('unhandledRejection', onUnhandled)
+    const showModal = vi.spyOn(HTMLDialogElement.prototype, 'showModal')
+    const { unmount } = render(<AppNotifications modal />)
+    act(() => {
+      bridge()([
+        achievement(),
+        achievement({ id: 'a2', name: 'Second specimen' }),
+      ])
+    })
+    const closeEvents: Event[] = []
+    rewardDialog().addEventListener('close', event => closeEvents.push(event))
+    // Dismiss -> entrance completes -> the exit ramp timer is the only
+    // pending timer: this is the suspended-at-the-exit state.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    })
+    await advance(16)
+    await advance(700)
+    expect(vi.getTimerCount()).toBe(1)
+
+    unmount()
+    await act(async () => {
+      await Promise.resolve()
+    })
+    await act(async () => {
+      vi.runAllTimers()
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    expect(vi.getTimerCount()).toBe(0)
+    // The queued card was NOT dequeued into the dead island.
+    expect(showModal).toHaveBeenCalledTimes(1)
+    expect(closeEvents).toEqual([])
+    expect(unhandled).toEqual([])
+    process.off('unhandledRejection', onUnhandled)
+    showModal.mockRestore()
+  })
 })
