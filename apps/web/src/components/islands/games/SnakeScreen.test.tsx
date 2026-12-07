@@ -103,6 +103,15 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
 
   cleanup(): void {}
 
+  // Counts EFFECTIVE starts only: BaseGame invokes this hook after its
+  // active guard, so a double start that the guard swallowed never
+  // reaches it (the double-start test asserts on this counter).
+  onGameStartCount = 0
+
+  protected override onGameStart(): void {
+    this.onGameStartCount += 1
+  }
+
   // The D-pad calls this on the real SnakeGame; the island test only needs
   // to observe the call.
   changeDirection = vi.fn()
@@ -325,6 +334,68 @@ describe('SnakeScreen', () => {
     expect(
       screen.getByRole('heading', { level: 2, name: 'Paused' })
     ).toBeInTheDocument()
+  })
+
+  it('the Pause tool renders only while a pausable run is live', async () => {
+    // Idle (Start sheet): no Pause tool.
+    render(<SnakeScreen signedIn={false} />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    expect(
+      screen.queryByRole('button', { name: 'Pause' })
+    ).not.toBeInTheDocument()
+
+    // Running: the Pause tool appears.
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(screen.getByRole('button', { name: 'Pause' })).toBeInTheDocument()
+
+    // Finished (Results): gone again.
+    await stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    expect(
+      screen.queryByRole('button', { name: 'Pause' })
+    ).not.toBeInTheDocument()
+  })
+
+  it('the Pause tool is absent without the pausable capability', async () => {
+    // The mock closure reads the module-level stubGame at call time, so a
+    // nonpausable game swapped in before render drives the capability.
+    stubGame = new StubGame(GameID.SNAKE, {
+      duration: 60,
+      pausable: false,
+      resettable: true,
+      submitScore: submitScoreMock,
+    })
+    await renderStarted()
+    expect(stubGame.getState().isActive).toBe(true)
+    expect(
+      screen.queryByRole('button', { name: 'Pause' })
+    ).not.toBeInTheDocument()
+  })
+
+  it('a rapid double click on Start starts exactly one run', async () => {
+    render(<SnakeScreen signedIn={false} />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+
+    // Both clicks land: the game's active guard must swallow the second
+    // start so the run never double-starts (onGameStart fires only for an
+    // effective start, past the guard).
+    const start = screen.getByRole('button', { name: 'Start' })
+    fireEvent.click(start)
+    fireEvent.click(start)
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(stubGame.onGameStartCount).toBe(1)
+    expect(stubGame.getState().isActive).toBe(true)
   })
 
   it('renders the Help tool in every phase', async () => {
