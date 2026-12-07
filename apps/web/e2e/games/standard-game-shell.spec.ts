@@ -947,6 +947,10 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         // Results is deferred: NO game sheet dialog while the reward is
         // open.
         await shell.expectNoSheet()
+        // The run has ALREADY ended under the reward — the Results sheet
+        // below must be released by the reward's close, not by the death
+        // itself.
+        expect((await snakeState(page))?.isGameOver).toBe(true)
 
         await reward
             .getByRole('button', { name: 'Continue', exact: true })
