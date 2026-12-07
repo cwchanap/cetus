@@ -54,7 +54,7 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
   const rewardDialogRef = useRef<HTMLDialogElement | null>(null)
   const rewardContainerRef = useRef<HTMLDivElement | null>(null)
   const rewardBusyRef = useRef(false)
-  const rewardCancelledRef = useRef(false)
+  const rewardGenerationRef = useRef(0)
   const dismissRewardRef = useRef<(() => void) | null>(null)
   const rewardCardDoneRef = useRef<(() => void) | null>(null)
 
@@ -72,12 +72,16 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
     })
   }, [])
 
-  // Unmount releases the queue wait as CANCELLED: the drain below can
-  // then exit without dequeuing another reward into a dead island (a
-  // plain resolve would make it present the next card against nothing).
+  // Per-lifetime cancellation: cleanup invalidates the CURRENT generation
+  // and releases the queue wait, so an in-flight drain exits without
+  // dequeuing another reward into a dead island (a plain resolve would
+  // make it present the next card against nothing). A replayed mount
+  // (React Strict Mode: setup -> cleanup -> setup without unmounting)
+  // starts uncancelled — its drains capture the fresh generation, unlike
+  // a boolean flag that stayed true forever after the replay.
   useEffect(
     () => () => {
-      rewardCancelledRef.current = true
+      rewardGenerationRef.current += 1
       rewardCardDoneRef.current?.()
       rewardCardDoneRef.current = null
     },
@@ -89,8 +93,12 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
       return
     }
     rewardBusyRef.current = true
+    // Capture the generation at drain start: if this lifetime is
+    // invalidated mid-drain (unmount or a Strict Mode replay), the checks
+    // below go stale and the drain exits without dequeuing another reward.
+    const generation = rewardGenerationRef.current
     while (
-      !rewardCancelledRef.current &&
+      generation === rewardGenerationRef.current &&
       (achievementQueueRef.current.length > 0 ||
         challengeQueueRef.current.length > 0)
     ) {
@@ -100,7 +108,7 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
           kind: 'achievement',
           achievement: nextAchievement,
         })
-        if (rewardCancelledRef.current) {
+        if (generation !== rewardGenerationRef.current) {
           break
         }
       }
@@ -121,7 +129,7 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
               newLevel: isLast ? nextChallenge.newLevel : undefined,
             },
           })
-          if (rewardCancelledRef.current) {
+          if (generation !== rewardGenerationRef.current) {
             break
           }
         }
