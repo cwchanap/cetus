@@ -18,8 +18,11 @@ const FIELD_PLATE_GAMES = new Set([
 ])
 
 // Standard game shell pilots (HPA-1293) render the 56px GameBar: no "Home"
-// nav link — the CETUS wordmark is the way home (href="/").
-const SHELL_GAMES = new Set(['snake'])
+// nav link — the CETUS wordmark is the way home (href="/"). Mine Grid and
+// Circuit Hacker joined Snake as modal-Start pilots: their mandatory Start
+// sheet (showModal) gates the bar until a run starts, so the loop below
+// starts a run before clicking the wordmark for these games too.
+const SHELL_GAMES = new Set(['snake', 'mine_grid', 'circuit_hacker'])
 
 test.describe('Game catalog navigation', () => {
     test('every specimen card on the homepage navigates to its game page', async ({
@@ -51,6 +54,16 @@ test.describe('Game catalog navigation', () => {
         // (pre-existing slowness, surfaced by HPA-1293's pilot addition);
         // the assertions themselves are unchanged.
         test.slow()
+        // Shell pilots start a LIVE run before leaving via the wordmark; the
+        // run's beforeunload guard opens a dialog a real user confirms. One
+        // persistent accept handler for the whole loop: page.once() drops the
+        // LAST dialog handler the moment it fires and Playwright then force-
+        // closes the still-open dialog — racing the in-flight accept() ("Cannot
+        // accept dialog which is already handled") and canceling the
+        // navigation (surfaced when Mine Grid joined this branch).
+        page.on('dialog', dialog => {
+            void dialog.accept().catch(() => undefined)
+        })
         for (const game of NAV_TARGETS) {
             await page.goto(game.url)
             if (FIELD_PLATE_GAMES.has(game.id)) {
@@ -77,9 +90,6 @@ test.describe('Game catalog navigation', () => {
                 await expect(
                     page.locator('dialog[data-game-sheet]')
                 ).toBeHidden()
-                page.once('dialog', dialog => {
-                    void dialog.accept()
-                })
                 await page.getByRole('link', { name: 'C CETUS' }).click()
                 await expect(page).toHaveURL('/')
             } else {

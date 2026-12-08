@@ -122,19 +122,29 @@ export class GameShellPage {
     /**
      * Geometry gate: the bar is exactly `barHeight` tall; the board is
      * square, fully inside the viewport, and clear of the HUD above and
-     * the dock below.
+     * the dock below. Games without a dock (Circuit Hacker is purely
+     * click-driven) pass `requireDock: false` — the dock-related boxes
+     * and constraints are then skipped instead of failing on a null box.
      */
-    async expectGeometry({ barHeight }: { barHeight: number }) {
+    async expectGeometry({
+        barHeight,
+        requireDock = true,
+    }: {
+        barHeight: number
+        requireDock?: boolean
+    }) {
         const viewport = this.page.viewportSize()
         requireViewport(viewport)
         const bar = await this.bar.boundingBox()
         const hud = await this.hud.boundingBox()
         const board = await this.boardHost.boundingBox()
-        const dock = await this.dock.boundingBox()
+        const dock = requireDock ? await this.dock.boundingBox() : null
         requireBox(bar, 'GameBar is rendered')
         requireBox(hud, 'HUD is rendered')
         requireBox(board, 'board host is rendered')
-        requireBox(dock, 'dock is rendered')
+        if (requireDock) {
+            requireBox(dock, 'dock is rendered')
+        }
         expect(bar.height, 'GameBar height').toBe(barHeight)
         expect(
             Math.abs(board.width - board.height),
@@ -145,7 +155,11 @@ export class GameShellPage {
         expect(board.x + board.width).toBeLessThanOrEqual(viewport.width)
         expect(board.y + board.height).toBeLessThanOrEqual(viewport.height)
         expect(board.y).toBeGreaterThanOrEqual(hud.y + hud.height)
-        expect(board.y + board.height).toBeLessThanOrEqual(dock.y)
+        // `dock` is non-null exactly when requireDock held (asserted above);
+        // a dock-less shell (Circuit Hacker) skips the constraint.
+        if (dock) {
+            expect(board.y + board.height).toBeLessThanOrEqual(dock.y)
+        }
     }
 
     /**
