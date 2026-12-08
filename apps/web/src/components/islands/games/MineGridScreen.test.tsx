@@ -8,7 +8,13 @@ import {
   afterEach,
 } from 'vitest'
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import {
   BaseGame,
   type BaseGameConfig,
@@ -17,27 +23,69 @@ import {
 } from '@cetus/games'
 import { GameID } from '@cetus/shared/games'
 import type {
+  MineGridCell,
   MineGridDifficulty,
   MineGridStats,
 } from '@cetus/games/mine-grid/types'
+import { installDialogStubs } from '@/test/dialog-stubs'
 
-const { initMineGridGameFrameworkMock } = vi.hoisted(() => ({
+const {
+  initMineGridGameFrameworkMock,
+  recordsClient,
+  captureBestBaselineMock,
+} = vi.hoisted(() => ({
   initMineGridGameFrameworkMock: vi.fn(),
+  recordsClient: {
+    getBestScore: vi.fn(),
+    getLeaderboard: vi.fn(),
+  },
+  captureBestBaselineMock: vi.fn(),
 }))
-
-const setActionModeMock = vi.fn()
-const selectDifficultyMock = vi.fn()
 
 vi.mock('@/lib/games/mine-grid/initFramework', () => ({
   initMineGridGameFramework: initMineGridGameFrameworkMock,
 }))
 
+// The island's records hook builds its default client from this factory;
+// tests observe fetches through the shared fake and keep every real
+// fetch/HTTP behavior out of jsdom.
+vi.mock('@cetus/api-client/api-client', async importOriginal => {
+  const actual =
+    await importOriginal<typeof import('@cetus/api-client/api-client')>()
+  return { ...actual, createApiClient: () => recordsClient }
+})
+
+// Spy wrapper around the real captureBestBaseline: the shared records
+// hook calls it when the island's Start handler invokes captureBaseline.
+vi.mock('@/components/games/standard/useGameRecords', async importOriginal => {
+  const actual =
+    await importOriginal<
+      typeof import('@/components/games/standard/useGameRecords')
+    >()
+  return {
+    ...actual,
+    captureBestBaseline: (
+      best: Parameters<typeof actual.captureBestBaseline>[0]
+    ) => {
+      captureBestBaselineMock(best)
+      return actual.captureBestBaseline(best)
+    },
+  }
+})
+
 import MineGridScreen from './MineGridScreen'
+
+const setActionModeMock = vi.fn()
+const selectDifficultyMock = vi.fn()
 
 // Minimal portable BaseGame stub (same shape as the app-core tests): real
 // lifecycle/event machinery, no DOM — the mocked initializer hands it to the
 // island and the session adapter drives it for real.
 class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
+  // Mirrors the real game's retained preset: newGame() updates
+  // config.preset and every reset re-derives the state from it.
+  currentDifficulty: MineGridDifficulty = 'medium'
+
   createInitialState(): BaseGameState {
     return {
       score: 0,
@@ -46,10 +94,15 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
       isPaused: false,
       isGameOver: false,
       gameStarted: false,
-      // Mine-Grid-projected fields the island's projector reads.
-      difficulty: 'medium',
+      // Mine-Grid-projected fields the island's projector reads (real
+      // MineGridState shape: 'playing' until the run ends). The ?? keeps
+      // the first construction safe: the base constructor runs BEFORE the
+      // currentDifficulty field initializer.
+      difficulty: this.currentDifficulty ?? 'medium',
+      result: 'playing',
       flagsPlaced: 0,
       revealedSafeCells: 0,
+      board: [] as MineGridCell[][],
     } as BaseGameState
   }
 
@@ -76,7 +129,22 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
 }
 
 type WindowWithMineGridGame = Window & {
-  mineGridGame?: { cleanup: () => void }
+  mineGridGame?: {
+    cleanup: () => void
+    getResult?: () => { score: number; saveStatus?: string } | null
+  }
+}
+
+function makeBoard(cells: Partial<MineGridCell>[][]): MineGridCell[][] {
+  return cells.map(row =>
+    row.map(cell => ({
+      hasMine: false,
+      adjacentMines: 0,
+      revealed: false,
+      flagged: false,
+      ...cell,
+    }))
+  )
 }
 
 function mutateState(
@@ -85,6 +153,8 @@ function mutateState(
     difficulty: MineGridDifficulty
     flagsPlaced: number
     revealedSafeCells: number
+    timeRemaining: number
+    board: MineGridCell[][]
   }>
 ): void {
   const state = (
@@ -102,17 +172,62 @@ function mutateState(
   ).emit('state-change', { state: game.getState() })
 }
 
+function sheetDialog(): HTMLDialogElement {
+  const dialog = document.querySelector('dialog[data-game-sheet]')
+  if (!dialog) {
+    throw new Error('sheet dialog missing')
+  }
+  return dialog as HTMLDialogElement
+}
+
+function boardHost(): HTMLElement {
+  const host = document.querySelector('.std-board-host')
+  if (!host) {
+    throw new Error('board host missing')
+  }
+  return host as HTMLElement
+}
+
+async function renderReady(signedIn = false) {
+  const view = render(<MineGridScreen signedIn={signedIn} />)
+  await waitFor(() => {
+    expect(initMineGridGameFrameworkMock).toHaveBeenCalledTimes(1)
+  })
+  // The session commits a tick after init resolves — wait, never assume.
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+  })
+  return view
+}
+
+async function renderStarted(signedIn = false) {
+  const view = await renderReady(signedIn)
+  fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+  await waitFor(() => {
+    expect(sheetDialog().open).toBe(false)
+    expect(boardHost()).toHaveFocus()
+  })
+  return view
+}
+
 describe('MineGridScreen', () => {
   let stubGame: StubGame
   let cleanupMock: Mock
+  let submitScoreMock: Mock
+  let restoreDialogStubs: () => void
 
   beforeEach(() => {
     vi.clearAllMocks()
+    recordsClient.getBestScore.mockReset()
+    recordsClient.getLeaderboard.mockReset()
+    captureBestBaselineMock.mockReset()
+    restoreDialogStubs = installDialogStubs()
+    submitScoreMock = vi.fn(async () => ({ success: true }))
     stubGame = new StubGame(GameID.MINE_GRID, {
       duration: 300,
       pausable: false,
       resettable: true,
-      submitScore: vi.fn(async () => ({ success: true })),
+      submitScore: submitScoreMock,
     })
     cleanupMock = vi.fn()
     setActionModeMock.mockClear()
@@ -125,369 +240,409 @@ describe('MineGridScreen', () => {
       selectDifficulty: selectDifficultyMock,
       cleanup: cleanupMock,
       getState: () => stubGame.getState(),
+      restart: () => stubGame.reset(),
     })
   })
 
   afterEach(() => {
     // Stops any timer interval a test started.
     stubGame?.destroy()
+    restoreDialogStubs()
+    document.body.innerHTML = ''
   })
 
-  it('mounts the initializer on the ref host element and publishes the debug handle', async () => {
-    const { container } = render(<MineGridScreen />)
+  it('mounts the initializer on the shell board host and publishes the debug handle', async () => {
+    const { container } = render(<MineGridScreen signedIn={false} />)
 
-    // SSR/host markup keeps the frozen e2e selectors.
-    const host = container.querySelector('#mine-grid-container')
+    // The shell's square host keeps the ref; the frozen grid host id and
+    // its accessible grid name render with the board.
+    const host = container.querySelector('.std-board-host')
     expect(host).not.toBeNull()
-    expect(container.querySelector('#mine-grid-board')).not.toBeNull()
-    for (const id of [
-      'easy-btn',
-      'medium-btn',
-      'hard-btn',
-      'reveal-mode-btn',
-      'flag-mode-btn',
-    ]) {
-      expect(container.querySelector(`#${id}`)).not.toBeNull()
-    }
-    // The difficulty AND mode buttons start disabled: the initializer
-    // mounts only after its async mount, and an eager pre-init selection
-    // would desync React from the initializer's Reveal default. React
-    // enables them as soon as the initializer handle has resolved.
-    for (const id of [
-      'easy-btn',
-      'medium-btn',
-      'hard-btn',
-      'reveal-mode-btn',
-      'flag-mode-btn',
-    ]) {
-      expect(container.querySelector(`#${id}`)).toBeDisabled()
-    }
+    const grid = container.querySelector('#mine-grid-board')
+    expect(grid).not.toBeNull()
+    expect(grid).toHaveAttribute('role', 'grid')
+    expect(grid).toHaveAttribute('aria-label', 'Mine Grid board')
 
     await waitFor(() => {
       expect(initMineGridGameFrameworkMock).toHaveBeenCalledTimes(1)
     })
     expect(initMineGridGameFrameworkMock).toHaveBeenCalledWith(host)
     expect((window as WindowWithMineGridGame).mineGridGame).toBeDefined()
-    await waitFor(() => {
-      expect(container.querySelector('#easy-btn')).toBeEnabled()
-      expect(container.querySelector('#reveal-mode-btn')).toBeEnabled()
-      expect(container.querySelector('#flag-mode-btn')).toBeEnabled()
-    })
   })
 
-  it('renders the idle HUD projection byte-equal to the legacy spans', async () => {
-    const { container } = render(<MineGridScreen />)
+  it('shows the Start sheet first: default Medium, controls disabled until ready', async () => {
+    render(<MineGridScreen signedIn={false} />)
 
-    expect(container.querySelector('#score')?.textContent).toBe('0')
-    expect(container.querySelector('#time-remaining')?.textContent).toBe('300')
-    expect(container.querySelector('#difficulty')?.textContent).toBe('Medium')
-    expect(container.querySelector('#flags')?.textContent).toBe('0')
-    expect(container.querySelector('#safe-progress')?.textContent).toBe(
-      '0 / 85'
+    const dialog = sheetDialog()
+    expect(dialog.open).toBe(true)
+    expect(dialog).toHaveAttribute('data-sheet', 'start')
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Mine Grid' })
+    ).toBeInTheDocument()
+    // Exactly three concise rules.
+    expect(screen.getAllByRole('listitem')).toHaveLength(3)
+    expect(screen.getByText('Best · —')).toBeInTheDocument()
+
+    const medium = screen.getByRole('radio', { name: 'Medium · 10×10' })
+    expect(medium).toBeChecked()
+    expect(screen.getByRole('radio', { name: 'Easy · 8×8' })).not.toBeChecked()
+    // Disabled until the async mount resolves — an eager selection would
+    // be silently lost.
+    expect(medium).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Start' })).toBeDisabled()
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    expect(screen.getByRole('radio', { name: 'Medium · 10×10' })).toBeEnabled()
+  })
+
+  it('surfaces fatal init errors with a Retry that re-runs initialization', async () => {
+    initMineGridGameFrameworkMock.mockResolvedValue(undefined)
+    render(<MineGridScreen signedIn={false} />)
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toBeInTheDocument()
+    })
+    expect(screen.getByRole('button', { name: 'Start' })).toBeDisabled()
+
+    initMineGridGameFrameworkMock.mockImplementation(
+      async (container: HTMLElement) => {
+        void container
+        return {
+          game: stubGame,
+          renderer: {},
+          cleanup: cleanupMock,
+          restart: () => stubGame.reset(),
+          getState: () => stubGame.getState(),
+          setActionMode: setActionModeMock,
+          selectDifficulty: selectDifficultyMock,
+        }
+      }
     )
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    expect(initMineGridGameFrameworkMock).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it('starts the run through session actions; no end/pause buttons exist', async () => {
-    const { container } = render(<MineGridScreen />)
-    await waitFor(() => {
-      expect(initMineGridGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
+  it('Start closes the dialog, focuses the board host and runs', async () => {
+    const { container } = await renderStarted()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
-
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-      expect(container.querySelector('#start-btn')).toHaveStyle({
-        display: 'none',
-      })
-    })
-    expect(screen.getByRole('button', { name: 'Reset' })).toBeVisible()
-    expect(screen.queryByRole('button', { name: 'End Game' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull()
+    expect(stubGame.getState().isActive).toBe(true)
+    expect(stubGame.getState().gameStarted).toBe(true)
+    expect(container.querySelector('.std-board-host')).toHaveFocus()
   })
 
-  it('selects difficulty through the handle; React owns aria-pressed', async () => {
-    const { container } = render(<MineGridScreen />)
-    await waitFor(() => {
-      expect(initMineGridGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
+  it('selecting Hard while idle calls selectDifficulty and updates denominators + timer', async () => {
+    const { container } = await renderReady()
+
     selectDifficultyMock.mockImplementation(
       (difficulty: MineGridDifficulty) => {
-        mutateState(stubGame, { difficulty })
+        // game.newGame updates the retained preset, then resets from it.
+        stubGame.currentDifficulty = difficulty
+        mutateState(stubGame, {
+          difficulty,
+          timeRemaining: 600,
+        })
         return true
       }
     )
 
-    fireEvent.click(container.querySelector('#easy-btn') as HTMLButtonElement)
+    fireEvent.click(screen.getByRole('radio', { name: 'Hard · 12×12' }))
 
-    expect(selectDifficultyMock).toHaveBeenCalledWith('easy')
+    expect(selectDifficultyMock).toHaveBeenCalledTimes(1)
+    expect(selectDifficultyMock).toHaveBeenCalledWith('hard')
     await waitFor(() => {
-      expect(container.querySelector('#difficulty')?.textContent).toBe('Easy')
+      expect(screen.getByRole('radio', { name: 'Hard · 12×12' })).toBeChecked()
     })
-    expect(container.querySelector('#easy-btn')).toHaveAttribute(
-      'aria-pressed',
-      'true'
+    // HUD denominators follow the hard preset (12×12, 24 mines, 120 safe).
+    expect(container.querySelector('#mine-grid-flags')?.textContent).toBe(
+      '0/24'
     )
-    expect(container.querySelector('#medium-btn')).toHaveAttribute(
-      'aria-pressed',
-      'false'
+    expect(container.querySelector('#mine-grid-safe')?.textContent).toBe(
+      '0/120'
+    )
+    // Timer display and fraction: 600s remaining of the 600s duration.
+    expect(container.querySelector('#mine-grid-time')?.textContent).toBe(
+      '10:00'
+    )
+    expect(container.querySelector('.std-tbar')).toHaveAttribute(
+      'aria-valuenow',
+      '100'
     )
   })
 
-  it('disables the difficulty buttons while a run is live', async () => {
-    const { container } = render(<MineGridScreen />)
-    await waitFor(() => {
-      expect(initMineGridGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
-    await waitFor(() => {
-      expect(container.querySelector('#easy-btn')).toBeEnabled()
-    })
+  it('the difficulty option is unreachable and ignored while a run is live', async () => {
+    await renderStarted()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-    })
-
-    for (const id of ['easy-btn', 'medium-btn', 'hard-btn']) {
-      expect(container.querySelector(`#${id}`)).toBeDisabled()
-    }
+    // The option lives only on the (closed) Start sheet while running;
+    // nothing can reach selectDifficulty mid-run.
+    expect(screen.queryByRole('radio', { name: 'Hard · 12×12' })).toBeNull()
+    expect(selectDifficultyMock).not.toHaveBeenCalled()
   })
 
-  it('switches the action mode through the handle; React owns aria-pressed', async () => {
-    const { container } = render(<MineGridScreen />)
-    await waitFor(() => {
-      expect(initMineGridGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
+  it('the dock calls setActionMode and toggles aria-pressed', async () => {
+    const { container } = await renderStarted()
 
-    fireEvent.click(
-      container.querySelector('#flag-mode-btn') as HTMLButtonElement
-    )
+    const flag = screen.getByRole('button', { name: 'Flag' })
+    const reveal = screen.getByRole('button', { name: 'Reveal' })
+    expect(reveal).toBeEnabled()
+    expect(flag).toBeEnabled()
+
+    fireEvent.click(flag)
     expect(setActionModeMock).toHaveBeenCalledWith('flag')
-    expect(container.querySelector('#flag-mode-btn')).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    )
-    expect(container.querySelector('#reveal-mode-btn')).toHaveAttribute(
-      'aria-pressed',
-      'false'
-    )
+    expect(flag).toHaveAttribute('aria-pressed', 'true')
+    expect(reveal).toHaveAttribute('aria-pressed', 'false')
 
-    fireEvent.click(
-      container.querySelector('#reveal-mode-btn') as HTMLButtonElement
-    )
+    fireEvent.click(reveal)
     expect(setActionModeMock).toHaveBeenCalledWith('reveal')
-    expect(container.querySelector('#reveal-mode-btn')).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    )
-    expect(container.querySelector('#flag-mode-btn')).toHaveAttribute(
-      'aria-pressed',
-      'false'
-    )
+    expect(reveal).toHaveAttribute('aria-pressed', 'true')
+    expect(flag).toHaveAttribute('aria-pressed', 'false')
+    expect(container.querySelector('.std-dock')).not.toBeNull()
   })
 
-  it('ignores mode clicks before initialization', () => {
-    const { container } = render(<MineGridScreen />)
+  it('the dock is disabled unless running and unobscured', async () => {
+    render(<MineGridScreen signedIn={false} />)
+    // Idle with the Start sheet open: disabled.
+    expect(screen.getByRole('button', { name: 'Flag' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Reveal' })).toBeDisabled()
 
-    // Disabled pre-init (see the mount test); fireEvent still reaches a
-    // disabled button's handler, so the switchActionMode guard is what
-    // keeps this a real no-op instead of a stale selection.
-    fireEvent.click(
-      container.querySelector('#flag-mode-btn') as HTMLButtonElement
-    )
+    await renderStartedOnly()
 
-    expect(setActionModeMock).not.toHaveBeenCalled()
-    expect(container.querySelector('#flag-mode-btn')).toHaveAttribute(
-      'aria-pressed',
-      'false'
-    )
-    expect(container.querySelector('#reveal-mode-btn')).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    )
-  })
+    expect(screen.getByRole('button', { name: 'Flag' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Reveal' })).toBeEnabled()
 
-  it('restores Reveal mode when the session returns to idle', async () => {
-    const { container } = render(<MineGridScreen />)
+    // Obscured by the Help sheet (Mine Grid never pauses): disabled.
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
     await waitFor(() => {
-      expect(initMineGridGameFrameworkMock).toHaveBeenCalledTimes(1)
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
     })
+    expect(screen.getByRole('button', { name: 'Flag' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Reveal' })).toBeDisabled()
+  })
 
-    fireEvent.click(
-      container.querySelector('#flag-mode-btn') as HTMLButtonElement
-    )
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
+  /** Render + start without re-asserting dock state (shared helper). */
+  async function renderStartedOnly() {
     await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+  }
+
+  it('Help from the board does NOT pause and shows the time-keeps-running note', async () => {
+    await renderStarted()
+
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+      expect(sheetDialog().open).toBe(true)
+    })
+    // Nonpausable: the run keeps running behind the sheet.
+    expect(stubGame.getState().isActive).toBe(true)
+    expect(stubGame.getState().isPaused).toBe(false)
+    expect(screen.getByText('Time keeps running while this sheet is open.'))
+    // Accordion: Rules expanded, Scoring and Controls collapsed.
+    const details = document.querySelectorAll('details')
+    expect(details).toHaveLength(3)
+    expect(details[0].querySelector('summary')).toHaveTextContent('Rules')
+    expect(details[0]).toHaveAttribute('open')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+      // Still running — never paused, so back needs no resume.
       expect(stubGame.getState().isActive).toBe(true)
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
-    await waitFor(() => {
-      expect(stubGame.getState().gameStarted).toBe(false)
-    })
-
-    expect(container.querySelector('#reveal-mode-btn')).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    )
-    expect(container.querySelector('#flag-mode-btn')).toHaveAttribute(
-      'aria-pressed',
-      'false'
-    )
+    expect(boardHost()).toHaveFocus()
   })
 
-  it('restores Reveal on replay through Start without an idle render', async () => {
-    const { container } = render(<MineGridScreen />)
-    await waitFor(() => {
-      expect(initMineGridGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
+  it('Records from the board does not pause', async () => {
+    recordsClient.getLeaderboard.mockResolvedValue({ leaderboard: [] })
+    await renderStarted()
 
-    fireEvent.click(
-      container.querySelector('#flag-mode-btn') as HTMLButtonElement
-    )
-    expect(container.querySelector('#flag-mode-btn')).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    )
+    fireEvent.click(screen.getByRole('button', { name: 'Records' }))
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
     await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+      expect(sheetDialog().open).toBe(true)
     })
-    stubGame.end()
-    await waitFor(() => {
-      expect(stubGame.getState().isGameOver).toBe(true)
-    })
+    expect(stubGame.getState().isActive).toBe(true)
+    expect(stubGame.getState().isPaused).toBe(false)
 
-    // Replay: start() clears the finished run and starts synchronously,
-    // so React jumps finished → running without committing the idle
-    // snapshot — the explicit replay reset (not the idle effect) must
-    // mirror the initializer's Reveal restore.
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
     await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-      expect(stubGame.getState().isGameOver).toBe(false)
+      expect(sheetDialog().open).toBe(false)
     })
-    expect(container.querySelector('#flag-mode-btn')).toHaveAttribute(
-      'aria-pressed',
-      'false'
-    )
-    expect(container.querySelector('#reveal-mode-btn')).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    )
+    expect(stubGame.getState().isActive).toBe(true)
   })
 
-  it('projects difficulty/flag/safe mutations into the stats spans', async () => {
-    const { container } = render(<MineGridScreen />)
-    await waitFor(() => {
-      expect(initMineGridGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
+  it('finishing opens Results with the outcome and the three stats incl. terminal correctFlags', async () => {
+    const { container } = await renderStarted()
 
+    stubGame.addScore(7, 'test')
+    // Board state at the terminal position: two correctly flagged mines.
     mutateState(stubGame, {
-      difficulty: 'easy',
-      flagsPlaced: 3,
-      revealedSafeCells: 5,
+      revealedSafeCells: 2,
+      board: makeBoard([
+        [{ hasMine: true, flagged: true }, { revealed: true }],
+        [{ hasMine: true, flagged: true }, { revealed: true }],
+      ]),
     })
+    await stubGame.end()
 
     await waitFor(() => {
-      expect(container.querySelector('#difficulty')?.textContent).toBe('Easy')
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+      expect(sheetDialog().open).toBe(true)
     })
-    expect(container.querySelector('#flags')?.textContent).toBe('3')
-    expect(container.querySelector('#safe-progress')?.textContent).toBe(
-      '5 / 56'
+    // The outcome heading mapping is preserved (mine → Mine Detonated).
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Mine Detonated' })
+    ).toBeInTheDocument()
+    expect(document.querySelector('#final-score')?.textContent).toBe('7')
+    expect(screen.getByText('Safe cells')).toBeInTheDocument()
+    expect(screen.getByText('Correct flags')).toBeInTheDocument()
+    // Both projected stats read 2 (safe revealed, correct flags).
+    expect(screen.getAllByText('2')).toHaveLength(2)
+    expect(screen.getByText('Time left')).toBeInTheDocument()
+    // Timer value is retained until reset.
+    expect(container.textContent).toContain('05:00')
+    expect(screen.queryByRole('button', { name: 'Play again' })).toBeEnabled()
+  })
+
+  it('Play again returns to Start: idle, not auto-started, mode Reveal, difficulty retained', async () => {
+    await renderReady()
+    selectDifficultyMock.mockImplementation(
+      (difficulty: MineGridDifficulty) => {
+        stubGame.currentDifficulty = difficulty
+        mutateState(stubGame, { difficulty, timeRemaining: 600 })
+        return true
+      }
+    )
+    fireEvent.click(screen.getByRole('radio', { name: 'Hard · 12×12' }))
+    await waitFor(() => {
+      expect(screen.getByRole('radio', { name: 'Hard · 12×12' })).toBeChecked()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Flag' }))
+    expect(screen.getByRole('button', { name: 'Flag' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+
+    await stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
+
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+      expect(sheetDialog().open).toBe(true)
+    })
+    // Idle, never auto-started.
+    expect(stubGame.getState().isActive).toBe(false)
+    expect(stubGame.getState().gameStarted).toBe(false)
+    expect(stubGame.getState().isGameOver).toBe(false)
+    // Difficulty tier retained through the reset.
+    expect(screen.getByRole('radio', { name: 'Hard · 12×12' })).toBeChecked()
+    // Action mode reset to Reveal.
+    expect(screen.getByRole('button', { name: 'Reveal' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    expect(screen.getByRole('button', { name: 'Flag' })).toHaveAttribute(
+      'aria-pressed',
+      'false'
     )
   })
 
-  it('opens the overlay with the structured result stats after ending', async () => {
-    render(<MineGridScreen />)
-    await waitFor(() => {
-      expect(initMineGridGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
+  it('has no Pause tool and no End run tool in any phase', async () => {
+    await renderReady()
+    expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'End Game' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'End run' })).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
     await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
+      expect(sheetDialog().open).toBe(false)
     })
-    stubGame.end()
+    expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'End Game' })).toBeNull()
 
-    const overlay = document.querySelector('#game-over-overlay')
+    await stubGame.end()
     await waitFor(() => {
-      expect(overlay).not.toHaveClass('hidden')
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
-    expect(document.querySelector('#game-over-title')?.textContent).toBe(
-      'MINE DETONATED'
-    )
-    expect(document.querySelector('#final-score')?.textContent).toBe('0')
-    expect(document.querySelector('#final-outcome')?.textContent).toBe(
-      'Mine Detonated'
-    )
-    expect(document.querySelector('#final-difficulty')?.textContent).toBe(
-      'Easy'
-    )
-    expect(document.querySelector('#final-time')?.textContent).toBe('00:08')
-    expect(document.querySelector('#final-incorrect-flags')?.textContent).toBe(
-      '1'
-    )
+    expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'End Game' })).toBeNull()
   })
 
-  it('replays from the overlay play-again button through one session reset', async () => {
-    render(<MineGridScreen />)
-    await waitFor(() => {
-      expect(initMineGridGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
-
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-    })
-    stubGame.end()
-    await waitFor(() => {
-      expect(stubGame.getState().isGameOver).toBe(true)
-    })
-
-    const resetSpy = vi.spyOn(stubGame, 'reset')
-    fireEvent.click(
-      document.querySelector('#play-again-btn') as HTMLButtonElement
-    )
-
-    // One reset per click: restart()+actions.reset() used to reset twice.
-    expect(resetSpy).toHaveBeenCalledTimes(1)
-    await waitFor(() => {
-      expect(stubGame.getState().isGameOver).toBe(false)
-      expect(stubGame.getState().isActive).toBe(false)
-    })
-    await waitFor(() => {
-      expect(document.querySelector('#game-over-overlay')).toHaveClass('hidden')
-    })
+  it('wires exactly one end listener while mounted (single toast owner)', async () => {
+    await renderReady()
+    // The session adapter owns the only 'end' listener the island creates;
+    // the toast forwarder is attached once inside the real initializer
+    // (asserted there), never duplicated on the island side.
+    expect(stubGame.listenerCount('end')).toBe(1)
   })
 
-  it('resets through the Reset button', async () => {
-    render(<MineGridScreen />)
-    await waitFor(() => {
-      expect(initMineGridGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
+  it('getResult() returns null before finish and a shallow copy after', async () => {
+    await renderStarted()
+    const handle = (window as WindowWithMineGridGame).mineGridGame
+    expect(typeof handle?.getResult).toBe('function')
+    expect(handle?.getResult?.()).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
+    stubGame.addScore(15, 'test')
+    await stubGame.end()
     await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
+    expect(handle?.getResult?.()).toMatchObject({
+      score: 15,
+      saveStatus: 'saved',
+    })
+    // Shallow copy per call: a debug caller cannot mutate the cached
+    // result the app reads.
+    const first = handle?.getResult?.()
+    expect(handle?.getResult?.()).not.toBe(first)
+  })
 
-    const resetSpy = vi.spyOn(stubGame, 'reset')
-    fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
-
-    // One reset per click: restart()+actions.reset() used to reset twice.
-    expect(resetSpy).toHaveBeenCalledTimes(1)
+  it('signed-in Start shows the known best and results render the record line', async () => {
+    recordsClient.getBestScore.mockResolvedValue({ bestScore: 120 })
+    render(<MineGridScreen signedIn />)
     await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(false)
-      expect(stubGame.getState().gameStarted).toBe(false)
+      expect(screen.getByText('Best · 120')).toBeInTheDocument()
     })
+    expect(recordsClient.getBestScore).toHaveBeenCalledWith('mine_grid')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    stubGame.addScore(5, 'test')
+    await stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    await waitFor(() => {
+      expect(screen.getByText('Previous best: 120')).toBeInTheDocument()
+    })
+    expect(screen.queryByText('New best')).not.toBeInTheDocument()
   })
 
   it('cleans up listeners, debug handle and initializer on unmount', async () => {
-    const { unmount } = render(<MineGridScreen />)
-    await waitFor(() => {
-      expect(initMineGridGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
+    const { unmount } = await renderReady()
 
     unmount()
 
@@ -498,5 +653,35 @@ describe('MineGridScreen', () => {
     expect(stubGame.listenerCount('start')).toBe(0)
     expect(stubGame.listenerCount('end')).toBe(0)
     expect(stubGame.listenerCount('state-change')).toBe(0)
+  })
+
+  it('the Start sheet opens Help and Records; Back returns to Start', async () => {
+    recordsClient.getLeaderboard.mockResolvedValue({ leaderboard: [] })
+    await renderReady()
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'How to play' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    expect(screen.getByRole('button', { name: 'Back' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Records' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+    expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
   })
 })
