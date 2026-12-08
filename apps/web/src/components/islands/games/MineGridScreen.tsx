@@ -260,21 +260,23 @@ export default function MineGridScreen({ signedIn }: { signedIn: boolean }) {
       phase: snapshot.status,
     })
 
-  // Start and Retry share one sequence — captureBaseline → start →
-  // `started`. A thrown start keeps the Start sheet open with an
-  // actionable Retry: BaseGame marks the run active before its own
-  // callbacks run, so if the game reports itself active after the throw
-  // it is reset to idle first — the retry is then a clean start.
+  // Start and Retry share one sequence — captureBaseline → reset → start
+  // → `started`. The reset is UNCONDITIONAL: a thrown start can leave a
+  // half-started run (BaseGame marks it active before the step that
+  // throws — e.g. the timer start — and the failure may emit no event, so
+  // the session's cached snapshot still reports idle and cannot be
+  // probed); reset() on an already-idle game is a harmless no-op (it
+  // recreates the initial state and re-emits idle). Retry and the initial
+  // start share one catch, so a throwing reset cannot escape before the
+  // error is set — the sheet keeps its actionable Retry.
   const handleStart = () => {
     // The hook snapshots the pre-run best from its freshness verdict;
     // the value is computed here, BEFORE the run begins.
     captureBaseline()
     try {
+      actions.reset()
       actions.start()
     } catch {
-      if (session !== null && session.getCachedSnapshot().status !== 'idle') {
-        actions.reset()
-      }
       setStartError(true)
       return
     }
@@ -398,8 +400,14 @@ export default function MineGridScreen({ signedIn }: { signedIn: boolean }) {
             signedIn={signedIn}
             best={signedIn ? best : null}
             leaderboard={leaderboard}
-            // Nonpausable: time keeps running while the sheet is open.
-            note="Time keeps running while this sheet is open."
+            // Nonpausable: the clock keeps going behind the sheet — warn
+            // only while a run is actually live (Records also opens from
+            // Start/Results where it is not).
+            note={
+              running
+                ? 'Time keeps running while this sheet is open.'
+                : undefined
+            }
             onBack={() => send({ type: 'back' })}
           />
         )
