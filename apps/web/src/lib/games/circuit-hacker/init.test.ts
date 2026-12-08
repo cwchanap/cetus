@@ -60,6 +60,28 @@ vi.mock('@cetus/games/circuit-hacker/utils', async importOriginal => {
     }
 })
 
+// Seed the puzzle generator: every start() rebuilds the SAME board per
+// difficulty, so board-dependent tests (the boundary tap scan) are
+// deterministic and cannot flake on a random board that happens to
+// complete mid-scan.
+vi.mock('@cetus/games/circuit-hacker/generator', async importOriginal => {
+    const actual =
+        await importOriginal<
+            typeof import('@cetus/games/circuit-hacker/generator')
+        >()
+    return {
+        ...actual,
+        generatePuzzle: (
+            config: Parameters<typeof actual.generatePuzzle>[0]
+        ) => {
+            let s = 20261204 >>> 0
+            const rng = () =>
+                (s = (s * 1664525 + 1013904223) >>> 0) / 0xffffffff
+            return actual.generatePuzzle(config, rng)
+        },
+    }
+})
+
 const saveGameScore = vi.fn().mockResolvedValue(undefined)
 vi.mock('@/lib/services/scoreService', () => ({
     submitScore: vi
@@ -605,7 +627,7 @@ describe('initializeCircuitHackerGame', () => {
         ['hard', 9],
         ['expert', 11],
     ] as const)(
-        'maps 1px-inside-the-edge taps through a bordered, scaled canvas to the tapped cell (%s, 360px wrapper)',
+        'maps 1px-inside-the-edge taps (all four edges) through a bordered, scaled canvas to the tapped cell (%s, 360px wrapper)',
         async (difficulty, cells) => {
             const container = setupDom()
             const onRotation = vi.fn()
@@ -627,8 +649,7 @@ describe('initializeCircuitHackerGame', () => {
             const BOARD_Y = 30
             const scale = DISPLAY / (cells * CELL_SIZE)
 
-            const applyGeometryMocks = () => {
-                // A fresh start() swaps the canvas, so re-query each time.
+            const applyGeometryMocks = (): HTMLCanvasElement => {
                 const currentCanvas = container.querySelector(
                     'canvas'
                 ) as HTMLCanvasElement
@@ -648,66 +669,68 @@ describe('initializeCircuitHackerGame', () => {
                 return currentCanvas
             }
 
-            // Every unlocked cell: a tap 1px inside its left/right edge
-            // must hit THAT cell, never a neighbour — high-column cells are
-            // exactly where border-blind math bleeds westwards, including
-            // on the scaled 11×11 board. An intermediate scan state can
-            // accidentally complete the puzzle (game over → further taps
-            // no-op), so a scan that solves mid-way retries on a fresh
-            // board until one finishes unsolved.
-            const scanOnce = (): boolean => {
-                const currentGame = handle.getGame()
-                if (!currentGame) {
-                    throw new Error('game did not start')
-                }
-                const state = currentGame.getState()
-                const boardCanvas = applyGeometryMocks()
-                const rotationsBefore = onRotation.mock.calls.length
-                let taps = 0
-                for (let r = 0; r < state.rows; r++) {
-                    for (let c = 0; c < state.cols; c++) {
-                        if (state.grid[r][c].locked) {
-                            continue
-                        }
-                        const centerY =
-                            BOARD_Y +
-                            BORDER +
-                            (r * CELL_SIZE + CELL_SIZE / 2) * scale
-                        for (const edgeX of [
-                            BOARD_X + BORDER + c * CELL_SIZE * scale + 1,
+            const currentGame = handle.getGame()
+            if (!currentGame) {
+                throw new Error('game did not start')
+            }
+            const state = currentGame.getState()
+            const boardCanvas = applyGeometryMocks()
+
+            // Every unlocked cell, ALL FOUR edges: a tap 1px inside any edge
+            // must hit THAT cell, never a neighbour — high columns bleed
+            // westwards and low rows bleed southwards under border-blind or
+            // scale-blind math, including on the scaled 11×11 board. Boards
+            // are seeded (fixed per difficulty), so the scan is
+            // deterministic — it cannot flake on a board that would
+            // accidentally complete mid-scan.
+            const rotationsBefore = onRotation.mock.calls.length
+            let taps = 0
+            for (let r = 0; r < state.rows; r++) {
+                for (let c = 0; c < state.cols; c++) {
+                    if (state.grid[r][c].locked) {
+                        continue
+                    }
+                    const centerX =
+                        BOARD_X +
+                        BORDER +
+                        (c * CELL_SIZE + CELL_SIZE / 2) * scale
+                    const centerY =
+                        BOARD_Y +
+                        BORDER +
+                        (r * CELL_SIZE + CELL_SIZE / 2) * scale
+                    const edgePoints: Array<[number, number]> = [
+                        // Left and right edges of the cell.
+                        [BOARD_X + BORDER + c * CELL_SIZE * scale + 1, centerY],
+                        [
                             BOARD_X + BORDER + (c + 1) * CELL_SIZE * scale - 1,
-                        ]) {
-                            const before = state.grid[r][c].orientation
-                            boardCanvas.dispatchEvent(
-                                new MouseEvent('pointerdown', {
-                                    clientX: edgeX,
-                                    clientY: centerY,
-                                })
-                            )
-                            expect(
-                                currentGame.getState().grid[r][c].orientation
-                            ).toBe((before + 1) % 4)
-                            taps += 1
-                            if (currentGame.getState().isGameOver) {
-                                return false
-                            }
-                        }
+                            centerY,
+                        ],
+                        // Top and bottom edges of the cell.
+                        [centerX, BOARD_Y + BORDER + r * CELL_SIZE * scale + 1],
+                        [
+                            centerX,
+                            BOARD_Y + BORDER + (r + 1) * CELL_SIZE * scale - 1,
+                        ],
+                    ]
+                    for (const [clientX, clientY] of edgePoints) {
+                        const before = state.grid[r][c].orientation
+                        boardCanvas.dispatchEvent(
+                            new MouseEvent('pointerdown', {
+                                clientX,
+                                clientY,
+                            })
+                        )
+                        expect(
+                            currentGame.getState().grid[r][c].orientation
+                        ).toBe((before + 1) % 4)
+                        taps += 1
                     }
                 }
-                // Exactly one rotation per tap: no tap bled into a
-                // neighbour.
-                expect(onRotation.mock.calls.length - rotationsBefore).toBe(
-                    taps
-                )
-                return true
             }
-
-            let scanned = scanOnce()
-            for (let attempt = 0; attempt < 50 && !scanned; attempt += 1) {
-                await handle.start(difficulty)
-                scanned = scanOnce()
-            }
-            expect(scanned).toBe(true)
+            // Exactly one rotation per tap: no tap bled into a neighbour,
+            // and the seeded board never completed mid-scan.
+            expect(onRotation.mock.calls.length - rotationsBefore).toBe(taps)
+            expect(currentGame.getState().isGameOver).toBe(false)
             handle.cleanup()
         }
     )

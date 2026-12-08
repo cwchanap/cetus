@@ -1,7 +1,8 @@
-// Island + REAL initializer + a settlement-controlled saveGameScore: the
-// replay-during-save reward path and the new-start stale suppression are
-// exercised through the actual runGuard/isStale predicates instead of
-// manually fabricated callbacks (HPA-1293 fix round 1, review finding 3).
+// Island + REAL initializer + REAL saveGameScore over a deferred fetch
+// transport: the replay-during-save reward path and the new-start stale
+// suppression settle through the actual scoreService → api-client →
+// POST /api/scores chain, with the transport response held until the test
+// releases it (HPA-1293 fix round 2, re-review finding 3).
 import {
   type Mock,
   describe,
@@ -61,14 +62,6 @@ vi.mock('pixi.js', () => {
   }
 })
 
-const saveGameScore = vi.fn()
-vi.mock('@/lib/services/scoreService', () => ({
-  submitScore: vi
-    .fn()
-    .mockResolvedValue({ success: true, newAchievements: [] }),
-  saveGameScore: (...args: unknown[]) => saveGameScore(...args),
-}))
-
 import CircuitHackerScreen from './CircuitHackerScreen'
 import type { CircuitHackerGame } from '@cetus/games/circuit-hacker/game'
 import { solveGameForTest } from '@cetus/games/circuit-hacker/test-utils'
@@ -77,57 +70,53 @@ type WindowWithCircuitHackerGame = Window & {
   circuitHackerGame?: { getGame: () => unknown }
 }
 
-interface SaveResult {
-  success: boolean
-  newAchievements?: string[]
+interface DeferredResponse {
+  ok: boolean
+  status: number
+  json: () => Promise<unknown>
 }
 
 /**
- * Deferred save mirroring scoreService.saveGameScore's settlement
- * contract: the transport result is withheld until the test fires
- * `settle`, and the initializer-supplied isStale predicate is consulted
- * AT settlement before the success callback runs (exactly the check
- * scoreService performs before invoking onSuccess and its toasts).
+ * Defers the POST /api/scores transport response: the REAL saveGameScore
+ * (scoreService → api-client) runs and its fetch is parked until the test
+ * releases a status/body pair or a network rejection; every other request
+ * passes through to the real fetch. Restored by vi.unstubAllGlobals().
  */
-function mockDeferredSave(): {
-  settle: (result?: SaveResult) => void
-  isStale: () => boolean
+function deferScorePost(): {
+  fetchMock: Mock
+  settleWith: (status: number, body: unknown) => void
+  reject: () => void
 } {
-  let captured: {
-    onSuccess: (result: SaveResult) => void
-    isStale: () => boolean
-  } | null = null
-  let deferredResolve: () => void = () => {}
-  saveGameScore.mockImplementationOnce(
-    (
-      _gameId: unknown,
-      _score: unknown,
-      onSuccess: (result: SaveResult) => void,
-      _onError: unknown,
-      _gameData: unknown,
-      opts?: { isStale?: () => boolean }
-    ) =>
-      new Promise<void>(resolve => {
-        captured = {
-          onSuccess,
-          isStale: opts?.isStale ?? (() => false),
-        }
-        deferredResolve = resolve
-      })
+  let release: ((deliver: () => Promise<DeferredResponse>) => void) | null =
+    null
+  const gate = new Promise<() => Promise<DeferredResponse>>(resolve => {
+    release = resolve
+  })
+  const realFetch = globalThis.fetch.bind(globalThis)
+  const fetchMock = vi.fn(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/api/scores') && init?.method === 'POST') {
+        const deliver = await gate
+        return deliver()
+      }
+      return realFetch(input, init)
+    }
   )
+  vi.stubGlobal('fetch', fetchMock)
   return {
-    settle: (result?: SaveResult) => {
-      if (!captured) {
-        throw new Error('saveGameScore was not called')
-      }
-      if (!captured.isStale()) {
-        captured.onSuccess(
-          result ?? { success: true, newAchievements: ['ach-1'] }
-        )
-      }
-      deferredResolve()
+    fetchMock,
+    settleWith: (status, body) => {
+      release?.(() =>
+        Promise.resolve({
+          ok: status >= 200 && status < 300,
+          status,
+          json: async () => body,
+        })
+      )
     },
-    isStale: () => captured?.isStale() ?? false,
+    reject: () => {
+      release?.(() => Promise.reject(new Error('network down')))
+    },
   }
 }
 
@@ -154,24 +143,33 @@ async function mountAndStart(): Promise<{
   return { view, game }
 }
 
-describe('CircuitHackerScreen save contract (real initializer)', () => {
+// Drain the settled transport → api-client → scoreService microtask chain
+// (and flush any React update it triggers) before asserting.
+async function flushSettlement(): Promise<void> {
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 0))
+  })
+}
+
+describe('CircuitHackerScreen save contract (real initializer + real saveGameScore)', () => {
   let achievementsEarnedSpy: Mock
 
   beforeEach(() => {
-    saveGameScore.mockReset()
     achievementsEarnedSpy = vi.fn()
     window.addEventListener('achievementsEarned', achievementsEarnedSpy)
   })
 
   afterEach(() => {
     window.removeEventListener('achievementsEarned', achievementsEarnedSpy)
+    vi.unstubAllGlobals()
   })
 
-  it('delivers rewards when a save settles after Play again — without reopening Results', async () => {
-    const save = mockDeferredSave()
+  it('delivers rewards when the real save settles after Play again — without reopening Results', async () => {
+    const save = deferScorePost()
     const { game, view } = await mountAndStart()
 
-    // Solved run: pending result published immediately, save in flight.
+    // Solved run: pending result published immediately and the REAL
+    // saveGameScore parked on the deferred transport.
     act(() => {
       solveGameForTest(game)
     })
@@ -181,8 +179,9 @@ describe('CircuitHackerScreen save contract (real initializer)', () => {
     expect(document.querySelector('#save-status')?.textContent).toBe(
       'Saving score…'
     )
-    // Replay must not have touched the persistence guard yet.
-    expect(save.isStale()).toBe(false)
+    // The api-client only reaches fetch after a few async hops, so wait
+    // for the save to park on the deferred transport.
+    await waitFor(() => expect(save.fetchMock).toHaveBeenCalledTimes(1))
 
     // Play again while the save is in flight: Results closes, Start
     // opens.
@@ -191,10 +190,11 @@ describe('CircuitHackerScreen save contract (real initializer)', () => {
     expect(document.querySelector('#game-status')).not.toHaveClass('hidden')
     expect(screen.getByRole('button', { name: 'Start Game' })).toBeVisible()
 
-    // The real save settles on the Start sheet: the success callback
-    // runs (isStale false at settlement) and delivers its reward.
-    save.settle()
-    await act(async () => {})
+    // The transport settles 2xx on the Start sheet: the real
+    // saveGameScore passes isStale (replay never advances the run guard)
+    // and the initializer's success callback delivers its reward.
+    save.settleWith(200, { success: true, newAchievements: ['ach-1'] })
+    await flushSettlement()
 
     expect(achievementsEarnedSpy).toHaveBeenCalledTimes(1)
     expect(
@@ -211,7 +211,7 @@ describe('CircuitHackerScreen save contract (real initializer)', () => {
   })
 
   it('suppresses a stale save\u2019s rewards once a new run has started', async () => {
-    const save = mockDeferredSave()
+    const save = deferScorePost()
     const { game, view } = await mountAndStart()
 
     act(() => {
@@ -220,7 +220,7 @@ describe('CircuitHackerScreen save contract (real initializer)', () => {
     expect(document.querySelector('#save-status')?.textContent).toBe(
       'Saving score…'
     )
-    expect(save.isStale()).toBe(false)
+    await waitFor(() => expect(save.fetchMock).toHaveBeenCalledTimes(1))
 
     // A NEW run starts before the old save settles.
     fireEvent.click(screen.getByRole('button', { name: 'Play Again' }))
@@ -228,19 +228,52 @@ describe('CircuitHackerScreen save contract (real initializer)', () => {
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: 'End Game' })).toBeVisible()
     })
-    // The new run's start() advanced the initializer's runGuard.
-    expect(save.isStale()).toBe(true)
 
-    // Settlement consults the real isStale predicate: the old run's
-    // notifications and result updates are suppressed.
-    save.settle()
-    await act(async () => {})
+    // Settlement through the real transport: the new run's start()
+    // advanced the initializer's run guard, so the real isStale
+    // predicate suppresses the old save's notifications and result
+    // updates entirely.
+    save.settleWith(200, { success: true, newAchievements: ['ach-1'] })
+    await flushSettlement()
 
     expect(achievementsEarnedSpy).not.toHaveBeenCalled()
     expect(document.querySelector('#game-over-overlay')).toHaveClass('hidden')
     expect(document.querySelector('#final-score')?.textContent).toBe('0')
     // The new run stays live, untouched by the old save.
     expect(screen.queryByRole('button', { name: 'End Game' })).toBeVisible()
+
+    view.unmount()
+  })
+
+  it('reports the unconfirmed save status through the real 401 transport path', async () => {
+    const save = deferScorePost()
+    const { game, view } = await mountAndStart()
+
+    act(() => {
+      solveGameForTest(game)
+    })
+    expect(document.querySelector('#save-status')?.textContent).toBe(
+      'Saving score…'
+    )
+    await waitFor(() => expect(save.fetchMock).toHaveBeenCalledTimes(1))
+
+    // The transport settles 401: the real api-client maps it to
+    // UNAUTHENTICATED and the initializer's error callback replaces the
+    // pending result with unconfirmed — no reward, Results stays open.
+    await act(async () => {
+      save.settleWith(401, {
+        error: 'You must be logged in to save scores',
+      })
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+
+    expect(achievementsEarnedSpy).not.toHaveBeenCalled()
+    expect(document.querySelector('#save-status')?.textContent).toBe(
+      'Score not saved'
+    )
+    expect(document.querySelector('#game-over-overlay')).not.toHaveClass(
+      'hidden'
+    )
 
     view.unmount()
   })
