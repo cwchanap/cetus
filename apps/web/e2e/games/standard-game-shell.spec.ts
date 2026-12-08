@@ -1814,9 +1814,12 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
  * run also rewinds the PRNG to the seed immediately before Start (see
  * `resetMineGridSeed`) — the seed is page-wide, and page-wide consumers
  * (achievement cards draw 60 values per card) must not shift later runs'
- * offsets. Each scenario still verifies availability from fresh
- * `getState()` reads — `expectSeededSafeCells` and the pick helpers
- * throw a clear message if the layout ever diverges.
+ * offsets. Each scenario verifies its layout from fresh `getState()`
+ * reads — every seeded first reveal runs the strict
+ * `expectSeededFirstReveal` guard (playing state plus the seed's exact
+ * hidden-safe/hidden-mine counts, simulated from the real placeMines +
+ * flood logic) and the pick helpers throw a clear message if the layout
+ * ever diverges.
  *
  * Known brief-vs-product divergence (Input scenario): the plan text
  * expects tapping a FLAGGED safe cell in Reveal mode to reveal it, but
@@ -1982,12 +1985,21 @@ async function seedMineGridRandom(page: Page) {
 /**
  * Rewind the seeded PRNG to MG_SEED immediately before a run starts, so
  * that run's placeMines always consumes the same initial sequence:
- * `Math.random` is seeded page-wide, and other consumers (achievement
- * cards draw 60 values per card) would otherwise shift the offset
- * between runs — e.g. the reward cards drained between the two runs of
- * the record-line scenario below.
+ * `Math.random` is seeded page-wide, and other consumers would otherwise
+ * shift the offset — react-dom's module init draws 2 values while the
+ * island hydration chunk initializes (a race when the reset fires right
+ * after goto), and achievement cards draw 60 values per card. So this
+ * FIRST waits until the Start sheet's session is mounted (the difficulty
+ * radios enable only then — same signal as `selectDifficulty`) and only
+ * then rewinds, making every run's placeMines start at offset 0.
  */
 async function resetMineGridSeed(page: Page) {
+    await expect(
+        page.getByRole('radio', {
+            name: MG_DIFFICULTIES.medium.label,
+            exact: true,
+        })
+    ).toBeEnabled({ timeout: 15000 })
     await page.evaluate(() => {
         const reset = (window as unknown as { __mgSeedReset?: () => void })
             .__mgSeedReset
@@ -2000,49 +2012,18 @@ async function resetMineGridSeed(page: Page) {
     })
 }
 
-/** Hidden, unflagged, non-mine cell count — the layout availability gate. */
-async function countHiddenSafeCells(page: Page): Promise<number> {
-    return page.evaluate(() => {
-        const state = (
-            window as unknown as {
-                mineGridGame?: { getState?: () => MgDebugState | undefined }
-            }
-        ).mineGridGame?.getState?.()
-        if (!state?.board) {
-            return -1
-        }
-        let count = 0
-        for (const row of state.board) {
-            for (const cell of row) {
-                if (!cell.hasMine && !cell.revealed && !cell.flagged) {
-                    count += 1
-                }
-            }
-        }
-        return count
-    })
-}
-
 /**
- * Fail with a clear message when the seeded layout diverges (e.g. a
- * first-reveal flood that would clear the board or leave too few picks).
- */
-async function expectSeededSafeCells(page: Page, min: number, context: string) {
-    expect(
-        await countHiddenSafeCells(page),
-        `seeded Mine Grid layout diverged (${context}): too few hidden safe cells left`
-    ).toBeGreaterThanOrEqual(min)
-}
-
-/**
- * Divergence guard for the seeded WIN run's FIRST reveal: the run must
- * still be playing (the win loop below must never accept an instant
- * first-reveal flood-clear) and the seed's verified layout must hold —
- * exactly `expectedSafe` hidden safe cells and all `expectedMines` mines
- * still hidden. Failures name the seed and the revealed cell.
+ * Divergence guard for EVERY seeded run's FIRST reveal: the run must
+ * still be playing (a first-reveal flood must never clear or end the
+ * board) and the seed's verified layout must hold — exactly
+ * `expectedSafe` hidden safe cells and `expectedMines` hidden mines
+ * (counts simulated against the real placeMines + flood logic with
+ * MG_SEED drawing from offset 0; see the task report). Failures name the
+ * seed, the difficulty and the revealed cell.
  */
 async function expectSeededFirstReveal(
     page: Page,
+    difficulty: string,
     firstCell: MgCell,
     expectedSafe: number,
     expectedMines: number
@@ -2050,11 +2031,11 @@ async function expectSeededFirstReveal(
     const state = await mineGridState(page)
     expect(
         state?.result,
-        `seeded Mine Grid layout diverged (MG_SEED=${MG_SEED}): the first reveal at (${firstCell.row},${firstCell.col}) ended the run with result "${state?.result}"`
+        `seeded Mine Grid layout diverged (MG_SEED=${MG_SEED}, ${difficulty}): the first reveal at (${firstCell.row},${firstCell.col}) ended the run with result "${state?.result}"`
     ).toBe('playing')
     expect(
         state?.isGameOver,
-        `seeded Mine Grid layout diverged (MG_SEED=${MG_SEED}): the first reveal at (${firstCell.row},${firstCell.col}) ended the win run`
+        `seeded Mine Grid layout diverged (MG_SEED=${MG_SEED}, ${difficulty}): the first reveal at (${firstCell.row},${firstCell.col}) ended the run`
     ).toBe(false)
     const counts = await page.evaluate(() => {
         const state = (
@@ -2082,31 +2063,38 @@ async function expectSeededFirstReveal(
     })
     expect(
         counts,
-        `seeded Mine Grid layout diverged (MG_SEED=${MG_SEED}, first reveal (${firstCell.row},${firstCell.col})): no board state after the reveal`
+        `seeded Mine Grid layout diverged (MG_SEED=${MG_SEED}, ${difficulty}, first reveal (${firstCell.row},${firstCell.col})): no board state after the reveal`
     ).not.toBeNull()
     expect(
         counts?.safe,
-        `seeded Mine Grid layout diverged (MG_SEED=${MG_SEED}, first reveal (${firstCell.row},${firstCell.col})): hidden safe cells`
+        `seeded Mine Grid layout diverged (MG_SEED=${MG_SEED}, ${difficulty}, first reveal (${firstCell.row},${firstCell.col})): hidden safe cells`
     ).toBe(expectedSafe)
     expect(
         counts?.mines,
-        `seeded Mine Grid layout diverged (MG_SEED=${MG_SEED}, first reveal (${firstCell.row},${firstCell.col})): hidden mines`
+        `seeded Mine Grid layout diverged (MG_SEED=${MG_SEED}, ${difficulty}, first reveal (${firstCell.row},${firstCell.col})): hidden mines`
     ).toBe(expectedMines)
 }
 
 /**
- * Deterministic Medium loss with real clicks: the first reveal is safe by
+ * Deterministic loss with real clicks: the first reveal is safe by
  * construction (placeMines never mines the first-clicked cell) and
  * materializes the layout, so the handle read below finds a real mine to
- * click in Reveal mode. The caller asserts the Mine Detonated sheet. The
- * availability gate proves the run did not end as an instant flood win.
+ * click in Reveal mode. The caller asserts the Mine Detonated sheet.
+ * `expected` carries the caller tier's exact simulated hidden-safe and
+ * hidden-mine counts at the strict first-reveal guard (see
+ * `expectSeededFirstReveal`) — the run must still be playing there.
  */
-async function runToMineDetonation(page: Page) {
+async function runToMineDetonation(
+    page: Page,
+    expected: { difficulty: string; hiddenSafe: number; hiddenMines: number }
+) {
     await mgCell(page, { row: 5, col: 5 }).click()
-    await expectSeededSafeCells(
+    await expectSeededFirstReveal(
         page,
-        1,
-        'the first reveal must not clear the board before the mine click'
+        expected.difficulty,
+        { row: 5, col: 5 },
+        expected.hiddenSafe,
+        expected.hiddenMines
     )
     const mine = await findMineCell(page)
     expect(mine, 'a mine cell exists after the first reveal').not.toBeNull()
@@ -2371,12 +2359,11 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
             'revealed'
         )
         await expect(page.locator('#mine-grid-safe')).not.toHaveText('0/85')
-        // The flag and reveal picks below both come from this layout.
-        await expectSeededSafeCells(
-            page,
-            2,
-            'dock flag/reveal picks (flag target + reveal target)'
-        )
+        // The flag and reveal picks below both come from this layout:
+        // the strict first-reveal guard asserts the seed's exact counts
+        // (MG_SEED=1 Medium floods exactly 1 cell from (5,5) — 84 hidden
+        // safe cells and all 15 mines must remain).
+        await expectSeededFirstReveal(page, 'Medium', firstCell, 84, 15)
 
         // Dock Flag on a READ-PICKED hidden SAFE cell → flagged; the HUD
         // flag count follows.
@@ -2517,6 +2504,10 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         // change the Correct-flags stat).
         const firstCell: MgCell = { row: 5, col: 5 }
         await mgCell(page, firstCell).click()
+        // Strict first-reveal guard: MG_SEED=1 Hard floods exactly 1 cell
+        // from (5,5) — 119 hidden safe cells and all 24 mines must remain
+        // for the flag pick below.
+        await expectSeededFirstReveal(page, 'Hard', firstCell, 119, 24)
         const safeTarget = await findHiddenSafeCell(page)
         if (!safeTarget) {
             throw new Error('no hidden safe cell to flag')
@@ -2534,7 +2525,14 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         // vacuous, which is why the Flag-reset proof has its own scenario
         // below (the run there ends with Flag actually selected).
         await page.getByRole('button', { name: 'Reveal', exact: true }).click()
-        await runToMineDetonation(page)
+        // (5,5) is already revealed — the re-click is a no-op and the
+        // strict guard runs with the flagged SAFE cell still on the
+        // board: 120 − 1 flooded − 1 flagged = 118 hidden safes, 24 mines.
+        await runToMineDetonation(page, {
+            difficulty: 'Hard',
+            hiddenSafe: 118,
+            hiddenMines: 24,
+        })
         await shell.expectSheet('Mine Detonated', { timeout: 15000 })
 
         // Results shows the loss score and the three run stats. The frozen
@@ -2610,11 +2608,10 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         // change the Correct-flags stat).
         const firstCell: MgCell = { row: 5, col: 5 }
         await mgCell(page, firstCell).click()
-        await expectSeededSafeCells(
-            page,
-            1,
-            'the Flag-mode flag pick after the first reveal'
-        )
+        // Strict first-reveal guard: MG_SEED=1 Hard floods exactly 1 cell
+        // from (5,5) — 119 hidden safe cells and all 24 mines must remain
+        // for the Flag-mode flag pick below.
+        await expectSeededFirstReveal(page, 'Hard', firstCell, 119, 24)
         const safeTarget = await findHiddenSafeCell(page)
         if (!safeTarget) {
             throw new Error('no hidden safe cell to flag')
@@ -2784,7 +2781,7 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
             // — a diverged layout must fail here, never pass the win
             // loop below as an instant first-reveal clear.
             if (step === 0) {
-                await expectSeededFirstReveal(page, target, 35, 8)
+                await expectSeededFirstReveal(page, 'Easy', target, 35, 8)
             }
         }
         await shell.expectSheet('Cleared', { timeout: 15000 })
@@ -2811,14 +2808,20 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
             timeout: 15000,
         })
 
-        // Run 2 — a loss (score 0 < 1460): detonate a read-picked mine.
+        // Run 2 — a loss (score 0 < 1460): detonate a read-picked mine
+        // (MG_SEED=1 Easy floods 18 cells from (5,5): 38 hidden safes +
+        // all 8 mines at the strict first-reveal guard).
         // Run 1's drained reward cards drew 60 page-wide seeded values
         // per card — rewind the PRNG so this run's placeMines starts at
         // the verified offset 0 again.
         await resetMineGridSeed(page)
         await shell.start()
         await shell.expectNoSheet()
-        await runToMineDetonation(page)
+        await runToMineDetonation(page, {
+            difficulty: 'Easy',
+            hiddenSafe: 38,
+            hiddenMines: 8,
+        })
         await shell.expectSheet('Mine Detonated', { timeout: 15000 })
         await expect(page.locator('#final-score')).toHaveText('0')
 
@@ -2855,11 +2858,17 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         await page.clock.pauseAt(PAUSE_AT)
 
         // A real deterministic loss run seeds the data (score 0 — the loss
-        // save still settles and feeds Records).
+        // save still settles and feeds Records). MG_SEED=1 Medium floods
+        // exactly 1 cell from (5,5): 84 hidden safes + all 15 mines at the
+        // strict first-reveal guard inside the detonation helper.
         await resetMineGridSeed(page)
         await shell.start()
         await shell.expectNoSheet()
-        await runToMineDetonation(page)
+        await runToMineDetonation(page, {
+            difficulty: 'Medium',
+            hiddenSafe: 84,
+            hiddenMines: 15,
+        })
         await shell.expectSheet('Mine Detonated', { timeout: 15000 })
         // The loss save settles before any sheet interaction; drain any
         // reward a first-run challenge could have queued (the modal would
@@ -3065,12 +3074,11 @@ test.describe('Standard game shell — Mine Grid (phone 390×844 touch)', () => 
             'data-state',
             'revealed'
         )
-        // The flag and reveal picks below both come from this layout.
-        await expectSeededSafeCells(
-            page,
-            2,
-            'touch flag/reveal picks (flag target + reveal target)'
-        )
+        // The flag and reveal picks below both come from this layout:
+        // the strict first-reveal guard asserts the seed's exact counts
+        // (MG_SEED=1 Medium floods 50 cells from (4,4) — 35 hidden safe
+        // cells and all 15 mines must remain).
+        await expectSeededFirstReveal(page, 'Medium', firstCell, 35, 15)
 
         // Dock Flag + tap a READ-PICKED hidden safe cell → flagged; the
         // HUD flag count follows.
@@ -3130,10 +3138,16 @@ test.describe('Standard game shell — Mine Grid (phone 390×844 touch)', () => 
         await shell.goto()
         await page.clock.pauseAt(PAUSE_AT)
 
+        // MG_SEED=1 Medium floods exactly 1 cell from (5,5): 84 hidden
+        // safes + all 15 mines at the strict first-reveal guard.
         await resetMineGridSeed(page)
         await shell.start()
         await shell.expectNoSheet()
-        await runToMineDetonation(page)
+        await runToMineDetonation(page, {
+            difficulty: 'Medium',
+            hiddenSafe: 84,
+            hiddenMines: 15,
+        })
         await shell.expectSheet('Mine Detonated', { timeout: 15000 })
 
         // Settle the save and drain any first-run challenge reward BEFORE
