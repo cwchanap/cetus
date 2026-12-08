@@ -361,6 +361,67 @@ dialog[data-game-sheet]::backdrop {
   margin-top: 18px;
 }
 
+/* Start-sheet segmented option (native radios, mockup .seg3) */
+.std-seg {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+
+.std-seg legend {
+  padding: 0;
+  margin-bottom: 8px;
+}
+
+.std-seg-row {
+  display: flex;
+  gap: 6px;
+}
+
+.std-seg-item {
+  position: relative;
+  flex: 1;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--cetus-hairline);
+  border-radius: 6px;
+  font: 500 13px/1.2 var(--font-sans);
+  color: var(--cetus-ink-muted);
+  cursor: pointer;
+  min-width: 0;
+}
+
+.std-seg-item[data-checked] {
+  border-color: var(--cetus-accent);
+  background: color-mix(in srgb, var(--cetus-accent) 8%, transparent);
+  color: var(--cetus-accent);
+}
+
+/* The radio rides visually hidden inside its label; keyboard focus draws
+   the mockup's accent outline on the segment. */
+.std-seg-item input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.std-seg-item:has(input:focus-visible) {
+  outline: 2px solid var(--cetus-accent);
+  outline-offset: 1px;
+}
+
+.std-seg:disabled .std-seg-item {
+  cursor: default;
+  opacity: 0.5;
+}
+
 .std-sheet-error,
 .std-sheet-note {
   margin-top: 14px;
