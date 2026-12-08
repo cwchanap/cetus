@@ -361,13 +361,96 @@ describe('MineGridScreen', () => {
       'Could not start the run.'
     )
     expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
-    // The game reported itself active after the throw → reset to idle so
-    // the retry is a clean start.
-    expect(stubGame.getState().isActive).toBe(false)
-    expect(stubGame.getState().gameStarted).toBe(false)
 
     // Retry (the once-mock is consumed → the real start): running, sheet
     // closed, board focused.
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(stubGame.getState().isActive).toBe(true)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(boardHost()).toHaveFocus()
+  })
+
+  it('Retry resets a half-started run even when the failed start emitted no event', async () => {
+    await renderReady()
+
+    const gameInternals = stubGame as unknown as { state: BaseGameState }
+    const startSpy = vi.spyOn(stubGame, 'start').mockImplementationOnce(() => {
+      // BaseGame marks the run active BEFORE the throwing step (e.g. the
+      // timer start) and this failure emits NO event — the session's
+      // cached snapshot still reports idle, so recovery cannot probe it
+      // and must reset unconditionally.
+      gameInternals.state.isActive = true
+      gameInternals.state.gameStarted = true
+      throw new Error('timer start failed')
+    })
+    const resetSpy = vi.spyOn(stubGame, 'reset')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+
+    expect(startSpy.mock.calls).toHaveLength(1)
+    expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    expect(sheetDialog().open).toBe(true)
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Could not start the run.'
+    )
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
+    // The finding's premise: the half-started run survives the throw (the
+    // session still reported idle, so it cannot be probed). Retry ALWAYS
+    // resets before starting, so it cannot outlive the retry.
+    expect(stubGame.getState().isActive).toBe(true)
+
+    // Retry: reset first (leading reset on each attempt), then a clean
+    // start — running, sheet closed, board focused.
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(resetSpy.mock.calls).toHaveLength(2)
+    expect(stubGame.getState().isActive).toBe(true)
+    // The session actually went running (dock enabled = running + open);
+    // a surviving half-started run could never produce this.
+    expect(screen.getByRole('button', { name: 'Flag' })).toBeEnabled()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(boardHost()).toHaveFocus()
+  })
+
+  it('a throwing reset on Retry keeps the error with Retry available; the next Retry completes', async () => {
+    await renderReady()
+
+    const gameInternals = stubGame as unknown as { state: BaseGameState }
+    const startSpy = vi.spyOn(stubGame, 'start').mockImplementationOnce(() => {
+      gameInternals.state.isActive = true
+      gameInternals.state.gameStarted = true
+      throw new Error('start failed')
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Could not start the run.'
+    )
+
+    // First Retry: the reset itself throws — the Start sheet must keep
+    // the actionable error with Retry still available.
+    vi.spyOn(stubGame, 'reset').mockImplementationOnce(() => {
+      throw new Error('reset failed')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+
+    expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    expect(sheetDialog().open).toBe(true)
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Could not start the run.'
+    )
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
+    // start was never re-reached: the reset throw short-circuits it.
+    expect(startSpy.mock.calls).toHaveLength(1)
+
+    // Second Retry (both once-mocks consumed): reset + start succeed.
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
 
     await waitFor(() => {
@@ -527,6 +610,45 @@ describe('MineGridScreen', () => {
       expect(sheetDialog().open).toBe(false)
     })
     expect(stubGame.getState().isActive).toBe(true)
+  })
+
+  it('the Records time note appears only while a run is live (absent from Start and Results)', async () => {
+    recordsClient.getLeaderboard.mockResolvedValue({ leaderboard: [] })
+    await renderReady()
+
+    // From Start: no run is active — no time warning.
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Records' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    })
+    expect(
+      screen.queryByText('Time keeps running while this sheet is open.')
+    ).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+
+    // From Results: the run is over — no time warning either.
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    await stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Records' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    })
+    expect(
+      screen.queryByText('Time keeps running while this sheet is open.')
+    ).not.toBeInTheDocument()
   })
 
   it('finishing opens Results with the outcome and the three stats incl. terminal correctFlags', async () => {
