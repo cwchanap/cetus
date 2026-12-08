@@ -11,6 +11,7 @@ import type {
     MineGridState,
 } from '@cetus/games/mine-grid/types'
 import type { BaseGameCallbacks, BaseGameState } from '@cetus/games/core/types'
+import type { GameSessionResult } from '@cetus/app-core'
 import { handleGameError } from '@cetus/games/core/errors'
 
 import { forwardBaseGameResults } from '@/lib/games/core/notificationForwarder'
@@ -27,6 +28,16 @@ export interface MineGridInitResult {
     selectDifficulty: (difficulty: MineGridDifficulty) => boolean
     restart: () => void
     cleanup: () => void
+    /**
+     * Read-only accessor over the React session's finished result — null
+     * before a run finishes, a SHALLOW COPY per call so a debug caller
+     * cannot mutate what the app reads. OPTIONAL by design: initFramework
+     * cannot know the session (the MineGridScreen island creates it), so
+     * the island wires this from the session adapter it builds. E2E polls
+     * it to await a settled save (`saveStatus !== 'pending'`) before
+     * replaying.
+     */
+    getResult?: () => GameSessionResult | null
 }
 
 export async function initMineGridGameFramework(

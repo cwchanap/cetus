@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { UseRemoteDataResult } from '@cetus/app-core'
 import type {
@@ -14,6 +14,7 @@ import {
   RecordsSheet,
   ResultsSheet,
   SaveStatusLine,
+  SegmentedOption,
   StartSheet,
   type HelpSheetProps,
   type PauseSheetProps,
@@ -21,6 +22,7 @@ import {
   type RecordsSheetProps,
   type ResultsSheetProps,
   type SaveStatusLineProps,
+  type SegmentedOptionProps,
   type StartSheetProps,
 } from './GameSheets'
 import { resolveRecordDisplay } from './recordDisplay'
@@ -149,6 +151,73 @@ describe('StartSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Records' }))
     expect(onHelp).toHaveBeenCalledTimes(1)
     expect(onRecords).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('SegmentedOption', () => {
+  type SegDifficulty = 'easy' | 'medium' | 'hard'
+  const OPTIONS: { value: SegDifficulty; label: string }[] = [
+    { value: 'easy', label: 'Easy · 8×8' },
+    { value: 'medium', label: 'Medium · 10×10' },
+    { value: 'hard', label: 'Hard · 12×12' },
+  ]
+
+  function segProps(
+    overrides: Partial<SegmentedOptionProps<SegDifficulty>> = {}
+  ) {
+    return {
+      label: 'Difficulty',
+      name: 'difficulty',
+      options: OPTIONS,
+      value: 'medium',
+      onChange: vi.fn(),
+      ...overrides,
+    } satisfies SegmentedOptionProps<SegDifficulty>
+  }
+
+  it('renders one radio per option with the legend as its accessible name', () => {
+    render(<SegmentedOption {...segProps()} />)
+    const group = screen.getByRole('group', { name: 'Difficulty' })
+    const radios = within(group).getAllByRole('radio')
+    expect(radios).toHaveLength(3)
+    expect(
+      screen.getByRole('radio', { name: 'Easy · 8×8' })
+    ).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Medium · 10×10' })).toBeChecked()
+    expect(
+      screen.getByRole('radio', { name: 'Hard · 12×12' })
+    ).not.toBeChecked()
+  })
+
+  it('checked follows value; a change fires exactly once per selection', () => {
+    const onChange = vi.fn()
+    const { rerender } = render(
+      <SegmentedOption {...segProps({ value: 'easy', onChange })} />
+    )
+    expect(screen.getByRole('radio', { name: 'Easy · 8×8' })).toBeChecked()
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Hard · 12×12' }))
+    expect(onChange).toHaveBeenCalledTimes(1)
+    expect(onChange).toHaveBeenCalledWith('hard')
+    // Controlled: still on the old value until the parent commits it.
+    expect(
+      screen.getByRole('radio', { name: 'Hard · 12×12' })
+    ).not.toBeChecked()
+
+    rerender(<SegmentedOption {...segProps({ value: 'hard', onChange })} />)
+    expect(screen.getByRole('radio', { name: 'Hard · 12×12' })).toBeChecked()
+    expect(screen.getByRole('radio', { name: 'Easy · 8×8' })).not.toBeChecked()
+  })
+
+  it('disabled blocks changes', () => {
+    const onChange = vi.fn()
+    render(<SegmentedOption {...segProps({ disabled: true, onChange })} />)
+    expect(screen.getByRole('radio', { name: 'Easy · 8×8' })).toBeDisabled()
+    expect(screen.getByRole('radio', { name: 'Hard · 12×12' })).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Easy · 8×8' }))
+    expect(onChange).not.toHaveBeenCalled()
+    expect(screen.getByRole('radio', { name: 'Medium · 10×10' })).toBeChecked()
   })
 })
 
