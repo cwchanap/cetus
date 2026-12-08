@@ -435,6 +435,226 @@ describe('useRunRecords', () => {
     expect(h.result.current.baseline).toEqual({ status: 'unknown' })
   })
 
+  // Fix-round regression: the reset re-baselines the judgment at the
+  // PREVIOUSLY rendered object, so a fresh qualifying resolution landing
+  // in the SAME committed render as the reset is still judged — even
+  // though the reset's own best-effort refresh then FAILS.
+  it('a qualifying resolution landing in the reset render clears the mark even though the reset refresh fails', async () => {
+    const client = makeClient()
+    client.getBestScore.mockResolvedValueOnce({ bestScore: 5 }) // initial
+    const settleGet = deferred<BestScoreResponse>()
+    client.getBestScore.mockImplementationOnce(() => settleGet.promise) // run 1 settle refresh: HELD
+    client.getBestScore.mockRejectedValueOnce(new Error('offline')) // reset refresh FAILS
+    client.getBestScore.mockResolvedValueOnce({ bestScore: 7 }) // run 2 settle: 7 < 25
+    const h = renderRunRecords(client)
+    await waitFor(() => {
+      expect(h.result.current.best.data).toEqual({ bestScore: 5 })
+    })
+
+    // Run 1 settles while its refresh is still in flight; run 2 then
+    // goes pending and is reset in the SAME committed render the held
+    // resolution lands in (the queueMicrotask rerender batches with the
+    // pending data update into one render).
+    h.set({ result: runResult(20, 'pending'), phase: 'finished' })
+    h.set({ result: runResult(20, 'saved'), phase: 'finished' })
+    h.set({ result: runResult(25, 'pending'), phase: 'finished' })
+    await act(async () => {
+      settleGet.resolve({ bestScore: 30 })
+      queueMicrotask(() => h.set({ result: null, phase: 'idle' }))
+    })
+
+    // The reset's own refresh fails — it must not resurrect anything:
+    // the 30 that landed with the reset already cleared the mark.
+    await waitFor(() => {
+      expect(h.result.current.best.error).toBeInstanceOf(Error)
+    })
+    // Proof the mark is gone: a later ORDINARY below-threshold refresh
+    // (7 < the pending 25) is trusted again.
+    h.set({ result: runResult(4, 'pending'), phase: 'finished' })
+    h.set({ result: runResult(4, 'saved'), phase: 'finished' })
+    await waitFor(() => {
+      expect(client.getBestScore).toHaveBeenCalledTimes(4)
+    })
+    await waitFor(() => {
+      expect(h.result.current.startBest).toBe(7)
+    })
+  })
+
+  // Fix-round regression: the entry transition is processed BEFORE the
+  // judgment in the same committed render, so a below-threshold response
+  // landing in the commit that opens Records is judged with rule (b)
+  // ALREADY armed — clearing the mark even though the entry refresh
+  // itself then fails (the old handler armed its flag before any
+  // response could be judged).
+  it('Records entry and a below-threshold resolution in one render clear via rule (b) even though the entry refresh fails', async () => {
+    const client = makeClient()
+    client.getBestScore.mockResolvedValueOnce({ bestScore: 5 }) // initial
+    const resetGet = deferred<BestScoreResponse>()
+    client.getBestScore.mockImplementationOnce(() => resetGet.promise) // reset refresh: HELD
+    client.getBestScore.mockRejectedValueOnce(new Error('offline')) // entry refresh FAILS
+    client.getBestScore.mockResolvedValueOnce({ bestScore: 6 }) // later settle: 6 < 20
+    client.getLeaderboard.mockResolvedValue(boardResponse())
+    const h = renderRunRecords(client)
+    await waitFor(() => {
+      expect(h.result.current.best.data).toEqual({ bestScore: 5 })
+    })
+
+    // Mark set; the reset refresh is still in flight when Records opens.
+    h.set({ result: runResult(20, 'pending'), phase: 'finished' })
+    h.set({ result: null, phase: 'idle' })
+    expect(h.result.current.startBest).toBeNull()
+
+    // ONE committed render carries the below-threshold resolution AND
+    // the Records entry.
+    await act(async () => {
+      resetGet.resolve({ bestScore: 7 })
+      queueMicrotask(() => h.set({ recordsOpen: true }))
+    })
+
+    // The entry refresh fails — the mark must already be gone.
+    await waitFor(() => {
+      expect(h.result.current.best.error).toBeInstanceOf(Error)
+    })
+    h.set({ recordsOpen: false })
+    // Proof the mark is gone: a later ORDINARY below-threshold refresh
+    // (6 < the pending 20) is trusted again.
+    h.set({ result: runResult(4, 'pending'), phase: 'finished' })
+    h.set({ result: runResult(4, 'saved'), phase: 'finished' })
+    await waitFor(() => {
+      expect(client.getBestScore).toHaveBeenCalledTimes(4)
+    })
+    await waitFor(() => {
+      expect(h.result.current.startBest).toBe(6)
+    })
+  })
+
+  // The other half of the overlap: when the response landing in the
+  // entry commit is the FAILED one, nothing is judged (a failed refresh
+  // keeps the old data object) and the mark survives — even with the
+  // entry refresh failing too and a later below-threshold settle.
+  it('Records entry overlapping a FAILED resolution keeps the mark', async () => {
+    const client = makeClient()
+    client.getBestScore.mockResolvedValueOnce({ bestScore: 5 }) // initial
+    const resetGet = deferred<BestScoreResponse>()
+    client.getBestScore.mockImplementationOnce(() => resetGet.promise) // reset refresh: HELD
+    client.getBestScore.mockRejectedValueOnce(new Error('offline')) // entry refresh FAILS
+    client.getBestScore.mockResolvedValueOnce({ bestScore: 7 }) // later settle: 7 < 20
+    client.getLeaderboard.mockResolvedValue(boardResponse())
+    const h = renderRunRecords(client)
+    await waitFor(() => {
+      expect(h.result.current.best.data).toEqual({ bestScore: 5 })
+    })
+
+    h.set({ result: runResult(20, 'pending'), phase: 'finished' })
+    h.set({ result: null, phase: 'idle' })
+    expect(h.result.current.startBest).toBeNull()
+
+    // ONE committed render carries the FAILED resolution AND the
+    // Records entry: no resolved error-free evidence — no clear.
+    await act(async () => {
+      resetGet.reject(new Error('offline'))
+      queueMicrotask(() => h.set({ recordsOpen: true }))
+    })
+    await waitFor(() => {
+      expect(h.result.current.best.error).toBeInstanceOf(Error)
+    })
+    expect(h.result.current.startBest).toBeNull()
+
+    h.set({ recordsOpen: false })
+    h.set({ result: runResult(4, 'pending'), phase: 'finished' })
+    h.set({ result: runResult(4, 'saved'), phase: 'finished' })
+    await waitFor(() => {
+      expect(client.getBestScore).toHaveBeenCalledTimes(4)
+    })
+    // The later below-threshold settle keeps the mark.
+    await act(async () => {})
+    expect(h.result.current.startBest).toBeNull()
+    act(() => h.result.current.captureBaseline())
+    expect(h.result.current.baseline).toEqual({ status: 'unknown' })
+  })
+
+  // Fix-round regression: a mark created while Records is ALREADY open
+  // arms nothing (no entry transition happened while marked), so a
+  // later below-threshold ordinary refresh keeps the mark (R20).
+  it('a mark created while Records is already open is not armed — a later below-threshold refresh keeps it', async () => {
+    const client = makeClient()
+    client.getBestScore
+      .mockResolvedValueOnce({ bestScore: 5 }) // initial
+      .mockResolvedValueOnce({ bestScore: 5 }) // entry refresh (unmarked — no arm)
+      .mockResolvedValueOnce({ bestScore: 5 }) // reset refresh: old score
+      .mockResolvedValueOnce({ bestScore: 7 }) // later settle: 7 < 20
+    client.getLeaderboard.mockResolvedValue(boardResponse())
+    const h = renderRunRecords(client)
+    await waitFor(() => {
+      expect(h.result.current.best.data).toEqual({ bestScore: 5 })
+    })
+
+    // Records opens UNMARKED: the entry refreshes but arms nothing.
+    h.set({ recordsOpen: true })
+    await waitFor(() => {
+      expect(client.getBestScore).toHaveBeenCalledTimes(2)
+    })
+
+    // The pending run is reset WHILE the sheet is open: the mark is
+    // created without any entry transition.
+    h.set({ result: runResult(20, 'pending'), phase: 'finished' })
+    h.set({ result: null, phase: 'idle' })
+    await act(async () => {}) // let the reset refresh resolve (old 5)
+    // 5 < 20 and rule (b) was never armed: the mark stays.
+    expect(h.result.current.startBest).toBeNull()
+
+    h.set({ recordsOpen: false })
+    // A later ordinary below-threshold settle keeps the mark too.
+    h.set({ result: runResult(4, 'pending'), phase: 'finished' })
+    h.set({ result: runResult(4, 'saved'), phase: 'finished' })
+    await waitFor(() => {
+      expect(client.getBestScore).toHaveBeenCalledTimes(4)
+    })
+    await act(async () => {})
+    expect(h.result.current.startBest).toBeNull()
+    act(() => h.result.current.captureBaseline())
+    expect(h.result.current.baseline).toEqual({ status: 'unknown' })
+  })
+
+  // Restored island coverage: a marked best clears when the
+  // Records-entry refresh itself RESOLVES below threshold (rule (b)).
+  it('the first Records entry refresh succeeding below threshold clears the mark', async () => {
+    const client = makeClient()
+    client.getBestScore
+      .mockResolvedValueOnce({ bestScore: 5 }) // initial
+      .mockResolvedValueOnce({ bestScore: 5 }) // reset refresh: old score
+      .mockResolvedValueOnce({ bestScore: 5 }) // entry refresh: authoritative old 5
+    client.getLeaderboard.mockResolvedValue(boardResponse())
+    const h = renderRunRecords(client)
+    await waitFor(() => {
+      expect(h.result.current.best.data).toEqual({ bestScore: 5 })
+    })
+
+    h.set({ result: runResult(20, 'pending'), phase: 'finished' })
+    h.set({ result: null, phase: 'idle' })
+    await act(async () => {}) // let the reset refresh resolve (old 5)
+    expect(h.result.current.startBest).toBeNull()
+
+    // The entry refresh re-shows the authoritative server state (still
+    // the old 5 — the POST is slow) and its RESOLVED data clears the
+    // mark via rule (b).
+    h.set({ recordsOpen: true })
+    await waitFor(() => {
+      expect(client.getBestScore).toHaveBeenCalledTimes(3)
+    })
+    await waitFor(() => {
+      expect(h.result.current.startBest).toBe(5)
+    })
+
+    // The authoritative value is trusted again.
+    h.set({ recordsOpen: false })
+    act(() => h.result.current.captureBaseline())
+    expect(h.result.current.baseline).toEqual({
+      status: 'known',
+      value: 5,
+    })
+  })
+
   // Fast reset-refresh resolution: the identity-based judgment
   // (lastJudgedRef) clears the mark from the qualifying value of the
   // reset refresh itself — no observed loading render and no later

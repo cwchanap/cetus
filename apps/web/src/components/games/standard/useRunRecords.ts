@@ -88,28 +88,35 @@ export function useRunRecords(
     // number. The mark is cleared only when a resolved error-free best
     // refresh arrives with NEW data (see lastJudgedRef) that either
     // reaches at least the pending score (the POST committed, or a better
-    // record exists) or was fetched for Records (rule (b), see
-    // recordsRefreshPending). A smaller best keeps the mark; a failed
-    // refresh keeps the old data object and never clears it.
+    // record exists) or was fetched for Records (rule (b), see the
+    // Records transition in the lifecycle effect below). A smaller best
+    // keeps the mark; a failed refresh keeps the old data object and
+    // never clears it.
     const [staleBest, setStaleBest] = useState<{
         pendingScore: number
     } | null>(null)
     // The resolved best.data object last judged against the mark,
-    // initialized to the object present when the mark is set: only a
-    // DIFFERENT data object is fresh evidence and gets judged. Object
-    // identity — not the loading flag — makes this work whether or not
-    // React commits an intermediate loading render (a fast refresh can
-    // batch loading+success into a single render).
+    // initialized at mark time to the object rendered BEFORE the commit
+    // that set the mark: only a DIFFERENT data object is fresh evidence
+    // and gets judged (so a qualifying response landing in the same
+    // commit as the reset is still judged). Object identity — not the
+    // loading flag — makes this work whether or not React commits an
+    // intermediate loading render (a fast refresh can batch
+    // loading+success into a single render).
     const lastJudgedRef = useRef<BestScoreResponse | undefined>(undefined)
-    // Armed when the Records sheet is entered while the mark is set; it is
-    // consumed only by a resolved error-free data object that arrives
-    // while the sheet is open (rule (b)) — the sheet has then shown the
-    // authoritative server state, so Start may trust it again even below
-    // the pending score. A failed refresh leaves it armed so a later
-    // Retry's success (still on the sheet) can clear the mark; leaving
-    // the sheet before any resolution disarms it (see the sheet effect
-    // below), so a later ordinary refresh is judged by rule (a) only.
-    const [recordsRefreshPending, setRecordsRefreshPending] = useState(false)
+    // Armed when the Records sheet is ENTERED (false→true transition)
+    // while the mark is set; consumed only by a resolved error-free data
+    // object that arrives while the sheet is open (rule (b)) — the sheet
+    // has then shown the authoritative server state, so Start may trust
+    // it again even below the pending score. A failed refresh leaves it
+    // armed so a later Retry's success (still on the sheet) can clear
+    // the mark; leaving the sheet disarms it, so a later ordinary
+    // refresh is judged by rule (a) only. A ref, not state: the arm and
+    // the judgment of the SAME committed snapshot must agree — a response
+    // landing in the commit that opens Records is judged with the rule
+    // already armed (the old handler set its flag before any response
+    // could be judged; state would lag one render behind).
+    const recordsArmRef = useRef(false)
 
     const resolvedBest = signedIn ? best : null
     const currentBest = staleBest === null ? resolvedBest : null
@@ -125,44 +132,56 @@ export function useRunRecords(
     const recordDisplay = (finished: GameSessionResult | null) =>
         resolveRecordDisplay(baseline, finished)
 
-    // Run-lifecycle observation — settlement and supersede in one effect
-    // whose previous run is tracked in a ref. The settle is async adapter
-    // state, not a send path, so an effect is the honest place for this
-    // observation — batched arrivals ('saved' as the first observed
-    // status) settle too.
-    const prevRunRef = useRef<{
-        phase: GamePhase
+    // ONE ordered lifecycle effect over the committed snapshot: the
+    // PREVIOUS committed snapshot is kept in prevRef (updated at the END
+    // of each run) and processed in this fixed order —
+    //   1. Reset-while-pending: re-baseline the judgment at the object
+    //      rendered BEFORE this commit (prev.bestData — a fresh response
+    //      landing in the same commit as the reset is still judged),
+    //      start the Records rule clean, raise the threshold to the MAX
+    //      pending score and refresh best-effort.
+    //   2. Settle: pending → saved/unconfirmed on the same finished run
+    //      refreshes the authoritative records exactly once; the mark
+    //      then clears through step 4 when the refreshed best lands.
+    //   3. Records transition: opening WHILE MARKED arms rule (b) and
+    //      refreshes the best (the leaderboard refetches anyway through
+    //      its enabled flip in this same render — a refreshAll here would
+    //      double-fetch it); closing disarms. A mark created while the
+    //      sheet is ALREADY open arms nothing: no entry happened while
+    //      marked, so no unmarked entry may later clear the mark (R20).
+    //   4. Judge: a resolved error-free best.data object different from
+    //      the last judged one is fresh evidence (a failed refresh keeps
+    //      the old data object and is never judged); clear the mark iff
+    //      (a) the value reaches the pending score, or (b) the rule is
+    //      armed AND the sheet is open in this same committed snapshot
+    //      (Back and a below-threshold resolution can land in one batch).
+    // shortcut: a Records entry while the POST is still in flight can
+    // clear the mark below the pending score (rule (b) trusts the sheet's
+    // authoritative view over verifying the POST) — accepted residual
+    // limit.
+    const prevRef = useRef<{
         result: GameSessionResult | null
-    }>({ phase, result })
+        phase: GamePhase
+        recordsOpen: boolean
+        bestData: BestScoreResponse | undefined
+    }>({ result, phase, recordsOpen, bestData: best.data })
+    const { refresh: refreshBest } = best
     useEffect(() => {
-        const prev = prevRunRef.current
-        prevRunRef.current = { phase, result }
-        const saveStatus = result?.saveStatus
-        const prevSave = prev.result?.saveStatus
-        // Settlement: refresh the authoritative records once when the
-        // run's save settles ('saved'/'unconfirmed' arrive with the
-        // structured end event after the score POST resolves).
-        if (
-            (saveStatus === 'saved' || saveStatus === 'unconfirmed') &&
-            prevSave !== saveStatus
-        ) {
-            refreshAll()
-        }
-        // Supersede: the finished run's save was still pending and the run
-        // left 'finished' without settling (reset / play again — the
-        // superseded run's settle event will never arrive). Re-baseline
-        // the judgment at the data object present now, start the Records
-        // rule clean, raise the threshold to the MAX pending score — a
-        // smaller later pending must not lower it — and refresh
-        // best-effort.
+        const prev = prevRef.current
         const prevResult = prev.result
+        const saveStatus = result?.saveStatus
+        let recordsArmed = recordsArmRef.current
+        // 1. Supersede: the finished run's save was still pending and the
+        // run left 'finished' without settling (reset / play again — the
+        // superseded run's settle event will never arrive).
         if (
             prev.phase === 'finished' &&
             prevResult?.saveStatus === 'pending' &&
             (phase !== 'finished' || result === null)
         ) {
-            lastJudgedRef.current = best.data
-            setRecordsRefreshPending(false)
+            lastJudgedRef.current = prev.bestData
+            recordsArmRef.current = false
+            recordsArmed = false
             setStaleBest(prevMark =>
                 prevMark === null
                     ? { pendingScore: prevResult.score }
@@ -174,68 +193,53 @@ export function useRunRecords(
                       }
             )
             refreshAll()
+        } else if (
+            (saveStatus === 'saved' || saveStatus === 'unconfirmed') &&
+            prev.result?.saveStatus !== saveStatus
+        ) {
+            // 2. Settlement: the save settled ('saved'/'unconfirmed'
+            // arrived with the structured end event after the score POST
+            // resolved) — refresh the authoritative records once. The
+            // settle is async adapter state, not a send path, so an
+            // effect is the honest place for this observation — batched
+            // arrivals ('saved' as the first observed status) settle too.
+            refreshAll()
         }
-    }, [phase, result, best, refreshAll])
-
-    const { refresh: refreshBest } = best
-    // Records entry refresh: the leaderboard refetches anyway through its
-    // enabled flip in this same render (a refreshAll here would
-    // double-fetch it — the handler-based entry used to get them batched
-    // into one request), so only the best needs the explicit refresh.
-    useEffect(() => {
-        if (recordsOpen) {
+        // 3. Records transition (arm + entry refresh on open, disarm on
+        // leave — Back, dismiss, any transition out).
+        if (!prev.recordsOpen && recordsOpen) {
+            if (staleBest !== null) {
+                recordsArmRef.current = true
+                recordsArmed = true
+            }
             refreshBest()
+        } else if (prev.recordsOpen && !recordsOpen) {
+            recordsArmRef.current = false
+            recordsArmed = false
         }
-    }, [recordsOpen, refreshBest])
-
-    // Stale-mark judgment: whenever the mark is set and a resolved
-    // error-free best data object arrives that differs from the last
-    // judged one (fresh evidence, independent of any committed loading
-    // render), clear the mark iff (a) the value reaches the pending
-    // score — the POST committed or a better record exists — or (b) the
-    // Records rule is armed AND the sheet is open in this same committed
-    // render — Back and a below-threshold resolution can land in one
-    // batch, and the disarm effect below only schedules an update for the
-    // next render, so the sheet state of this render is the source of
-    // truth. Otherwise keep the mark. A failed refresh keeps the old data
-    // object, so it is never judged.
-    useEffect(() => {
-        if (staleBest === null || !hasResolvedBest(best)) {
-            return
+        // 4. Judge fresh evidence against the mark.
+        if (
+            staleBest !== null &&
+            hasResolvedBest(best) &&
+            best.data !== lastJudgedRef.current
+        ) {
+            lastJudgedRef.current = best.data
+            const qualifies =
+                (best.data.bestScore !== null &&
+                    best.data.bestScore >= staleBest.pendingScore) ||
+                (recordsArmed && recordsOpen)
+            if (qualifies) {
+                recordsArmRef.current = false
+                setStaleBest(null)
+            }
         }
-        if (best.data === lastJudgedRef.current) {
-            return
+        prevRef.current = {
+            result,
+            phase,
+            recordsOpen,
+            bestData: best.data,
         }
-        lastJudgedRef.current = best.data
-        const qualifies =
-            (best.data.bestScore !== null &&
-                best.data.bestScore >= staleBest.pendingScore) ||
-            (recordsRefreshPending && recordsOpen)
-        if (qualifies) {
-            setRecordsRefreshPending(false)
-            setStaleBest(null)
-        }
-    }, [best, staleBest, recordsRefreshPending, recordsOpen])
-
-    // Rule (b) covers only a refresh that RESOLVES while the Records sheet
-    // is open: leaving the sheet (Back, dismiss — any transition out)
-    // before an error-free object arrived disarms it, so a later ordinary
-    // refresh is judged by rule (a) only. When rule (b) already consumed
-    // the flag (mark cleared on the sheet), the disarm is a no-op. One
-    // effect on recordsOpen — leaving has several send paths (Back,
-    // dismiss, a late finished/playAgain event) and watching the state
-    // keeps them all covered.
-    // shortcut: a Records entry while the POST is still in flight can
-    // clear the mark below the pending score (rule (b) trusts the sheet's
-    // authoritative view over verifying the POST) — accepted residual
-    // limit.
-    useEffect(() => {
-        if (!recordsOpen) {
-            setRecordsRefreshPending(false)
-        } else if (staleBest !== null) {
-            setRecordsRefreshPending(true)
-        }
-    }, [recordsOpen, staleBest])
+    }, [phase, result, recordsOpen, best, staleBest, refreshAll, refreshBest])
 
     return {
         best,
