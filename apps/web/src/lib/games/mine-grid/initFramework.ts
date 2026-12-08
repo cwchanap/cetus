@@ -41,10 +41,10 @@ export interface MineGridInitResult {
 }
 
 export async function initMineGridGameFramework(
-    // The island-owned board host (#mine-grid-container). The renderer
-    // mounts into the frozen inner #mine-grid-board grid, so the host
-    // itself is only passed for parity with the island mount contract
-    // (HPA-393).
+    // The island passes the shell's square board host (boardHostRef →
+    // .std-board-host). The renderer resolves its own frozen
+    // #mine-grid-board grid by selector, so the host itself is unused —
+    // kept only for parity with the island mount contract (HPA-393).
     _container: HTMLElement
 ): Promise<MineGridInitResult | undefined> {
     const renderer = new MineGridRenderer(createMineGridRendererConfig())
