@@ -1966,11 +1966,23 @@ async function mgHudSeconds(page: Page) {
  * Playing-layout gate (scenario 2): the square host inside the viewport
  * (shared expectGeometry) plus the #mine-grid-board grid itself square,
  * fully in the viewport, and containing every cell box — no clipping or
- * overflow on any tier or viewport.
+ * overflow on any tier or viewport. The dock must ALSO be fully inside
+ * the viewport on every tier (the shared gate only proves it sits below
+ * the board — a dock hanging below the fold would pass that), and the
+ * playing page must fit without document scrolling.
  */
 async function expectBoardLayout(shell: GameShellPage, expectedCells: number) {
     await shell.expectGeometry({ barHeight: BAR_HEIGHT })
     await shell.expectNoHorizontalOverflow()
+    await shell.expectFullyInView(shell.dock, 'Reveal/Flag dock')
+    const playingScroll = await shell.page.evaluate(() => ({
+        scrollHeight: document.documentElement.scrollHeight,
+        clientHeight: document.documentElement.clientHeight,
+    }))
+    expect(
+        playingScroll.scrollHeight,
+        'playing page has no vertical document scroll'
+    ).toBeLessThanOrEqual(playingScroll.clientHeight)
     const metrics = await shell.page.evaluate(() => {
         const board = document.getElementById('mine-grid-board')
         if (!board) {
@@ -2034,6 +2046,10 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
     test('start sheet: difficulty radios, denominators, fonts, geometry, no pause tool', async ({
         page,
     }) => {
+        // Fake clock from the start: the closing Hard-run check advances
+        // the run's faked 1 s timer interval, which must be created under
+        // the installed clock.
+        await page.clock.install({ time: T0 })
         await shell.goto()
         await shell.expectShell({ kicker: MG_KICKER, title: MG_TITLE })
         await shell.expectSheet(MG_TITLE, { timeout: 30_000 })
@@ -2101,6 +2117,18 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         await expect(
             page.getByRole('button', { name: 'Pause', exact: true })
         ).toHaveCount(0)
+
+        // The bar's fraction base is the SELECTED preset, never a hidden
+        // constant: start the Hard run and advance 120 s of the 600 s
+        // preset — the bar must read 80%. A base of any other duration
+        // would clamp to 100% instead.
+        await page.clock.pauseAt(PAUSE_AT)
+        await shell.start()
+        await shell.expectNoSheet()
+        await shell.expectBoardFocused()
+        await page.clock.runFor(120_000)
+        await expect(shell.timerBar).toHaveAttribute('aria-valuenow', '80')
+        await expect(page.locator('#mine-grid-time')).toHaveText('08:00')
     })
 
     test('playing layout holds for the Easy, Medium and Hard boards', async ({
@@ -2161,12 +2189,25 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         await expect(reveal).toBeEnabled({ timeout: 15000 })
         await expect(reveal).toHaveAttribute('aria-pressed', 'true')
 
-        // Dock Flag + a real click on a hidden cell → flagged; the HUD
+        // The safe-by-construction first reveal materializes the mines, so
+        // every pick below is made against the real layout.
+        const firstCell: MgCell = { row: 5, col: 5 }
+        await mgCell(page, firstCell).click()
+        await expect(mgCell(page, firstCell)).toHaveAttribute(
+            'data-state',
+            'revealed'
+        )
+        await expect(page.locator('#mine-grid-safe')).not.toHaveText('0/85')
+
+        // Dock Flag on a READ-PICKED hidden SAFE cell → flagged; the HUD
         // flag count follows.
         await flag.click()
         await expect(flag).toHaveAttribute('aria-pressed', 'true')
         await expect(reveal).toHaveAttribute('aria-pressed', 'false')
-        const flaggedCell: MgCell = { row: 2, col: 3 }
+        const flaggedCell = await findHiddenSafeCell(page)
+        if (!flaggedCell) {
+            throw new Error('no hidden safe cell to flag')
+        }
         await mgCell(page, flaggedCell).click()
         await expect(mgCell(page, flaggedCell)).toHaveAttribute(
             'data-state',
@@ -2174,9 +2215,10 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         )
         await expect(page.locator('#mine-grid-flags')).toHaveText('1/15')
 
-        // Back to Reveal. Tapping the flagged-safe cell is the model's
-        // deliberate protective no-op (revealCell rejects flagged cells —
-        // see the block header); the cell must stay flagged.
+        // Back to Reveal and click the flagged-SAFE cell on the now
+        // materialized board: the model's deliberate protective no-op
+        // (revealCell rejects flagged cells — see the block header). The
+        // cell must stay flagged — never reveal, never detonate.
         await reveal.click()
         await mgCell(page, flaggedCell).click()
         await expect(mgCell(page, flaggedCell)).toHaveAttribute(
@@ -2185,9 +2227,11 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         )
         await expect(page.locator('#mine-grid-flags')).toHaveText('1/15')
 
-        // A hidden cell reveals instead (the first reveal is safe by
-        // construction and materializes the mines); the flag survives it.
-        const revealedCell: MgCell = { row: 5, col: 5 }
+        // A hidden cell reveals instead; the flag survives it.
+        const revealedCell = await findHiddenSafeCell(page)
+        if (!revealedCell) {
+            throw new Error('no hidden safe cell to reveal')
+        }
         await mgCell(page, revealedCell).click()
         await expect(mgCell(page, revealedCell)).toHaveAttribute(
             'data-state',
@@ -2197,7 +2241,6 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
             'data-state',
             'flagged'
         )
-        await expect(page.locator('#mine-grid-safe')).not.toHaveText('0/85')
 
         // Right-click flags regardless of the selected mode (desktop); the
         // target is a read-picked hidden cell so the flood reveal above
@@ -2264,6 +2307,15 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         await shell.recordsBack()
         await shell.expectNoSheet()
         await shell.expectBoardFocused()
+
+        // Completion overrides an open sheet: reopen Records, then push
+        // the frozen clock past the 300 s preset (the controlled advances
+        // above already burned 8 s) — the Results sheet REPLACES the open
+        // sheet, proving the run never paused behind the modal.
+        await shell.openRecordsFromTools()
+        await page.clock.runFor(310_000)
+        await shell.expectSheet('Timeout', { timeout: 15000 })
+        await expect(shell.sheet).toHaveAttribute('data-sheet', 'results')
     })
 
     test('mine detonation: results stats, replay keeps the difficulty and resets to Reveal', async ({
@@ -2272,15 +2324,39 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         await page.clock.install({ time: T0 })
         await shell.goto()
         await page.clock.pauseAt(PAUSE_AT)
+        // Non-default tier ON PURPOSE: a replay that silently reset the
+        // difficulty back to Medium would be invisible from the default.
+        await selectDifficulty(shell, MG_DIFFICULTIES.hard.label)
         await shell.start()
         await shell.expectNoSheet()
         await shell.expectBoardFocused()
 
+        // The safe-by-construction first reveal materializes the mines so
+        // the flag below lands on a KNOWN safe cell (a mine flag would
+        // change the Correct-flags stat).
+        const firstCell: MgCell = { row: 5, col: 5 }
+        await mgCell(page, firstCell).click()
+        const safeTarget = await findHiddenSafeCell(page)
+        if (!safeTarget) {
+            throw new Error('no hidden safe cell to flag')
+        }
+        await page.getByRole('button', { name: 'Flag', exact: true }).click()
+        await mgCell(page, safeTarget).click()
+        await expect(mgCell(page, safeTarget)).toHaveAttribute(
+            'data-state',
+            'flagged'
+        )
+        await expect(page.locator('#mine-grid-flags')).toHaveText('1/24')
+
+        // Switch the dock OUT of Flag, then detonate a read-picked mine —
+        // the run ends with a non-default difficulty AND Flag mode set.
+        await page.getByRole('button', { name: 'Reveal', exact: true }).click()
         await runToMineDetonation(page)
         await shell.expectSheet('Mine Detonated', { timeout: 15000 })
 
         // Results shows the loss score and the three run stats. The frozen
-        // clock never ticked, so Time left is exactly the preset duration.
+        // clock never ticked, so Time left is exactly the preset duration
+        // (Hard: 10:00). The flagged cell was SAFE, so Correct flags is 0.
         await expect(page.locator('#final-score')).toHaveText('0')
         const rows = shell.sheet.locator('.std-rows > div')
         const safeText = await rows
@@ -2296,20 +2372,42 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         ).toHaveText('0')
         await expect(
             rows.filter({ hasText: 'Time left' }).locator('dd')
-        ).toHaveText('05:00')
+        ).toHaveText('10:00')
 
-        // Play again → Start sheet: difficulty retained, mode Reveal, and
-        // the game idle — never auto-started.
+        // The guest Results sheet also renders the visible record and
+        // save-status lines: unknown baseline record and the sign-in
+        // prompt (never a failure alert).
+        await expect(shell.resultsRecord()).toHaveText('Previous best: —')
+        await expect(
+            shell
+                .resultsSaveStatus()
+                .getByRole('link', { name: 'Sign in to save your scores' })
+        ).toHaveAttribute('href', '/login')
+        await expect(shell.resultsSaveStatus()).not.toContainText('not saved')
+
+        // Play again → Start sheet: the NON-default difficulty is retained
+        // (Medium must NOT come back), the dock mode is reset to Reveal
+        // (Flag must NOT stay pressed), and the game idle — never
+        // auto-started.
         await shell.playAgain()
+        await expect(
+            page.getByRole('radio', {
+                name: MG_DIFFICULTIES.hard.label,
+                exact: true,
+            })
+        ).toBeChecked()
         await expect(
             page.getByRole('radio', {
                 name: MG_DIFFICULTIES.medium.label,
                 exact: true,
             })
-        ).toBeChecked()
+        ).not.toBeChecked()
         await expect(
             page.getByRole('button', { name: 'Reveal', exact: true })
         ).toHaveAttribute('aria-pressed', 'true')
+        await expect(
+            page.getByRole('button', { name: 'Flag', exact: true })
+        ).toHaveAttribute('aria-pressed', 'false')
         const replayState = await mineGridState(page)
         expect(replayState?.isActive).toBe(false)
         expect(replayState?.gameStarted).toBe(false)
@@ -2420,6 +2518,14 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         // otherwise sit over the Results sheet).
         await shell.waitForSaveSettled('saved')
         await shell.dismissAllRewards()
+
+        // The Results sheet renders the visible record + save-status lines
+        // for the settled run: a saved 0 is the first recorded run but
+        // NEVER a New best badge, and the save line reads the saved
+        // confirmation.
+        await expect(shell.resultsRecord()).toContainText('First recorded run')
+        await expect(shell.resultsRecord().getByText('New best')).toHaveCount(0)
+        await expect(shell.resultsSaveStatus()).toHaveText('Score saved')
 
         // Results → Records: the personal best equals the saved run's 0
         // and the leaderboard carries the user's row with the same value.
@@ -2558,13 +2664,14 @@ test.describe('Standard game shell — Mine Grid (phone 390×844 touch)', () => 
         page,
     }) => {
         test.setTimeout(90_000)
+        await shell.goto()
+        await shell.expectShell({ kicker: MG_KICKER, title: MG_TITLE })
         // Mine Grid has no Snake D-pad anywhere — the Reveal/Flag dock is
-        // the only control band, on touch too.
+        // the only control band, on touch too. (Checked AFTER navigation:
+        // before goto() this would only scan the blank page.)
         await expect(
             page.getByRole('group', { name: 'Direction pad' })
         ).toHaveCount(0)
-        await shell.goto()
-        await shell.expectShell({ kicker: MG_KICKER, title: MG_TITLE })
         // Desktop-only keyboard hint: hidden on the touch viewport.
         await expect(shell.hint).toBeHidden()
 
@@ -2581,13 +2688,10 @@ test.describe('Standard game shell — Mine Grid (phone 390×844 touch)', () => 
             await shell.expectBoardFocused()
             // The board fits and every cell stays inside it; the shared
             // gate also asserts the dock sits BELOW the board without
-            // overlap (board bottom ≤ dock top).
+            // overlap (board bottom ≤ dock top), the dock fully inside
+            // the viewport, and no document scroll — for EVERY tier.
             await expectBoardLayout(shell, tier.cells)
         }
-
-        // The whole dock fits the 390×844 viewport (no safe-area inset in
-        // this suite's phone profile).
-        await shell.expectFullyInView(shell.dock, 'Reveal/Flag dock')
     })
 
     test('dock flag/reveal via touch taps', async ({ page }) => {
@@ -2602,9 +2706,24 @@ test.describe('Standard game shell — Mine Grid (phone 390×844 touch)', () => 
         const reveal = page.getByRole('button', { name: 'Reveal', exact: true })
         const flag = page.getByRole('button', { name: 'Flag', exact: true })
         await expect(reveal).toBeEnabled({ timeout: 15000 })
+
+        // The safe-by-construction first reveal materializes the mines so
+        // the flagged cell below is a KNOWN SAFE cell on a real board.
+        const firstCell: MgCell = { row: 4, col: 4 }
+        await mgCell(page, firstCell).tap()
+        await expect(mgCell(page, firstCell)).toHaveAttribute(
+            'data-state',
+            'revealed'
+        )
+
+        // Dock Flag + tap a READ-PICKED hidden safe cell → flagged; the
+        // HUD flag count follows.
         await flag.tap()
         await expect(flag).toHaveAttribute('aria-pressed', 'true')
-        const flaggedCell: MgCell = { row: 1, col: 1 }
+        const flaggedCell = await findHiddenSafeCell(page)
+        if (!flaggedCell) {
+            throw new Error('no hidden safe cell to flag')
+        }
         await mgCell(page, flaggedCell).tap()
         await expect(mgCell(page, flaggedCell)).toHaveAttribute(
             'data-state',
@@ -2612,9 +2731,24 @@ test.describe('Standard game shell — Mine Grid (phone 390×844 touch)', () => 
         )
         await expect(page.locator('#mine-grid-flags')).toHaveText('1/15')
 
+        // Reveal mode + tap the flagged-SAFE cell on the materialized
+        // board: the model's deliberate protective no-op (revealCell
+        // rejects flagged cells — see the block header). The cell stays
+        // flagged — never revealed, never detonated — on touch too.
         await reveal.tap()
         await expect(reveal).toHaveAttribute('aria-pressed', 'true')
-        const revealedCell: MgCell = { row: 4, col: 4 }
+        await mgCell(page, flaggedCell).tap()
+        await expect(mgCell(page, flaggedCell)).toHaveAttribute(
+            'data-state',
+            'flagged'
+        )
+        await expect(page.locator('#mine-grid-flags')).toHaveText('1/15')
+
+        // A hidden cell reveals instead; the flag survives it.
+        const revealedCell = await findHiddenSafeCell(page)
+        if (!revealedCell) {
+            throw new Error('no hidden safe cell to reveal')
+        }
         await mgCell(page, revealedCell).tap()
         await expect(mgCell(page, revealedCell)).toHaveAttribute(
             'data-state',
@@ -2656,8 +2790,14 @@ test.describe('Standard game shell — Mine Grid (phone 390×844 touch)', () => 
         requireBox(sheetBox, 'Records sheet is rendered')
         const viewportHeight = page.viewportSize()?.height ?? 0
         expect(viewportHeight).toBeGreaterThan(0)
+        // Pinned means BOTH bounds: the sheet's bottom line sits ON the
+        // viewport bottom (±2px tolerance) — never detached above it and
+        // never extending below the fold.
         expect(sheetBox.y + sheetBox.height).toBeGreaterThanOrEqual(
             viewportHeight - 2
+        )
+        expect(sheetBox.y + sheetBox.height).toBeLessThanOrEqual(
+            viewportHeight + 2
         )
         await expect(shell.recordsBestValue()).toHaveText('0', {
             timeout: 15000,
