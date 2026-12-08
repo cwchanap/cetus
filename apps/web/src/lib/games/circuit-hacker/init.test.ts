@@ -68,7 +68,7 @@ vi.mock('@/lib/services/scoreService', () => ({
     saveGameScore: (...args: unknown[]) => saveGameScore(...args),
 }))
 
-import { initializeCircuitHackerGame } from './init'
+import { CELL_SIZE, initializeCircuitHackerGame } from './init'
 import { GameID } from '@cetus/shared/games'
 import { computeFinalScore } from '@cetus/games/circuit-hacker/utils'
 import { solveGameForTest } from '@cetus/games/circuit-hacker/test-utils'
@@ -595,6 +595,119 @@ describe('initializeCircuitHackerGame', () => {
             expect(
                 game.getState().grid[target.row][target.col].orientation
             ).toBe((before + 1) % 4)
+            handle.cleanup()
+        }
+    )
+
+    it.each([
+        ['easy', 5],
+        ['medium', 7],
+        ['hard', 9],
+        ['expert', 11],
+    ] as const)(
+        'maps 1px-inside-the-edge taps through a bordered, scaled canvas to the tapped cell (%s, 360px wrapper)',
+        async (difficulty, cells) => {
+            const container = setupDom()
+            const onRotation = vi.fn()
+            const handle = await initializeCircuitHackerGame(container, {
+                onTimeUpdate: vi.fn(),
+                onRotation,
+                onStart: vi.fn(),
+                onEnd: vi.fn(),
+            })
+            await handle.start(difficulty)
+
+            // Bordered, scaled canvas: setupPixiJS paints a 2px border and
+            // CSS shrinks the board into a 360px wrapper, so the bounding
+            // rect (border box) is 4px wider than the drawable content box
+            // the taps actually land in.
+            const DISPLAY = 360
+            const BORDER = 2
+            const BOARD_X = 12
+            const BOARD_Y = 30
+            const scale = DISPLAY / (cells * CELL_SIZE)
+
+            const applyGeometryMocks = () => {
+                // A fresh start() swaps the canvas, so re-query each time.
+                const currentCanvas = container.querySelector(
+                    'canvas'
+                ) as HTMLCanvasElement
+                currentCanvas.getBoundingClientRect = () =>
+                    ({
+                        left: BOARD_X,
+                        top: BOARD_Y,
+                        width: DISPLAY + 2 * BORDER,
+                        height: DISPLAY + 2 * BORDER,
+                    }) as DOMRect
+                // setupPixiJS sets the border inline; a browser expands the
+                // shorthand into these longhands, so mirror that here.
+                currentCanvas.style.borderLeftWidth = `${BORDER}px`
+                currentCanvas.style.borderTopWidth = `${BORDER}px`
+                currentCanvas.style.borderRightWidth = `${BORDER}px`
+                currentCanvas.style.borderBottomWidth = `${BORDER}px`
+                return currentCanvas
+            }
+
+            // Every unlocked cell: a tap 1px inside its left/right edge
+            // must hit THAT cell, never a neighbour — high-column cells are
+            // exactly where border-blind math bleeds westwards, including
+            // on the scaled 11×11 board. An intermediate scan state can
+            // accidentally complete the puzzle (game over → further taps
+            // no-op), so a scan that solves mid-way retries on a fresh
+            // board until one finishes unsolved.
+            const scanOnce = (): boolean => {
+                const currentGame = handle.getGame()
+                if (!currentGame) {
+                    throw new Error('game did not start')
+                }
+                const state = currentGame.getState()
+                const boardCanvas = applyGeometryMocks()
+                const rotationsBefore = onRotation.mock.calls.length
+                let taps = 0
+                for (let r = 0; r < state.rows; r++) {
+                    for (let c = 0; c < state.cols; c++) {
+                        if (state.grid[r][c].locked) {
+                            continue
+                        }
+                        const centerY =
+                            BOARD_Y +
+                            BORDER +
+                            (r * CELL_SIZE + CELL_SIZE / 2) * scale
+                        for (const edgeX of [
+                            BOARD_X + BORDER + c * CELL_SIZE * scale + 1,
+                            BOARD_X + BORDER + (c + 1) * CELL_SIZE * scale - 1,
+                        ]) {
+                            const before = state.grid[r][c].orientation
+                            boardCanvas.dispatchEvent(
+                                new MouseEvent('pointerdown', {
+                                    clientX: edgeX,
+                                    clientY: centerY,
+                                })
+                            )
+                            expect(
+                                currentGame.getState().grid[r][c].orientation
+                            ).toBe((before + 1) % 4)
+                            taps += 1
+                            if (currentGame.getState().isGameOver) {
+                                return false
+                            }
+                        }
+                    }
+                }
+                // Exactly one rotation per tap: no tap bled into a
+                // neighbour.
+                expect(onRotation.mock.calls.length - rotationsBefore).toBe(
+                    taps
+                )
+                return true
+            }
+
+            let scanned = scanOnce()
+            for (let attempt = 0; attempt < 50 && !scanned; attempt += 1) {
+                await handle.start(difficulty)
+                scanned = scanOnce()
+            }
+            expect(scanned).toBe(true)
             handle.cleanup()
         }
     )
