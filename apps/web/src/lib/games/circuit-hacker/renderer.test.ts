@@ -32,6 +32,8 @@ vi.mock('pixi.js', () => {
             destroy: vi.fn(),
         }
     }
+    // Constructable mocks: vitest 5.1.2 cannot `new` an arrow-based vi.fn,
+    // so the exported classes are wrapped regular functions.
     return {
         Application: vi.fn(makeApp),
         Container: vi.fn(function () {
