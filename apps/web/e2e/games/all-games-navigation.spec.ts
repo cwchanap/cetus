@@ -17,9 +17,11 @@ const FIELD_PLATE_GAMES = new Set([
     '2048',
 ])
 
-// Standard shell pilots render the GameBar: no "Home" nav link — the CETUS
-// wordmark is the way home (href="/").
-const SHELL_GAMES = new Set(['snake', 'mine_grid'])
+// Standard game shell pilots render the GameBar: no "Home" nav link — the
+// CETUS wordmark is the way home (href="/"). Their mandatory Start sheet
+// (showModal) gates the bar until a run starts, so the loop below starts a
+// run before clicking the wordmark for these games.
+const SHELL_GAMES = new Set(['snake', 'mine_grid', 'circuit_hacker'])
 
 test.describe('Game catalog navigation', () => {
     test('every specimen card on the homepage navigates to its game page', async ({
@@ -49,6 +51,16 @@ test.describe('Game catalog navigation', () => {
     }) => {
         // Same 23-navigation loop as the specimen-card test above.
         test.slow()
+        // Shell pilots start a LIVE run before leaving via the wordmark; the
+        // run's beforeunload guard opens a dialog a real user confirms. One
+        // persistent accept handler for the whole loop: page.once() drops the
+        // LAST dialog handler the moment it fires and Playwright then force-
+        // closes the still-open dialog — racing the in-flight accept() ("Cannot
+        // accept dialog which is already handled") and canceling the
+        // navigation (surfaced when Mine Grid joined this branch).
+        page.on('dialog', dialog => {
+            void dialog.accept().catch(() => undefined)
+        })
         for (const game of NAV_TARGETS) {
             // Standard-shell games: install the fake clock BEFORE loading
             // the page and pause it below before Start, so the just-started
@@ -88,9 +100,6 @@ test.describe('Game catalog navigation', () => {
                 await expect(
                     page.locator('dialog[data-game-sheet]')
                 ).toBeHidden()
-                page.once('dialog', dialog => {
-                    void dialog.accept()
-                })
                 await page.getByRole('link', { name: 'C CETUS' }).click()
                 await expect(page).toHaveURL('/')
                 // Unfreeze before the remaining games navigate.
