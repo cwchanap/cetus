@@ -336,6 +336,48 @@ describe('MineGridScreen', () => {
     expect(container.querySelector('.std-board-host')).toHaveFocus()
   })
 
+  it('a thrown start keeps the Start sheet with a Retry that restarts cleanly', async () => {
+    await renderReady()
+
+    const gameInternals = stubGame as unknown as {
+      state: BaseGameState
+      emit: (type: string, data?: unknown) => void
+    }
+    vi.spyOn(stubGame, 'start').mockImplementationOnce(() => {
+      // Mimic the BaseGame.start hazard: the run is marked active BEFORE
+      // the start-path callback that throws.
+      gameInternals.state.isActive = true
+      gameInternals.state.gameStarted = true
+      gameInternals.emit('state-change', { state: stubGame.getState() })
+      throw new Error('start failed')
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+
+    // No `started` send: the Start sheet stays open with the recovery.
+    expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    expect(sheetDialog().open).toBe(true)
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Could not start the run.'
+    )
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
+    // The game reported itself active after the throw → reset to idle so
+    // the retry is a clean start.
+    expect(stubGame.getState().isActive).toBe(false)
+    expect(stubGame.getState().gameStarted).toBe(false)
+
+    // Retry (the once-mock is consumed → the real start): running, sheet
+    // closed, board focused.
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(stubGame.getState().isActive).toBe(true)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(boardHost()).toHaveFocus()
+  })
+
   it('selecting Hard while idle calls selectDifficulty and updates denominators + timer', async () => {
     const { container } = await renderReady()
 
@@ -463,7 +505,7 @@ describe('MineGridScreen', () => {
     expect(boardHost()).toHaveFocus()
   })
 
-  it('Records from the board does not pause', async () => {
+  it('Records from the board does not pause and shows the time-keeps-running note', async () => {
     recordsClient.getLeaderboard.mockResolvedValue({ leaderboard: [] })
     await renderStarted()
 
@@ -475,6 +517,10 @@ describe('MineGridScreen', () => {
     })
     expect(stubGame.getState().isActive).toBe(true)
     expect(stubGame.getState().isPaused).toBe(false)
+    // Nonpausable: Records warns that the clock keeps going.
+    expect(
+      screen.getByText('Time keeps running while this sheet is open.')
+    ).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Back' }))
     await waitFor(() => {
