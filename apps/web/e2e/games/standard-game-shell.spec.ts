@@ -6,7 +6,8 @@ import { GameShellPage, requireBox } from '../pages/GameShellPage'
  * Standard game shell coverage (HPA-1293) with Snake as the first pilot:
  * chrome, geometry, fonts, sheet flow (Start / Pause / Results), real
  * keyboard + touch input and the session-bar account affordances. Mine
- * Grid and Circuit Hacker scenarios are appended by later tasks.
+ * Grid (second pilot) lives in the two Mine Grid describes below;
+ * Circuit Hacker scenarios are appended by a later task.
  *
  * Clock design (deterministic game timing, no real-time races): every
  * game-timing scenario installs Playwright's fake clock BEFORE the first
@@ -322,6 +323,7 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         shell = new GameShellPage(page, {
             path: '/snake',
             boardId: 'snake-container',
+            debugHandle: 'snakeGame',
         })
     })
 
@@ -1471,6 +1473,7 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
         shell = new GameShellPage(page, {
             path: '/snake',
             boardId: 'snake-container',
+            debugHandle: 'snakeGame',
         })
     })
 
@@ -1866,5 +1869,889 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
         })
         await account.logout.click()
         await expect(account.signInLink).toBeVisible({ timeout: 15000 })
+    })
+})
+
+/**
+ * Standard game shell coverage — Mine Grid (HPA-1293, second pilot):
+ * start sheet + difficulty tiers, playing layout on both viewports, real
+ * reveal/flag input, the nonpausable Help/Records rule, deterministic
+ * loss/win/timeout terminals, replay, records and the real reward above
+ * the Start sheet. Same clock design as the Snake scenarios above: the
+ * fake clock is installed BEFORE the first goto() at T0 and paused at
+ * PAUSE_AT before Start, so live reads and terminal runs cannot race the
+ * 180/300/600s countdowns; the timeout scenario advances the paused
+ * clock across the whole Easy preset. Normal play uses REAL input
+ * (mouse / touch taps / keyboard); the `window.mineGridGame` debug
+ * handle is only READ — to pick the deterministic mine/hidden-safe cells
+ * and to poll settled saves — never to drive gameplay.
+ *
+ * Known brief-vs-product divergence (Input scenario): the plan text
+ * expects tapping a FLAGGED safe cell in Reveal mode to reveal it, but
+ * the model deliberately rejects reveals of flagged cells (standard
+ * Minesweeper protection: MineGridGame.revealCell returns false for a
+ * flagged cell and the flood reveal skips them — behavior identical
+ * before and after the shell migration). The scenario below asserts the
+ * real protective no-op and then reveals a hidden safe cell instead.
+ */
+
+/** Preset tiers with the exact Start-sheet radio labels and HUD values. */
+const MG_DIFFICULTIES = {
+    easy: { label: 'Easy · 8×8', cells: 64, mines: 8, safe: 56 },
+    medium: { label: 'Medium · 10×10', cells: 100, mines: 15, safe: 85 },
+    hard: { label: 'Hard · 12×12', cells: 144, mines: 24, safe: 120 },
+} as const
+
+const MG_KICKER = 'N°·23 · Abyssal'
+const MG_TITLE = 'Mine Grid'
+/** The Help/Records sheets' nonpausable warning, verbatim. */
+const MG_TIME_NOTE = 'Time keeps running while this sheet is open.'
+
+interface MgCell {
+    row: number
+    col: number
+}
+
+interface MgDebugCell {
+    hasMine: boolean
+    revealed: boolean
+    flagged: boolean
+}
+
+interface MgDebugState {
+    isActive: boolean
+    isPaused: boolean
+    isGameOver: boolean
+    gameStarted: boolean
+    minesPlaced: boolean
+    difficulty: string
+    result: string
+    flagsPlaced: number
+    revealedSafeCells: number
+    timeRemaining: number
+    board: MgDebugCell[][]
+}
+
+/** Read-only projection of the mine grid model via the debug handle. */
+async function mineGridState(page: Page) {
+    return page.evaluate(() => {
+        const state = (
+            window as unknown as {
+                mineGridGame?: { getState?: () => MgDebugState | undefined }
+            }
+        ).mineGridGame?.getState?.()
+        if (!state) {
+            return null
+        }
+        return {
+            isActive: state.isActive === true,
+            isPaused: state.isPaused === true,
+            isGameOver: state.isGameOver === true,
+            gameStarted: state.gameStarted === true,
+            minesPlaced: state.minesPlaced === true,
+            difficulty: String(state.difficulty),
+            result: String(state.result),
+            flagsPlaced: Number(state.flagsPlaced),
+            revealedSafeCells: Number(state.revealedSafeCells),
+            timeRemaining: Number(state.timeRemaining),
+        }
+    })
+}
+
+/** Locator for one board cell by model coordinates (real-input target). */
+function mgCell(page: Page, cell: MgCell) {
+    return page.locator(
+        `#mine-grid-board button[data-row="${cell.row}"][data-col="${cell.col}"]`
+    )
+}
+
+/** First hidden, unflagged, non-mine cell — a read-only pick for the next
+ * real click (mine layouts are otherwise nondeterministic). */
+async function findHiddenSafeCell(page: Page): Promise<MgCell | null> {
+    return page.evaluate(() => {
+        const state = (
+            window as unknown as {
+                mineGridGame?: { getState?: () => MgDebugState | undefined }
+            }
+        ).mineGridGame?.getState?.()
+        if (!state?.board) {
+            return null
+        }
+        for (let row = 0; row < state.board.length; row += 1) {
+            for (let col = 0; col < state.board[row].length; col += 1) {
+                const cell = state.board[row][col]
+                if (!cell.hasMine && !cell.revealed && !cell.flagged) {
+                    return { row, col }
+                }
+            }
+        }
+        return null
+    })
+}
+
+/** First hidden, unflagged mine cell — the deterministic loss pick. */
+async function findMineCell(page: Page): Promise<MgCell | null> {
+    return page.evaluate(() => {
+        const state = (
+            window as unknown as {
+                mineGridGame?: { getState?: () => MgDebugState | undefined }
+            }
+        ).mineGridGame?.getState?.()
+        if (!state?.board) {
+            return null
+        }
+        for (let row = 0; row < state.board.length; row += 1) {
+            for (let col = 0; col < state.board[row].length; col += 1) {
+                const cell = state.board[row][col]
+                if (cell.hasMine && !cell.revealed && !cell.flagged) {
+                    return { row, col }
+                }
+            }
+        }
+        return null
+    })
+}
+
+/**
+ * Deterministic Medium loss with real clicks: the first reveal is safe by
+ * construction (placeMines never mines the first-clicked cell) and
+ * materializes the layout, so the handle read below finds a real mine to
+ * click in Reveal mode. The caller asserts the Mine Detonated sheet.
+ */
+async function runToMineDetonation(page: Page) {
+    await mgCell(page, { row: 5, col: 5 }).click()
+    const mine = await findMineCell(page)
+    expect(mine, 'a mine cell exists after the first reveal').not.toBeNull()
+    await mgCell(page, mine as MgCell).click()
+}
+
+/**
+ * Pick a difficulty tier on the Start sheet: the radio input rides
+ * visually hidden inside its segment label, so the click goes through the
+ * visible label like a real user's (enabled once the session is mounted).
+ */
+async function selectDifficulty(shell: GameShellPage, label: string) {
+    const radio = shell.page.getByRole('radio', { name: label, exact: true })
+    await expect(radio).toBeEnabled({ timeout: 15000 })
+    await shell.sheet.getByText(label, { exact: true }).click()
+    await expect(radio).toBeChecked()
+}
+
+/** HUD Time text as seconds (MM:SS). */
+async function mgHudSeconds(page: Page) {
+    const text = await page.locator('#mine-grid-time').textContent()
+    const match = text?.match(/^(\d{2}):(\d{2})$/)
+    expect(match, `HUD time ${text} reads MM:SS`).not.toBeNull()
+    return Number(match?.[1]) * 60 + Number(match?.[2])
+}
+
+/**
+ * Playing-layout gate (scenario 2): the square host inside the viewport
+ * (shared expectGeometry) plus the #mine-grid-board grid itself square,
+ * fully in the viewport, and containing every cell box — no clipping or
+ * overflow on any tier or viewport.
+ */
+async function expectBoardLayout(shell: GameShellPage, expectedCells: number) {
+    await shell.expectGeometry({ barHeight: BAR_HEIGHT })
+    await shell.expectNoHorizontalOverflow()
+    const metrics = await shell.page.evaluate(() => {
+        const board = document.getElementById('mine-grid-board')
+        if (!board) {
+            return null
+        }
+        const b = board.getBoundingClientRect()
+        let cells = 0
+        let outside = 0
+        for (const cell of board.querySelectorAll('button[data-row]')) {
+            cells += 1
+            const r = cell.getBoundingClientRect()
+            if (
+                r.left < b.left - 0.5 ||
+                r.right > b.right + 0.5 ||
+                r.top < b.top - 0.5 ||
+                r.bottom > b.bottom + 0.5
+            ) {
+                outside += 1
+            }
+        }
+        return {
+            width: b.width,
+            height: b.height,
+            left: b.left,
+            top: b.top,
+            right: b.right,
+            bottom: b.bottom,
+            cells,
+            outside,
+            viewport: { width: innerWidth, height: innerHeight },
+        }
+    })
+    if (!metrics) {
+        throw new Error('#mine-grid-board is not rendered')
+    }
+    expect(
+        Math.abs(metrics.width - metrics.height),
+        'board grid is square'
+    ).toBeLessThanOrEqual(1)
+    expect(metrics.cells, 'every tier cell is rendered').toBe(expectedCells)
+    expect(metrics.outside, 'no cell leaves the board box').toBe(0)
+    expect(metrics.left).toBeGreaterThanOrEqual(0)
+    expect(metrics.top).toBeGreaterThanOrEqual(BAR_HEIGHT)
+    expect(metrics.right).toBeLessThanOrEqual(metrics.viewport.width)
+    expect(metrics.bottom).toBeLessThanOrEqual(metrics.viewport.height)
+}
+
+test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
+    test.use({ viewport: { width: 1280, height: 800 } })
+
+    let shell: GameShellPage
+
+    test.beforeEach(({ page }) => {
+        shell = new GameShellPage(page, {
+            path: '/mine-grid',
+            boardId: 'game-board',
+            debugHandle: 'mineGridGame',
+        })
+    })
+
+    test('start sheet: difficulty radios, denominators, fonts, geometry, no pause tool', async ({
+        page,
+    }) => {
+        await shell.goto()
+        await shell.expectShell({ kicker: MG_KICKER, title: MG_TITLE })
+        await shell.expectSheet(MG_TITLE, { timeout: 30_000 })
+
+        // Escape must not dismiss a mandatory sheet.
+        await page.keyboard.press('Escape')
+        await shell.expectSheet(MG_TITLE)
+
+        // The whole Start sheet fits without document scrolling.
+        const scroll = await page.evaluate(() => ({
+            scrollHeight: document.documentElement.scrollHeight,
+            clientHeight: document.documentElement.clientHeight,
+            scrollWidth: document.documentElement.scrollWidth,
+            clientWidth: document.documentElement.clientWidth,
+        }))
+        expect(scroll.scrollHeight).toBeLessThanOrEqual(scroll.clientHeight)
+        expect(scroll.scrollWidth).toBeLessThanOrEqual(scroll.clientWidth)
+
+        // Difficulty radios: Medium is the default tier (the group stays
+        // disabled until the island has mounted the session).
+        const easy = page.getByRole('radio', {
+            name: MG_DIFFICULTIES.easy.label,
+            exact: true,
+        })
+        const medium = page.getByRole('radio', {
+            name: MG_DIFFICULTIES.medium.label,
+            exact: true,
+        })
+        const hard = page.getByRole('radio', {
+            name: MG_DIFFICULTIES.hard.label,
+            exact: true,
+        })
+        await expect(medium).toBeEnabled({ timeout: 15000 })
+        await expect(medium).toBeChecked()
+        await expect(easy).not.toBeChecked()
+        await expect(hard).not.toBeChecked()
+
+        // Medium denominators + the idle 300 s timer base.
+        await expect(page.locator('#mine-grid-flags')).toHaveText('0/15')
+        await expect(page.locator('#mine-grid-safe')).toHaveText('0/85')
+        await expect(page.locator('#mine-grid-time')).toHaveText('05:00')
+        await expect(shell.timerBar).toBeVisible()
+        await expect(shell.timerBar).toHaveAttribute('aria-valuenow', '100')
+
+        // Selecting Hard swaps the denominators and the timer base to the
+        // 600 s preset while the run stays idle.
+        await shell.sheet
+            .getByText(MG_DIFFICULTIES.hard.label, { exact: true })
+            .click()
+        await expect(hard).toBeChecked()
+        await expect(medium).not.toBeChecked()
+        await expect(page.locator('#mine-grid-flags')).toHaveText('0/24')
+        await expect(page.locator('#mine-grid-safe')).toHaveText('0/120')
+        await expect(page.locator('#mine-grid-time')).toHaveText('10:00')
+
+        // Font roles: Fraunces display title, Inter UI, JetBrains Mono HUD.
+        const fonts = await shell.computedFonts()
+        expect(fonts.title).toContain('Fraunces')
+        expect(fonts.body).toContain('Inter')
+        expect(fonts.hudValue).toContain('JetBrains Mono')
+
+        await shell.expectGeometry({ barHeight: BAR_HEIGHT })
+        await shell.expectNoHorizontalOverflow()
+        // Nonpausable game: no Pause tool in the title row, ever.
+        await expect(
+            page.getByRole('button', { name: 'Pause', exact: true })
+        ).toHaveCount(0)
+    })
+
+    test('playing layout holds for the Easy, Medium and Hard boards', async ({
+        page,
+    }) => {
+        test.setTimeout(90_000)
+        for (const tier of [
+            MG_DIFFICULTIES.easy,
+            MG_DIFFICULTIES.medium,
+            MG_DIFFICULTIES.hard,
+        ]) {
+            await shell.goto()
+            await shell.expectSheet(MG_TITLE, { timeout: 30_000 })
+            await selectDifficulty(shell, tier.label)
+            // The tier is visible in the idle HUD denominators before Start.
+            await expect(page.locator('#mine-grid-flags')).toHaveText(
+                `0/${tier.mines}`
+            )
+            await expect(page.locator('#mine-grid-safe')).toHaveText(
+                `0/${tier.safe}`
+            )
+            await shell.start()
+            await shell.expectNoSheet()
+            await shell.expectBoardFocused()
+            await expectBoardLayout(shell, tier.cells)
+            // Still no Pause tool while a run is live.
+            await expect(
+                page.getByRole('button', { name: 'Pause', exact: true })
+            ).toHaveCount(0)
+        }
+    })
+
+    test('dock flag/reveal, right-click flag and keyboard focus', async ({
+        page,
+    }) => {
+        await page.clock.install({ time: T0 })
+        await shell.goto()
+        await page.clock.pauseAt(PAUSE_AT)
+        await shell.start()
+        await shell.expectNoSheet()
+        await shell.expectBoardFocused()
+
+        // Keyboard FIRST (while the host still holds the post-Start focus):
+        // Tab reaches the first cell — cells are buttons.
+        await page.keyboard.press('Tab')
+        const focused = await page.evaluate(() => {
+            const el = document.activeElement
+            return el instanceof HTMLButtonElement &&
+                el.classList.contains('mine-grid-cell')
+                ? { row: el.dataset.row, col: el.dataset.col }
+                : null
+        })
+        expect(focused).toEqual({ row: '0', col: '0' })
+
+        // The dock is live while the run is on; Reveal is the default mode.
+        const reveal = page.getByRole('button', { name: 'Reveal', exact: true })
+        const flag = page.getByRole('button', { name: 'Flag', exact: true })
+        await expect(reveal).toBeEnabled({ timeout: 15000 })
+        await expect(reveal).toHaveAttribute('aria-pressed', 'true')
+
+        // Dock Flag + a real click on a hidden cell → flagged; the HUD
+        // flag count follows.
+        await flag.click()
+        await expect(flag).toHaveAttribute('aria-pressed', 'true')
+        await expect(reveal).toHaveAttribute('aria-pressed', 'false')
+        const flaggedCell: MgCell = { row: 2, col: 3 }
+        await mgCell(page, flaggedCell).click()
+        await expect(mgCell(page, flaggedCell)).toHaveAttribute(
+            'data-state',
+            'flagged'
+        )
+        await expect(page.locator('#mine-grid-flags')).toHaveText('1/15')
+
+        // Back to Reveal. Tapping the flagged-safe cell is the model's
+        // deliberate protective no-op (revealCell rejects flagged cells —
+        // see the block header); the cell must stay flagged.
+        await reveal.click()
+        await mgCell(page, flaggedCell).click()
+        await expect(mgCell(page, flaggedCell)).toHaveAttribute(
+            'data-state',
+            'flagged'
+        )
+        await expect(page.locator('#mine-grid-flags')).toHaveText('1/15')
+
+        // A hidden cell reveals instead (the first reveal is safe by
+        // construction and materializes the mines); the flag survives it.
+        const revealedCell: MgCell = { row: 5, col: 5 }
+        await mgCell(page, revealedCell).click()
+        await expect(mgCell(page, revealedCell)).toHaveAttribute(
+            'data-state',
+            'revealed'
+        )
+        await expect(mgCell(page, flaggedCell)).toHaveAttribute(
+            'data-state',
+            'flagged'
+        )
+        await expect(page.locator('#mine-grid-safe')).not.toHaveText('0/85')
+
+        // Right-click flags regardless of the selected mode (desktop); the
+        // target is a read-picked hidden cell so the flood reveal above
+        // cannot have touched it.
+        const rightClickTarget = await findHiddenSafeCell(page)
+        if (!rightClickTarget) {
+            throw new Error('no hidden safe cell for the right-click flag')
+        }
+        await mgCell(page, rightClickTarget).click({ button: 'right' })
+        await expect(mgCell(page, rightClickTarget)).toHaveAttribute(
+            'data-state',
+            'flagged'
+        )
+        await expect(page.locator('#mine-grid-flags')).toHaveText('2/15')
+    })
+
+    test('help and records never pause; the timer keeps running', async ({
+        page,
+    }) => {
+        await page.clock.install({ time: T0 })
+        await shell.goto()
+        await page.clock.pauseAt(PAUSE_AT)
+        await shell.start()
+        await shell.expectNoSheet()
+        await shell.expectBoardFocused()
+
+        // Help from the live board: the sheet opens and the run stays
+        // running (nonpausable — no auto-pause).
+        await shell.openHelpFromTools()
+        await shell.expectSheet('How to play')
+        await expect(shell.sheet.locator('.std-sheet-note')).toHaveText(
+            MG_TIME_NOTE
+        )
+        const helpState = await mineGridState(page)
+        expect(helpState?.isActive).toBe(true)
+        expect(helpState?.isPaused).toBe(false)
+        expect(helpState?.isGameOver).toBe(false)
+
+        // Time decreases across a controlled clock advance (the HUD keeps
+        // updating behind the modal).
+        const before = await mgHudSeconds(page)
+        await page.clock.runFor(5000)
+        const after = await mgHudSeconds(page)
+        expect(after).toBeLessThan(before)
+        expect(after).toBeGreaterThanOrEqual(before - 5)
+
+        // Back returns to the live board with the host refocused.
+        await shell.helpBack()
+        await shell.expectNoSheet()
+        await shell.expectBoardFocused()
+
+        // Records behaves the same while the run is live.
+        await shell.openRecordsFromTools()
+        await shell.expectSheet('Records')
+        await expect(shell.sheet.locator('.std-sheet-note')).toHaveText(
+            MG_TIME_NOTE
+        )
+        const recordsState = await mineGridState(page)
+        expect(recordsState?.isActive).toBe(true)
+        expect(recordsState?.isPaused).toBe(false)
+        const recordsBefore = await mgHudSeconds(page)
+        await page.clock.runFor(3000)
+        expect(await mgHudSeconds(page)).toBeLessThan(recordsBefore)
+        await shell.recordsBack()
+        await shell.expectNoSheet()
+        await shell.expectBoardFocused()
+    })
+
+    test('mine detonation: results stats, replay keeps the difficulty and resets to Reveal', async ({
+        page,
+    }) => {
+        await page.clock.install({ time: T0 })
+        await shell.goto()
+        await page.clock.pauseAt(PAUSE_AT)
+        await shell.start()
+        await shell.expectNoSheet()
+        await shell.expectBoardFocused()
+
+        await runToMineDetonation(page)
+        await shell.expectSheet('Mine Detonated', { timeout: 15000 })
+
+        // Results shows the loss score and the three run stats. The frozen
+        // clock never ticked, so Time left is exactly the preset duration.
+        await expect(page.locator('#final-score')).toHaveText('0')
+        const rows = shell.sheet.locator('.std-rows > div')
+        const safeText = await rows
+            .filter({ hasText: 'Safe cells' })
+            .locator('dd')
+            .textContent()
+        expect(
+            Number(safeText),
+            'at least the first cell stayed revealed'
+        ).toBeGreaterThanOrEqual(1)
+        await expect(
+            rows.filter({ hasText: 'Correct flags' }).locator('dd')
+        ).toHaveText('0')
+        await expect(
+            rows.filter({ hasText: 'Time left' }).locator('dd')
+        ).toHaveText('05:00')
+
+        // Play again → Start sheet: difficulty retained, mode Reveal, and
+        // the game idle — never auto-started.
+        await shell.playAgain()
+        await expect(
+            page.getByRole('radio', {
+                name: MG_DIFFICULTIES.medium.label,
+                exact: true,
+            })
+        ).toBeChecked()
+        await expect(
+            page.getByRole('button', { name: 'Reveal', exact: true })
+        ).toHaveAttribute('aria-pressed', 'true')
+        const replayState = await mineGridState(page)
+        expect(replayState?.isActive).toBe(false)
+        expect(replayState?.gameStarted).toBe(false)
+        expect(replayState?.isGameOver).toBe(false)
+    })
+
+    test('full clear (easy): cleared results with the exact frozen-clock score', async ({
+        page,
+    }) => {
+        test.setTimeout(90_000)
+        await page.clock.install({ time: T0 })
+        await shell.goto()
+        await page.clock.pauseAt(PAUSE_AT)
+        await selectDifficulty(shell, MG_DIFFICULTIES.easy.label)
+        await shell.start()
+        await shell.expectNoSheet()
+        await shell.expectBoardFocused()
+
+        // Reveal every safe cell with real clicks, each next target read
+        // from the board (flood reveals collapse most of the 56 cells).
+        for (let step = 0; step < 64; step += 1) {
+            const state = await mineGridState(page)
+            if (state?.result === 'cleared') {
+                break
+            }
+            if (!state || state.isGameOver) {
+                throw new Error('run ended before every safe cell was revealed')
+            }
+            const target = await findHiddenSafeCell(page)
+            if (!target) {
+                throw new Error(
+                    'no hidden safe cell left but the run has not cleared'
+                )
+            }
+            await mgCell(page, target).click()
+        }
+        await shell.expectSheet('Cleared', { timeout: 15000 })
+
+        // The frozen clock keeps the full 180 s preset: 56 safe cells × 10
+        // + 0 flag points + 180 s × 5 time bonus = 1460 exactly, no flags.
+        await expect(page.locator('#final-score')).toHaveText('1460')
+        const rows = shell.sheet.locator('.std-rows > div')
+        await expect(
+            rows.filter({ hasText: 'Safe cells' }).locator('dd')
+        ).toHaveText('56')
+        await expect(
+            rows.filter({ hasText: 'Correct flags' }).locator('dd')
+        ).toHaveText('0')
+        await expect(
+            rows.filter({ hasText: 'Time left' }).locator('dd')
+        ).toHaveText('03:00')
+    })
+
+    test('timeout (easy): the preset duration expires into the timeout results', async ({
+        page,
+    }) => {
+        await page.clock.install({ time: T0 })
+        await shell.goto()
+        await page.clock.pauseAt(PAUSE_AT)
+        await selectDifficulty(shell, MG_DIFFICULTIES.easy.label)
+        await shell.start()
+        await shell.expectNoSheet()
+        await shell.expectBoardFocused()
+
+        // No input at all: advance the frozen clock past the 180 s preset;
+        // the faked 1 s timer interval ticks down and fires time-up.
+        await page.clock.runFor(185_000)
+        await shell.expectSheet('Timeout', { timeout: 15000 })
+
+        await expect(page.locator('#final-score')).toHaveText('0')
+        const rows = shell.sheet.locator('.std-rows > div')
+        await expect(
+            rows.filter({ hasText: 'Safe cells' }).locator('dd')
+        ).toHaveText('0')
+        await expect(
+            rows.filter({ hasText: 'Correct flags' }).locator('dd')
+        ).toHaveText('0')
+        await expect(
+            rows.filter({ hasText: 'Time left' }).locator('dd')
+        ).toHaveText('00:00')
+    })
+
+    test('records: seeded best for the signed-in loss run, guest prompt + public board from Start', async ({
+        page,
+    }) => {
+        // Two runs plus settle/refresh gates: explicit headroom under
+        // parallel workers (same rationale as the Snake records scenarios).
+        test.setTimeout(120_000)
+        const MG_RECORDS_NAME = 'Mine Grid Records E2E'
+        await signInTestUser(page)
+        const response = await page.request.post('/api/user/profile', {
+            data: { name: MG_RECORDS_NAME },
+        })
+        expect(response.status()).toBe(200)
+
+        await page.clock.install({ time: T0 })
+        await shell.goto()
+        await page.clock.pauseAt(PAUSE_AT)
+
+        // A real deterministic loss run seeds the data (score 0 — the loss
+        // save still settles and feeds Records).
+        await shell.start()
+        await shell.expectNoSheet()
+        await runToMineDetonation(page)
+        await shell.expectSheet('Mine Detonated', { timeout: 15000 })
+        // The loss save settles before any sheet interaction; drain any
+        // reward a first-run challenge could have queued (the modal would
+        // otherwise sit over the Results sheet).
+        await shell.waitForSaveSettled('saved')
+        await shell.dismissAllRewards()
+
+        // Results → Records: the personal best equals the saved run's 0
+        // and the leaderboard carries the user's row with the same value.
+        await shell.openRecordsFromSheet()
+        await expect(shell.recordsBestValue()).toHaveText('0', {
+            timeout: 15000,
+        })
+        const row = shell.sheet
+            .locator('.std-rows > div')
+            .filter({ hasText: MG_RECORDS_NAME })
+            .first()
+        await expect(row.locator('dd')).toHaveText('0')
+        await shell.recordsBack()
+        await shell.expectSheet('Mine Detonated')
+
+        // Drop the seeded session cookie and reload as a guest: from the
+        // Start sheet, Records shows the public leaderboard (seeded above)
+        // and a sign-in prompt instead of a personal best, with NO time
+        // note (nothing is running).
+        await page.context().clearCookies()
+        await shell.goto()
+        await shell.expectSheet(MG_TITLE, { timeout: 30_000 })
+        await shell.openRecordsFromSheet()
+        await expect(
+            shell.sheet.getByRole('link', {
+                name: 'Sign in to track your personal best',
+            })
+        ).toHaveAttribute('href', '/login')
+        await expect(
+            shell.sheet.getByText('Personal best', { exact: true })
+        ).toHaveCount(0)
+        await expect(shell.sheet.locator('.std-sheet-note')).toHaveCount(0)
+        await expect(
+            shell.sheet.locator('.std-rows > div').first()
+        ).toBeVisible({ timeout: 15000 })
+        await shell.recordsBack()
+        await shell.expectStartSheet()
+    })
+
+    test('delayed save after replay: First Sweep appears above the Start sheet, Continue restores focus', async ({
+        page,
+    }) => {
+        test.setTimeout(120_000)
+        await signInTestUser(page)
+        // Hold the run's score POST so the save is still pending when the
+        // player clicks Play again — a pure ordering gate: route.continue()
+        // delivers the REAL response (the real First Sweep achievement).
+        let releaseSave!: () => void
+        const saveGate = new Promise<void>(resolve => {
+            releaseSave = resolve
+        })
+        await page.route('**/api/scores', async route => {
+            await saveGate
+            await route.continue()
+        })
+        await page.clock.install({ time: T0 })
+        await shell.goto()
+        await shell.waitForNotificationBridge()
+        await page.clock.pauseAt(PAUSE_AT)
+
+        await selectDifficulty(shell, MG_DIFFICULTIES.easy.label)
+        await shell.start()
+        await shell.expectNoSheet()
+        // Real clicks clear the Easy board (score 1460 > 0 → First Sweep).
+        for (let step = 0; step < 64; step += 1) {
+            const state = await mineGridState(page)
+            if (state?.result === 'cleared') {
+                break
+            }
+            if (!state || state.isGameOver) {
+                throw new Error('run ended before every safe cell was revealed')
+            }
+            const target = await findHiddenSafeCell(page)
+            if (!target) {
+                throw new Error(
+                    'no hidden safe cell left but the run has not cleared'
+                )
+            }
+            await mgCell(page, target).click()
+        }
+        await shell.expectSheet('Cleared', { timeout: 15000 })
+
+        // Play again WITHOUT waiting for the save to settle: the sheet
+        // state moves straight to Start while the POST is still held.
+        await shell.playAgain()
+        await shell.expectStartSheet()
+
+        // Release the save: the structured end carries the fresh user's
+        // real First Sweep achievement — its reward must open ABOVE the
+        // Start sheet.
+        releaseSave()
+        const reward = shell.rewardDialog()
+        await expect(reward).toBeVisible({ timeout: 15000 })
+        await page.clock.runFor(1000)
+        await expect(
+            reward.locator('#achievement-award-container')
+        ).toBeVisible()
+        await expect(reward.getByText('First Sweep')).toBeVisible()
+        await shell.expectRewardTopLayer()
+        await shell.expectSheet(MG_TITLE)
+
+        // Continue dismisses this card; the flagless clear also queues
+        // Clean Scan (in-game achievements follow the score ones), and any
+        // follow-on card drains through the same helper — then the Start
+        // sheet REMAINS open with its heading focused (the late structured
+        // end for a superseded run must never reopen Results).
+        await reward
+            .getByRole('button', { name: 'Continue', exact: true })
+            .click()
+        await page.clock.runFor(1300)
+        await shell.dismissAllRewards()
+        await shell.expectSheet(MG_TITLE)
+        await shell.expectHeadingFocused()
+        await expect(shell.sheet).toHaveAttribute('data-sheet', 'start')
+    })
+})
+
+test.describe('Standard game shell — Mine Grid (phone 390×844 touch)', () => {
+    test.use({
+        viewport: { width: 390, height: 844 },
+        hasTouch: true,
+        isMobile: true,
+    })
+
+    let shell: GameShellPage
+
+    test.beforeEach(({ page }) => {
+        shell = new GameShellPage(page, {
+            path: '/mine-grid',
+            boardId: 'game-board',
+            debugHandle: 'mineGridGame',
+        })
+    })
+
+    test('playing layout holds for the Easy, Medium and Hard boards', async ({
+        page,
+    }) => {
+        test.setTimeout(90_000)
+        // Mine Grid has no Snake D-pad anywhere — the Reveal/Flag dock is
+        // the only control band, on touch too.
+        await expect(
+            page.getByRole('group', { name: 'Direction pad' })
+        ).toHaveCount(0)
+        await shell.goto()
+        await shell.expectShell({ kicker: MG_KICKER, title: MG_TITLE })
+        // Desktop-only keyboard hint: hidden on the touch viewport.
+        await expect(shell.hint).toBeHidden()
+
+        for (const tier of [
+            MG_DIFFICULTIES.easy,
+            MG_DIFFICULTIES.medium,
+            MG_DIFFICULTIES.hard,
+        ]) {
+            await shell.goto()
+            await shell.expectSheet(MG_TITLE, { timeout: 30_000 })
+            await selectDifficulty(shell, tier.label)
+            await shell.start()
+            await shell.expectNoSheet()
+            await shell.expectBoardFocused()
+            // The board fits and every cell stays inside it; the shared
+            // gate also asserts the dock sits BELOW the board without
+            // overlap (board bottom ≤ dock top).
+            await expectBoardLayout(shell, tier.cells)
+        }
+
+        // The whole dock fits the 390×844 viewport (no safe-area inset in
+        // this suite's phone profile).
+        await shell.expectFullyInView(shell.dock, 'Reveal/Flag dock')
+    })
+
+    test('dock flag/reveal via touch taps', async ({ page }) => {
+        await page.clock.install({ time: T0 })
+        await shell.goto()
+        await page.clock.pauseAt(PAUSE_AT)
+        await shell.start()
+        await shell.expectNoSheet()
+        await shell.expectBoardFocused()
+
+        // Touch path end-to-end: dock segments and cells respond to taps.
+        const reveal = page.getByRole('button', { name: 'Reveal', exact: true })
+        const flag = page.getByRole('button', { name: 'Flag', exact: true })
+        await expect(reveal).toBeEnabled({ timeout: 15000 })
+        await flag.tap()
+        await expect(flag).toHaveAttribute('aria-pressed', 'true')
+        const flaggedCell: MgCell = { row: 1, col: 1 }
+        await mgCell(page, flaggedCell).tap()
+        await expect(mgCell(page, flaggedCell)).toHaveAttribute(
+            'data-state',
+            'flagged'
+        )
+        await expect(page.locator('#mine-grid-flags')).toHaveText('1/15')
+
+        await reveal.tap()
+        await expect(reveal).toHaveAttribute('aria-pressed', 'true')
+        const revealedCell: MgCell = { row: 4, col: 4 }
+        await mgCell(page, revealedCell).tap()
+        await expect(mgCell(page, revealedCell)).toHaveAttribute(
+            'data-state',
+            'revealed'
+        )
+        await expect(mgCell(page, flaggedCell)).toHaveAttribute(
+            'data-state',
+            'flagged'
+        )
+    })
+
+    test('records bottom sheet shows the saved loss run', async ({ page }) => {
+        test.setTimeout(120_000)
+        const MG_RECORDS_NAME = 'Mine Grid Records Phone E2E'
+        await signInTestUser(page)
+        const response = await page.request.post('/api/user/profile', {
+            data: { name: MG_RECORDS_NAME },
+        })
+        expect(response.status()).toBe(200)
+
+        await page.clock.install({ time: T0 })
+        await shell.goto()
+        await page.clock.pauseAt(PAUSE_AT)
+
+        await shell.start()
+        await shell.expectNoSheet()
+        await runToMineDetonation(page)
+        await shell.expectSheet('Mine Detonated', { timeout: 15000 })
+
+        // Settle the save and drain any first-run challenge reward BEFORE
+        // the Records click (parity with the desktop records scenario).
+        await shell.waitForSaveSettled('saved')
+        await shell.dismissAllRewards()
+
+        // Results → Records: the phone bottom sheet pinned to the viewport
+        // bottom edge, with the saved best and the user's row.
+        await shell.openRecordsFromSheet()
+        const sheetBox = await shell.sheet.boundingBox()
+        requireBox(sheetBox, 'Records sheet is rendered')
+        const viewportHeight = page.viewportSize()?.height ?? 0
+        expect(viewportHeight).toBeGreaterThan(0)
+        expect(sheetBox.y + sheetBox.height).toBeGreaterThanOrEqual(
+            viewportHeight - 2
+        )
+        await expect(shell.recordsBestValue()).toHaveText('0', {
+            timeout: 15000,
+        })
+        const row = shell.sheet
+            .locator('.std-rows > div')
+            .filter({ hasText: MG_RECORDS_NAME })
+            .first()
+        await expect(row.locator('dd')).toHaveText('0')
+
+        await shell.recordsBack()
+        await shell.expectSheet('Mine Detonated')
     })
 })
