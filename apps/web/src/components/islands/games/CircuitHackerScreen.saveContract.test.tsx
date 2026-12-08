@@ -63,11 +63,23 @@ vi.mock('pixi.js', () => {
 })
 
 import CircuitHackerScreen from './CircuitHackerScreen'
+import { installDialogStubs } from '@/test/dialog-stubs'
 import type { CircuitHackerGame } from '@cetus/games/circuit-hacker/game'
 import { solveGameForTest } from '@cetus/games/circuit-hacker/test-utils'
 
 type WindowWithCircuitHackerGame = Window & {
-  circuitHackerGame?: { getGame: () => unknown }
+  circuitHackerGame?: {
+    getGame: () => unknown
+    cleanup: () => void
+  }
+}
+
+function sheetDialog(): HTMLDialogElement {
+  const dialog = document.querySelector('dialog[data-game-sheet]')
+  if (!dialog) {
+    throw new Error('sheet dialog missing')
+  }
+  return dialog as HTMLDialogElement
 }
 
 interface DeferredResponse {
@@ -124,15 +136,20 @@ async function mountAndStart(): Promise<{
   view: { unmount: () => void }
   game: CircuitHackerGame
 }> {
-  const view = render(<CircuitHackerScreen />)
+  const view = render(<CircuitHackerScreen signedIn={false} />)
   await waitFor(() => {
     expect(
       (window as WindowWithCircuitHackerGame).circuitHackerGame
     ).toBeDefined()
   })
-  fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
   await waitFor(() => {
-    expect(screen.queryByRole('button', { name: 'End Game' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+  // The real initializer reports the actual start through onStart; the
+  // shell then shows the End run tool for the live run.
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: 'End run' })).toBeVisible()
   })
   const game = (
     window as WindowWithCircuitHackerGame
@@ -153,14 +170,20 @@ async function flushSettlement(): Promise<void> {
 
 describe('CircuitHackerScreen save contract (real initializer + real saveGameScore)', () => {
   let achievementsEarnedSpy: Mock
+  let restoreDialogStubs: () => void
 
   beforeEach(() => {
     achievementsEarnedSpy = vi.fn()
     window.addEventListener('achievementsEarned', achievementsEarnedSpy)
+    // The shell renders its sheets in a native <dialog>; jsdom needs the
+    // shared showModal/close stubs.
+    restoreDialogStubs = installDialogStubs()
   })
 
   afterEach(() => {
     window.removeEventListener('achievementsEarned', achievementsEarnedSpy)
+    restoreDialogStubs()
+    document.body.innerHTML = ''
     vi.unstubAllGlobals()
   })
 
@@ -173,10 +196,9 @@ describe('CircuitHackerScreen save contract (real initializer + real saveGameSco
     act(() => {
       solveGameForTest(game)
     })
-    expect(document.querySelector('#game-over-overlay')).not.toHaveClass(
-      'hidden'
-    )
-    expect(document.querySelector('#save-status')?.textContent).toBe(
+    expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    expect(sheetDialog().open).toBe(true)
+    expect(document.querySelector('.std-save-status')?.textContent).toBe(
       'Saving score…'
     )
     // The api-client only reaches fetch after a few async hops, so wait
@@ -185,10 +207,9 @@ describe('CircuitHackerScreen save contract (real initializer + real saveGameSco
 
     // Play again while the save is in flight: Results closes, Start
     // opens.
-    fireEvent.click(screen.getByRole('button', { name: 'Play Again' }))
-    expect(document.querySelector('#game-over-overlay')).toHaveClass('hidden')
-    expect(document.querySelector('#game-status')).not.toHaveClass('hidden')
-    expect(screen.getByRole('button', { name: 'Start Game' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
+    expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    expect(sheetDialog().open).toBe(true)
 
     // The transport settles 2xx on the Start sheet: the real
     // saveGameScore passes isStale (replay never advances the run guard)
@@ -203,9 +224,9 @@ describe('CircuitHackerScreen save contract (real initializer + real saveGameSco
     ).toEqual(['ach-1'])
     // The status update did NOT reopen Results; the old result never
     // returns.
-    expect(document.querySelector('#game-over-overlay')).toHaveClass('hidden')
-    expect(document.querySelector('#final-score')?.textContent).toBe('0')
-    expect(document.querySelector('#game-status')).not.toHaveClass('hidden')
+    expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    expect(document.querySelector('#final-score')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
 
     view.unmount()
   })
@@ -217,16 +238,16 @@ describe('CircuitHackerScreen save contract (real initializer + real saveGameSco
     act(() => {
       solveGameForTest(game)
     })
-    expect(document.querySelector('#save-status')?.textContent).toBe(
+    expect(document.querySelector('.std-save-status')?.textContent).toBe(
       'Saving score…'
     )
     await waitFor(() => expect(save.fetchMock).toHaveBeenCalledTimes(1))
 
     // A NEW run starts before the old save settles.
-    fireEvent.click(screen.getByRole('button', { name: 'Play Again' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
     await waitFor(() => {
-      expect(screen.queryByRole('button', { name: 'End Game' })).toBeVisible()
+      expect(screen.getByRole('button', { name: 'End run' })).toBeVisible()
     })
 
     // Settlement through the real transport: the new run's start()
@@ -237,22 +258,21 @@ describe('CircuitHackerScreen save contract (real initializer + real saveGameSco
     await flushSettlement()
 
     expect(achievementsEarnedSpy).not.toHaveBeenCalled()
-    expect(document.querySelector('#game-over-overlay')).toHaveClass('hidden')
-    expect(document.querySelector('#final-score')?.textContent).toBe('0')
+    expect(document.querySelector('#final-score')).toBeNull()
     // The new run stays live, untouched by the old save.
-    expect(screen.queryByRole('button', { name: 'End Game' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'End run' })).toBeVisible()
 
     view.unmount()
   })
 
-  it('reports the unconfirmed save status through the real 401 transport path', async () => {
+  it('reports the unconfirmed save through the real 401 transport path (guest → sign-in prompt)', async () => {
     const save = deferScorePost()
     const { game, view } = await mountAndStart()
 
     act(() => {
       solveGameForTest(game)
     })
-    expect(document.querySelector('#save-status')?.textContent).toBe(
+    expect(document.querySelector('.std-save-status')?.textContent).toBe(
       'Saving score…'
     )
     await waitFor(() => expect(save.fetchMock).toHaveBeenCalledTimes(1))
@@ -268,11 +288,12 @@ describe('CircuitHackerScreen save contract (real initializer + real saveGameSco
     })
 
     expect(achievementsEarnedSpy).not.toHaveBeenCalled()
-    expect(document.querySelector('#save-status')?.textContent).toBe(
-      'Score not saved'
-    )
-    expect(document.querySelector('#game-over-overlay')).not.toHaveClass(
-      'hidden'
+    // The uniform status line routes an UNAUTHENTICATED save (and any
+    // guest save) to the sign-in prompt — never to a fatal error surface.
+    expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    expect(sheetDialog().open).toBe(true)
+    expect(document.querySelector('.std-save-status')?.textContent).toBe(
+      'Sign in to save your scores'
     )
 
     view.unmount()
