@@ -1811,9 +1811,12 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
  * so MG_SEED was verified against the real placeMines flood behavior:
  * the first reveal never finishes the game and always leaves hidden safe
  * cells for the later picks (mine cells are never flood-revealed). Each
- * scenario still verifies availability from fresh `getState()` reads —
- * `expectSeededSafeCells` and the pick helpers throw a clear message if
- * the layout ever diverges.
+ * run also rewinds the PRNG to the seed immediately before Start (see
+ * `resetMineGridSeed`) — the seed is page-wide, and page-wide consumers
+ * (achievement cards draw 60 values per card) must not shift later runs'
+ * offsets. Each scenario still verifies availability from fresh
+ * `getState()` reads — `expectSeededSafeCells` and the pick helpers
+ * throw a clear message if the layout ever diverges.
  *
  * Known brief-vs-product divergence (Input scenario): the plan text
  * expects tapping a FLAGGED safe cell in Reveal mode to reveal it, but
@@ -1838,10 +1841,11 @@ const MG_TIME_NOTE = 'Time keeps running while this sheet is open.'
 /**
  * Seed for the mulberry32 PRNG that replaces `Math.random` in the
  * cell-picking scenarios. Verified against the real placeMines flood
- * behavior for every consuming scenario (Medium (5,5) and (4,4) first
- * reveals, Hard (5,5), and the Easy two-run flow whose second run
- * materializes at PRNG offset 63): the first reveal never clears the
- * board and 35+ hidden safe cells always remain for the later picks.
+ * behavior for every consuming scenario — each run draws from offset 0
+ * (Medium (5,5) and (4,4) first reveals, Hard (5,5), and the Easy
+ * two-run flow: run 1's win loop materializes at (0,0), run 2's
+ * detonation at (5,5)): the first reveal never clears the board and 35+
+ * hidden safe cells always remain for the later picks.
  */
 const MG_SEED = 1
 
@@ -1953,6 +1957,9 @@ async function findMineCell(page: Page): Promise<MgCell | null> {
 /**
  * Install the seeded PRNG (mulberry32) over `Math.random` — must run
  * BEFORE navigation so placeMines draws from the deterministic sequence.
+ * Also exposes `window.__mgSeedReset` so each run can rewind the
+ * sequence to the seed (`resetMineGridSeed`) regardless of how many
+ * draws page-wide consumers made in the meantime.
  */
 async function seedMineGridRandom(page: Page) {
     await page.addInitScript(seed => {
@@ -1963,7 +1970,34 @@ async function seedMineGridRandom(page: Page) {
             t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
             return ((t ^ (t >>> 14)) >>> 0) / 4294967296
         }
+        const hookWindow = window as unknown as {
+            __mgSeedReset?: () => void
+        }
+        hookWindow.__mgSeedReset = () => {
+            state = seed >>> 0
+        }
     }, MG_SEED)
+}
+
+/**
+ * Rewind the seeded PRNG to MG_SEED immediately before a run starts, so
+ * that run's placeMines always consumes the same initial sequence:
+ * `Math.random` is seeded page-wide, and other consumers (achievement
+ * cards draw 60 values per card) would otherwise shift the offset
+ * between runs — e.g. the reward cards drained between the two runs of
+ * the record-line scenario below.
+ */
+async function resetMineGridSeed(page: Page) {
+    await page.evaluate(() => {
+        const reset = (window as unknown as { __mgSeedReset?: () => void })
+            .__mgSeedReset
+        if (typeof reset !== 'function') {
+            throw new Error(
+                'seeded Math.random init script missing (no window.__mgSeedReset)'
+            )
+        }
+        reset()
+    })
 }
 
 /** Hidden, unflagged, non-mine cell count — the layout availability gate. */
@@ -2245,6 +2279,7 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         await seedMineGridRandom(page)
         await shell.goto()
         await page.clock.pauseAt(PAUSE_AT)
+        await resetMineGridSeed(page)
         await shell.start()
         await shell.expectNoSheet()
         await shell.expectBoardFocused()
@@ -2412,6 +2447,7 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         // Non-default tier ON PURPOSE: a replay that silently reset the
         // difficulty back to Medium would be invisible from the default.
         await selectDifficulty(shell, MG_DIFFICULTIES.hard.label)
+        await resetMineGridSeed(page)
         await shell.start()
         await shell.expectNoSheet()
         await shell.expectBoardFocused()
@@ -2504,6 +2540,7 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         // Non-default tier ON PURPOSE: a replay that silently reset the
         // difficulty back to Medium would be invisible from the default.
         await selectDifficulty(shell, MG_DIFFICULTIES.hard.label)
+        await resetMineGridSeed(page)
         await shell.start()
         await shell.expectNoSheet()
         await shell.expectBoardFocused()
@@ -2660,6 +2697,7 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         // against. The frozen clock keeps the full 180 s preset: 56 safe
         // cells × 10 + 180 s × 5 time bonus = 1460 exactly.
         await selectDifficulty(shell, MG_DIFFICULTIES.easy.label)
+        await resetMineGridSeed(page)
         await shell.start()
         await shell.expectNoSheet()
 
@@ -2706,6 +2744,10 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         })
 
         // Run 2 — a loss (score 0 < 1460): detonate a read-picked mine.
+        // Run 1's drained reward cards drew 60 page-wide seeded values
+        // per card — rewind the PRNG so this run's placeMines starts at
+        // the verified offset 0 again.
+        await resetMineGridSeed(page)
         await shell.start()
         await shell.expectNoSheet()
         await runToMineDetonation(page)
@@ -2746,6 +2788,7 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
 
         // A real deterministic loss run seeds the data (score 0 — the loss
         // save still settles and feeds Records).
+        await resetMineGridSeed(page)
         await shell.start()
         await shell.expectNoSheet()
         await runToMineDetonation(page)
@@ -2936,6 +2979,7 @@ test.describe('Standard game shell — Mine Grid (phone 390×844 touch)', () => 
         await seedMineGridRandom(page)
         await shell.goto()
         await page.clock.pauseAt(PAUSE_AT)
+        await resetMineGridSeed(page)
         await shell.start()
         await shell.expectNoSheet()
         await shell.expectBoardFocused()
@@ -3018,6 +3062,7 @@ test.describe('Standard game shell — Mine Grid (phone 390×844 touch)', () => 
         await shell.goto()
         await page.clock.pauseAt(PAUSE_AT)
 
+        await resetMineGridSeed(page)
         await shell.start()
         await shell.expectNoSheet()
         await runToMineDetonation(page)
