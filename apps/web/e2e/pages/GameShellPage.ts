@@ -6,6 +6,9 @@ export interface GameShellTarget {
     path: string
     /** Board host id (default 'game-board'). */
     boardId?: string
+    /** window.<name>Game debug handle used for read-only save polling
+     * (e.g. 'snakeGame', 'mineGridGame'); waitForSaveSettled needs it. */
+    debugHandle?: string
 }
 
 /** Kicker + title rendered by the shell's title row. */
@@ -60,6 +63,7 @@ export class GameShellPage {
     readonly page: Page
     readonly path: string
     readonly boardId: string
+    readonly debugHandle: string | undefined
     readonly bar: Locator
     readonly kicker: Locator
     readonly title: Locator
@@ -76,6 +80,7 @@ export class GameShellPage {
         this.page = page
         this.path = target.path
         this.boardId = target.boardId ?? 'game-board'
+        this.debugHandle = target.debugHandle
         // The GameBar is the page's one banner (the dev toolbar injects
         // its own generic <header> elements — never match by tag alone).
         this.bar = page.getByRole('banner')
@@ -265,24 +270,30 @@ export class GameShellPage {
      * paused fake clock cannot stall the wait, unlike rAF polling.
      */
     async waitForSaveSettled(expected?: 'saved' | 'unconfirmed') {
+        const handle = this.debugHandle
+        expect(
+            handle,
+            'debugHandle is set on the page-object target'
+        ).toBeTruthy()
         await this.page.waitForFunction(
-            expectedStatus => {
+            ([name, expectedStatus]) => {
                 const result = (
-                    window as unknown as {
-                        snakeGame?: {
+                    window as unknown as Record<
+                        string,
+                        {
                             getResult?: () => {
                                 saveStatus?: string
                             } | null
                         }
-                    }
-                ).snakeGame?.getResult?.()
+                    >
+                )[name as string]?.getResult?.()
                 const status = result?.saveStatus
                 if (status === undefined || status === 'pending') {
                     return false
                 }
                 return expectedStatus === undefined || status === expectedStatus
             },
-            expected,
+            [handle, expected],
             { polling: 250, timeout: 15000 }
         )
     }
