@@ -27,9 +27,14 @@ interface CircuitHackerCallbacks {
   onStart: () => void
   onEnd: (
     stats: CircuitHackerStats,
-    outcome: { title: string; reason?: string }
+    outcome: {
+      title: string
+      reason?: string
+      runToken: number
+      saveStatus?: 'pending' | 'saved' | 'unconfirmed'
+      saveCode?: string
+    }
   ) => void
-  onError?: (title: string, message: string) => void
 }
 
 type WindowWithCircuitHackerGame = Window & {
@@ -183,7 +188,11 @@ describe('CircuitHackerScreen', () => {
   it('opens the overlay with the final stats on end and never toasts from the display result', async () => {
     const { callbacks } = await mountAndInit()
 
-    callbacks.onEnd(fakeStats, { title: 'CIRCUIT POWERED!' })
+    // A live run's first outcome: onStart arms the run, then the end lands.
+    act(() => {
+      callbacks.onStart()
+      callbacks.onEnd(fakeStats, { title: 'CIRCUIT POWERED!', runToken: 1 })
+    })
 
     const overlay = document.querySelector('#game-over-overlay')
     await waitFor(() => {
@@ -195,6 +204,8 @@ describe('CircuitHackerScreen', () => {
     expect(document.querySelector('#final-score')?.textContent).toBe('850')
     expect(document.querySelector('#final-time')?.textContent).toBe('42s')
     expect(document.querySelector('#final-rotations')?.textContent).toBe('7')
+    // Non-qualifying outcome carries no save status → no save-status line.
+    expect(document.querySelector('#save-status')).toBeNull()
     // Display-only result: the saveGameScore path inside the initializer
     // stays the ONE toast owner — the island forwards nothing.
     const achievementToast = (window as WindowWithToasts)
@@ -208,6 +219,145 @@ describe('CircuitHackerScreen', () => {
     expect(document.querySelector('#stop-btn')).not.toBeVisible()
   })
 
+  it('shows "Saving score…" while pending and swaps to saved without reopening Results', async () => {
+    const { callbacks } = await mountAndInit()
+
+    act(() => {
+      callbacks.onStart()
+      callbacks.onEnd(fakeStats, {
+        title: 'CIRCUIT POWERED!',
+        saveStatus: 'pending',
+        runToken: 1,
+      })
+    })
+    expect(document.querySelector('#game-over-overlay')).not.toHaveClass(
+      'hidden'
+    )
+    expect(document.querySelector('#save-status')?.textContent).toBe(
+      'Saving score…'
+    )
+
+    // The real save succeeded: the SAME finished result is replaced in
+    // place (same overlay instance, no second finish transition).
+    act(() => {
+      callbacks.onEnd(fakeStats, {
+        title: 'CIRCUIT POWERED!',
+        saveStatus: 'saved',
+        runToken: 1,
+      })
+    })
+    expect(document.querySelector('#game-over-overlay')).not.toHaveClass(
+      'hidden'
+    )
+    expect(document.querySelector('#game-over-title')?.textContent).toBe(
+      'CIRCUIT POWERED!'
+    )
+    expect(document.querySelector('#save-status')).toBeNull()
+    expect(document.querySelector('#final-score')?.textContent).toBe('850')
+  })
+
+  it('shows "Score not saved" when the save reports unconfirmed', async () => {
+    const { callbacks } = await mountAndInit()
+
+    act(() => {
+      callbacks.onStart()
+      callbacks.onEnd(fakeStats, {
+        title: 'CIRCUIT POWERED!',
+        saveStatus: 'pending',
+        runToken: 1,
+      })
+      callbacks.onEnd(fakeStats, {
+        title: 'CIRCUIT POWERED!',
+        saveStatus: 'unconfirmed',
+        saveCode: 'UNAUTHENTICATED',
+        runToken: 1,
+      })
+    })
+
+    // The interim line keeps the save failure visible in the legacy
+    // overlay instead of routing it through a fatal error surface.
+    expect(document.querySelector('#save-status')?.textContent).toBe(
+      'Score not saved'
+    )
+    expect(document.querySelector('#game-over-overlay')).not.toHaveClass(
+      'hidden'
+    )
+  })
+
+  it('ignores a late save update after Play again — Results never reopens', async () => {
+    const { callbacks } = await mountAndInit()
+
+    act(() => {
+      callbacks.onStart()
+      callbacks.onEnd(fakeStats, {
+        title: 'CIRCUIT POWERED!',
+        saveStatus: 'pending',
+        runToken: 1,
+      })
+    })
+    expect(document.querySelector('#save-status')?.textContent).toBe(
+      'Saving score…'
+    )
+
+    // Player returns to Start while the save is still in flight.
+    fireEvent.click(screen.getByRole('button', { name: 'Play Again' }))
+    expect(document.querySelector('#game-over-overlay')).toHaveClass('hidden')
+
+    // The save lands afterwards: tagged with the old run token, it must
+    // NOT reopen Results or restore the finished result.
+    act(() => {
+      callbacks.onEnd(fakeStats, {
+        title: 'CIRCUIT POWERED!',
+        saveStatus: 'saved',
+        runToken: 1,
+      })
+    })
+    expect(document.querySelector('#game-over-overlay')).toHaveClass('hidden')
+    expect(document.querySelector('#game-status')).not.toHaveClass('hidden')
+    expect(document.querySelector('#final-score')?.textContent).toBe('0')
+  })
+
+  it('rejects a superseded run\u2019s late outcome as the new run\u2019s first result', async () => {
+    const { callbacks } = await mountAndInit()
+
+    act(() => {
+      callbacks.onStart()
+      callbacks.onEnd(fakeStats, {
+        title: 'CIRCUIT POWERED!',
+        saveStatus: 'pending',
+        runToken: 1,
+      })
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Play Again' }))
+
+    // A new run starts (onStart) and the OLD run's save lands before the
+    // new run finishes: the old result must never return.
+    act(() => {
+      callbacks.onStart()
+      callbacks.onEnd(fakeStats, {
+        title: 'CIRCUIT POWERED!',
+        saveStatus: 'saved',
+        runToken: 1,
+      })
+    })
+    expect(document.querySelector('#game-over-overlay')).toHaveClass('hidden')
+
+    // The new run's own outcome (newer token) is accepted.
+    act(() => {
+      callbacks.onEnd(fakeStats, {
+        title: 'CIRCUIT POWERED!',
+        saveStatus: 'pending',
+        runToken: 2,
+      })
+    })
+    expect(document.querySelector('#game-over-overlay')).not.toHaveClass(
+      'hidden'
+    )
+    expect(document.querySelector('#save-status')?.textContent).toBe(
+      'Saving score…'
+    )
+  })
+
   it('stops through the handle and returns to the pre-start prompt via Play Again', async () => {
     const { callbacks } = await mountAndInit()
 
@@ -215,11 +365,19 @@ describe('CircuitHackerScreen', () => {
     await waitFor(() => {
       expect(document.querySelector('#stop-btn')).toBeVisible()
     })
+    callbacks.onTimeUpdate(95)
+    callbacks.onRotation(4)
 
     fireEvent.click(screen.getByRole('button', { name: 'End Game' }))
     expect(stopMock).toHaveBeenCalledTimes(1)
 
-    callbacks.onEnd(fakeStats, { title: 'GAME OVER', reason: 'manual' })
+    act(() => {
+      callbacks.onEnd(fakeStats, {
+        title: 'GAME OVER',
+        reason: 'manual',
+        runToken: 1,
+      })
+    })
     await waitFor(() => {
       expect(document.querySelector('#game-over-overlay')).not.toHaveClass(
         'hidden'
@@ -230,57 +388,18 @@ describe('CircuitHackerScreen', () => {
     await waitFor(() => {
       expect(document.querySelector('#game-over-overlay')).toHaveClass('hidden')
     })
-    // Legacy play-again state: prompt visible, start shown, stop hidden,
-    // difficulty re-enabled. Final stats keep their last values until the
-    // next end (legacy behavior).
+    // Play again goes explicitly idle: prompt visible, start shown, stop
+    // hidden, difficulty re-enabled — and score/time/rotations reset
+    // (selected tier retained) with no lingering finished status.
     expect(document.querySelector('#game-status')).not.toHaveClass('hidden')
     expect(document.querySelector('#start-btn')).toBeVisible()
     expect(document.querySelector('#stop-btn')).not.toBeVisible()
     expect(
       document.querySelector('#difficulty-select') as HTMLSelectElement
     ).toBeEnabled()
-    expect(document.querySelector('#final-score')?.textContent).toBe('850')
-  })
-
-  it('surfaces score-save failures through the legacy error overlay', async () => {
-    const { callbacks } = await mountAndInit()
-
-    callbacks.onError?.('Score Not Saved', 'network down')
-
-    const errorSurface = document.querySelector('#game-error')
-    await waitFor(() => {
-      expect(errorSurface).not.toHaveClass('hidden')
-    })
-    expect(document.querySelector('#game-error-title')?.textContent).toBe(
-      'Score Not Saved'
-    )
-    expect(document.querySelector('#game-error-message')?.textContent).toBe(
-      'network down'
-    )
-    // Legacy showError also hides the status prompt.
-    expect(document.querySelector('#game-status')).toHaveClass('hidden')
-  })
-
-  it('closes the overlay when an error fires after the end', async () => {
-    const { callbacks } = await mountAndInit()
-
-    // Score-save failure after solve: onEnd opens the success overlay
-    // first, then the save path reports the failure via onError.
-    act(() => {
-      callbacks.onEnd(fakeStats, { title: 'CIRCUIT POWERED!' })
-      callbacks.onError?.('Score Not Saved', 'network down')
-    })
-
-    const errorSurface = document.querySelector('#game-error')
-    await waitFor(() => {
-      expect(errorSurface).not.toHaveClass('hidden')
-    })
-    expect(document.querySelector('#game-error-title')?.textContent).toBe(
-      'Score Not Saved'
-    )
-    // Legacy showError semantics: the error surface must not be buried
-    // under the z-50 overlay — the overlay is closed.
-    expect(document.querySelector('#game-over-overlay')).toHaveClass('hidden')
+    expect(document.querySelector('#final-score')?.textContent).toBe('0')
+    expect(document.querySelector('#time-remaining')?.textContent).toBe('180')
+    expect(document.querySelector('#rotation-count')?.textContent).toBe('0')
   })
 
   it('restores the buttons when handle.start rejects', async () => {

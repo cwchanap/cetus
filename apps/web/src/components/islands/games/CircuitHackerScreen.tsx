@@ -70,10 +70,26 @@ export default function CircuitHackerScreen() {
   const [session, setSession] =
     useState<GameSession<CircuitHackerProjected> | null>(null)
   const [pending, setPending] = useState(false)
-  const [overlay, setOverlay] = useState<{ title: string } | null>(null)
+  const [overlay, setOverlay] = useState<{
+    title: string
+    saveStatus?: 'pending' | 'saved' | 'unconfirmed'
+  } | null>(null)
   const [error, setError] = useState<{ title: string; message: string } | null>(
     null
   )
+  // Independent island UI run token (distinct from the initializer's
+  // persistence runGuard): the run whose result the overlay currently
+  // displays. Invalidated on start click, replay/idle and unmount; the
+  // initializer tags each outcome with its originating runGuard token, so
+  // a late save callback of a superseded run never replaces the displayed
+  // result or reopens Results.
+  const uiRunRef = useRef<number | null>(null)
+  // True between a run's onStart and its accepted end outcome: the next
+  // end outcome to arrive belongs to the live run.
+  const awaitingEndRef = useRef(false)
+  // Highest run token accepted so far; rejects a superseded run's late
+  // callback from being mistaken for the live run's first result.
+  const lastAcceptedRunRef = useRef(0)
   const { snapshot } = useGameSession(session, IDLE_CIRCUIT_SNAPSHOT)
 
   useEffect(() => {
@@ -107,24 +123,37 @@ export default function CircuitHackerScreen() {
           },
           onStart: () => {
             bundle.handlers.onStart()
+            awaitingEndRef.current = true
+            uiRunRef.current = null
             setOverlay(null)
             setError(null)
           },
           onEnd: (stats, outcome) => {
+            if (awaitingEndRef.current) {
+              // First outcome of the live run: accept only a newer run
+              // token, so a superseded run's late callback can never come
+              // back as a new result.
+              if (outcome.runToken <= lastAcceptedRunRef.current) {
+                return
+              }
+              awaitingEndRef.current = false
+              uiRunRef.current = outcome.runToken
+              lastAcceptedRunRef.current = outcome.runToken
+            } else if (uiRunRef.current !== outcome.runToken) {
+              // Status replacement for a run the UI no longer displays
+              // (e.g. the save landed after Play again): ignore — must not
+              // reopen Results or flip the session back to finished.
+              return
+            }
             bundle.handlers.onEnd({
               score: stats.finalScore,
               // Display-only projection into the session result shape;
               // never re-submitted, never a toast source.
               stats: stats as unknown as BaseGameStats,
+              saveStatus: outcome.saveStatus,
+              saveCode: outcome.saveCode,
             })
-            setOverlay({ title: outcome.title })
-          },
-          onError: (title, message) => {
-            // Legacy showError cleared the overlay first: on the
-            // score-save-failure-after-solve path onEnd has already opened
-            // it, and the error surface renders underneath the z-50 layer.
-            setOverlay(null)
-            setError({ title, message })
+            setOverlay({ title: outcome.title, saveStatus: outcome.saveStatus })
           },
         })
       } catch (error) {
@@ -172,6 +201,10 @@ export default function CircuitHackerScreen() {
       return
     }
     setError(null)
+    // Invalidate the UI run token before the run exists: outcomes from
+    // any earlier run are stale from this instant.
+    uiRunRef.current = null
+    awaitingEndRef.current = false
     projectedRef.current = { rotations: 0 }
     handlersRef.current?.setProjected(projectedRef.current)
     setPending(true)
@@ -191,7 +224,16 @@ export default function CircuitHackerScreen() {
   }
 
   const playAgain = () => {
+    // Explicit idle: no lingering finished status; score/time/rotations
+    // reset to the idle display while the selected tier is retained.
+    handlersRef.current?.onIdle?.()
+    handlersRef.current?.onTime?.(INITIAL_TIME)
+    projectedRef.current = { rotations: 0 }
+    handlersRef.current?.setProjected(projectedRef.current)
+    uiRunRef.current = null
+    awaitingEndRef.current = false
     setOverlay(null)
+    setError(null)
   }
 
   const resultStats = snapshot.result?.stats as CircuitHackerStats | undefined
@@ -359,6 +401,20 @@ export default function CircuitHackerScreen() {
       }}
       finalStats={
         <>
+          {/* Interim save-status line until the island migrates to the
+              standard shell (next task): a pending save shows "Saving
+              score…", a failed/lost save shows "Score not saved" — no save
+              outcome is silently lost in the interim. */}
+          {overlay?.saveStatus === 'pending' && (
+            <div id="save-status" className="text-sm text-cetus-ink-muted">
+              Saving score…
+            </div>
+          )}
+          {overlay?.saveStatus === 'unconfirmed' && (
+            <div id="save-status" className="text-sm text-red-400">
+              Score not saved
+            </div>
+          )}
           <div className="text-lg text-cetus-ink">
             Final Score:{' '}
             <span id="final-score" className="text-cetus-accent">
