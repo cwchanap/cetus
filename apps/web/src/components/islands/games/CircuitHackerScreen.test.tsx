@@ -11,13 +11,24 @@ import '@testing-library/jest-dom/vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { CircuitHackerStats } from '@cetus/games/circuit-hacker/types'
 
-const { initializeCircuitHackerGameMock } = vi.hoisted(() => ({
-  initializeCircuitHackerGameMock: vi.fn(),
-}))
+const { initializeCircuitHackerGameMock, createHandleSessionMock } = vi.hoisted(
+  () => ({
+    initializeCircuitHackerGameMock: vi.fn(),
+    createHandleSessionMock: vi.fn(),
+  })
+)
 
 vi.mock('@/lib/games/circuit-hacker/init', () => ({
   initializeCircuitHackerGame: initializeCircuitHackerGameMock,
 }))
+
+// Spy wrapper around the real handle-session factory so a test can observe
+// whether the island's result gate forwards an outcome to the bundle.
+vi.mock('@cetus/app-core', async importOriginal => {
+  const actual = await importOriginal<typeof import('@cetus/app-core')>()
+  createHandleSessionMock.mockImplementation(actual.createHandleSession)
+  return { ...actual, createHandleSession: createHandleSessionMock }
+})
 
 import CircuitHackerScreen from './CircuitHackerScreen'
 
@@ -356,6 +367,53 @@ describe('CircuitHackerScreen', () => {
     expect(document.querySelector('#save-status')?.textContent).toBe(
       'Saving score…'
     )
+  })
+
+  it('ignores late save-status outcomes after disposal (gate refs cleared in cleanup)', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { callbacks, view } = await mountAndInit()
+
+    act(() => {
+      callbacks.onStart()
+      callbacks.onEnd(fakeStats, {
+        title: 'CIRCUIT POWERED!',
+        saveStatus: 'pending',
+        runToken: 1,
+      })
+    })
+    expect(document.querySelector('#game-over-overlay')).not.toHaveClass(
+      'hidden'
+    )
+
+    // Wrap the (about-to-be-disposed) bundle's onEnd so the gate decision
+    // is directly observable.
+    const bundle = createHandleSessionMock.mock.results[0]?.value as {
+      handlers: { onEnd: Mock }
+    }
+    bundle.handlers.onEnd = vi.fn(bundle.handlers.onEnd)
+
+    view.unmount()
+    expect(cleanupMock).toHaveBeenCalledTimes(1)
+
+    // A save settling after disposal — success and the thrown-save
+    // unconfirmed path — must not pass the cleared result gate.
+    expect(() =>
+      act(() => {
+        callbacks.onEnd(fakeStats, {
+          title: 'CIRCUIT POWERED!',
+          saveStatus: 'saved',
+          runToken: 1,
+        })
+        callbacks.onEnd(fakeStats, {
+          title: 'CIRCUIT POWERED!',
+          saveStatus: 'unconfirmed',
+          runToken: 1,
+        })
+      })
+    ).not.toThrow()
+    expect(bundle.handlers.onEnd).not.toHaveBeenCalled()
+    expect(consoleError).not.toHaveBeenCalled()
+    consoleError.mockRestore()
   })
 
   it('stops through the handle and returns to the pre-start prompt via Play Again', async () => {

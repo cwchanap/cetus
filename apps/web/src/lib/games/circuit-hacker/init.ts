@@ -230,11 +230,40 @@ export async function initializeCircuitHackerGame(
                     return
                 }
                 /* c8 ignore end */
-                const rect = renderer.app.canvas.getBoundingClientRect()
-                const scaleX = rect.width / (tier.cols * CELL_SIZE)
-                const scaleY = rect.height / (tier.rows * CELL_SIZE)
-                const x = (event.clientX - rect.left) / scaleX
-                const y = (event.clientY - rect.top) / scaleY
+                const canvas = renderer.app.canvas
+                const rect = canvas.getBoundingClientRect()
+                // The canvas paints a 2px border (setupPixiJS, inline
+                // style): the bounding rect is the border box, while taps
+                // land in the content box it surrounds. Offset by the
+                // rendered border widths (setupPixiJS always sets them
+                // inline, so the longhands are authoritative) and scale
+                // against the drawable area, clamping border-adjacent taps
+                // into the edge cells.
+                const style = canvas.style
+                const borderLeft = parseFloat(style.borderLeftWidth) || 0
+                const borderTop = parseFloat(style.borderTopWidth) || 0
+                const borderRight = parseFloat(style.borderRightWidth) || 0
+                const borderBottom = parseFloat(style.borderBottomWidth) || 0
+                const scaleX =
+                    (rect.width - borderLeft - borderRight || 1) /
+                    (tier.cols * CELL_SIZE)
+                const scaleY =
+                    (rect.height - borderTop - borderBottom || 1) /
+                    (tier.rows * CELL_SIZE)
+                const x = Math.min(
+                    Math.max(
+                        (event.clientX - rect.left - borderLeft) / scaleX,
+                        0
+                    ),
+                    tier.cols * CELL_SIZE - 1
+                )
+                const y = Math.min(
+                    Math.max(
+                        (event.clientY - rect.top - borderTop) / scaleY,
+                        0
+                    ),
+                    tier.rows * CELL_SIZE - 1
+                )
                 const cell = pointerToCell(
                     x,
                     y,
