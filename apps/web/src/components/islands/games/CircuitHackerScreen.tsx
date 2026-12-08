@@ -1,66 +1,174 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   createHandleSession,
   useGameSession,
   type GameSession,
+  type GameSessionResult,
   type GameSessionSnapshot,
   type HandleSessionHandlers,
 } from '@cetus/app-core'
-import { Badge, Button, Card } from '@cetus/ui'
+import { GameID } from '@cetus/shared/games'
 import type { BaseGameStats } from '@cetus/games'
+import { DIFFICULTY_CONFIGS } from '@cetus/games/circuit-hacker/utils'
 import type {
   CircuitHackerStats,
   Difficulty,
+  RunEndReason,
 } from '@cetus/games/circuit-hacker/types'
-import { GameScreen } from '@/components/games/GameScreen'
+import { GameSheet } from '@/components/games/standard/GameSheet'
+import {
+  HELP_SHEET_DEFAULT_TITLE,
+  HelpSheet,
+  RecordLine,
+  RecordsSheet,
+  ResultsSheet,
+  SaveStatusLine,
+  SegmentedOption,
+  StartSheet,
+  type HelpSection,
+} from '@/components/games/standard/GameSheets'
+import { StandardGameShell } from '@/components/games/standard/StandardGameShell'
+import { useGameSheets } from '@/components/games/standard/useGameSheets'
+import { useRunRecords } from '@/components/games/standard/useRunRecords'
 import type { CircuitHackerHandle } from '@/lib/games/circuit-hacker/init'
-import { cn } from '@/lib/utils'
 
 type WindowWithCircuitHackerGame = Window & {
-  circuitHackerGame?: CircuitHackerHandle
+  circuitHackerGame?: CircuitHackerShellHandle
+}
+
+/** The island attaches the read-only `getResult` E2E accessor to the
+ * initializer's handle (typed like the other pilots' init results). */
+type CircuitHackerShellHandle = CircuitHackerHandle & {
+  getResult?: () => GameSessionResult | null
 }
 
 interface CircuitHackerProjected {
   rotations: number
 }
 
-const INITIAL_TIME = 180
+const DEFAULT_TIER: Difficulty = 'medium'
+const IDLE_DURATION = DIFFICULTY_CONFIGS[DEFAULT_TIER].duration
 
-/** Stable null-session default so SSR markup matches the legacy route. */
+/** Stable null-session default so SSR markup matches the route. */
 const IDLE_CIRCUIT_SNAPSHOT: GameSessionSnapshot<CircuitHackerProjected> = {
   status: 'idle',
   score: 0,
-  timeRemaining: INITIAL_TIME,
+  timeRemaining: IDLE_DURATION,
   projected: { rotations: 0 },
   result: null,
 }
 
-function formatError(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message
+// Start-sheet segments carry the tier board size (HPA-1293 spec table:
+// Difficulty: 5×5 / 7×7 / 9×9 / 11×11, default Medium).
+const DIFFICULTY_OPTIONS = (['easy', 'medium', 'hard', 'expert'] as const).map(
+  difficulty => ({
+    value: difficulty,
+    label: `${DIFFICULTY_CONFIGS[difficulty].rows} × ${DIFFICULTY_CONFIGS[difficulty].cols}`,
+  })
+)
+
+const CIRCUIT_RULES = [
+  'Tap a tile to rotate it 90°',
+  'Connect the source to every core',
+  'Fewer rotations and more time left score more',
+]
+
+// Real scoring rule from the model (computeFinalScore): only a solved
+// circuit scores.
+const CIRCUIT_HELP_SECTIONS: HelpSection[] = [
+  {
+    title: 'Rules',
+    content: (
+      <ul className="std-rules">
+        <li>
+          <span className="std-rule-no">01</span>
+          <span>Tap or click a tile to rotate it 90° clockwise</span>
+        </li>
+        <li>
+          <span className="std-rule-no">02</span>
+          <span>
+            Open a path from the source to every core before the timer runs out
+            — powered wires glow cyan
+          </span>
+        </li>
+        <li>
+          <span className="std-rule-no">03</span>
+          <span>Source nodes, cores and blockers are locked</span>
+        </li>
+      </ul>
+    ),
+  },
+  {
+    title: 'Scoring',
+    content: (
+      <p>
+        Only a solved circuit scores: 1000 base + 15 per second left + 25 per
+        unused rotation (a budget of twice the rotatable tiles), all multiplied
+        by the tier's multiplier — ×1 Easy up to ×5 Expert.
+      </p>
+    ),
+  },
+  {
+    title: 'Controls',
+    content: (
+      <p>
+        Click or tap a tile to rotate it · Pick the board size on the Start
+        sheet.
+      </p>
+    ),
+  },
+]
+
+function formatTime(seconds: number): string {
+  return `${Math.floor(seconds / 60)
+    .toString()
+    .padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}`
+}
+
+function tierLabel(difficulty: Difficulty): string {
+  const tier = DIFFICULTY_CONFIGS[difficulty]
+  return `${tier.rows} × ${tier.cols}`
+}
+
+// Results heading: the outcome title's intent in sentence case (solved runs
+// power the circuit; manual stops and timeouts fail the run).
+function outcomeHeading(reason?: RunEndReason): string {
+  switch (reason) {
+    case 'manual':
+      return 'Game over'
+    case 'timeout':
+      return "Time's up"
+    default:
+      return 'Circuit powered!'
   }
-  if (typeof error === 'string') {
-    return error
-  }
-  return 'Unexpected error. Please try again.'
 }
 
 /**
- * Circuit Hacker route island (HPA-393 Stage 3.1, HANDLE-game pattern).
- * React owns the HUD, difficulty select, start/stop pair, error surface
- * and overlay; the effect imports the browser initializer, mounts it on
- * the board ref with callbacks that drive the `createHandleSession`
- * handlers, and publishes `window.circuitHackerGame`. The Pixi board stays
- * imperative and `saveGameScore` inside the initializer keeps owning
- * persistence plus achievement/challenge toasts — the session's end
- * result is display-only. Teardown disposes the session, runs the handle
- * cleanup (renderer, pointer listener) once and clears the debug handle
- * only if it still points at this instance.
+ * Circuit Hacker route island on the standard game shell (HPA-1293, third
+ * pilot). React owns the HUD, sheets and the title-row tools via
+ * `useGameSession` + `createHandleSession`; the effect imports the browser
+ * initializer, mounts it on the shell board host (`#game-canvas-container`)
+ * and publishes `window.circuitHackerGame`. Difficulty is the Start sheet's
+ * segmented option (tier retained across runs; the idle timer projection
+ * follows it). The game is nonpausable — Help/Records never pause, time
+ * keeps running — and the manual stop survives as the "End run" title-row
+ * tool (a failed outcome through the real onEnd, never a pause). The
+ * island's UI run gates stay the single display path: the first outcome of
+ * a live run is accepted by run token, a save settling for the displayed
+ * run only re-renders the status line, and a superseded run's late
+ * callbacks never reopen Results. Persistence and achievement/challenge
+ * toasts stay owned by `saveGameScore` inside the initializer — the
+ * session's end result is display-only. Teardown disposes the session,
+ * runs the handle cleanup (renderer, pointer listener) once and clears the
+ * debug handle only if it still points at this instance.
  */
-export default function CircuitHackerScreen() {
+export default function CircuitHackerScreen({
+  signedIn,
+}: {
+  signedIn: boolean
+}) {
   const boardRef = useRef<HTMLDivElement>(null)
-  const difficultyRef = useRef<HTMLSelectElement>(null)
-  const initRef = useRef<CircuitHackerHandle | null>(null)
+  const initRef = useRef<CircuitHackerShellHandle | null>(null)
   const handlersRef =
     useRef<HandleSessionHandlers<CircuitHackerProjected> | null>(null)
   // Reference-stable projected object: reallocate only when the rotation
@@ -69,20 +177,24 @@ export default function CircuitHackerScreen() {
   const projectedRef = useRef<CircuitHackerProjected>({ rotations: 0 })
   const [session, setSession] =
     useState<GameSession<CircuitHackerProjected> | null>(null)
-  const [pending, setPending] = useState(false)
-  const [overlay, setOverlay] = useState<{
-    title: string
-    saveStatus?: 'pending' | 'saved' | 'unconfirmed'
-  } | null>(null)
-  const [error, setError] = useState<{ title: string; message: string } | null>(
-    null
-  )
+  // startPending while the async start() is in flight (Start button and
+  // segmented option disabled; a double click cannot start twice).
+  const [startPending, setStartPending] = useState(false)
+  // Start-sheet error for a thrown actions.start() (retryable in place).
+  const [startError, setStartError] = useState(false)
+  const [initError, setInitError] = useState(false)
+  // Re-running the mount effect re-runs initialization (Retry).
+  const [initAttempt, setInitAttempt] = useState(0)
+  const [tier, setTier] = useState<Difficulty>(DEFAULT_TIER)
+  // Results heading of the accepted run (GameSessionResult carries no
+  // title/reason; set through the run gates alongside the session result).
+  const [outcomeTitle, setOutcomeTitle] = useState<string | null>(null)
   // Independent island UI run token (distinct from the initializer's
-  // persistence runGuard): the run whose result the overlay currently
-  // displays. Invalidated on start click, replay/idle and unmount; the
-  // initializer tags each outcome with its originating runGuard token, so
-  // a late save callback of a superseded run never replaces the displayed
-  // result or reopens Results.
+  // persistence runGuard): the run whose result the UI currently displays.
+  // Invalidated on start click, replay/idle and unmount; the initializer
+  // tags each outcome with its originating runGuard token, so a late save
+  // callback of a superseded run never replaces the displayed result or
+  // reopens Results.
   const uiRunRef = useRef<number | null>(null)
   // True between a run's onStart and its accepted end outcome: the next
   // end outcome to arrive belongs to the live run.
@@ -90,11 +202,39 @@ export default function CircuitHackerScreen() {
   // Highest run token accepted so far; rejects a superseded run's late
   // callback from being mistaken for the live run's first result.
   const lastAcceptedRunRef = useRef(0)
-  const { snapshot } = useGameSession(session, IDLE_CIRCUIT_SNAPSHOT)
+  const { snapshot, actions, capabilities } = useGameSession(
+    session,
+    IDLE_CIRCUIT_SNAPSHOT
+  )
+  const { state: sheetState, send } = useGameSheets({
+    status: snapshot.status,
+    // Circuit Hacker never pauses implicitly (nonpausable); Help/Records
+    // stay open over live time.
+    pausable: capabilities.pausable,
+    pause: () => actions.pause(),
+    resume: () => actions.resume(),
+  })
+
+  const { best, leaderboard, startBest, captureBaseline, recordDisplay } =
+    useRunRecords({
+      gameId: GameID.CIRCUIT_HACKER,
+      signedIn,
+      recordsOpen: sheetState.sheet === 'records',
+      result: snapshot.result,
+      phase: snapshot.status,
+    })
+
+  // The baseline captures at ACTUAL start (initializer onStart callback),
+  // which lives inside the mount effect — read the latest closure through
+  // a ref, never the mount-time snapshot.
+  const captureBaselineRef = useRef(captureBaseline)
+  useEffect(() => {
+    captureBaselineRef.current = captureBaseline
+  })
 
   useEffect(() => {
     let disposed = false
-    let handle: CircuitHackerHandle | null = null
+    let handle: CircuitHackerShellHandle | null = null
     const bundle = createHandleSession<CircuitHackerProjected>({
       capabilities: { pausable: false, resettable: false },
       snapshot: IDLE_CIRCUIT_SNAPSHOT,
@@ -122,11 +262,16 @@ export default function CircuitHackerScreen() {
             bundle.handlers.setProjected(projectedRef.current)
           },
           onStart: () => {
+            // The run ACTUALLY started: capture the pre-run best, arm the
+            // end gate for this run and close the Start sheet. A pending
+            // or failed start never sends `started`.
+            captureBaselineRef.current()
             bundle.handlers.onStart()
             awaitingEndRef.current = true
             uiRunRef.current = null
-            setOverlay(null)
-            setError(null)
+            setOutcomeTitle(null)
+            setStartError(false)
+            send({ type: 'started' })
           },
           onEnd: (stats, outcome) => {
             if (awaitingEndRef.current) {
@@ -153,15 +298,13 @@ export default function CircuitHackerScreen() {
               saveStatus: outcome.saveStatus,
               saveCode: outcome.saveCode,
             })
-            setOverlay({ title: outcome.title, saveStatus: outcome.saveStatus })
+            setOutcomeTitle(outcomeHeading(outcome.reason))
           },
         })
-      } catch (error) {
+      } catch {
         if (!disposed) {
-          setError({
-            title: 'Failed to Load Game',
-            message: formatError(error),
-          })
+          // Fatal renderer failure — surfaced through the Start sheet.
+          setInitError(true)
         }
         return
       }
@@ -171,6 +314,14 @@ export default function CircuitHackerScreen() {
       }
       initRef.current = handle
       handlersRef.current = bundle.handlers
+      // E2E accessor (documented on the shell handle type): the session
+      // owns the finished result, so the read-only getter is attached
+      // here, from the session this island created. Shallow copy: a debug
+      // caller must not mutate what the app reads.
+      handle.getResult = () => {
+        const finished = bundle.session.getCachedSnapshot().result
+        return finished ? { ...finished } : null
+      }
       ;(window as WindowWithCircuitHackerGame).circuitHackerGame = handle
       setSession(bundle.session)
     }
@@ -194,253 +345,322 @@ export default function CircuitHackerScreen() {
         delete (window as WindowWithCircuitHackerGame).circuitHackerGame
       }
     }
-  }, [])
+  }, [initAttempt, send])
 
-  const running = snapshot.status === 'running'
-
-  // Legacy start click: hide the start button synchronously (double-click
-  // guard while setupPixiJS is pending), reset the rotation count, and
-  // restore the buttons if start() throws.
-  const startGame = async () => {
+  // Start click → actual start are two steps: the click invalidates the UI
+  // run token, resets the projection and parks the sheet in its pending
+  // guard; `started` is sent only from the initializer's onStart callback
+  // when setupPixiJS settled and the game loop runs. A rejected start is
+  // recoverable in place (Retry re-runs the same sequence).
+  const handleStart = () => {
     const handle = initRef.current
-    if (!handle) {
+    if (!handle || session === null) {
       return
     }
-    setError(null)
-    // Invalidate the UI run token before the run exists: outcomes from
-    // any earlier run are stale from this instant.
+    // Outcomes from any earlier run are stale from this instant.
     uiRunRef.current = null
     awaitingEndRef.current = false
     projectedRef.current = { rotations: 0 }
     handlersRef.current?.setProjected(projectedRef.current)
-    setPending(true)
-    try {
-      await handle.start(
-        (difficultyRef.current?.value ?? 'medium') as Difficulty
-      )
-    } catch (error) {
-      setError({ title: 'Failed to Start Game', message: formatError(error) })
-    } finally {
-      setPending(false)
+    setStartError(false)
+    setStartPending(true)
+    void handle
+      .start(tier)
+      .catch(() => {
+        setStartError(true)
+      })
+      .finally(() => {
+        setStartPending(false)
+      })
+  }
+
+  // Idle-only tier swap through the Start sheet's segmented option: the
+  // timer projection follows the selected tier's duration; rotations and
+  // score stay at their idle zeros.
+  const selectTier = (difficulty: Difficulty) => {
+    if (session === null || snapshot.status !== 'idle') {
+      return
     }
+    setTier(difficulty)
+    handlersRef.current?.onTime?.(DIFFICULTY_CONFIGS[difficulty].duration)
   }
 
   const stopGame = () => {
+    // The one intentional shell exception: the existing manual stop, kept
+    // as a title-row tool while a run is live. A failed/manual outcome
+    // through the real onEnd — never a pause.
     initRef.current?.stop()
   }
 
-  const playAgain = () => {
-    // Explicit idle: no lingering finished status; score/time/rotations
-    // reset to the idle display while the selected tier is retained.
+  // Play again (Results): explicit idle — no lingering finished status;
+  // score/time/rotations reset to the retained tier's initial values while
+  // the run token invalidates, so a save settling for the finished run
+  // cannot reopen Results. Never a silent auto-start.
+  const handlePlayAgain = () => {
     handlersRef.current?.onIdle?.()
-    handlersRef.current?.onTime?.(INITIAL_TIME)
+    handlersRef.current?.onTime?.(DIFFICULTY_CONFIGS[tier].duration)
     projectedRef.current = { rotations: 0 }
     handlersRef.current?.setProjected(projectedRef.current)
     uiRunRef.current = null
     awaitingEndRef.current = false
-    setOverlay(null)
-    setError(null)
+    setOutcomeTitle(null)
+    send({ type: 'playAgain' })
   }
 
+  const openRecords = () => {
+    send({ type: 'openRecords' })
+  }
+
+  const retryInit = () => {
+    setInitError(false)
+    setInitAttempt(attempt => attempt + 1)
+  }
+
+  const running = snapshot.status === 'running'
+  const sheet = sheetState.sheet
+  const tierConfig = DIFFICULTY_CONFIGS[tier]
   const resultStats = snapshot.result?.stats as CircuitHackerStats | undefined
+  const heading =
+    outcomeTitle ??
+    (resultStats && !resultStats.solved ? 'Game over' : 'Circuit powered!')
+
+  // With no active sheet the dialog stays mounted (open={false}) for close
+  // and focus handling, but renders no sheet content and no title.
+  let sheetTitle: ReactNode = null
+  let sheetContent: ReactNode = null
+  if (sheet !== null) {
+    switch (sheet) {
+      case 'start':
+        sheetTitle = 'Circuit Hacker'
+        sheetContent = (
+          <StartSheet
+            gameTitle="Circuit Hacker"
+            rules={CIRCUIT_RULES}
+            // Freshness-checked by the hook: known value or '—'.
+            best={startBest === null ? '—' : String(startBest)}
+            option={
+              <SegmentedOption
+                label="Difficulty"
+                name="circuit-hacker-difficulty"
+                options={DIFFICULTY_OPTIONS}
+                value={tier}
+                onChange={selectTier}
+                disabled={
+                  session === null || startPending || snapshot.status !== 'idle'
+                }
+              />
+            }
+            onStart={handleStart}
+            startDisabled={session === null}
+            startPending={startPending}
+            onHelp={() => send({ type: 'openHelp' })}
+            onRecords={openRecords}
+            error={
+              initError ? (
+                <>
+                  Could not load the game.{' '}
+                  <button type="button" onClick={retryInit}>
+                    Retry
+                  </button>
+                </>
+              ) : startError ? (
+                <>
+                  Could not start the run.{' '}
+                  <button type="button" onClick={handleStart}>
+                    Retry
+                  </button>
+                </>
+              ) : undefined
+            }
+          />
+        )
+        break
+      case 'help':
+        sheetTitle = HELP_SHEET_DEFAULT_TITLE
+        sheetContent = (
+          <HelpSheet
+            // Nonpausable: time keeps running while the sheet is open.
+            note="Time keeps running while this sheet is open."
+            sections={CIRCUIT_HELP_SECTIONS}
+            onBack={() => send({ type: 'back' })}
+          />
+        )
+        break
+      case 'records':
+        sheetTitle = 'Records'
+        sheetContent = (
+          <RecordsSheet
+            signedIn={signedIn}
+            best={signedIn ? best : null}
+            leaderboard={leaderboard}
+            // Nonpausable: the clock keeps going behind the sheet — warn
+            // only while a run is actually live (Records also opens from
+            // Start/Results where it is not).
+            note={
+              running
+                ? 'Time keeps running while this sheet is open.'
+                : undefined
+            }
+            onBack={() => send({ type: 'back' })}
+          />
+        )
+        break
+      case 'results':
+        sheetTitle = heading
+        sheetContent = (
+          <ResultsSheet
+            outcome={heading}
+            score={snapshot.result?.score ?? snapshot.score}
+            stats={[
+              {
+                label: 'Time left',
+                value: `${resultStats?.secondsRemaining ?? 0}s`,
+              },
+              { label: 'Rotations', value: resultStats?.rotationsUsed ?? 0 },
+              {
+                label: 'Difficulty',
+                value: tierLabel(resultStats?.difficulty ?? tier),
+              },
+            ]}
+            // The pre-run baseline only — a post-submit best refresh or a
+            // stale-mark error never changes this line.
+            record={
+              <RecordLine
+                display={recordDisplay(snapshot.result)}
+                score={snapshot.result?.score ?? snapshot.score}
+              />
+            }
+            saveStatus={
+              <SaveStatusLine
+                status={snapshot.result?.saveStatus}
+                code={snapshot.result?.saveCode}
+                signedIn={signedIn}
+              />
+            }
+            onPlayAgain={handlePlayAgain}
+            onRecords={openRecords}
+          />
+        )
+        break
+      case 'pause':
+        // Unreachable for a nonpausable game; a typed no-op keeps the
+        // switch exhaustive without rendering a Pause tool.
+        sheetContent = null
+        break
+    }
+  }
 
   return (
-    <GameScreen
-      gameId="circuit-hacker"
+    <StandardGameShell
+      gameId={GameID.CIRCUIT_HACKER}
       title="Circuit Hacker"
-      description="Rotate the tiles to connect the source to every core before the timer expires!"
-      icon="🔌"
+      phase={snapshot.status}
+      tools={
+        <>
+          {/* Rendered in every phase; the modal makes it inert while a
+              sheet is open, so no phase guard is needed. */}
+          <button
+            type="button"
+            aria-label="How to play"
+            onClick={() => send({ type: 'openHelp' })}
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              aria-hidden="true"
+            >
+              <path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" />
+              <circle cx="12" cy="17" r=".5" fill="currentColor" />
+            </svg>
+          </button>
+          <button type="button" aria-label="Records" onClick={openRecords}>
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              aria-hidden="true"
+            >
+              <path d="M8 21h8M12 17v4M17 4H7v6a5 5 0 0 0 10 0V4Z" />
+              <path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3" />
+            </svg>
+          </button>
+          {/* End run ONLY while a run is live (the mockup's one intentional
+              exception): preserves the existing manual stop. No Pause tool
+              and no dock — the game is nonpausable and click-driven. */}
+          {running && (
+            <button type="button" aria-label="End run" onClick={stopGame}>
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                aria-hidden="true"
+              >
+                <rect
+                  x="7"
+                  y="7"
+                  width="10"
+                  height="10"
+                  rx="1.5"
+                  fill="currentColor"
+                  stroke="none"
+                />
+              </svg>
+            </button>
+          )}
+        </>
+      }
+      hud={[
+        {
+          label: 'Score',
+          // 0 until earned; the terminal score comes from the result.
+          value: snapshot.result?.score ?? snapshot.score,
+          id: 'circuit-hacker-score',
+        },
+        {
+          label: 'Time',
+          value: formatTime(Math.ceil(snapshot.timeRemaining)),
+          id: 'circuit-hacker-time',
+        },
+        {
+          label: 'Rotations',
+          value: snapshot.projected.rotations,
+          id: 'circuit-hacker-rotations',
+        },
+      ]}
+      // Tier-based denominator — never a fixed constant.
+      timerFraction={snapshot.timeRemaining / tierConfig.duration}
       board={
-        <div className="relative w-full">
-          <div
-            ref={boardRef}
-            id="game-canvas-container"
-            className="bg-black/30 rounded-lg min-w-[240px] min-h-[240px] w-full"
-          />
-
-          {/* Pre-start prompt: hidden while a run is live, an overlay is
-              open, or an error surfaces — exactly the legacy class toggles. */}
-          <div
-            id="game-status"
-            className={cn(
-              'absolute inset-0 flex items-center justify-center bg-black/70 rounded-lg',
-              (running || overlay !== null || error !== null) && 'hidden'
-            )}
-          >
-            <div className="text-center">
-              <div className="text-6xl mb-4">🔌</div>
-              <div
-                className="text-xl font-mono font-bold mb-2 cetus-wordmark cetus-wordmark--glow"
-                style={{ fontFamily: 'var(--cetus-display-font)' }}
-              >
-                CIRCUIT HACKER
-              </div>
-              <div className="text-cetus-ink-muted">
-                Pick a difficulty and start!
-              </div>
-            </div>
-          </div>
-
-          <div
-            id="game-error"
-            className={cn(
-              'absolute inset-0 flex items-center justify-center bg-black/70 rounded-lg',
-              error === null && 'hidden'
-            )}
-          >
-            <div className="text-center">
-              <div id="game-error-title" className="text-red-400 text-xl mb-2">
-                {error?.title}
-              </div>
-              <div
-                id="game-error-message"
-                className="text-cetus-ink-muted text-sm"
-              >
-                {error?.message}
-              </div>
-            </div>
-          </div>
-        </div>
+        // The frozen e2e host id the initializer resolves and the coverage
+        // spec relies on; the shell's square host sizes it and the canvas
+        // fills it via CSS (logical 48px tiles untouched).
+        <div
+          ref={boardRef}
+          id="game-canvas-container"
+          className="circuit-board"
+        />
       }
-      statsProps={{
-        showScore: false,
-        initialTime: INITIAL_TIME,
-        time: snapshot.timeRemaining,
-        children: (
-          <Badge variant="outline" className="px-4 py-2">
-            <span className="font-mono">
-              Rotations:{' '}
-              <span id="rotation-count">{snapshot.projected.rotations}</span>
-            </span>
-          </Badge>
-        ),
-      }}
-      controls={
-        <Card variant="glass" className="p-6">
-          <div className="flex flex-col items-center space-y-4">
-            <div className="flex items-center space-x-2">
-              <span className="text-cetus-ink-muted text-sm">Difficulty:</span>
-              <select
-                ref={difficultyRef}
-                id="difficulty-select"
-                defaultValue="medium"
-                disabled={running || pending}
-                className="bg-slate-800 border border-cetus-hairline rounded-md px-3 py-1 text-sm text-white"
-              >
-                <option value="easy">Easy (5×5)</option>
-                <option value="medium">Medium (7×7)</option>
-                <option value="hard">Hard (9×9)</option>
-                <option value="expert">Expert (11×11)</option>
-              </select>
-            </div>
-            <div className="flex space-x-3">
-              <Button
-                id="start-btn"
-                variant="primary"
-                style={running || pending ? { display: 'none' } : undefined}
-                onClick={startGame}
-              >
-                Start Game
-              </Button>
-              <Button
-                id="stop-btn"
-                variant="outline"
-                style={
-                  running ? { display: 'inline-flex' } : { display: 'none' }
-                }
-                onClick={stopGame}
-              >
-                End Game
-              </Button>
-            </div>
-          </div>
-        </Card>
-      }
-      sidebarExtras={
-        <>
-          {/* How to Play */}
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ HOW TO PLAY
-            </h3>
-            <ul className="space-y-2 text-sm text-cetus-ink-muted">
-              <li>• Tap/click a tile to rotate it 90° clockwise</li>
-              <li>• Connect the source node to every core</li>
-              <li>• Powered wires glow cyan</li>
-              <li>• Solve before the timer runs out</li>
-              <li>• Fewer rotations and more time left = higher score</li>
-            </ul>
-          </Card>
-
-          {/* Scoring */}
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ SCORING
-            </h3>
-            <div className="space-y-2 text-sm text-cetus-ink">
-              <div className="flex justify-between">
-                <span className="text-cetus-ink-muted">Base:</span>
-                <span>1000</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-cetus-ink-muted">Time bonus:</span>
-                <span>×15 / sec left</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-cetus-ink-muted">Rotation bonus:</span>
-                <span>×25 / unused rotation</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-cetus-ink-muted">Harder tier:</span>
-                <span>bigger multiplier</span>
-              </div>
-            </div>
-          </Card>
-        </>
-      }
-      overlayProps={{
-        open: overlay !== null,
-        showScore: false,
-        defaultTitle: overlay?.title ?? 'CIRCUIT POWERED!',
-        buttonText: 'Play Again',
-        onButtonClick: playAgain,
-      }}
-      finalStats={
-        <>
-          {/* Interim save-status line until the island migrates to the
-              standard shell (next task): a pending save shows "Saving
-              score…", a failed/lost save shows "Score not saved" — no save
-              outcome is silently lost in the interim. */}
-          {overlay?.saveStatus === 'pending' && (
-            <div id="save-status" className="text-sm text-cetus-ink-muted">
-              Saving score…
-            </div>
-          )}
-          {overlay?.saveStatus === 'unconfirmed' && (
-            <div id="save-status" className="text-sm text-red-400">
-              Score not saved
-            </div>
-          )}
-          <div className="text-lg text-cetus-ink">
-            Final Score:{' '}
-            <span id="final-score" className="text-cetus-accent">
-              {snapshot.result?.score ?? 0}
-            </span>
-          </div>
-          <div className="text-lg text-cetus-ink">
-            Time Left:{' '}
-            <span id="final-time" className="text-cetus-accent">
-              {resultStats ? `${resultStats.secondsRemaining}s` : '0s'}
-            </span>
-          </div>
-          <div className="text-lg text-cetus-ink">
-            Rotations:{' '}
-            <span id="final-rotations" className="text-cetus-accent-3">
-              {resultStats?.rotationsUsed ?? 0}
-            </span>
-          </div>
-        </>
-      }
-    />
+      hint="Click a tile to rotate · Power every core before time runs out"
+      boardMaxPx={528}
+    >
+      {/* One persistent sheet dialog: content/title swap in place, the
+          board is never unmounted. Start/Results are mandatory. */}
+      <GameSheet
+        open={sheet !== null}
+        sheet={sheet ?? 'start'}
+        title={sheetTitle}
+        mandatory={sheet === 'start' || sheet === 'results'}
+        onDismiss={
+          sheet === 'help' || sheet === 'records'
+            ? () => send({ type: 'back' })
+            : undefined
+        }
+      >
+        {sheetContent}
+      </GameSheet>
+    </StandardGameShell>
   )
 }

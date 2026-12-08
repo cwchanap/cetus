@@ -1052,34 +1052,62 @@ test.describe('Circuit Hacker', () => {
         page,
     }) => {
         await page.goto('/circuit-hacker')
-        // Pre-start: container and status prompt are visible, but no canvas
-        // yet — unlike most games, Circuit Hacker sets PixiJS up inside
-        // start(), not at page load.
-        await expect(page.locator('#game-canvas-container')).toBeVisible()
-        await expect(page.locator('#game-status')).toBeVisible()
-        await expect(page.locator('#rotation-count')).toHaveText('0')
-        await expect(page.locator('#time-remaining')).toHaveText('180')
+        // Standard shell (HPA-1293): the Start sheet opens over the board.
+        // Pre-start the container id stays frozen but is empty — Circuit
+        // Hacker sets PixiJS up inside start(), not at page load.
+        const startSheet = page.locator('dialog[data-sheet="start"]')
+        await expect(startSheet).toBeVisible()
+        await expect(page.locator('#game-canvas-container')).toBeAttached()
+        // Idle HUD: score 0, rotations 0, the default tier's full timer.
+        await expect(page.locator('#circuit-hacker-score')).toHaveText('0')
+        await expect(page.locator('#circuit-hacker-rotations')).toHaveText('0')
+        await expect(page.locator('#circuit-hacker-time')).toHaveText('03:00')
+        // Segmented difficulty replaces the legacy select; Medium (7 × 7)
+        // is the default.
+        await expect(page.getByRole('radio', { name: '7 × 7' })).toBeChecked()
 
-        // Smaller grid renders faster and exercises the difficulty control.
-        await page.locator('#difficulty-select').selectOption('easy')
+        // Smaller grid renders faster and exercises the segmented control;
+        // the idle timer projection follows the selected tier (120s). The
+        // radio input rides visually hidden in its segment label, so the
+        // click goes through the visible label like a real user's.
+        const easyRadio = page.getByRole('radio', {
+            name: '5 × 5',
+            exact: true,
+        })
+        await expect(easyRadio).toBeEnabled()
+        await startSheet.getByText('5 × 5', { exact: true }).click()
+        await expect(easyRadio).toBeChecked()
+        await expect(page.locator('#circuit-hacker-time')).toHaveText('02:00')
 
-        // Circuit Hacker uses #stop-btn as its end button.
-        await startGameWhenReady(page)
+        // The Start button enables once the async initializer has mounted
+        // (the island guards the pending async start itself).
+        const startButton = page.locator('#start-btn')
+        await expect(startButton).toBeEnabled()
+        await startButton.click()
+        await expect(startSheet).not.toBeVisible()
         // Canvas is created during start(); wait for it to appear.
         await expectVisibleGameSurface(page, '#game-canvas-container canvas')
-        await expectStatusOverlayHidden(page)
-        await expect(page.locator('#stop-btn')).toBeVisible()
 
-        // Timer ticks off the initial value (easy = 120s) once the loop is running.
-        await expect(page.locator('#time-remaining')).not.toHaveText('120', {
-            timeout: 5000,
-        })
-
-        // Manual stop fails the run with reason 'manual' and shows the overlay.
-        await page.locator('#stop-btn').click()
-        await expect(page.locator('#game-over-overlay')).not.toHaveClass(
-            /hidden/
+        // Timer ticks off the initial value (easy = 120s) once the loop
+        // is running.
+        await expect(page.locator('#circuit-hacker-time')).not.toHaveText(
+            '02:00',
+            { timeout: 5000 }
         )
+
+        // The manual stop survives as the title-row End run tool (only
+        // visible while running — the shell's one intentional exception).
+        const endRun = page.getByRole('button', { name: 'End run' })
+        await expect(endRun).toBeVisible()
+
+        // Manual stop fails the run with reason 'manual' → uniform Results.
+        await endRun.click()
+        const results = page.locator('dialog[data-sheet="results"]')
+        await expect(results).toBeVisible()
+        await expect(
+            page.getByRole('heading', { level: 2, name: 'Game over' })
+        ).toBeVisible()
+        await expect(endRun).not.toBeVisible()
     })
 })
 

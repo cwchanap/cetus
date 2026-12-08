@@ -1,16 +1,44 @@
 ---
 import AppLayout from '@/layouts/AppLayout.astro'
 import CircuitHackerScreen from '@/components/islands/games/CircuitHackerScreen'
+import GameBar from '@/components/ui/GameBar.astro'
+
+const user = Astro.locals.user
 ---
 
 <AppLayout
   title="Circuit Hacker - Cetus Minigames"
   description="Rotate the tiles to connect the source to every core before the timer expires!"
-  navigation={[
-    { href: '/', label: 'Home' },
-    { href: '#', label: 'Circuit Hacker' },
-  ]}
   includeFooter={false}
+  rewardModal
 >
-  <CircuitHackerScreen client:load />
+  <Fragment slot="header">
+    <GameBar />
+  </Fragment>
+  <CircuitHackerScreen client:load signedIn={Boolean(user)} />
 </AppLayout>
+
+<style is:global>
+  /* Board host sizing (HPA-1293): the shell's square host sizes the board;
+     the island's #game-canvas-container fills it and the PixiJS canvas
+     scales to fill the wrapper. The logical 48px tiles are untouched —
+     the browser scales the canvas and the initializer's border-aware
+     pointer mapping reads getBoundingClientRect(), so visible taps map to
+     the intended cells at every tier, including 11×11 at 390px. The
+     !important declarations override setupPixiJS's inline max-width /
+     height:auto (down-scale-only) so the canvas also fills larger hosts. */
+  .circuit-board {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .circuit-board canvas {
+    width: 100% !important;
+    height: 100% !important;
+  }
+</style>
