@@ -171,6 +171,14 @@ export function useRunRecords(
         const prevResult = prev.result
         const saveStatus = result?.saveStatus
         let recordsArmed = recordsArmRef.current
+        // The EFFECTIVE mark for this run: `staleBest` is the state as
+        // of the PREVIOUS committed render; a reset in this run raises
+        // it and a judgment clear in this run drops it. Steps 3 and 4
+        // must judge against the mark THIS run produced — the queued
+        // state update is invisible until the next render — so the new
+        // value is committed to state at the END of the run.
+        let effectiveMark = staleBest
+        let markChanged = false
         // 1. Supersede: the finished run's save was still pending and the
         // run left 'finished' without settling (reset / play again — the
         // superseded run's settle event will never arrive).
@@ -182,16 +190,13 @@ export function useRunRecords(
             lastJudgedRef.current = prev.bestData
             recordsArmRef.current = false
             recordsArmed = false
-            setStaleBest(prevMark =>
-                prevMark === null
-                    ? { pendingScore: prevResult.score }
-                    : {
-                          pendingScore: Math.max(
-                              prevMark.pendingScore,
-                              prevResult.score
-                          ),
-                      }
-            )
+            effectiveMark = {
+                pendingScore: Math.max(
+                    staleBest?.pendingScore ?? 0,
+                    prevResult.score
+                ),
+            }
+            markChanged = true
             refreshAll()
         } else if (
             (saveStatus === 'saved' || saveStatus === 'unconfirmed') &&
@@ -208,7 +213,7 @@ export function useRunRecords(
         // 3. Records transition (arm + entry refresh on open, disarm on
         // leave — Back, dismiss, any transition out).
         if (!prev.recordsOpen && recordsOpen) {
-            if (staleBest !== null) {
+            if (effectiveMark !== null) {
                 recordsArmRef.current = true
                 recordsArmed = true
             }
@@ -217,21 +222,26 @@ export function useRunRecords(
             recordsArmRef.current = false
             recordsArmed = false
         }
-        // 4. Judge fresh evidence against the mark.
+        // 4. Judge fresh evidence against the EFFECTIVE mark.
         if (
-            staleBest !== null &&
+            effectiveMark !== null &&
             hasResolvedBest(best) &&
             best.data !== lastJudgedRef.current
         ) {
             lastJudgedRef.current = best.data
             const qualifies =
                 (best.data.bestScore !== null &&
-                    best.data.bestScore >= staleBest.pendingScore) ||
+                    best.data.bestScore >= effectiveMark.pendingScore) ||
                 (recordsArmed && recordsOpen)
             if (qualifies) {
                 recordsArmRef.current = false
-                setStaleBest(null)
+                effectiveMark = null
+                markChanged = true
             }
+        }
+        // Commit this run's mark, then the snapshot for the next run.
+        if (markChanged) {
+            setStaleBest(effectiveMark)
         }
         prevRef.current = {
             result,
