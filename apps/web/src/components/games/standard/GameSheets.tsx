@@ -563,6 +563,8 @@ export interface RecordsSheetProps {
   /** Private best data; null for guests (the endpoint needs a session). */
   best: UseRemoteDataResult<BestScoreResponse> | null
   leaderboard: UseRemoteDataResult<GameLeaderboardResponse>
+  /** Prominent note above the content (e.g. a nonpausable-game warning). */
+  note?: ReactNode
   onBack(): void
   signInHref?: string
 }
@@ -590,7 +592,14 @@ function bestLabel(best: UseRemoteDataResult<BestScoreResponse>): string {
  * with its error; Retry re-runs the hook's own refresh.
  */
 export function RecordsSheet(props: RecordsSheetProps): JSX.Element {
-  const { signedIn, best, leaderboard, onBack, signInHref = '/login' } = props
+  const {
+    signedIn,
+    best,
+    leaderboard,
+    note,
+    onBack,
+    signInHref = '/login',
+  } = props
   const entries = leaderboard.data?.leaderboard ?? []
 
   // Persistent polite live region for loading/completion: focus stays
@@ -616,6 +625,7 @@ export function RecordsSheet(props: RecordsSheetProps): JSX.Element {
 
   return (
     <div className="std-sheet-body">
+      {note !== undefined && <div className="std-sheet-note">{note}</div>}
       <div className="sr-only" role="status" aria-live="polite">
         {statusParts.join(' ')}
       </div>

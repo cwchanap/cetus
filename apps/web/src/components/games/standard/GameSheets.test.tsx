@@ -863,6 +863,23 @@ describe('RecordsSheet', () => {
     ).toHaveAttribute('href', '/signup')
   })
 
+  it('renders the note prominently when supplied and omits it otherwise', () => {
+    const { rerender } = render(<RecordsSheet {...recordsProps()} />)
+    expect(screen.queryByText(/time keeps running/)).not.toBeInTheDocument()
+
+    rerender(
+      <RecordsSheet
+        {...recordsProps({
+          note: 'Time keeps running while this sheet is open.',
+        })}
+      />
+    )
+    // Prominent like HelpSheet.note: the std-sheet-note callout.
+    expect(document.querySelector('.std-sheet-note')).toHaveTextContent(
+      'Time keeps running while this sheet is open.'
+    )
+  })
+
   it('wires Back and makes no other game actions available', () => {
     const props = recordsProps()
     render(<RecordsSheet {...props} />)

@@ -161,6 +161,8 @@ export default function MineGridScreen({ signedIn }: { signedIn: boolean }) {
     null
   )
   const [initError, setInitError] = useState(false)
+  // Start-sheet error for a thrown actions.start() (retryable in place).
+  const [startError, setStartError] = useState(false)
   // Re-running the mount effect re-runs initialization (Retry).
   const [initAttempt, setInitAttempt] = useState(0)
   const [actionMode, setActionMode] = useState<ActionMode>('reveal')
@@ -258,11 +260,25 @@ export default function MineGridScreen({ signedIn }: { signedIn: boolean }) {
       phase: snapshot.status,
     })
 
+  // Start and Retry share one sequence — captureBaseline → start →
+  // `started`. A thrown start keeps the Start sheet open with an
+  // actionable Retry: BaseGame marks the run active before its own
+  // callbacks run, so if the game reports itself active after the throw
+  // it is reset to idle first — the retry is then a clean start.
   const handleStart = () => {
     // The hook snapshots the pre-run best from its freshness verdict;
     // the value is computed here, BEFORE the run begins.
     captureBaseline()
-    actions.start()
+    try {
+      actions.start()
+    } catch {
+      if (session !== null && session.getCachedSnapshot().status !== 'idle') {
+        actions.reset()
+      }
+      setStartError(true)
+      return
+    }
+    setStartError(false)
     send({ type: 'started' })
   }
   const openRecords = () => {
@@ -352,6 +368,13 @@ export default function MineGridScreen({ signedIn }: { signedIn: boolean }) {
                     Retry
                   </button>
                 </>
+              ) : startError ? (
+                <>
+                  Could not start the run.{' '}
+                  <button type="button" onClick={handleStart}>
+                    Retry
+                  </button>
+                </>
               ) : undefined
             }
           />
@@ -375,6 +398,8 @@ export default function MineGridScreen({ signedIn }: { signedIn: boolean }) {
             signedIn={signedIn}
             best={signedIn ? best : null}
             leaderboard={leaderboard}
+            // Nonpausable: time keeps running while the sheet is open.
+            note="Time keeps running while this sheet is open."
             onBack={() => send({ type: 'back' })}
           />
         )
