@@ -2035,6 +2035,66 @@ async function expectSeededSafeCells(page: Page, min: number, context: string) {
 }
 
 /**
+ * Divergence guard for the seeded WIN run's FIRST reveal: the run must
+ * still be playing (the win loop below must never accept an instant
+ * first-reveal flood-clear) and the seed's verified layout must hold —
+ * exactly `expectedSafe` hidden safe cells and all `expectedMines` mines
+ * still hidden. Failures name the seed and the revealed cell.
+ */
+async function expectSeededFirstReveal(
+    page: Page,
+    firstCell: MgCell,
+    expectedSafe: number,
+    expectedMines: number
+) {
+    const state = await mineGridState(page)
+    expect(
+        state?.result,
+        `seeded Mine Grid layout diverged (MG_SEED=${MG_SEED}): the first reveal at (${firstCell.row},${firstCell.col}) ended the run with result "${state?.result}"`
+    ).toBe('playing')
+    expect(
+        state?.isGameOver,
+        `seeded Mine Grid layout diverged (MG_SEED=${MG_SEED}): the first reveal at (${firstCell.row},${firstCell.col}) ended the win run`
+    ).toBe(false)
+    const counts = await page.evaluate(() => {
+        const state = (
+            window as unknown as {
+                mineGridGame?: { getState?: () => MgDebugState | undefined }
+            }
+        ).mineGridGame?.getState?.()
+        if (!state?.board) {
+            return null
+        }
+        let safe = 0
+        let mines = 0
+        for (const row of state.board) {
+            for (const cell of row) {
+                if (!cell.revealed && !cell.flagged) {
+                    if (cell.hasMine) {
+                        mines += 1
+                    } else {
+                        safe += 1
+                    }
+                }
+            }
+        }
+        return { safe, mines }
+    })
+    expect(
+        counts,
+        `seeded Mine Grid layout diverged (MG_SEED=${MG_SEED}, first reveal (${firstCell.row},${firstCell.col})): no board state after the reveal`
+    ).not.toBeNull()
+    expect(
+        counts?.safe,
+        `seeded Mine Grid layout diverged (MG_SEED=${MG_SEED}, first reveal (${firstCell.row},${firstCell.col})): hidden safe cells`
+    ).toBe(expectedSafe)
+    expect(
+        counts?.mines,
+        `seeded Mine Grid layout diverged (MG_SEED=${MG_SEED}, first reveal (${firstCell.row},${firstCell.col})): hidden mines`
+    ).toBe(expectedMines)
+}
+
+/**
  * Deterministic Medium loss with real clicks: the first reveal is safe by
  * construction (placeMines never mines the first-clicked cell) and
  * materializes the layout, so the handle read below finds a real mine to
@@ -2718,6 +2778,14 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
                 )
             }
             await mgCell(page, target).click()
+            // Divergence guard on the FIRST reveal: the verified
+            // MG_SEED=1 Easy layout floods 21 cells from (0,0) and must
+            // leave exactly 35 hidden safe cells with all 8 mines hidden
+            // — a diverged layout must fail here, never pass the win
+            // loop below as an instant first-reveal clear.
+            if (step === 0) {
+                await expectSeededFirstReveal(page, target, 35, 8)
+            }
         }
         await shell.expectSheet('Cleared', { timeout: 15000 })
         await expect(page.locator('#final-score')).toHaveText('1460')
