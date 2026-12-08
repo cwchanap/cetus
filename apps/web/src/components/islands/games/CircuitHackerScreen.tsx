@@ -178,6 +178,12 @@ export default function CircuitHackerScreen() {
 
     return () => {
       disposed = true
+      // Dispose the UI run gate: a late initializer callback (a save
+      // settlement, thrown-save path included) must not pass the result
+      // gate after disposal.
+      uiRunRef.current = null
+      awaitingEndRef.current = false
+      lastAcceptedRunRef.current = 0
       bundle.session.dispose()
       initRef.current?.cleanup()
       initRef.current = null
