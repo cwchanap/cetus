@@ -7,6 +7,7 @@ import {
     seedCircuitRandom,
     solveCircuitPuzzle,
 } from '../helpers/circuit-puzzle'
+import { advanceGameTimeQueueingRAF } from '../helpers/clock-advance'
 import { signInTestUser } from '../helpers/test-auth'
 import { GameShellPage } from '../pages/GameShellPage'
 
@@ -432,39 +433,23 @@ function trackLeaderboardRequests(page: Page): string[] {
  * verdict, so a DELAYED duplicate save attempt would surface in the count.
  *
  * Every caller runs under the installed-and-PAUSED fake page clock, so a
- * save scheduled with a PAGE TIMER after the result could never fire
- * during a real-time-only window and the count would falsely stay clean.
- * Advancing the fake clock first (60 simulated seconds — far beyond any
- * save-retry budget) fires any such timer-scheduled submission before the
- * count is read; the real-time window then drains its network activity.
+ * save scheduled after the result could never fire during a real-time-only
+ * window and the count would falsely stay clean. Advancing the fake clock
+ * first (60 simulated seconds — far beyond any save-retry budget) fires
+ * any such scheduled submission before the count is read; the real-time
+ * window then drains its network activity.
  *
- * rAF is shunted for the advance: the finished PixiJS render loop would
- * otherwise turn the runFor into thousands of one-by-one frame callbacks
- * and blow the test timeout. Frames are irrelevant to the submission
- * count, the run is already terminal, and rAF is restored afterwards.
+ * The advance uses the shell spec's QUEUED rAF stub
+ * (helpers/clock-advance): frames scheduled during the advance are
+ * preserved and replayed on restore instead of dropped, so a save armed by
+ * a frame chain (frame → next frame → save timer) still gets its
+ * opportunity to run — discarding the frames would leave that save
+ * un-fired and the count falsely clean. The 1000ms flush window lets such
+ * a chain arm and fire its timer; the run is already terminal, so no
+ * exact-HUD window can drift during the flush.
  */
 async function observeNoLateSave(page: Page) {
-    await page.evaluate(() => {
-        const w = window as unknown as {
-            requestAnimationFrame: (cb: FrameRequestCallback) => number
-            __smokeOrigRAF?: (cb: FrameRequestCallback) => number
-        }
-        w.__smokeOrigRAF = w.requestAnimationFrame
-        w.requestAnimationFrame = () => 0
-    })
-    try {
-        await page.clock.runFor(60_000)
-    } finally {
-        await page.evaluate(() => {
-            const w = window as unknown as {
-                requestAnimationFrame: (cb: FrameRequestCallback) => number
-                __smokeOrigRAF?: (cb: FrameRequestCallback) => number
-            }
-            if (w.__smokeOrigRAF) {
-                w.requestAnimationFrame = w.__smokeOrigRAF
-            }
-        })
-    }
+    await advanceGameTimeQueueingRAF(page, 60_000, 1000)
     await page.waitForTimeout(2500)
     await page.waitForLoadState('networkidle', { timeout: 10_000 })
 }
@@ -629,9 +614,12 @@ test.describe('Authenticated score submit smoke', () => {
         const scorePosts = trackScorePosts(page)
         const leaderboardRequests = trackLeaderboardRequests(page)
         // Fresh user → resolved "no record yet" baseline; the display name
-        // is pinned so the leaderboard row is assertable.
+        // is pinned so the leaderboard row is assertable. Run-UNIQUE: fixed
+        // names recur across fresh E2E users (this spec's re-runs, the
+        // shell spec's Records users), so no other user may ever carry the
+        // name the row match anchors on.
         await signInTestUser(page)
-        const RECORDS_NAME = 'Snake Smoke E2E'
+        const RECORDS_NAME = `Snake Smoke E2E ${Date.now()}`
         await setDisplayName(page, RECORDS_NAME)
 
         await page.clock.install({ time: T0 })
@@ -704,12 +692,19 @@ test.describe('Authenticated score submit smoke', () => {
             String(SEEDED_RUN_SCORE),
             { timeout: 15000 }
         )
-        // Exact score in the EXACT user row: the row's <dd> carries the
-        // score alone, so this cannot pass on a substring (10 in 100).
+        // The EXACT user row: the <dt> renders `{rank}. {name}` and the
+        // name is run-unique, so the anchored dt match cannot hit another
+        // user's row — no substring, no .first(); the row (the dt's parent
+        // div) must occur exactly once. Its <dd> carries the score alone,
+        // so the score assert cannot pass on a substring (10 in 100).
         const row = shell.sheet
-            .locator('.std-rows > div')
-            .filter({ hasText: RECORDS_NAME })
-            .first()
+            .locator('.std-rows dt')
+            .filter({ hasText: new RegExp(`^\\d+\\. ${RECORDS_NAME}$`) })
+            .locator('..')
+        await expect(
+            row,
+            'exactly one leaderboard row for the run-unique user'
+        ).toHaveCount(1)
         await expect(row.locator('dd')).toHaveText(String(SEEDED_RUN_SCORE))
         expectGameScopedLeaderboard(leaderboardRequests, 'snake')
         await shell.recordsBack()
@@ -723,7 +718,7 @@ test.describe('Authenticated score submit smoke', () => {
         const scorePosts = trackScorePosts(page)
         const leaderboardRequests = trackLeaderboardRequests(page)
         await signInTestUser(page)
-        const RECORDS_NAME = 'Circuit Smoke E2E'
+        const RECORDS_NAME = `Circuit Smoke E2E ${Date.now()}`
         await setDisplayName(page, RECORDS_NAME)
 
         await page.clock.install({ time: T0 })
@@ -834,9 +829,10 @@ test.describe('Authenticated score submit smoke', () => {
 
         await shell.waitForSaveSettled('saved')
         // Drain the first-save reward BEFORE the observation barrier: the
-        // barrier advances the fake clock, and a pending reward-card
-        // animation would get its timers fired while its frames are
-        // shunted (see observeNoLateSave) — leaving the dialog stuck.
+        // barrier advances the fake clock and flushes the queued frames, so
+        // a pending reward-card animation would get its timers fired while
+        // the frames replay (see observeNoLateSave) — leaving the dialog
+        // stuck.
         await shell.dismissAllRewards()
         expect(
             scorePosts,
@@ -858,12 +854,19 @@ test.describe('Authenticated score submit smoke', () => {
             String(expectedScore),
             { timeout: 15000 }
         )
-        // Exact score in the EXACT user row: the row's <dd> carries the
-        // score alone, so this cannot pass on a substring (10 in 100).
+        // The EXACT user row (run-unique name; see the Snake test): the
+        // anchored dt match cannot hit another user's row — no substring,
+        // no .first(); the row (the dt's parent div) must occur exactly
+        // once. Its <dd> carries the score alone, so the score assert
+        // cannot pass on a substring.
         const row = shell.sheet
-            .locator('.std-rows > div')
-            .filter({ hasText: RECORDS_NAME })
-            .first()
+            .locator('.std-rows dt')
+            .filter({ hasText: new RegExp(`^\\d+\\. ${RECORDS_NAME}$`) })
+            .locator('..')
+        await expect(
+            row,
+            'exactly one leaderboard row for the run-unique user'
+        ).toHaveCount(1)
         await expect(row.locator('dd')).toHaveText(String(expectedScore))
         expectGameScopedLeaderboard(leaderboardRequests, 'circuit_hacker')
         await shell.recordsBack()
