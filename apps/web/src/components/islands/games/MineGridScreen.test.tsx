@@ -651,6 +651,57 @@ describe('MineGridScreen', () => {
     ).not.toBeInTheDocument()
   })
 
+  it('the Help time note appears only while a run is live (absent from Start and Results)', async () => {
+    await renderReady()
+
+    // From Start: no run is active — no time warning. Two Help entries
+    // exist (title-row tool + Start sheet action); take the sheet's.
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'How to play' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    expect(
+      screen.queryByText('Time keeps running while this sheet is open.')
+    ).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+
+    // From the board while running: the clock keeps going — warn.
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+      expect(sheetDialog().open).toBe(true)
+    })
+    expect(
+      screen.getByText('Time keeps running while this sheet is open.')
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    // From Results: the run is over — no time warning either.
+    await stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    expect(
+      screen.queryByText('Time keeps running while this sheet is open.')
+    ).not.toBeInTheDocument()
+  })
+
   it('finishing opens Results with the outcome and the three stats incl. terminal correctFlags', async () => {
     const { container } = await renderStarted()
 

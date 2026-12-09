@@ -509,6 +509,66 @@ describe('CircuitHackerScreen (standard game shell)', () => {
     ).not.toBeInTheDocument()
   })
 
+  it('the Help time note appears only while a run is live (absent from Start and Results)', async () => {
+    const { callbacks } = await renderReady()
+
+    // From Start: no run is active — no time warning. Two Help entries
+    // exist (title-row tool + Start sheet action); take the sheet's.
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'How to play' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    expect(
+      screen.queryByText('Time keeps running while this sheet is open.')
+    ).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+
+    // From the board while running: the clock keeps going — warn.
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    act(() => {
+      callbacks.onStart()
+    })
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+      expect(sheetDialog().open).toBe(true)
+    })
+    expect(
+      screen.getByText('Time keeps running while this sheet is open.')
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    // From Results: the run is over — no time warning either.
+    act(() => {
+      callbacks.onEnd(manualStats, {
+        title: 'GAME OVER',
+        reason: 'manual',
+        runToken: 1,
+      })
+    })
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    expect(
+      screen.queryByText('Time keeps running while this sheet is open.')
+    ).not.toBeInTheDocument()
+  })
+
   it('finishing solved opens Results with the three stats, the record line and a live save-status line', async () => {
     recordsClient.getBestScore.mockResolvedValue({ bestScore: 120 })
     const { callbacks } = await renderReady(true)
