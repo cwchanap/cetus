@@ -42,6 +42,22 @@ updates:
       - dependency-name: 'lightningcss'
         update-types:
           ['version-update:semver-minor', 'version-update:semver-patch']
+      # Expo package majors are SDK-aligned (58.x targets Expo SDK 58); bump
+      # them only via a coordinated Expo SDK upgrade, never one at a time.
+      - dependency-name: 'expo'
+        update-types:
+          ['version-update:semver-major']
+      - dependency-name: 'expo-*'
+        update-types:
+          ['version-update:semver-major']
+      - dependency-name: 'jest-expo'
+        update-types:
+          ['version-update:semver-major']
+      # @astrojs/vercel majors track Astro majors (v11 needs a newer Astro
+      # than v5); bump it together with the Astro major upgrade.
+      - dependency-name: '@astrojs/vercel'
+        update-types:
+          ['version-update:semver-major']
     groups:
       js-minor-and-patch:
         patterns:
