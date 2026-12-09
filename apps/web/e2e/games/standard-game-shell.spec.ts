@@ -1,5 +1,14 @@
 import { test, expect, type Page } from '@playwright/test'
 import { signInTestUser } from '../helpers/test-auth'
+import {
+    circuitFinalScore,
+    circuitState,
+    circuitTileCenter,
+    computeCircuitPuzzle,
+    seedCircuitRandom,
+    solveCircuitPuzzle,
+    type CircuitBoardState,
+} from '../helpers/circuit-puzzle'
 import { GameShellPage, requireBox } from '../pages/GameShellPage'
 
 /**
@@ -3227,70 +3236,12 @@ const CH_KICKER = 'N°·15 · Mid-water'
 const CH_TITLE = 'Circuit Hacker'
 /** The Help/Records sheets' nonpausable warning, verbatim. */
 const CH_TIME_NOTE = 'Time keeps running while this sheet is open.'
-/** Logical pixel size of one circuit tile (setupPixiJS CELL_SIZE). */
-const CH_CELL = 48
-
 interface ChCell {
     row: number
     col: number
 }
 
-/**
- * Matrix projection of the live circuit model via the debug handle —
- * READ-ONLY: it drives the click-target picks and the grid diffs around
- * a real click, never gameplay itself.
- */
-async function circuitState(page: Page) {
-    return page.evaluate(() => {
-        const state = (
-            window as unknown as {
-                circuitHackerGame?: {
-                    getGame?: () =>
-                        | {
-                              getState?: () =>
-                                  | {
-                                        rows: number
-                                        cols: number
-                                        rotationsUsed: number
-                                        isGameActive: boolean
-                                        isGameOver: boolean
-                                        grid:
-                                            | {
-                                                  orientation: number
-                                                  locked: boolean
-                                              }[][]
-                                            | undefined
-                                    }
-                                  | null
-                                  | undefined
-                          }
-                        | null
-                        | undefined
-                }
-            }
-        ).circuitHackerGame
-            ?.getGame?.()
-            ?.getState?.()
-        if (!state || !Array.isArray(state.grid) || state.grid.length === 0) {
-            return null
-        }
-        return {
-            rows: Number(state.rows),
-            cols: Number(state.cols),
-            orientations: state.grid.map(row =>
-                row.map(tile => Number(tile.orientation))
-            ),
-            locked: state.grid.map(row =>
-                row.map(tile => tile.locked === true)
-            ),
-            rotationsUsed: Number(state.rotationsUsed),
-            isGameActive: state.isGameActive === true,
-            isGameOver: state.isGameOver === true,
-        }
-    })
-}
-
-type ChState = NonNullable<Awaited<ReturnType<typeof circuitState>>>
+type ChState = CircuitBoardState
 
 /** Last unlocked (rotatable) cell scanning bottom-up — a deterministic
  * real-input target read off the live board. */
@@ -3354,53 +3305,6 @@ function expectExactlyOneRotation(
     ).toBe((before.orientations[cell.row][cell.col] + 1) % 4)
     expect(after.rotationsUsed, `${what}: rotation counter`).toBe(
         before.rotationsUsed + 1
-    )
-}
-
-/**
- * Visible viewport centre of a logical tile: computed from the canvas's
- * bounding rect, the tier's grid dimensions and the 48px logical grid,
- * minus the canvas's painted border (the same shape as the product's own
- * border-aware mapping math — the point under test is that THIS visible
- * position maps back to exactly that tile).
- */
-async function circuitTileCenter(
-    page: Page,
-    cell: ChCell,
-    rows: number,
-    cols: number
-) {
-    return page.evaluate(
-        ({ cell, rows, cols, cellSize }) => {
-            const canvas = document.querySelector(
-                '#game-canvas-container canvas'
-            )
-            if (!(canvas instanceof HTMLElement)) {
-                throw new Error('circuit canvas is not mounted')
-            }
-            const rect = canvas.getBoundingClientRect()
-            const style = getComputedStyle(canvas)
-            const borderLeft = parseFloat(style.borderLeftWidth) || 0
-            const borderTop = parseFloat(style.borderTopWidth) || 0
-            const borderRight = parseFloat(style.borderRightWidth) || 0
-            const borderBottom = parseFloat(style.borderBottomWidth) || 0
-            const scaleX =
-                (rect.width - borderLeft - borderRight || 1) / (cols * cellSize)
-            const scaleY =
-                (rect.height - borderTop - borderBottom || 1) /
-                (rows * cellSize)
-            return {
-                x:
-                    rect.left +
-                    borderLeft +
-                    (cell.col * cellSize + cellSize / 2) * scaleX,
-                y:
-                    rect.top +
-                    borderTop +
-                    (cell.row * cellSize + cellSize / 2) * scaleY,
-            }
-        },
-        { cell, rows, cols, cellSize: CH_CELL }
     )
 }
 
@@ -3489,6 +3393,50 @@ function trackScorePosts(page: Page): string[] {
 }
 
 /**
+ * Post-result observation barrier for the no-save outcomes: hold the
+ * finished state for a controlled interval (several fake seconds fire
+ * any delayed timer callbacks, then the real network drains to idle)
+ * BEFORE the no-POST verdict. An assertion made the moment the sheet
+ * appears could miss a save attempt that lands after it.
+ */
+async function expectNoScorePostAfterDrain(
+    page: Page,
+    posts: string[],
+    why: string
+) {
+    await advanceGameTime(page, 5000)
+    await page.waitForLoadState('networkidle', { timeout: 10_000 })
+    expect(posts, why).toEqual([])
+}
+
+/**
+ * Phone bottom-sheet gate (Start AND Records variants): fully inside the
+ * viewport and pinned to its bottom edge (±2px) — document scroll bounds
+ * alone never prove a sheet's geometry.
+ */
+async function expectSheetPinnedToBottom(shell: GameShellPage, what: string) {
+    const sheetBox = await shell.sheet.boundingBox()
+    requireBox(sheetBox, `${what} is rendered`)
+    const viewportHeight = shell.page.viewportSize()?.height ?? 0
+    const viewportWidth = shell.page.viewportSize()?.width ?? 0
+    expect(viewportHeight, 'phone viewport height').toBeGreaterThan(0)
+    expect(sheetBox.x, `${what} left edge`).toBeGreaterThanOrEqual(0)
+    expect(sheetBox.y, `${what} top edge`).toBeGreaterThanOrEqual(0)
+    expect(
+        sheetBox.x + sheetBox.width,
+        `${what} right edge`
+    ).toBeLessThanOrEqual(viewportWidth)
+    expect(
+        sheetBox.y + sheetBox.height,
+        `${what} is pinned to the viewport bottom`
+    ).toBeGreaterThanOrEqual(viewportHeight - 2)
+    expect(
+        sheetBox.y + sheetBox.height,
+        `${what} never extends below the fold`
+    ).toBeLessThanOrEqual(viewportHeight + 2)
+}
+
+/**
  * Advance the PAUSED fake clock across a long game-timer stretch without
  * firing thousands of faked rAF frames: Playwright's runFor delivers
  * every 16ms frame of fake time, and with the Pixi canvas mounted each
@@ -3499,28 +3447,81 @@ function trackScorePosts(page: Page): string[] {
  * renders happen synchronously on rotation/start, so only the idle
  * redraw loop is silenced. The clock must be paused (no real-time sync
  * mid-advance), and no input/rotation may happen while rAF is stubbed.
+ *
+ * The frame scheduled when the stub engaged is BUFFERED, not discarded,
+ * and re-scheduled with the restored rAF after the advance — discarding
+ * it would leave the render loop dead (its next-frame chain broken). A
+ * short fake-frame probe must then fire several frames through the
+ * restored loop, proving it is self-sustaining again rather than
+ * silently frozen until some synchronous render re-arms it.
  */
 async function advanceGameTime(page: Page, ms: number) {
     await page.evaluate(() => {
         const w = window as unknown as {
             requestAnimationFrame: (cb: FrameRequestCallback) => number
             __origRAF?: (cb: FrameRequestCallback) => number
+            __e2eBufferedFrame?: FrameRequestCallback | null
         }
         w.__origRAF = w.requestAnimationFrame
-        w.requestAnimationFrame = () => 0
+        w.__e2eBufferedFrame = null
+        w.requestAnimationFrame = cb => {
+            // The render loop's live next frame — buffered, never dropped.
+            w.__e2eBufferedFrame = cb
+            return 0
+        }
     })
     try {
         await page.clock.runFor(ms)
+        // Re-arm through a counting wrapper: the buffered frame is
+        // scheduled with the RESTORED rAF, then a short fake-frame probe
+        // must fire ≥2 frames (the re-armed frame plus a scheduled
+        // successor) — a dead loop would stay at zero.
+        await page.evaluate(() => {
+            const w = window as unknown as {
+                requestAnimationFrame: (cb: FrameRequestCallback) => number
+                __origRAF?: (cb: FrameRequestCallback) => number
+                __e2eBufferedFrame?: FrameRequestCallback | null
+                __e2eFrameProbe?: () => number
+            }
+            if (!w.__origRAF) {
+                return
+            }
+            const original = w.__origRAF
+            let fired = 0
+            w.requestAnimationFrame = cb => {
+                fired += 1
+                return original(cb)
+            }
+            const buffered = w.__e2eBufferedFrame ?? null
+            if (buffered) {
+                original(buffered)
+            }
+            w.__e2eFrameProbe = () => fired
+        })
+        await page.clock.runFor(50)
+        const fired = await page.evaluate(() =>
+            (
+                window as unknown as { __e2eFrameProbe?: () => number }
+            ).__e2eFrameProbe?.()
+        )
+        expect(
+            fired,
+            'render loop re-armed after the clock advance: ≥2 fake frames must fire through the restored rAF'
+        ).toBeGreaterThanOrEqual(2)
     } finally {
         await page.evaluate(() => {
             const w = window as unknown as {
                 requestAnimationFrame: (cb: FrameRequestCallback) => number
                 __origRAF?: (cb: FrameRequestCallback) => number
+                __e2eBufferedFrame?: FrameRequestCallback | null
+                __e2eFrameProbe?: () => number
             }
             if (w.__origRAF) {
                 w.requestAnimationFrame = w.__origRAF
                 delete w.__origRAF
             }
+            delete w.__e2eBufferedFrame
+            delete w.__e2eFrameProbe
         })
     }
 }
@@ -3610,6 +3611,10 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
             requireDock: false,
         })
         await shell.expectNoHorizontalOverflow()
+        // Document scroll bounds don't prove the CTA itself is visible:
+        // the Start button's own box must sit inside the 1280×800 viewport
+        // (a modal with internal scroll could hide it below the fold).
+        await shell.expectFullyInView(shell.startButton, 'Start button')
         // No Circuit dock; the desktop-only hint is present.
         await expect(shell.dock).toHaveCount(0)
         await expect(shell.hint).toBeVisible()
@@ -3685,6 +3690,11 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
         if (!before) {
             throw new Error('circuit board state unavailable after Start')
         }
+        // Easy IS 5×5: every click coordinate below is derived from the
+        // live grid, so the tier's dimensions must be asserted, not
+        // inherited from whatever board the game happened to provide.
+        expect(before.rows).toBe(5)
+        expect(before.cols).toBe(5)
         const first = lastUnlockedCell(before)
         const firstCenter = await circuitTileCenter(
             page,
@@ -3725,6 +3735,88 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
         await expect(page.locator('#circuit-hacker-rotations')).toHaveText(
             String(afterSecond.rotationsUsed)
         )
+    })
+
+    test('solved run: real clicks power every core; the score saves exactly once', async ({
+        page,
+    }) => {
+        // Seeded solve (several real clicks) + save settle + reward drain:
+        // explicit headroom on a loaded machine.
+        test.setTimeout(120_000)
+        // The binding solved-submission proof: EXACTLY one POST /api/scores
+        // request for the run — never zero, never a duplicate.
+        const scorePosts = trackScorePosts(page)
+        // Fresh user: the pre-run baseline is none → First recorded run.
+        await signInTestUser(page)
+        await page.clock.install({ time: T0 })
+        // Identical constant-draw PRNG in page and Node
+        // (helpers/circuit-puzzle): both compute the same Easy puzzle no
+        // matter how many draws the hydrated page consumed before
+        // startGame().
+        await seedCircuitRandom(page)
+        await shell.goto()
+        await page.clock.pauseAt(PAUSE_AT)
+        await shell.expectSheet(CH_TITLE, { timeout: 30_000 })
+        await selectCircuitTier(shell, CH_DIFFICULTIES.easy.label)
+        await shell.start()
+        await shell.expectNoSheet()
+        await shell.expectBoardFocused()
+        await expect(page.locator('#game-canvas-container canvas')).toBeVisible(
+            { timeout: 15000 }
+        )
+        await expectCircuitPlayingLayout(shell)
+
+        // Node twin of the page's puzzle (same seeded Math.random); the
+        // solve helper fails clearly if the live board ever diverges from
+        // it, then drives (target − current) mod 4 REAL clicks per tile at
+        // each recomputed visible centre — pointer mapping across the
+        // whole 5×5 board, not just one cell.
+        const puzzle = computeCircuitPuzzle('easy')
+        const { totalClicks } = await solveCircuitPuzzle(
+            page,
+            puzzle,
+            (x, y) => page.mouse.click(x, y),
+            'seeded easy solve'
+        )
+
+        // Solved result overrides everything while time remains: the
+        // frozen clock never ticked, so the full 120 s preset is left.
+        await shell.expectSheet('Circuit powered!', { timeout: 15000 })
+        const final = await circuitState(page)
+        expect(final?.isGameOver).toBe(true)
+        expect(final?.isGameActive).toBe(false)
+        // Exact model score (the real computeFinalScore inputs).
+        await expect(page.locator('#final-score')).toHaveText(
+            String(circuitFinalScore(puzzle, 120, totalClicks, 'easy'))
+        )
+        const rows = shell.sheet.locator('.std-rows > div')
+        await expect(
+            rows.filter({ hasText: 'Time left' }).locator('dd')
+        ).toHaveText('120s')
+        await expect(
+            rows.filter({ hasText: 'Rotations' }).locator('dd')
+        ).toHaveText(String(totalClicks))
+        await expect(
+            rows.filter({ hasText: 'Difficulty' }).locator('dd')
+        ).toHaveText(CH_DIFFICULTIES.easy.label)
+
+        // The save settles to CONFIRMED before the submission assertions
+        // (an absent status is not settled; pending proves nothing).
+        await shell.waitForSaveSettled('saved')
+        // EXACTLY one score POST left the page: settlement proves the
+        // request completed; the length proves no retry/duplicate.
+        expect(
+            scorePosts,
+            'a solved run submits the score exactly once'
+        ).toHaveLength(1)
+
+        // The fresh user's first save earns the real first-save
+        // achievement; drain its modal before the sheet assertions (the
+        // paused fake clock never auto-dismisses it).
+        await shell.dismissAllRewards()
+        await expect(shell.resultsRecord()).toContainText('First recorded run')
+        await expect(shell.resultsRecord()).toContainText('New best')
+        await expect(shell.resultsSaveStatus()).toHaveText('Score saved')
     })
 
     test('help and records never pause; timeout overrides an open sheet without a save', async ({
@@ -3803,7 +3895,14 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
         // run (an absent status renders nothing — never an error).
         await expect(shell.resultsSaveStatus()).toHaveText('')
         await expect(shell.resultsRecord()).toHaveText('Previous best: —')
-        expect(scorePosts, 'a timeout run never submits a score').toEqual([])
+        // Observation barrier before the no-POST verdict: hold the result
+        // open for several fake seconds + a network drain — a DELAYED save
+        // attempt would surface here.
+        await expectNoScorePostAfterDrain(
+            page,
+            scorePosts,
+            'a timeout run never submits a score'
+        )
     })
 
     test('End run: manual outcome never saves; play again keeps the tier and stays idle', async ({
@@ -3813,6 +3912,11 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
         await page.clock.install({ time: T0 })
         await shell.goto()
         await page.clock.pauseAt(PAUSE_AT)
+        // NON-default tier on purpose (Hard 9×9): the replay assertions
+        // below would also pass on a shell that silently reset to the
+        // 7×7 default if the run started from the default.
+        await shell.expectSheet(CH_TITLE, { timeout: 30_000 })
+        await selectCircuitTier(shell, CH_DIFFICULTIES.hard.label)
         await shell.start()
         await shell.expectNoSheet()
         await shell.expectBoardFocused()
@@ -3834,44 +3938,59 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
         await shell.expectSheet('Game over', { timeout: 15000 })
         await expect(page.locator('#final-score')).toHaveText('0')
         const rows = shell.sheet.locator('.std-rows > div')
-        // The frozen clock never ticked: the full 180 s preset remains.
+        // The frozen clock never ticked: the full 240 s Hard preset remains.
         await expect(
             rows.filter({ hasText: 'Time left' }).locator('dd')
-        ).toHaveText('180s')
+        ).toHaveText('240s')
         await expect(
             rows.filter({ hasText: 'Rotations' }).locator('dd')
         ).toHaveText('0')
         await expect(
             rows.filter({ hasText: 'Difficulty' }).locator('dd')
-        ).toHaveText(CH_DIFFICULTIES.medium.label)
+        ).toHaveText(CH_DIFFICULTIES.hard.label)
         // Manual outcome: NO save line (the polite live region renders
-        // empty) and NO score POST.
+        // empty) — and no POST: the verdict waits for the observation
+        // barrier, so a delayed save attempt cannot slip past it.
         await expect(shell.resultsSaveStatus()).toHaveText('')
         await expect(shell.resultsRecord()).toHaveText('Previous best: —')
-        expect(scorePosts, 'a manual run never submits a score').toEqual([])
+        await expectNoScorePostAfterDrain(
+            page,
+            scorePosts,
+            'a manual run never submits a score'
+        )
 
         // The tool is running-only: gone as soon as the run ended.
         await expect(endRun).toHaveCount(0)
 
-        // Play again → the idle Start sheet with the tier RETAINED (7×7),
-        // Score 0 and a full bar — never a silent auto-start, and the End
-        // run tool stays gone while idle.
+        // Play again → the idle Start sheet with the tier RETAINED (Hard
+        // 9×9 — resetting to the 7×7 default must fail here), Score 0 and
+        // a full bar projected from the SAME tier — never a silent
+        // auto-start, and the End run tool stays gone while idle.
         await shell.playAgain()
         await expect(
             page.getByRole('radio', {
-                name: CH_DIFFICULTIES.medium.label,
+                name: CH_DIFFICULTIES.hard.label,
                 exact: true,
             })
         ).toBeChecked()
         await expect(page.locator('#circuit-hacker-score')).toHaveText('0')
         await expect(page.locator('#circuit-hacker-time')).toHaveText(
-            CH_DIFFICULTIES.medium.duration
+            CH_DIFFICULTIES.hard.duration
         )
         await expect(shell.timerBar).toHaveAttribute('aria-valuenow', '100')
         await expect(shell.sheet).toHaveAttribute('data-sheet', 'start')
         await expect(
             page.getByRole('button', { name: 'End run', exact: true })
         ).toHaveCount(0)
+        // Retention proof beyond the radio state: starting the retained
+        // tier really builds a 9×9 board — and the freshly started replay
+        // run has nothing to submit (the log stays empty).
+        await shell.start()
+        await shell.expectNoSheet()
+        const replay = await circuitState(page)
+        expect(replay?.rows, 'replay keeps the Hard 9×9 board').toBe(9)
+        expect(replay?.cols, 'replay keeps the Hard 9×9 board').toBe(9)
+        expect(scorePosts, 'the replay run has nothing to submit').toEqual([])
     })
 
     test('records sheet (guest) from Start: sign-in prompt + public leaderboard', async () => {
@@ -3880,10 +3999,11 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
 
         await shell.openRecordsFromSheet()
         // Guest: sign-in prompt to /login and NO personal-best block. The
-        // isolated E2E DB starts with no circuit-hacker scores and no
-        // test in this file ever saves one, so the leaderboard's SUCCESS
-        // state is the exact empty board ('No scores yet') — a failed
-        // fetch renders the error + Retry instead, never this text.
+        // public leaderboard's SUCCESS state is resolved either way: the
+        // solved-run scenario in this file may already have saved a real
+        // circuit score (entries), or the board is still empty ('No
+        // scores yet') — a failed fetch renders the error + Retry
+        // ('[role="alert"]') instead, asserted absent below.
         await expect(
             shell.sheet.getByRole('link', {
                 name: 'Sign in to track your personal best',
@@ -3894,9 +4014,11 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
         ).toHaveCount(0)
         // Idle origin: nothing is running, so no time note.
         await expect(shell.sheet.locator('.std-sheet-note')).toHaveCount(0)
-        await expect(shell.sheet.getByText('No scores yet')).toBeVisible({
-            timeout: 15000,
-        })
+        await expect(
+            shell.sheet
+                .getByText('No scores yet')
+                .or(shell.sheet.getByRole('term').first())
+        ).toBeVisible({ timeout: 15000 })
         await expect(shell.sheet.locator('[role="alert"]')).toHaveCount(0)
         await shell.recordsBack()
         await shell.expectStartSheet()
@@ -3919,7 +4041,15 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
         // NO save line: the polite live region renders EMPTY for a manual
         // outcome (an absent status renders nothing — never an error).
         await expect(shell.resultsSaveStatus()).toHaveText('')
-        expect(scorePosts, 'a manual run never submits a score').toEqual([])
+        // Observation barrier BEFORE the Records check: the "No score
+        // yet" read below must happen only after a controlled post-result
+        // interval, so a late save can neither POST (the log stays empty)
+        // nor race the best-value read.
+        await expectNoScorePostAfterDrain(
+            page,
+            scorePosts,
+            'a manual run never submits a score'
+        )
 
         // Records from the Results sheet: the fresh user's best is a
         // resolved null — 'No score yet', proof the manual run saved
@@ -3929,9 +4059,14 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
             timeout: 15000,
         })
         await expect(shell.sheet.locator('.std-sheet-note')).toHaveCount(0)
-        await expect(shell.sheet.getByText('No scores yet')).toBeVisible({
-            timeout: 15000,
-        })
+        // Public leaderboard resolved either way (the solved-run scenario
+        // may already have saved entries); a failed fetch would render
+        // error + Retry instead.
+        await expect(
+            shell.sheet
+                .getByText('No scores yet')
+                .or(shell.sheet.getByRole('term').first())
+        ).toBeVisible({ timeout: 15000 })
         await expect(shell.sheet.locator('[role="alert"]')).toHaveCount(0)
         await shell.recordsBack()
         await shell.expectSheet('Game over')
@@ -4022,6 +4157,10 @@ test.describe('Standard game shell — Circuit Hacker (phone 390×844 touch)', (
         // inside the 390px viewport.
         await shell.expectSheet(CH_TITLE, { timeout: 30_000 })
         await page.clock.pauseAt(PAUSE_AT)
+        // The Start sheet is the phone bottom-sheet variant here too:
+        // pinned to the viewport's bottom edge and fully inside it (the
+        // CTA box inside the sheet is checked by start() below).
+        await expectSheetPinnedToBottom(shell, 'Start sheet')
         await selectCircuitTier(shell, CH_DIFFICULTIES.expert.label)
         await shell.start()
         await shell.expectNoSheet()
@@ -4077,27 +4216,14 @@ test.describe('Standard game shell — Circuit Hacker (phone 390×844 touch)', (
         )
     })
 
-    test('records bottom sheet (guest): pinned to the viewport bottom, Back returns to Start', async ({
-        page,
-    }) => {
+    test('records bottom sheet (guest): pinned to the viewport bottom, Back returns to Start', async () => {
         await shell.goto()
         await shell.expectSheet(CH_TITLE, { timeout: 30_000 })
 
         await shell.openRecordsFromSheet()
-        // Bottom sheet: pinned to the viewport's bottom edge (the safe
-        // area is 0 in tests). Pinned means BOTH bounds: the sheet's
-        // bottom line sits ON the viewport bottom (±2px tolerance) —
-        // never detached above it and never extending below the fold.
-        const sheetBox = await shell.sheet.boundingBox()
-        requireBox(sheetBox, 'Records sheet is rendered')
-        const viewportHeight = page.viewportSize()?.height ?? 0
-        expect(viewportHeight).toBeGreaterThan(0)
-        expect(sheetBox.y + sheetBox.height).toBeGreaterThanOrEqual(
-            viewportHeight - 2
-        )
-        expect(sheetBox.y + sheetBox.height).toBeLessThanOrEqual(
-            viewportHeight + 2
-        )
+        // Bottom sheet: fully inside the viewport and pinned to its
+        // bottom edge (±2px tolerance).
+        await expectSheetPinnedToBottom(shell, 'Records sheet')
         // Guest: sign-in prompt, no personal-best block.
         await expect(
             shell.sheet.getByRole('link', {

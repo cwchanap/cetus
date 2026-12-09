@@ -56,15 +56,29 @@ test.describe('Game catalog navigation', () => {
         test.slow()
         // Shell pilots start a LIVE run before leaving via the wordmark; the
         // run's beforeunload guard opens a dialog a real user confirms. One
-        // persistent accept handler for the whole loop: page.once() drops the
-        // LAST dialog handler the moment it fires and Playwright then force-
-        // closes the still-open dialog — racing the in-flight accept() ("Cannot
-        // accept dialog which is already handled") and canceling the
-        // navigation (surfaced when Mine Grid joined this branch).
+        // persistent handler for the whole loop: page.once() drops the LAST
+        // dialog handler the moment it fires and Playwright then force-
+        // closes the still-open dialog — racing the in-flight accept()
+        // ("Cannot accept dialog which is already handled") and canceling
+        // the navigation (surfaced when Mine Grid joined this branch).
+        // STRICT scope: only the shell pilots' expected beforeunload dialog
+        // is confirmed — any OTHER dialog anywhere in the 23-game cycle is
+        // dismissed, recorded, and fails the loop at that game, so a
+        // blanket accept can never green-light an unexpected confirmation.
+        const unexpectedDialogs: string[] = []
+        let currentGame = '(before the loop)'
         page.on('dialog', dialog => {
-            void dialog.accept().catch(() => undefined)
+            if (dialog.type() === 'beforeunload') {
+                void dialog.accept().catch(() => undefined)
+                return
+            }
+            unexpectedDialogs.push(
+                `${currentGame}: ${dialog.type()}: ${dialog.message()}`
+            )
+            void dialog.dismiss().catch(() => undefined)
         })
         for (const game of NAV_TARGETS) {
+            currentGame = game.id
             await page.goto(game.url)
             if (FIELD_PLATE_GAMES.has(game.id)) {
                 // Field plates gate the page behind the intro sheet; start
@@ -100,6 +114,13 @@ test.describe('Game catalog navigation', () => {
             await expect(
                 page.getByRole('heading', { name: 'SHALLOW' })
             ).toBeVisible()
+            // Any unexpected dialog observed during THIS game's leg fails
+            // right here — the strict handler only ever confirms the shell
+            // pilots' beforeunload guard.
+            expect(
+                unexpectedDialogs,
+                `${game.id} raised an unexpected dialog`
+            ).toEqual([])
         }
     })
 })
