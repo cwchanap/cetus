@@ -1,5 +1,11 @@
 /**
- * Initializes the E2E test database (db/db.sqlite).
+ * Initializes the E2E test database (db/e2e.sqlite, R39).
+ *
+ * E2E owns a DEDICATED database file — never the local dev db/db.sqlite.
+ * Every run deletes the file first, so each E2E run starts from a fresh
+ * DB (no stale score rows can crowd the leaderboard; no cleanup heuristics
+ * needed). The path is shared with client.ts and e2e/helpers/test-auth.ts
+ * through src/lib/server/db/e2e-db-path.ts.
  *
  * better-auth stopped auto-creating its tables in 1.7, so the auth tables
  * (created via better-auth's own getMigrations/runMigrations so the DDL
@@ -7,12 +13,16 @@
  * (scripts/init-db.sql) must exist before the server starts.
  * Auth tables go first because scripts/init-db.sql has FKs referencing user(id).
  */
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { libsql, LibsqlDialect } from '@libsql/kysely-libsql'
 import { getMigrations } from 'better-auth/db/migration'
+import { resolveE2eDbPath } from '../src/lib/server/db/e2e-db-path'
 
-const dbPath = resolve(process.cwd(), 'db', 'db.sqlite')
+const dbPath = resolveE2eDbPath()
+// Fresh DB per E2E run: the previous run's rows (users, scores, sessions)
+// are gone, so no in-file cleanup is ever needed.
+rmSync(dbPath, { force: true })
 mkdirSync(dirname(dbPath), { recursive: true })
 
 // The client comes from @libsql/kysely-libsql's re-export so its type matches
@@ -41,10 +51,12 @@ const statements = gameSql
 const isIndexStatement = (statement: string): boolean =>
     /^create\s+(unique\s+)?index/i.test(statement)
 
-// Tables first; an existing local db.sqlite may hold a game_scores that
-// predates the context/platform columns, in which case CREATE TABLE IF NOT
-// EXISTS no-ops and the scoped-ranking index would fail on the missing
-// columns — so the columns are backfilled before any index DDL runs.
+// Tables first; a pre-backfill e2e.sqlite (only possible after manually
+// keeping a file across runs, which the delete above prevents) may hold a
+// game_scores that predates the context/platform columns, in which case
+// CREATE TABLE IF NOT EXISTS no-ops and the scoped-ranking index would fail
+// on the missing columns — so the columns are backfilled before any index
+// DDL runs.
 for (const statement of statements.filter(s => !isIndexStatement(s))) {
     await client.execute(statement)
 }
@@ -69,18 +81,5 @@ for (const [name, definition] of Object.entries(GAME_SCORES_COLUMNS)) {
 for (const statement of statements.filter(isIndexStatement)) {
     await client.execute(statement)
 }
-
-// Stale score rows from E2E users accumulate across runs and the top-10
-// leaderboard orders by score only, with no tiebreaker — old equal-score
-// rows crowd every fresh run's own row off the board. This file is shared
-// with local development, so only test users' rows are removed (every E2E
-// user factory creates @example.com addresses). Runs once per E2E run,
-// here, before the dev server and any Playwright worker start, so no
-// in-run rows can be deleted. A failure throws (like every statement
-// above) rather than aborting silently — the webServer command fails
-// loudly and the run cannot start with the flood left behind.
-await client.execute(
-    "DELETE FROM game_scores WHERE user_id IN (SELECT id FROM user WHERE email LIKE '%@example.com')"
-)
 
 console.log(`[init-e2e-db] initialized ${dbPath}`)

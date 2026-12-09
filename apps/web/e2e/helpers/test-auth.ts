@@ -5,6 +5,7 @@ import { betterAuth } from 'better-auth'
 import { testUtils } from 'better-auth/plugins'
 import type { Page } from '@playwright/test'
 import { appRoot } from '../../src/test/app-root'
+import { resolveE2eDbPath } from '../../src/lib/server/db/e2e-db-path'
 
 /**
  * E2E authentication seeding.
@@ -18,8 +19,9 @@ import { appRoot } from '../../src/test/app-root'
  *
  * Paths anchor to `appRoot` (the apps/web package root, resolved from the
  * module location, not process.cwd()) so the helper works no matter which
- * directory Playwright was launched from. The resolved db path matches
- * `src/lib/server/db/client.ts`'s file-DB resolution.
+ * directory Playwright was launched from. The resolved db path is the
+ * dedicated E2E file (R39: db/e2e.sqlite), shared with
+ * `src/lib/server/db/client.ts`'s file-DB resolution and the init script.
  */
 
 function loadAuthSecret(): string {
@@ -49,7 +51,7 @@ async function getDbClient() {
         // dev server holds the same file open, so writes from this process
         // need a busy timeout to survive brief cross-process lock contention.
         const client = libsql.createClient({
-            url: `file:${resolve(appRoot, 'db', 'db.sqlite')}`,
+            url: `file:${resolveE2eDbPath(appRoot)}`,
         })
         await client.execute('PRAGMA busy_timeout = 5000')
         cachedClient = client
