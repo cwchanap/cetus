@@ -3,7 +3,8 @@
  * fresh on every run so no E2E or dev data bleeds across runs. The
  * local development database (db/db.sqlite) is never touched here:
  * sharing it meant the old @example.com cleanup deleted a local
- * developer's own scores.
+ * developer's own scores. The path is shared with client.ts and
+ * e2e/helpers/test-auth.ts through src/lib/server/db/e2e-db-path.ts.
  *
  * better-auth stopped auto-creating its tables in 1.7, so the auth tables
  * (created via better-auth's own getMigrations/runMigrations so the DDL
@@ -15,8 +16,9 @@ import { mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { libsql, LibsqlDialect } from '@libsql/kysely-libsql'
 import { getMigrations } from 'better-auth/db/migration'
+import { resolveE2eDbPath } from '../src/lib/server/db/e2e-db-path'
 
-const dbPath = resolve(process.cwd(), 'db', 'e2e.sqlite')
+const dbPath = resolveE2eDbPath()
 mkdirSync(dirname(dbPath), { recursive: true })
 // Fresh file per run (plus any WAL/journal siblings from a crashed
 // prior run). Runs before the server starts (Playwright webServer

@@ -1,8 +1,8 @@
-import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Kysely, sql } from 'kysely'
 import { LibsqlDialect, libsql } from '@libsql/kysely-libsql'
 import type { Database } from './types'
+import { resolveE2eDbPath } from './e2e-db-path'
 
 // E2E runs (CI and local) use the DEDICATED e2e file database under
 // ./db — the Playwright webServer only starts the Astro dev server, no
@@ -12,9 +12,7 @@ const useFileDb =
     process.env.CI === 'true' ||
     process.env.CI === '1' ||
     process.env.E2E_FILE_DB === '1'
-const fallbackUrl = pathToFileURL(
-    path.resolve(process.cwd(), 'db', 'e2e.sqlite')
-).toString()
+const fallbackUrl = pathToFileURL(resolveE2eDbPath()).toString()
 const dbUrl = useFileDb ? fallbackUrl : import.meta.env.TURSO_DATABASE_URL
 
 if (!dbUrl) {
