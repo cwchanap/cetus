@@ -24,6 +24,7 @@ import {
 } from '@cetus/games'
 import { GameID } from '@cetus/shared/games'
 import { installDialogStubs } from '@/test/dialog-stubs'
+import { SCORE_SETTLED_EVENT } from '@/lib/services/scoreSettled'
 
 const { initSnakeGameFrameworkMock, recordsClient, captureBestBaselineMock } =
   vi.hoisted(() => ({
@@ -135,6 +136,22 @@ function boardHost(): HTMLElement {
     throw new Error('board host missing')
   }
   return host
+}
+
+/**
+ * R40 settle intake: the REAL initializer wraps the config's submitScore
+ * so its settlement dispatches `cetus:score-settled`. The stub initializer
+ * bypasses that wrapper, so tests dispatch the same event the wrapper
+ * would fire once the stub's submit promise resolved.
+ */
+function dispatchSnakeSettled(score: number) {
+  return act(async () => {
+    window.dispatchEvent(
+      new CustomEvent(SCORE_SETTLED_EVENT, {
+        detail: { gameId: GameID.SNAKE, score },
+      })
+    )
+  })
 }
 
 async function renderStarted(signedIn = false) {
@@ -902,7 +919,9 @@ describe('SnakeScreen', () => {
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
-    // The save settles ('saved'): exactly one refresh.
+    // The save settles: the wrapped submitter's settle event fires the
+    // ONE authoritative refresh.
+    await dispatchSnakeSettled(5)
     await waitFor(() => {
       expect(recordsClient.getBestScore).toHaveBeenCalledTimes(2)
     })
@@ -942,7 +961,9 @@ describe('SnakeScreen', () => {
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
-    // The save settle ('pending' → 'saved') fires exactly one refresh...
+    // The settle report (cetus:score-settled from the wrapped submitter)
+    // fires exactly one refresh...
+    await dispatchSnakeSettled(5)
     await waitFor(() => {
       expect(recordsClient.getBestScore).toHaveBeenCalledTimes(2)
     })
@@ -992,6 +1013,7 @@ describe('SnakeScreen', () => {
     // Settle refresh + Records entry refresh the data but never re-capture.
     stubGame.addScore(5, 'test')
     await stubGame.end()
+    await dispatchSnakeSettled(5)
     await waitFor(() => {
       expect(recordsClient.getBestScore).toHaveBeenCalledTimes(2)
     })
@@ -1217,6 +1239,7 @@ describe('SnakeScreen', () => {
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
+    await dispatchSnakeSettled(20)
     await waitFor(() => {
       expect(screen.getByText('Score saved')).toBeInTheDocument()
       expect(recordsClient.getBestScore).toHaveBeenCalledTimes(2)
