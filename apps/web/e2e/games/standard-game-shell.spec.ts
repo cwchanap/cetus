@@ -9,6 +9,7 @@ import {
     solveCircuitPuzzle,
     type CircuitBoardState,
 } from '../helpers/circuit-puzzle'
+import { advanceGameTimeQueueingRAF } from '../helpers/clock-advance'
 import { GameShellPage, requireBox } from '../pages/GameShellPage'
 
 /**
@@ -3836,99 +3837,28 @@ async function probeAppFrames(page: Page): Promise<number | null> {
 }
 
 /**
- * Advance the PAUSED fake clock across a long game-timer stretch without
- * firing thousands of faked rAF frames: Playwright's runFor delivers
- * every 16ms frame of fake time, and with the Pixi canvas mounted each
- * frame synchronously re-renders the board in REAL time — a 60s+ advance
- * took minutes on a loaded machine (the DOM-rendered pilots never hit
- * this; Circuit Hacker is the first Pixi game advanced that far). rAF is
- * suspended for the advance and restored right after: gameplay-relevant
- * renders happen synchronously on rotation/start, so only the idle
- * redraw loop is silenced. The clock must be paused (no real-time sync
- * mid-advance), and no input/rotation may happen while rAF is stubbed.
+ * Advance the PAUSED fake clock across a long game-timer stretch (see
+ * helpers/clock-advance for the QUEUED rAF stub semantics: every frame
+ * scheduled during the advance is preserved and flushed back through the
+ * restored rAF, so the advance can neither kill a render loop nor drop a
+ * frame-chained callback's work). The 96ms flush window stays < 1000 so
+ * the game's 1s countdown interval cannot add a tick inside an exact-HUD
+ * window (e.g. 04:00 / 80% HUD assertions after an advance).
  *
- * EVERY frame scheduled while the stub is engaged is QUEUED, not
- * discarded, and flushed back through the restored rAF after the
- * advance — keeping only the last frame could discard an earlier
- * loop's callback and leave that loop dead (its next-frame chain
- * broken). The advance then proves the render loop resumed by counting
- * APPLICATION-ticker frames (see probeAppFrames): ≥3 over the probe
- * window, so a dead app ticker fails here even if some other rAF loop
- * keeps firing.
+ * The shell additionally REQUIRES the Circuit Pixi APPLICATION ticker to
+ * resume: probeAppFrames counts ≥3 frames over the 96ms window, so a dead
+ * app ticker fails here even if Pixi's shared/system ticker keeps producing
+ * rAF callbacks. The probe supplies the flush window — passing a non-zero
+ * flush to the helper as well would advance the clock twice inside exact-HUD
+ * scenarios.
  */
 async function advanceGameTime(page: Page, ms: number) {
-    await page.evaluate(() => {
-        const w = window as unknown as {
-            requestAnimationFrame: (cb: FrameRequestCallback) => number
-            __origRAF?: (cb: FrameRequestCallback) => number
-            __e2eQueuedFrames?: FrameRequestCallback[]
-        }
-        w.__origRAF = w.requestAnimationFrame
-        w.__e2eQueuedFrames = []
-        // EVERY frame scheduled during the advance is queued — dropping
-        // one (e.g. keeping only the last) would kill that loop for good.
-        w.requestAnimationFrame = cb => {
-            w.__e2eQueuedFrames?.push(cb)
-            return 0
-        }
-    })
-    try {
-        await page.clock.runFor(ms)
-        // Restore the real rAF and flush EVERY queued frame through it:
-        // each queued tick re-arms its own loop (the app ticker's _tick
-        // requests the next frame from inside itself).
-        await page.evaluate(() => {
-            const w = window as unknown as {
-                requestAnimationFrame: (cb: FrameRequestCallback) => number
-                __origRAF?: (cb: FrameRequestCallback) => number
-                __e2eQueuedFrames?: FrameRequestCallback[]
-            }
-            if (!w.__origRAF) {
-                return
-            }
-            const original = w.__origRAF
-            w.requestAnimationFrame = original
-            for (const queued of w.__e2eQueuedFrames ?? []) {
-                original(queued)
-            }
-        })
-        // Render-loop resume proof on the APPLICATION ticker (96 fake-ms
-        // — < 1000, so the game's 1 s countdown cannot add a tick inside
-        // the window and exact HUD assertions after an advance such as
-        // 04:00 / 80% stay intact): a live app ticker delivers ~6 frames;
-        // require ≥3. Counting app frames — not any rAF lineage — means
-        // a stopped app ticker fails here even while Pixi's separate
-        // shared/system ticker keeps producing rAF callbacks.
-        const appFrames = await probeAppFrames(page)
-        expect(
-            appFrames ?? 0,
-            `render loop resumed after the clock advance: the Pixi application ticker must deliver ≥3 frames in the 96ms probe window (seen: ${appFrames ?? 'no app ticker reachable'})`
-        ).toBeGreaterThanOrEqual(3)
-    } finally {
-        await page.evaluate(() => {
-            const w = window as unknown as {
-                requestAnimationFrame: (cb: FrameRequestCallback) => number
-                __origRAF?: (cb: FrameRequestCallback) => number
-                __e2eQueuedFrames?: FrameRequestCallback[]
-                __e2eAppFrameProbe?: {
-                    ticker: E2EAppTicker
-                    listener: () => void
-                    holder: { count: number }
-                }
-            }
-            if (w.__e2eAppFrameProbe) {
-                w.__e2eAppFrameProbe.ticker.remove(
-                    w.__e2eAppFrameProbe.listener
-                )
-                delete w.__e2eAppFrameProbe
-            }
-            if (w.__origRAF) {
-                w.requestAnimationFrame = w.__origRAF
-                delete w.__origRAF
-            }
-            delete w.__e2eQueuedFrames
-        })
-    }
+    await advanceGameTimeQueueingRAF(page, ms, 0)
+    const appFrames = await probeAppFrames(page)
+    expect(
+        appFrames ?? 0,
+        `render loop resumed after the clock advance: the Pixi application ticker must deliver ≥3 frames in the 96ms probe window (seen: ${appFrames ?? 'no app ticker reachable'})`
+    ).toBeGreaterThanOrEqual(3)
 }
 
 test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () => {
