@@ -49,13 +49,6 @@ export interface CircuitBoardState {
     isGameOver: boolean
 }
 
-/** Read-only projection of the session's finished result, if any. */
-export interface CircuitResultProjection {
-    score: number
-    saveStatus?: string
-    title?: string
-}
-
 /** Install the seeded Math.random for every subsequent navigation. */
 export function seedCircuitRandom(page: Page) {
     return page.addInitScript(value => {
@@ -142,20 +135,6 @@ export async function circuitState(page: Page) {
             isGameActive: state.isGameActive === true,
             isGameOver: state.isGameOver === true,
         }
-    })
-}
-
-/** Read the session's finished result through the debug handle. */
-export async function circuitResult(page: Page) {
-    return page.evaluate(() => {
-        const result = (
-            window as unknown as {
-                circuitHackerGame?: {
-                    getResult?: () => CircuitResultProjection | null
-                }
-            }
-        ).circuitHackerGame?.getResult?.()
-        return result ? { ...result } : null
     })
 }
 
