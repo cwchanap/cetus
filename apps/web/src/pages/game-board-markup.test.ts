@@ -401,13 +401,18 @@ describe('Path Navigator island markup', () => {
 })
 
 describe('Mine Grid island markup', () => {
-    it('keeps the standard-shell board in the island and the route thin', () => {
+    it('keeps the shell board host in the island and the route thin', () => {
         expect(mineGridRouteMarkup).toContain(
             "import MineGridScreen from '@/components/islands/games/MineGridScreen'"
         )
         expect(mineGridRouteMarkup).toContain('client:load')
         expect(mineGridRouteMarkup).not.toMatch(/<script[^>]*>/)
+        // The island renders the standard shell (HPA-1293): the outer
+        // mine-grid-container wrapper is gone by design; the renderer's
+        // stable grid host id survives inside the shell's board slot.
+        expect(mineGridIslandMarkup).toContain('StandardGameShell')
         expect(mineGridIslandMarkup).toContain('id="mine-grid-board"')
+        expect(mineGridIslandMarkup).not.toContain('id="mine-grid-container"')
     })
 })
 
@@ -420,19 +425,28 @@ describe('Circuit Hacker island markup', () => {
         expect(circuitHackerRouteMarkup).not.toMatch(/<script[^>]*>/)
     })
 
-    it('keeps the standard-shell board, difficulty option, and HUD ids in the island', () => {
-        // HPA-1293 replaced the legacy overlays/select with the shell; the
-        // island still owns the frozen board host, tier values and HUD hooks.
+    it('keeps the shell canvas host, Start difficulty segments, HUD ids, and the End run tool in the island', () => {
+        // The island renders the standard shell (HPA-1293): the canvas
+        // host keeps its frozen id inside the shell's board slot; the
+        // legacy overlays, difficulty select and stop button are gone by
+        // design.
         expect(circuitHackerIslandMarkup).toContain('<StandardGameShell')
         expect(circuitHackerIslandMarkup).toContain(
             'id="game-canvas-container"'
         )
+        // Difficulty is the Start sheet's SegmentedOption fed from the
+        // four tier values (rendered via value: difficulty).
         expect(circuitHackerIslandMarkup).toContain(
             'name="circuit-hacker-difficulty"'
         )
         expect(circuitHackerIslandMarkup).toContain(
             "(['easy', 'medium', 'hard', 'expert'] as const)"
         )
+        expect(circuitHackerIslandMarkup).toContain(
+            'options={DIFFICULTY_OPTIONS}'
+        )
+        // HUD ids are supplied through ShellHudItem.id; the Results stats
+        // carry no ids (label/value rows rendered by ResultsSheet).
         for (const id of [
             'circuit-hacker-score',
             'circuit-hacker-time',
@@ -440,6 +454,19 @@ describe('Circuit Hacker island markup', () => {
         ]) {
             expect(circuitHackerIslandMarkup).toContain(`id: '${id}'`)
         }
+        // The manual stop survives as the running-only "End run" title-row
+        // tool (accessible name string).
+        expect(circuitHackerIslandMarkup).toContain('aria-label="End run"')
+        // Removed legacy chrome stays removed.
+        for (const id of [
+            'game-status',
+            'game-error',
+            'difficulty-select',
+            'stop-btn',
+        ]) {
+            expect(circuitHackerIslandMarkup).not.toContain(id)
+        }
+        expect(circuitHackerIslandMarkup).not.toContain('showScore: false')
     })
 })
 
