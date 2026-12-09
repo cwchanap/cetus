@@ -614,12 +614,13 @@ test.describe('Authenticated score submit smoke', () => {
         const scorePosts = trackScorePosts(page)
         const leaderboardRequests = trackLeaderboardRequests(page)
         // Fresh user → resolved "no record yet" baseline; the display name
-        // is pinned so the leaderboard row is assertable. Run-UNIQUE: fixed
-        // names recur across fresh E2E users (this spec's re-runs, the
-        // shell spec's Records users), so no other user may ever carry the
-        // name the row match anchors on.
-        await signInTestUser(page)
-        const RECORDS_NAME = `Snake Smoke E2E ${Date.now()}`
+        // is pinned so the leaderboard row is assertable. Anchored on the
+        // seeded user's UNIQUE email local-part — never Date.now() alone,
+        // or two repetitions started in the same millisecond could collide
+        // on one name — so no other user can carry the name the row match
+        // anchors on.
+        const email = await signInTestUser(page)
+        const RECORDS_NAME = `Snake Smoke E2E ${email.split('@')[0]}`
         await setDisplayName(page, RECORDS_NAME)
 
         await page.clock.install({ time: T0 })
@@ -717,8 +718,8 @@ test.describe('Authenticated score submit smoke', () => {
         test.setTimeout(150_000)
         const scorePosts = trackScorePosts(page)
         const leaderboardRequests = trackLeaderboardRequests(page)
-        await signInTestUser(page)
-        const RECORDS_NAME = `Circuit Smoke E2E ${Date.now()}`
+        const email = await signInTestUser(page)
+        const RECORDS_NAME = `Circuit Smoke E2E ${email.split('@')[0]}`
         await setDisplayName(page, RECORDS_NAME)
 
         await page.clock.install({ time: T0 })
