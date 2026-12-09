@@ -917,9 +917,12 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
             reward.locator('#achievement-award-container')
         ).toBeVisible()
         await expect(reward.getByText('Signal in the Deep')).toBeVisible()
-        // Legacy div overlays are unmounted on this modal-presentation
-        // route.
-        await expect(page.locator('#achievement-award-overlay')).toHaveCount(0)
+        // Legacy DIV overlays are unmounted on this modal-presentation
+        // route (F7: the reward dialog itself carries the active overlay
+        // id — only the legacy div form must be absent).
+        await expect(page.locator('div#achievement-award-overlay')).toHaveCount(
+            0
+        )
 
         // The reward is the top-layer modal: the Start sheet stays open
         // underneath but its controls are inert.
@@ -4196,9 +4199,12 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
             reward.locator('#achievement-award-container')
         ).toBeVisible()
         await expect(reward.getByText('Signal in the Deep')).toBeVisible()
-        // Legacy div overlays are unmounted on this modal-presentation
-        // route.
-        await expect(page.locator('#achievement-award-overlay')).toHaveCount(0)
+        // Legacy DIV overlays are unmounted on this modal-presentation
+        // route (F7: the reward dialog itself carries the active overlay
+        // id — only the legacy div form must be absent).
+        await expect(page.locator('div#achievement-award-overlay')).toHaveCount(
+            0
+        )
 
         // The reward is the top-layer modal: the Start sheet stays open
         // underneath but its controls are inert.
