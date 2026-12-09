@@ -3081,6 +3081,63 @@ test.describe('Standard game shell — Mine Grid (phone 390×844 touch)', () => 
         })
     })
 
+    // F8 (UI-only, non-persisted): a long unbroken leaderboard name must
+    // never push the score off-screen — the Records sheet itself must not
+    // scroll horizontally at 390px. The leaderboard response is
+    // route-mocked (allowed for non-persisted UI tests); the guest flow
+    // keeps every real persistence path out of the test.
+    test('records sheet with a 100-char unbroken name never scrolls horizontally', async ({
+        page,
+    }) => {
+        const unbrokenName = 'Q'.repeat(100)
+        await page.route('**/api/leaderboard*', async route => {
+            await route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                body: JSON.stringify({
+                    gameId: 'mine-grid',
+                    gameName: 'Mine Grid',
+                    leaderboard: [
+                        {
+                            rank: 1,
+                            name: unbrokenName,
+                            username: null,
+                            score: 12345,
+                            created_at: '2026-01-01T00:00:00.000Z',
+                            image: null,
+                        },
+                    ],
+                }),
+            })
+        })
+
+        await shell.goto()
+        await shell.expectSheet(MG_TITLE, { timeout: 30_000 })
+        await shell.openRecordsFromSheet()
+        await shell.expectSheet('Records')
+
+        // The mocked row is rendered (the mock serves the real sheet).
+        const row = shell.sheet
+            .locator('.std-rows > div')
+            .filter({ hasText: unbrokenName })
+        await expect(row).toHaveCount(1)
+
+        // The Records sheet (the dialog itself) never scrolls sideways.
+        const sheetOverflow = await shell.sheet.evaluate(
+            (element: HTMLElement) => ({
+                scrollWidth: element.scrollWidth,
+                clientWidth: element.clientWidth,
+            })
+        )
+        expect(sheetOverflow.scrollWidth).toBeLessThanOrEqual(
+            sheetOverflow.clientWidth
+        )
+        // And the score column stays inside the viewport.
+        const scoreBox = await row.locator('dd').boundingBox()
+        requireBox(scoreBox, 'leaderboard score cell is rendered')
+        expect(scoreBox.x + scoreBox.width).toBeLessThanOrEqual(390)
+    })
+
     test('playing layout holds for the Easy, Medium and Hard boards', async ({
         page,
     }) => {

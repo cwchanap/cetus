@@ -477,6 +477,11 @@ dialog[data-game-sheet]::backdrop {
 }
 
 .std-rows dt {
+  /* Flex item in the row: a long unbroken leaderboard name must be able
+     to shrink and wrap instead of pushing the score off-screen (final
+     review F8). */
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 14px;
   color: var(--cetus-ink-muted);
 }
