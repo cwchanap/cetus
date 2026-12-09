@@ -161,8 +161,9 @@ export async function initMineGridGameFramework(
         setActionMode,
         selectDifficulty,
         // Frozen debug-handle contract (window.mineGridGame): reset()
-        // re-renders and re-derives the controls through the onGameReset
-        // state-change — no separate presentation sync needed.
+        // re-renders the fresh board and restores the Reveal action mode
+        // through the onStateChange callback — no separate presentation
+        // sync needed (React owns the control DOM, HPA-1293).
         restart: () => game.reset(),
         cleanup,
     }
