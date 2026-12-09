@@ -3452,12 +3452,15 @@ async function expectSheetPinnedToBottom(shell: GameShellPage, what: string) {
  * discarded, and flushed back through the restored rAF after the
  * advance — keeping only the last frame could discard an earlier
  * loop's callback and leave that loop dead (its next-frame chain
- * broken). A short fake-frame probe then counts frames that EXECUTE
- * through the restored rAF (increment inside the callback, not at
- * scheduling time): a self-sustaining loop fires its flushed frame,
- * re-arms, and fires again, so ≥2 executions prove the render loop is
- * resumed rather than silently frozen until some synchronous render
- * re-arms it.
+ * broken). After the restore the rAF is wrapped so every EXECUTED
+ * callback is tagged with its FRAME IDENTITY — the rAF timestamp,
+ * which under the fake clock is the fake tick count: identical for
+ * every callback of the same frame, strictly larger for the next
+ * (frames tick every 16 fake-ms). The probe then requires executions
+ * spanning ≥3 DISTINCT frames: two queued one-shot callbacks can
+ * execute inside the SAME frame, so raw execution counts prove
+ * nothing — only a loop that keeps re-arming itself produces fresh
+ * frames every ~16 fake-ms, i.e. a self-sustaining render loop.
  */
 async function advanceGameTime(page: Page, ms: number) {
     await page.evaluate(() => {
@@ -3477,13 +3480,16 @@ async function advanceGameTime(page: Page, ms: number) {
     })
     try {
         await page.clock.runFor(ms)
-        // Restore, then flush EVERY queued frame through a wrapper whose
-        // counter increments only when a callback EXECUTES — scheduling
-        // alone proves nothing; a callback that never runs is exactly
-        // the failure mode. A short fake-frame probe must count ≥2
-        // executions (each live loop fires its flushed frame, re-arms
-        // through the wrapper, and fires again) — a dead loop stays at
-        // zero.
+        // Restore, then flush EVERY queued frame through a wrapper that
+        // tags each callback execution with its frame identity (the rAF
+        // timestamp — one frame, one timestamp). The probe runs 96
+        // fake-ms: frames tick every 16 fake-ms, so a self-sustaining
+        // loop yields ≥6 distinct frames (≥3 required — margin even if
+        // a frame were skipped), while queued one-shot callbacks all
+        // land in ONE frame and stay at 1. 96 < 1000 fake-ms keeps the
+        // game's 1 s countdown interval from firing an extra tick inside
+        // the probe window, so exact HUD assertions after an advance
+        // (e.g. 04:00 / 80%) remain intact.
         await page.evaluate(() => {
             const w = window as unknown as {
                 requestAnimationFrame: (cb: FrameRequestCallback) => number
@@ -3495,27 +3501,27 @@ async function advanceGameTime(page: Page, ms: number) {
                 return
             }
             const original = w.__origRAF
-            let executed = 0
+            const executedFrames = new Set<number>()
             w.requestAnimationFrame = cb =>
                 original(timestamp => {
-                    executed += 1
+                    executedFrames.add(timestamp)
                     cb(timestamp)
                 })
             for (const queued of w.__e2eQueuedFrames ?? []) {
                 w.requestAnimationFrame(queued)
             }
-            w.__e2eFrameProbe = () => executed
+            w.__e2eFrameProbe = () => executedFrames.size
         })
-        await page.clock.runFor(50)
-        const executed = await page.evaluate(() =>
+        await page.clock.runFor(96)
+        const executedFrames = await page.evaluate(() =>
             (
                 window as unknown as { __e2eFrameProbe?: () => number }
             ).__e2eFrameProbe?.()
         )
         expect(
-            executed,
-            'render loop resumed after the clock advance: ≥2 fake frames must EXECUTE through the restored rAF'
-        ).toBeGreaterThanOrEqual(2)
+            executedFrames,
+            'render loop resumed after the clock advance: callbacks must EXECUTE across ≥3 DISTINCT frames — a same-frame batch of queued one-shots proves nothing'
+        ).toBeGreaterThanOrEqual(3)
     } finally {
         await page.evaluate(() => {
             const w = window as unknown as {
