@@ -76,6 +76,12 @@ describe('StartSheet', () => {
     expect(screen.getByText('Difficulty')).toBeInTheDocument()
   })
 
+  it('offers the catalog escape hatch: an All games link to /#catalog', () => {
+    render(<StartSheet {...startProps()} />)
+    const allGames = screen.getByRole('link', { name: 'All games' })
+    expect(allGames).toHaveAttribute('href', '/#catalog')
+  })
+
   it('disables Start while disabled or pending', () => {
     const { rerender } = render(
       <StartSheet {...startProps({ startDisabled: true })} />
