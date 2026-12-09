@@ -31,7 +31,7 @@
     "dependencies": {
         "@cetus/shared": "workspace:*",
         "clsx": "^2.1.1",
-        "tailwind-merge": "^3.7.0"
+        "tailwind-merge": "^3.7.3"
     },
     "devDependencies": {
         "@cetus/config": "workspace:*",

@@ -10,7 +10,7 @@
     "test": "jest"
   },
   "dependencies": {
-    "@better-auth/expo": "1.7.10",
+    "@better-auth/expo": "1.7.29",
     "@cetus/api-client": "workspace:*",
     "@cetus/app-core": "workspace:*",
     "@cetus/games": "workspace:*",
@@ -20,18 +20,18 @@
     "@expo-google-fonts/inter": "^0.4.2",
     "@expo-google-fonts/orbitron": "^0.4.2",
     "@shopify/react-native-skia": "2.6.2",
-    "better-auth": "^1.7.10",
-    "expo": "~57.0.31",
+    "better-auth": "^1.7.29",
+    "expo": "~57.0.34",
     "expo-audio": "~57.0.5",
     "expo-constants": "~57.0.22",
     "expo-font": "~57.0.4",
     "expo-haptics": "~57.0.3",
-    "expo-image-picker": "~57.0.20",
-    "expo-linking": "~57.0.13",
+    "expo-image-picker": "~57.0.22",
+    "expo-linking": "~57.0.14",
     "expo-network": "~57.0.3",
-    "expo-router": "~57.0.29",
+    "expo-router": "~57.0.32",
     "expo-secure-store": "~57.0.4",
-    "expo-splash-screen": "~57.0.10",
+    "expo-splash-screen": "~57.0.12",
     "expo-status-bar": "~57.0.1",
     "expo-system-ui": "~57.0.4",
     "expo-web-browser": "~57.0.3",
@@ -44,14 +44,14 @@
     "react-native-reanimated": "4.5.1",
     "react-native-safe-area-context": "~5.7.0",
     "react-native-screens": "~4.26.0",
-    "tailwindcss": "^4.3.3"
+    "tailwindcss": "^4.3.5"
   },
   "devDependencies": {
     "@cetus/config": "workspace:*",
-    "@tailwindcss/postcss": "^4.3.3",
+    "@tailwindcss/postcss": "^4.3.5",
     "@types/jest": "^29.5.14",
     "@types/react": "~19.2.4",
-    "expo-dev-client": "~57.0.20",
+    "expo-dev-client": "~57.0.22",
     "jest-expo": "~57.0.6",
     "typescript": "^6.0.3"
   }
