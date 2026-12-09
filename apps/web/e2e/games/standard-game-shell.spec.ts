@@ -3452,15 +3452,20 @@ async function expectSheetPinnedToBottom(shell: GameShellPage, what: string) {
  * discarded, and flushed back through the restored rAF after the
  * advance — keeping only the last frame could discard an earlier
  * loop's callback and leave that loop dead (its next-frame chain
- * broken). After the restore the rAF is wrapped so every EXECUTED
- * callback is tagged with its FRAME IDENTITY — the rAF timestamp,
- * which under the fake clock is the fake tick count: identical for
- * every callback of the same frame, strictly larger for the next
- * (frames tick every 16 fake-ms). The probe then requires executions
- * spanning ≥3 DISTINCT frames: two queued one-shot callbacks can
- * execute inside the SAME frame, so raw execution counts prove
- * nothing — only a loop that keeps re-arming itself produces fresh
- * frames every ~16 fake-ms, i.e. a self-sustaining render loop.
+ * broken). After the restore the rAF is wrapped so callbacks are
+ * tracked by LOOP LINEAGE: a callback scheduled from OUTSIDE an
+ * executing rAF callback gets a FRESH lineage id, while a callback
+ * scheduled from INSIDE one INHERITS that callback's lineage id —
+ * exactly what re-arming looks like. Each lineage records the ordered
+ * frame timestamps its callbacks executed on (the rAF timestamp,
+ * which under the fake clock is the fake tick count: frames fire
+ * every 16 ticks, so consecutive frames are exactly 16 apart). The
+ * probe then requires SOME lineage to have executed on ≥3 DISTINCT
+ * and CONSECUTIVE frame timestamps (t, t+16, t+32): one-shot
+ * callbacks — however many there are, on whatever frames they land —
+ * each form their own single-frame lineage and can never produce that
+ * chain, so only a loop that keeps re-arming ITSELF across
+ * consecutive frames (a self-sustaining render loop) passes.
  */
 async function advanceGameTime(page: Page, ms: number) {
     await page.evaluate(() => {
@@ -3481,47 +3486,87 @@ async function advanceGameTime(page: Page, ms: number) {
     try {
         await page.clock.runFor(ms)
         // Restore, then flush EVERY queued frame through a wrapper that
-        // tags each callback execution with its frame identity (the rAF
-        // timestamp — one frame, one timestamp). The probe runs 96
-        // fake-ms: frames tick every 16 fake-ms, so a self-sustaining
-        // loop yields ≥6 distinct frames (≥3 required — margin even if
-        // a frame were skipped), while queued one-shot callbacks all
-        // land in ONE frame and stay at 1. 96 < 1000 fake-ms keeps the
-        // game's 1 s countdown interval from firing an extra tick inside
-        // the probe window, so exact HUD assertions after an advance
-        // (e.g. 04:00 / 80%) remain intact.
+        // tracks LOOP LINEAGE: a callback scheduled from OUTSIDE an
+        // executing rAF callback starts a FRESH lineage; a callback
+        // scheduled from INSIDE one INHERITS that callback's lineage —
+        // exactly what re-arming looks like. Each lineage records the
+        // ORDERED frame timestamps (the rAF timestamp; under the fake
+        // clock frames fire every 16 ticks, so consecutive frames are
+        // exactly 16 apart). The probe runs 96 fake-ms — < 1000, so the
+        // game's 1 s countdown interval cannot add a tick inside the
+        // window and exact HUD assertions after an advance (e.g. 04:00 /
+        // 80%) stay intact — and then requires SOME lineage to have
+        // executed on ≥3 DISTINCT and CONSECUTIVE frames (t, t+16,
+        // t+32): a one-shot callback, however many there are and on
+        // whatever frames they land, always forms its own single-frame
+        // lineage, so only a loop that keeps re-arming ITSELF across
+        // consecutive frames — a self-sustaining render loop — passes.
         await page.evaluate(() => {
             const w = window as unknown as {
                 requestAnimationFrame: (cb: FrameRequestCallback) => number
                 __origRAF?: (cb: FrameRequestCallback) => number
                 __e2eQueuedFrames?: FrameRequestCallback[]
-                __e2eFrameProbe?: () => number
+                __e2eFrameProbe?: () => {
+                    selfSustaining: boolean
+                    lineageCount: number
+                }
             }
             if (!w.__origRAF) {
                 return
             }
             const original = w.__origRAF
-            const executedFrames = new Set<number>()
-            w.requestAnimationFrame = cb =>
-                original(timestamp => {
-                    executedFrames.add(timestamp)
-                    cb(timestamp)
+            let nextLineage = 0
+            let running: number | null = null
+            const lineageFrames = new Map<number, number[]>()
+            w.requestAnimationFrame = cb => {
+                const lineage = running ?? ++nextLineage
+                return original(timestamp => {
+                    const outer = running
+                    running = lineage
+                    const frames = lineageFrames.get(lineage) ?? []
+                    frames.push(timestamp)
+                    lineageFrames.set(lineage, frames)
+                    try {
+                        cb(timestamp)
+                    } finally {
+                        running = outer
+                    }
                 })
+            }
             for (const queued of w.__e2eQueuedFrames ?? []) {
                 w.requestAnimationFrame(queued)
             }
-            w.__e2eFrameProbe = () => executedFrames.size
+            w.__e2eFrameProbe = () => {
+                let selfSustaining = false
+                for (const frames of lineageFrames.values()) {
+                    const unique = [...new Set(frames)]
+                    for (let i = 2; i < unique.length; i++) {
+                        if (
+                            unique[i] - unique[i - 1] === 16 &&
+                            unique[i - 1] - unique[i - 2] === 16
+                        ) {
+                            selfSustaining = true
+                        }
+                    }
+                }
+                return { selfSustaining, lineageCount: lineageFrames.size }
+            }
         })
         await page.clock.runFor(96)
-        const executedFrames = await page.evaluate(() =>
+        const probe = await page.evaluate(() =>
             (
-                window as unknown as { __e2eFrameProbe?: () => number }
+                window as unknown as {
+                    __e2eFrameProbe?: () => {
+                        selfSustaining: boolean
+                        lineageCount: number
+                    }
+                }
             ).__e2eFrameProbe?.()
         )
         expect(
-            executedFrames,
-            'render loop resumed after the clock advance: callbacks must EXECUTE across ≥3 DISTINCT frames — a same-frame batch of queued one-shots proves nothing'
-        ).toBeGreaterThanOrEqual(3)
+            probe?.selfSustaining,
+            `render loop resumed after the clock advance: some lineage must have executed on ≥3 DISTINCT CONSECUTIVE frames (t, t+16, t+32 under the fake clock) — one-shot callbacks each form their own single-frame lineage and can never form that chain (lineages seen: ${probe?.lineageCount ?? 0})`
+        ).toBe(true)
     } finally {
         await page.evaluate(() => {
             const w = window as unknown as {
