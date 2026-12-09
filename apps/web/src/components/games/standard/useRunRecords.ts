@@ -225,7 +225,6 @@ export function useRunRecords(
     useEffect(() => {
         const prev = prevRef.current
         const prevResult = prev.result
-        const saveStatus = result?.saveStatus
         // The EFFECTIVE mark for this run: `settlePending` is the state as
         // of the PREVIOUS committed render; a reset in this run raises it
         // and a judgment clear in this run drops it. The judgment must
