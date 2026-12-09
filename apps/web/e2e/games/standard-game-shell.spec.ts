@@ -3448,79 +3448,87 @@ async function expectSheetPinnedToBottom(shell: GameShellPage, what: string) {
  * redraw loop is silenced. The clock must be paused (no real-time sync
  * mid-advance), and no input/rotation may happen while rAF is stubbed.
  *
- * The frame scheduled when the stub engaged is BUFFERED, not discarded,
- * and re-scheduled with the restored rAF after the advance — discarding
- * it would leave the render loop dead (its next-frame chain broken). A
- * short fake-frame probe must then fire several frames through the
- * restored loop, proving it is self-sustaining again rather than
- * silently frozen until some synchronous render re-arms it.
+ * EVERY frame scheduled while the stub is engaged is QUEUED, not
+ * discarded, and flushed back through the restored rAF after the
+ * advance — keeping only the last frame could discard an earlier
+ * loop's callback and leave that loop dead (its next-frame chain
+ * broken). A short fake-frame probe then counts frames that EXECUTE
+ * through the restored rAF (increment inside the callback, not at
+ * scheduling time): a self-sustaining loop fires its flushed frame,
+ * re-arms, and fires again, so ≥2 executions prove the render loop is
+ * resumed rather than silently frozen until some synchronous render
+ * re-arms it.
  */
 async function advanceGameTime(page: Page, ms: number) {
     await page.evaluate(() => {
         const w = window as unknown as {
             requestAnimationFrame: (cb: FrameRequestCallback) => number
             __origRAF?: (cb: FrameRequestCallback) => number
-            __e2eBufferedFrame?: FrameRequestCallback | null
+            __e2eQueuedFrames?: FrameRequestCallback[]
         }
         w.__origRAF = w.requestAnimationFrame
-        w.__e2eBufferedFrame = null
+        w.__e2eQueuedFrames = []
+        // EVERY frame scheduled during the advance is queued — dropping
+        // one (e.g. keeping only the last) would kill that loop for good.
         w.requestAnimationFrame = cb => {
-            // The render loop's live next frame — buffered, never dropped.
-            w.__e2eBufferedFrame = cb
+            w.__e2eQueuedFrames?.push(cb)
             return 0
         }
     })
     try {
         await page.clock.runFor(ms)
-        // Re-arm through a counting wrapper: the buffered frame is
-        // scheduled with the RESTORED rAF, then a short fake-frame probe
-        // must fire ≥2 frames (the re-armed frame plus a scheduled
-        // successor) — a dead loop would stay at zero.
+        // Restore, then flush EVERY queued frame through a wrapper whose
+        // counter increments only when a callback EXECUTES — scheduling
+        // alone proves nothing; a callback that never runs is exactly
+        // the failure mode. A short fake-frame probe must count ≥2
+        // executions (each live loop fires its flushed frame, re-arms
+        // through the wrapper, and fires again) — a dead loop stays at
+        // zero.
         await page.evaluate(() => {
             const w = window as unknown as {
                 requestAnimationFrame: (cb: FrameRequestCallback) => number
                 __origRAF?: (cb: FrameRequestCallback) => number
-                __e2eBufferedFrame?: FrameRequestCallback | null
+                __e2eQueuedFrames?: FrameRequestCallback[]
                 __e2eFrameProbe?: () => number
             }
             if (!w.__origRAF) {
                 return
             }
             const original = w.__origRAF
-            let fired = 0
-            w.requestAnimationFrame = cb => {
-                fired += 1
-                return original(cb)
+            let executed = 0
+            w.requestAnimationFrame = cb =>
+                original(timestamp => {
+                    executed += 1
+                    cb(timestamp)
+                })
+            for (const queued of w.__e2eQueuedFrames ?? []) {
+                w.requestAnimationFrame(queued)
             }
-            const buffered = w.__e2eBufferedFrame ?? null
-            if (buffered) {
-                original(buffered)
-            }
-            w.__e2eFrameProbe = () => fired
+            w.__e2eFrameProbe = () => executed
         })
         await page.clock.runFor(50)
-        const fired = await page.evaluate(() =>
+        const executed = await page.evaluate(() =>
             (
                 window as unknown as { __e2eFrameProbe?: () => number }
             ).__e2eFrameProbe?.()
         )
         expect(
-            fired,
-            'render loop re-armed after the clock advance: ≥2 fake frames must fire through the restored rAF'
+            executed,
+            'render loop resumed after the clock advance: ≥2 fake frames must EXECUTE through the restored rAF'
         ).toBeGreaterThanOrEqual(2)
     } finally {
         await page.evaluate(() => {
             const w = window as unknown as {
                 requestAnimationFrame: (cb: FrameRequestCallback) => number
                 __origRAF?: (cb: FrameRequestCallback) => number
-                __e2eBufferedFrame?: FrameRequestCallback | null
+                __e2eQueuedFrames?: FrameRequestCallback[]
                 __e2eFrameProbe?: () => number
             }
             if (w.__origRAF) {
                 w.requestAnimationFrame = w.__origRAF
                 delete w.__origRAF
             }
-            delete w.__e2eBufferedFrame
+            delete w.__e2eQueuedFrames
             delete w.__e2eFrameProbe
         })
     }
@@ -3746,6 +3754,20 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
         // The binding solved-submission proof: EXACTLY one POST /api/scores
         // request for the run — never zero, never a duplicate.
         const scorePosts = trackScorePosts(page)
+        // Route gate: hold the run's score POST in flight so the PENDING
+        // save phase is deterministically observable (an unheld localhost
+        // save can settle before any poll looks). Released after the
+        // pending assertions below.
+        let releaseSave!: () => void
+        const saveHeld = new Promise<void>(resolve => (releaseSave = resolve))
+        await page.route('**/api/scores', async route => {
+            if (route.request().method() !== 'POST') {
+                await route.continue()
+                return
+            }
+            await saveHeld
+            await route.continue()
+        })
         // Fresh user: the pre-run baseline is none → First recorded run.
         await signInTestUser(page)
         await page.clock.install({ time: T0 })
@@ -3800,14 +3822,41 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
             rows.filter({ hasText: 'Difficulty' }).locator('dd')
         ).toHaveText(CH_DIFFICULTIES.easy.label)
 
-        // The save settles to CONFIRMED before the submission assertions
+        // The save is IN FLIGHT here (the route gate holds the POST), so
+        // the session must expose the PENDING save status and the save
+        // line must say so BEFORE settlement — the required pending →
+        // saved transition, observed explicitly.
+        await page.waitForFunction(
+            () =>
+                (
+                    window as unknown as {
+                        circuitHackerGame?: {
+                            getResult?: () => { saveStatus?: string } | null
+                        }
+                    }
+                ).circuitHackerGame?.getResult?.()?.saveStatus === 'pending',
+            undefined,
+            { polling: 250, timeout: 15000 }
+        )
+        await expect(shell.resultsSaveStatus()).toHaveText('Saving score…')
+        // Release the held POST and wait for the CONFIRMED settlement
         // (an absent status is not settled; pending proves nothing).
+        releaseSave()
         await shell.waitForSaveSettled('saved')
         // EXACTLY one score POST left the page: settlement proves the
         // request completed; the length proves no retry/duplicate.
         expect(
             scorePosts,
             'a solved run submits the score exactly once'
+        ).toHaveLength(1)
+        // Observation interval AFTER settlement: hold the finished state
+        // for several fake seconds + a network drain — the count must
+        // STILL be exactly one, so a delayed duplicate would fail here.
+        await advanceGameTime(page, 5000)
+        await page.waitForLoadState('networkidle', { timeout: 10_000 })
+        expect(
+            scorePosts,
+            'no delayed duplicate save after settlement'
         ).toHaveLength(1)
 
         // The fresh user's first save earns the real first-save
@@ -3854,6 +3903,19 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
         await shell.helpBack()
         await shell.expectNoSheet()
         await shell.expectBoardFocused()
+
+        // Real-time countdown proof: with the fake clock RESUMED, ~1.5 s
+        // of true wall time alone must tick the HUD down — time flows
+        // with no runFor advance at all. Then jump a little forward into
+        // pauseAt (it never moves backwards) so the deterministic
+        // advances below run against a paused clock again.
+        const realtimeBefore = await chHudSeconds(page)
+        await page.clock.resume()
+        await new Promise(resolve => setTimeout(resolve, 1500))
+        const realtimeAfter = await chHudSeconds(page)
+        expect(realtimeAfter).toBeLessThan(realtimeBefore)
+        expect(realtimeAfter).toBeGreaterThanOrEqual(realtimeBefore - 2)
+        await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000)
 
         // Records behaves the same while the run is live.
         await shell.openRecordsFromTools()
@@ -3903,6 +3965,65 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
             scorePosts,
             'a timeout run never submits a score'
         )
+    })
+
+    test('signed-in timeout: the clock runs out, nothing saves, Records shows No score yet', async ({
+        page,
+    }) => {
+        const scorePosts = trackScorePosts(page)
+        // Fresh user: nothing was ever saved for this account.
+        await signInTestUser(page)
+        await page.clock.install({ time: T0 })
+        await shell.goto()
+        await page.clock.pauseAt(PAUSE_AT)
+        await shell.expectSheet(CH_TITLE, { timeout: 30_000 })
+        // Easy on purpose: a DIFFERENT preset (120 s) than the guest
+        // timeout run above (default 180 s) — the tier must reach the run.
+        await selectCircuitTier(shell, CH_DIFFICULTIES.easy.label)
+        await shell.start()
+        await shell.expectNoSheet()
+
+        // Push the frozen clock past the 120 s Easy preset.
+        await advanceGameTime(page, 310_000)
+        await shell.expectSheet("Time's up", { timeout: 15000 })
+        await expect(page.locator('#final-score')).toHaveText('0')
+        const rows = shell.sheet.locator('.std-rows > div')
+        await expect(
+            rows.filter({ hasText: 'Time left' }).locator('dd')
+        ).toHaveText('0s')
+        await expect(
+            rows.filter({ hasText: 'Difficulty' }).locator('dd')
+        ).toHaveText(CH_DIFFICULTIES.easy.label)
+        // A signed-in timeout outcome has NO save line either (the polite
+        // live region renders empty — an absent status renders nothing).
+        await expect(shell.resultsSaveStatus()).toHaveText('')
+        // Observation barrier before the no-POST verdict: hold the result
+        // open for several fake seconds + a network drain — a DELAYED save
+        // attempt would surface here.
+        await expectNoScorePostAfterDrain(
+            page,
+            scorePosts,
+            'a timeout run never submits a score'
+        )
+
+        // Records afterwards: the fresh user's best is a resolved null —
+        // 'No score yet', proof the timed-out run saved nothing — above
+        // the public leaderboard's resolved state (the solved-run scenario
+        // may already have saved entries; a failed fetch would render
+        // error + Retry instead).
+        await shell.openRecordsFromSheet()
+        await expect(shell.recordsBestValue()).toHaveText('No score yet', {
+            timeout: 15000,
+        })
+        await expect(shell.sheet.locator('.std-sheet-note')).toHaveCount(0)
+        await expect(
+            shell.sheet
+                .getByText('No scores yet')
+                .or(shell.sheet.getByRole('term').first())
+        ).toBeVisible({ timeout: 15000 })
+        await expect(shell.sheet.locator('[role="alert"]')).toHaveCount(0)
+        await shell.recordsBack()
+        await shell.expectSheet("Time's up")
     })
 
     test('End run: manual outcome never saves; play again keeps the tier and stays idle', async ({

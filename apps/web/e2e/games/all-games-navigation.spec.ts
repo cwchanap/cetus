@@ -61,14 +61,25 @@ test.describe('Game catalog navigation', () => {
         // closes the still-open dialog — racing the in-flight accept()
         // ("Cannot accept dialog which is already handled") and canceling
         // the navigation (surfaced when Mine Grid joined this branch).
-        // STRICT scope: only the shell pilots' expected beforeunload dialog
-        // is confirmed — any OTHER dialog anywhere in the 23-game cycle is
-        // dismissed, recorded, and fails the loop at that game, so a
-        // blanket accept can never green-light an unexpected confirmation.
+        // STRICT scope: a beforeunload is confirmed ONLY while a live run
+        // is being left through the loop's own leave click (armed window)
+        // AND the current game legitimately starts such a run (shell
+        // pilots via the wordmark, field plates via their catalogue
+        // link). A beforeunload raised by any other game — whose loop leg
+        // never starts a run — or at any other point (initial navigation,
+        // sheet interactions) is recorded like any other dialog type,
+        // dismissed, and fails that game's leg, so a blanket accept can
+        // never green-light an unexpected dialog.
         const unexpectedDialogs: string[] = []
         let currentGame = '(before the loop)'
+        let expectingBeforeUnload = false
         page.on('dialog', dialog => {
-            if (dialog.type() === 'beforeunload') {
+            const expectedBeforeUnload =
+                dialog.type() === 'beforeunload' &&
+                expectingBeforeUnload &&
+                (SHELL_GAMES.has(currentGame) ||
+                    FIELD_PLATE_GAMES.has(currentGame))
+            if (expectedBeforeUnload) {
                 void dialog.accept().catch(() => undefined)
                 return
             }
@@ -89,8 +100,15 @@ test.describe('Game catalog navigation', () => {
                 })
                 await page.locator('#start-btn').click()
                 await expect(page.locator('#field-sheet')).toBeHidden()
+                // Arm the narrow window: the live run's beforeunload guard
+                // (tetris/2048/bubble shooter register one) may be
+                // confirmed ONLY during this catalogue-link step. The URL
+                // only settles after the dialog is accepted, so the flag
+                // cannot reset too early.
+                expectingBeforeUnload = true
                 await page.getByRole('link', { name: '← Catalogue' }).click()
                 await expect(page).toHaveURL('/#games')
+                expectingBeforeUnload = false
             } else if (SHELL_GAMES.has(game.id)) {
                 // Standard shell: the mandatory Start sheet (showModal)
                 // leaves the GameBar inert until dismissed — start the run
@@ -104,8 +122,15 @@ test.describe('Game catalog navigation', () => {
                 await expect(
                     page.locator('dialog[data-game-sheet]')
                 ).toBeHidden()
+                // Arm the narrow window: the live run's beforeunload guard
+                // (snake and Mine Grid register one) may be confirmed ONLY
+                // during this wordmark step (a real user confirms it). The
+                // URL only settles after the dialog is accepted, so the
+                // flag cannot reset too early.
+                expectingBeforeUnload = true
                 await page.getByRole('link', { name: 'C CETUS' }).click()
                 await expect(page).toHaveURL('/')
+                expectingBeforeUnload = false
             } else {
                 await page.getByRole('link', { name: 'Home' }).click()
                 await expect(page).toHaveURL('/')
