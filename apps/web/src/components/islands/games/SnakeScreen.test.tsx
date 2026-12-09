@@ -2069,7 +2069,7 @@ describe('SnakeScreen', () => {
     expect(boardHost()).toHaveFocus()
   })
 
-  it('signed-in first qualifying saved run: First recorded run + New best + Score saved', async () => {
+  it('signed-in first qualifying saved run: No previous best + New best + Score saved', async () => {
     // Same held-first-request gate as the settled-save test above:
     // 'Best · —' alone would also pass while loading (baseline would
     // capture 'unknown', not the resolved null this scenario needs).
@@ -2104,7 +2104,7 @@ describe('SnakeScreen', () => {
     await waitFor(() => {
       expect(screen.getByText('Score saved')).toBeInTheDocument()
     })
-    expect(screen.getByText('First recorded run')).toBeInTheDocument()
+    expect(screen.getByText('No previous best')).toBeInTheDocument()
     expect(screen.getByText('New best')).toBeInTheDocument()
   })
 
