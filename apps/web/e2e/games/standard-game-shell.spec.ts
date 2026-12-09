@@ -2746,6 +2746,57 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         ).toHaveText('00:00')
     })
 
+    test('help under a reward: a timeout swaps the sheet beneath it; the reward close restores focus (F5)', async ({
+        page,
+    }) => {
+        test.setTimeout(60_000)
+        await page.clock.install({ time: T0 })
+        await shell.goto()
+        await shell.waitForNotificationBridge()
+        await page.clock.pauseAt(PAUSE_AT)
+        await selectDifficulty(shell, MG_DIFFICULTIES.easy.label)
+        await shell.start()
+        await shell.expectNoSheet()
+        await shell.expectBoardFocused()
+
+        // Help from the live board (nonpausable — the preset keeps
+        // running) and put focus on its Back button.
+        await shell.openHelpFromTools()
+        await shell.expectHeadingFocused()
+        await shell.sheet.getByRole('button', { name: 'Back' }).focus()
+
+        // Burn the preset down to its final seconds BEFORE the reward
+        // opens: the reward must still be within its 5 s auto-dismiss
+        // window when the timeout lands beneath it.
+        await page.clock.runFor(177_000)
+
+        await bridgeWindow(page).showAchievement(REWARD_ACHIEVEMENT)
+        const reward = shell.rewardDialog()
+        await expect(reward).toBeVisible()
+        await page.clock.runFor(800)
+        await expect(
+            reward.locator('#achievement-award-container')
+        ).toBeVisible()
+        await shell.expectRewardTopLayer()
+
+        // The final tick fires beneath the reward: Results REPLACES Help
+        // in the open game-sheet dialog — the focused Back button is gone.
+        await page.clock.runFor(2400)
+        await shell.expectSheet('Timeout')
+        await expect(shell.sheet).toHaveAttribute('data-sheet', 'results')
+        await expect(reward).toBeVisible()
+
+        // Continue dismisses the reward; native restoration cannot find
+        // the removed Back button, so the Results heading takes focus.
+        await reward
+            .getByRole('button', { name: 'Continue', exact: true })
+            .click()
+        await page.clock.runFor(1300)
+        await expect(reward).not.toBeVisible({ timeout: 15000 })
+        await shell.expectSheet('Timeout')
+        await shell.expectHeadingFocused()
+    })
+
     test('results record + save lines (signed-in): first run New best, loss rerun shows the previous best value', async ({
         page,
     }) => {

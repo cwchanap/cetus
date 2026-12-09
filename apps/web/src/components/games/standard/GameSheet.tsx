@@ -170,6 +170,53 @@ export function GameSheet({
     }
   }, [open, focusHeading])
 
+  // F5: when a FOREIGN (reward) dialog closes while OUR sheet is open,
+  // native focus restoration can land nowhere — the focused control may
+  // have been replaced by a sheet change that happened underneath the
+  // reward (e.g. Help's Back → Results). After the close dispatch
+  // settles: if our sheet is still open, no other dialog owns the top
+  // layer and focus is not inside our dialog, focus the current sheet
+  // heading. Never steals focus while a reward is still open (the check
+  // runs only when the top layer is clear).
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog || !open) {
+      return
+    }
+    const onForeignClose = (event: Event) => {
+      const foreign = event.target
+      if (!(foreign instanceof HTMLDialogElement) || foreign === dialog) {
+        return
+      }
+      // SYNCHRONOUS in the close dispatch: native restoration has already
+      // settled (the previously focused element or — when it was removed —
+      // body); the reward's React unmount afterwards only removes
+      // NON-focused nodes, so heading focus given here survives it. A
+      // replacement reward that opens within the same task re-takes the
+      // top layer (and focus) after this check.
+      if (!openRef.current || !dialog.open) {
+        return
+      }
+      // Another dialog owns the top layer — never steal focus. OUR own
+      // (still open) sheet dialog does not count.
+      const topLayer = [...document.querySelectorAll('dialog[open]')].some(
+        other => other !== dialog
+      )
+      if (topLayer) {
+        return
+      }
+      const active = document.activeElement
+      if (active instanceof Node && dialog.contains(active)) {
+        return
+      }
+      focusHeading()
+    }
+    document.addEventListener('close', onForeignClose, true)
+    return () => {
+      document.removeEventListener('close', onForeignClose, true)
+    }
+  }, [open, focusHeading])
+
   // On sheet change while open: reset scroll and focus the new heading
   // (the sheet identity changed, the dialog did not close).
   useEffect(() => {

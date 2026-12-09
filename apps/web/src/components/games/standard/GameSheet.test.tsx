@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { GameID } from '@cetus/shared/games'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
@@ -288,6 +288,128 @@ describe('GameSheet', () => {
       expect(document.getElementById('game-board')).toHaveFocus()
 
       foreign.remove()
+    })
+
+    it('restores heading focus when a foreign dialog closes after a sheet swap removed the focused control', async () => {
+      // F5: Help's Back focused → a reward opens on top → the run times
+      // out and the sheet swaps to Results beneath the reward (Back is
+      // removed) → the reward closes and native restoration cannot find
+      // Back: the current sheet heading takes focus again.
+      const { rerender } = render(
+        <StandardGameShell
+          gameId={GameID.SNAKE}
+          title="Snake"
+          phase="running"
+          hud={[{ label: 'Score', value: 0 }]}
+          board={<p>the board</p>}
+        >
+          <GameSheet open sheet="help" title="How to play">
+            <button type="button" data-testid="help-back">
+              Back
+            </button>
+          </GameSheet>
+        </StandardGameShell>
+      )
+      const back = screen.getByTestId('help-back')
+      back.focus()
+      expect(back).toHaveFocus()
+
+      const reward = document.createElement('dialog')
+      reward.tabIndex = -1
+      reward.setAttribute('open', '')
+      document.body.append(reward)
+      reward.focus()
+      expect(reward).toHaveFocus()
+
+      // Timeout beneath the reward: Results replaces Help; Back unmounts.
+      rerender(
+        <StandardGameShell
+          gameId={GameID.SNAKE}
+          title="Snake"
+          phase="finished"
+          hud={[{ label: 'Score', value: 10 }]}
+          board={<p>the board</p>}
+        >
+          <GameSheet open sheet="results" title="Run complete">
+            <button type="button" data-testid="results-play">
+              Play again
+            </button>
+          </GameSheet>
+        </StandardGameShell>
+      )
+      expect(screen.getByTestId('results-play')).toBeInTheDocument()
+
+      act(() => {
+        reward.close()
+      })
+      await waitFor(() => {
+        expect(
+          screen.getByRole('heading', { name: 'Run complete' })
+        ).toHaveFocus()
+      })
+      reward.remove()
+    })
+
+    it('never steals focus from a replacement reward that opens within the close task', async () => {
+      const { rerender } = render(
+        <StandardGameShell
+          gameId={GameID.SNAKE}
+          title="Snake"
+          phase="running"
+          hud={[{ label: 'Score', value: 0 }]}
+          board={<p>the board</p>}
+        >
+          <GameSheet open sheet="help" title="How to play">
+            <button type="button" data-testid="help-back">
+              Back
+            </button>
+          </GameSheet>
+        </StandardGameShell>
+      )
+      screen.getByTestId('help-back').focus()
+
+      const rewardA = document.createElement('dialog')
+      rewardA.tabIndex = -1
+      rewardA.setAttribute('open', '')
+      document.body.append(rewardA)
+      rewardA.focus()
+
+      rerender(
+        <StandardGameShell
+          gameId={GameID.SNAKE}
+          title="Snake"
+          phase="finished"
+          hud={[{ label: 'Score', value: 10 }]}
+          board={<p>the board</p>}
+        >
+          <GameSheet open sheet="results" title="Run complete">
+            <button type="button" data-testid="results-play">
+              Play again
+            </button>
+          </GameSheet>
+        </StandardGameShell>
+      )
+
+      // A queued reward opens within the same task as A's close — the
+      // deferred check must see it on top and leave focus in reward B.
+      const rewardB = document.createElement('dialog')
+      rewardB.tabIndex = -1
+      act(() => {
+        rewardA.close()
+        rewardB.setAttribute('open', '')
+        document.body.append(rewardB)
+        rewardB.focus()
+      })
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 10))
+      })
+      expect(rewardB).toHaveFocus()
+      expect(
+        screen.getByRole('heading', { name: 'Run complete' })
+      ).not.toHaveFocus()
+
+      rewardA.remove()
+      rewardB.remove()
     })
 
     it('focuses the first tool button for non-active-play closes', () => {
