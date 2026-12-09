@@ -90,7 +90,18 @@ vi.mock('@/lib/services/scoreService', () => ({
     saveGameScore: (...args: unknown[]) => saveGameScore(...args),
 }))
 
+// Wrap setupPixiJS so individual tests can hold a pending setup (F4);
+// renderGrid and the rest pass through untouched.
+vi.mock('./renderer', async importOriginal => {
+    const actual = await importOriginal<typeof import('./renderer')>()
+    return {
+        ...actual,
+        setupPixiJS: vi.fn(actual.setupPixiJS),
+    }
+})
+
 import { CELL_SIZE, initializeCircuitHackerGame } from './init'
+import { setupPixiJS } from './renderer'
 import { GameID } from '@cetus/shared/games'
 import { computeFinalScore } from '@cetus/games/circuit-hacker/utils'
 import { solveGameForTest } from '@cetus/games/circuit-hacker/test-utils'
@@ -449,6 +460,44 @@ describe('initializeCircuitHackerGame', () => {
             runToken: expect.any(Number),
         })
         handle.cleanup()
+    })
+
+    it('cleanup during a pending setup cancels the continuation: no canvas, no listener, no timer afterwards', async () => {
+        const container = setupDom()
+        const started = vi.fn()
+        const ended = vi.fn()
+        const handle = await initializeCircuitHackerGame(container, {
+            onTimeUpdate: vi.fn(),
+            onRotation: vi.fn(),
+            onStart: started,
+            onEnd: ended,
+        })
+
+        // A real renderer state built on a detached scratch host, to
+        // release the held setup with.
+        const scratch = document.createElement('div')
+        const ready = await setupPixiJS(scratch, 5, 5, CELL_SIZE)
+
+        let release!: (state: typeof ready) => void
+        const held = new Promise<typeof ready>(resolve => {
+            release = resolve
+        })
+        vi.mocked(setupPixiJS).mockImplementationOnce(() => held)
+
+        const startPromise = handle.start('easy')
+        // The island unmounts while the setup is still pending.
+        handle.cleanup()
+        release(ready)
+        // The obsolete continuation resolves without throwing and without
+        // starting anything.
+        await startPromise
+
+        expect(container.querySelector('canvas')).toBeNull()
+        expect(started).not.toHaveBeenCalled()
+        expect(ended).not.toHaveBeenCalled()
+        // The scratch renderer is untouched by the teardown path.
+        expect(scratch.querySelector('canvas')).not.toBeNull()
+        scratch.querySelector('canvas')?.remove()
     })
 
     it('rejects a second start while a start is still pending', async () => {
