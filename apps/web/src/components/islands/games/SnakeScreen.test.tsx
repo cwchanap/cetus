@@ -1106,7 +1106,7 @@ describe('SnakeScreen', () => {
     expect(boardHost()).toHaveFocus()
   })
 
-  it('signed-in first qualifying saved run: First recorded run + New best + Score saved', async () => {
+  it('signed-in first qualifying saved run: No previous best + New best + Score saved', async () => {
     recordsClient.getBestScore.mockResolvedValue({ bestScore: null })
     render(<SnakeScreen signedIn />)
     const startButton = await screen.findByRole('button', { name: 'Start' })
@@ -1127,7 +1127,7 @@ describe('SnakeScreen', () => {
     await waitFor(() => {
       expect(screen.getByText('Score saved')).toBeInTheDocument()
     })
-    expect(screen.getByText('First recorded run')).toBeInTheDocument()
+    expect(screen.getByText('No previous best')).toBeInTheDocument()
     expect(screen.getByText('New best')).toBeInTheDocument()
   })
 

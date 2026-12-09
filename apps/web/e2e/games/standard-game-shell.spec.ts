@@ -572,9 +572,9 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         // with the sheet again.
         await shell.dismissAllRewards()
 
-        // Baseline none + confirmed positive save: First recorded run,
+        // Baseline none + confirmed positive save: No previous best,
         // the New best badge, and the saved confirmation — never an error.
-        await expect(shell.resultsRecord()).toContainText('First recorded run')
+        await expect(shell.resultsRecord()).toContainText('No previous best')
         await expect(shell.resultsRecord()).toContainText('New best')
         await expect(shell.resultsSaveStatus()).toHaveText('Score saved')
 
@@ -2859,9 +2859,9 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         // reward dialogs before interacting with the sheet again.
         await shell.dismissAllRewards()
 
-        // Baseline none + confirmed positive save: First recorded run with
+        // Baseline none + confirmed positive save: No previous best with
         // the VISIBLE New best badge and the saved confirmation.
-        await expect(shell.resultsRecord()).toContainText('First recorded run')
+        await expect(shell.resultsRecord()).toContainText('No previous best')
         await expect(shell.resultsRecord().getByText('New best')).toBeVisible()
         await expect(shell.resultsSaveStatus()).toHaveText('Score saved')
 
@@ -2944,7 +2944,7 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         // for the settled run: a saved 0 is the first recorded run but
         // NEVER a New best badge, and the save line reads the saved
         // confirmation.
-        await expect(shell.resultsRecord()).toContainText('First recorded run')
+        await expect(shell.resultsRecord()).toContainText('No previous best')
         await expect(shell.resultsRecord().getByText('New best')).toHaveCount(0)
         await expect(shell.resultsSaveStatus()).toHaveText('Score saved')
 
@@ -3807,7 +3807,7 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
             await saveHeld
             await route.continue()
         })
-        // Fresh user: the pre-run baseline is none → First recorded run.
+        // Fresh user: the pre-run baseline is none → No previous best.
         await signInTestUser(page)
         await page.clock.install({ time: T0 })
         // Identical constant-draw PRNG in page and Node
@@ -3902,7 +3902,7 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
         // achievement; drain its modal before the sheet assertions (the
         // paused fake clock never auto-dismisses it).
         await shell.dismissAllRewards()
-        await expect(shell.resultsRecord()).toContainText('First recorded run')
+        await expect(shell.resultsRecord()).toContainText('No previous best')
         await expect(shell.resultsRecord()).toContainText('New best')
         await expect(shell.resultsSaveStatus()).toHaveText('Score saved')
     })

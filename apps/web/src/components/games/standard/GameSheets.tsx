@@ -435,7 +435,7 @@ export function RecordLine(props: RecordLineProps): JSX.Element | null {
     display.previousBestKind === 'known'
       ? `Previous best: ${display.previousBest}`
       : display.previousBestKind === 'none'
-        ? 'First recorded run'
+        ? 'No previous best'
         : 'Previous best: —'
   return (
     <>

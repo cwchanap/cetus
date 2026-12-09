@@ -873,9 +873,9 @@ describe('RecordLine', () => {
     expect(screen.queryByText('New best')).not.toBeInTheDocument()
   })
 
-  it('none baseline: First recorded run (+ badge when qualified)', () => {
+  it('none baseline: No previous best (+ badge when qualified)', () => {
     render(<RecordLine {...recordProps({ status: 'none' }, 190, 'saved')} />)
-    expect(screen.getByText('First recorded run')).toBeInTheDocument()
+    expect(screen.getByText('No previous best')).toBeInTheDocument()
     expect(screen.getByText('New best')).toBeInTheDocument()
   })
 
@@ -887,7 +887,7 @@ describe('RecordLine', () => {
 
   it('shows no badge while the save is only pending', () => {
     render(<RecordLine {...recordProps({ status: 'none' }, 190, 'pending')} />)
-    expect(screen.getByText('First recorded run')).toBeInTheDocument()
+    expect(screen.getByText('No previous best')).toBeInTheDocument()
     expect(screen.queryByText('New best')).not.toBeInTheDocument()
   })
 })
