@@ -293,6 +293,29 @@ describe('CircuitHackerScreen (standard game shell)', () => {
     })
   })
 
+  it('caps the board by the tier NATURAL size — cols × 48 (F9)', async () => {
+    const { container } = await renderReady()
+    const board = () =>
+      container.querySelector<HTMLElement>('#game-board') as HTMLElement
+    const maxPx = () => board().style.getPropertyValue('--std-board-max')
+
+    // Default Medium: 7 cols × 48 = 336px.
+    expect(maxPx()).toBe('336px')
+
+    // Easy: 5 × 48 = 240px — the logical board is never upscaled beyond
+    // its natural size.
+    fireEvent.click(screen.getByRole('radio', { name: '5 × 5' }))
+    await waitFor(() => {
+      expect(maxPx()).toBe('240px')
+    })
+
+    // Expert: 11 × 48 = 528px (the previous fixed cap).
+    fireEvent.click(screen.getByRole('radio', { name: '11 × 11' }))
+    await waitFor(() => {
+      expect(maxPx()).toBe('528px')
+    })
+  })
+
   it('starts through the handle with a pending guard: double click starts once, dialog closes, board focused', async () => {
     let resolveStart: () => void = () => {}
     // Mimic the initializer's in-flight guard: a second overlapping

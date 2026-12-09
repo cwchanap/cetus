@@ -663,7 +663,10 @@ export default function CircuitHackerScreen({
         />
       }
       hint="Click a tile to rotate · Power every core before time runs out"
-      boardMaxPx={528}
+      // Clamp by NATURAL board size (final review F9): the tier's logical
+      // grid is cols × 48px — Easy (240px) must never upscale past its
+      // natural size (240/336/432/528 per tier).
+      boardMaxPx={tierConfig.cols * 48}
     >
       {/* One persistent sheet dialog: content/title swap in place, the
           board is never unmounted. Start/Results are mandatory. */}
