@@ -120,8 +120,13 @@ export async function initializeCircuitHackerGame(
                 { difficulty, cellSize: CELL_SIZE },
                 {
                     onGameStart: () => {
-                        callbacks.onStart()
+                        // First render BEFORE publishing `started` (final
+                        // review F3): a throwing render propagates out of
+                        // startGame() → start() rejects → the island keeps
+                        // the Start sheet with its Retry, and `started` is
+                        // only ever sent for a run whose board painted.
                         render()
+                        callbacks.onStart()
                     },
                     onTimeUpdate: (t: number) => callbacks.onTimeUpdate(t),
                     onRotation: n => {

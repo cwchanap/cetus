@@ -717,6 +717,46 @@ describe('CircuitHackerScreen (standard game shell)', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
+  it('a REJECTED CHUNK LOAD (dynamic import outside the module) still surfaces the Retry', async () => {
+    // The import itself rejects — the mount must catch it (F3) instead of
+    // leaving Start permanently disabled with no recovery.
+    vi.resetModules()
+    vi.doMock('@/lib/games/circuit-hacker/init', () => {
+      throw new TypeError('Failed to fetch dynamically imported module')
+    })
+    try {
+      render(<CircuitHackerScreen signedIn={false} />)
+      await waitFor(
+        () => {
+          expect(screen.getByRole('alert')).toBeInTheDocument()
+        },
+        { timeout: 5000 }
+      )
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Could not load the game.'
+      )
+      expect(screen.getByRole('button', { name: 'Start' })).toBeDisabled()
+
+      // Restore the module so the Retry re-runs initialization cleanly.
+      vi.doMock('@/lib/games/circuit-hacker/init', () => ({
+        initializeCircuitHackerGame: initializeCircuitHackerGameMock,
+      }))
+      initializeCircuitHackerGameMock.mockResolvedValue(fakeHandle)
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+
+      await waitFor(() => {
+        expect(initializeCircuitHackerGameMock).toHaveBeenCalledTimes(1)
+        expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+      })
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    } finally {
+      vi.doMock('@/lib/games/circuit-hacker/init', () => ({
+        initializeCircuitHackerGame: initializeCircuitHackerGameMock,
+      }))
+      vi.resetModules()
+    }
+  })
+
   it('a rejected start keeps the Start sheet with a Retry that restarts cleanly', async () => {
     startMock.mockRejectedValueOnce(new Error('boom'))
     const { callbacks } = await renderReady()

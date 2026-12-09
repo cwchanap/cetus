@@ -1026,6 +1026,86 @@ describe('SnakeScreen', () => {
     expect(captureBestBaselineMock).toHaveBeenCalledTimes(1)
   })
 
+  it('a thrown start keeps the Start sheet with a Retry that restarts cleanly', async () => {
+    recordsClient.getBestScore.mockResolvedValue({ bestScore: 5 })
+    render(<SnakeScreen signedIn />)
+    const startButton = await screen.findByRole('button', { name: 'Start' })
+    await waitFor(() => {
+      expect(screen.getByText('Best · 5')).toBeInTheDocument()
+    })
+
+    vi.spyOn(stubGame, 'start').mockImplementationOnce(() => {
+      throw new Error('start failed')
+    })
+
+    fireEvent.click(startButton)
+
+    // No `started` send: the Start sheet stays open with the recovery.
+    expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    expect(sheetDialog().open).toBe(true)
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Could not start the run.'
+    )
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
+
+    // Retry (the once-mock is consumed → the real start): running, sheet
+    // closed, board focused.
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+      expect(boardHost()).toHaveFocus()
+    })
+    expect(stubGame.getState().isActive).toBe(true)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('Retry resets a half-started run even when the failed start emitted no event', async () => {
+    recordsClient.getBestScore.mockResolvedValue({ bestScore: 5 })
+    render(<SnakeScreen signedIn />)
+    const startButton = await screen.findByRole('button', { name: 'Start' })
+    await waitFor(() => {
+      expect(screen.getByText('Best · 5')).toBeInTheDocument()
+    })
+
+    const startSpy = vi.spyOn(stubGame, 'start').mockImplementationOnce(() => {
+      // BaseGame marks the run active BEFORE the throwing step (e.g. the
+      // timer start) and this failure emits NO event — the session's
+      // cached snapshot still reports idle, so recovery cannot probe it
+      // and must reset unconditionally.
+      const gameInternals = stubGame as unknown as {
+        state: BaseGameState
+      }
+      gameInternals.state.isActive = true
+      gameInternals.state.gameStarted = true
+      throw new Error('timer start failed')
+    })
+    const resetSpy = vi.spyOn(stubGame, 'reset')
+
+    fireEvent.click(startButton)
+
+    expect(startSpy.mock.calls).toHaveLength(1)
+    expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Could not start the run.'
+    )
+    // The finding's premise: the half-started run survives the throw —
+    // the first attempt performs NO leading reset, so it is still active.
+    expect(stubGame.getState().isActive).toBe(true)
+    expect(resetSpy.mock.calls).toHaveLength(0)
+
+    // Retry: reset first (every attempt after a thrown one resets
+    // unconditionally), then a clean start — running, sheet closed,
+    // board focused.
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(resetSpy.mock.calls).toHaveLength(1)
+    expect(stubGame.getState().isActive).toBe(true)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(boardHost()).toHaveFocus()
+  })
+
   it('signed-in first qualifying saved run: First recorded run + New best + Score saved', async () => {
     recordsClient.getBestScore.mockResolvedValue({ bestScore: null })
     render(<SnakeScreen signedIn />)

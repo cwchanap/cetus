@@ -251,12 +251,15 @@ export default function CircuitHackerScreen({
       if (!container) {
         return
       }
-      const { initializeCircuitHackerGame } =
-        await import('@/lib/games/circuit-hacker/init')
-      if (disposed) {
-        return
-      }
       try {
+        // INSIDE the try: a rejected chunk load must surface the retryable
+        // init error, never leave Start permanently disabled (final review
+        // F3).
+        const { initializeCircuitHackerGame } =
+          await import('@/lib/games/circuit-hacker/init')
+        if (disposed) {
+          return
+        }
         handle = await initializeCircuitHackerGame(container, {
           onTimeUpdate: t => {
             bundle.handlers.onTime?.(t)
