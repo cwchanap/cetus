@@ -279,10 +279,17 @@ export function GameSheet({
         // React state ahead of the DOM. A legit close syncs openRef to
         // false first (insertion effect), so it never lands here.
         if (!dialog.open) {
-          dialog.showModal()
-          focusHeading()
+          // F11: an open foreign dialog (a reward) still owns the top
+          // layer. Do not re-show beneath it; fall through and report the
+          // close so shell state stays consistent.
+          if (!document.querySelector('dialog[open]')) {
+            dialog.showModal()
+            focusHeading()
+            return
+          }
+        } else {
+          return
         }
-        return
       }
       onClosedRef.current?.()
       dialog.dispatchEvent(

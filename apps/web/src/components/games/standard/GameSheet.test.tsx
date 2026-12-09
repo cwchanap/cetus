@@ -162,6 +162,25 @@ describe('GameSheet', () => {
     expect(onClosed).toHaveBeenCalledTimes(1)
   })
 
+  it('an open foreign dialog wins over the re-entry: no re-show, close reported', () => {
+    const onClosed = vi.fn()
+    render(<SheetHarness open onClosed={onClosed} />)
+    // The sheet is shown; then a reward dialog opens above it before the
+    // browser closes the sheet dialog (the race the guard protects).
+    const foreign = document.createElement('dialog')
+    foreign.setAttribute('open', '')
+    document.body.append(foreign)
+    act(() => {
+      sheetDialog().close()
+    })
+    // No re-show while the reward owns the top layer; the close is
+    // reported so the shell's sheet state stays consistent.
+    expect(sheetDialog().open).toBe(false)
+    expect(onClosed).toHaveBeenCalledTimes(1)
+
+    foreign.remove()
+  })
+
   it('reopens when the dialog closes natively while still open (slipped Escape)', () => {
     const onClosed = vi.fn()
     render(<SheetHarness open onClosed={onClosed} />)
