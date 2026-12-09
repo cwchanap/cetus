@@ -154,16 +154,41 @@ describe('GameSheet', () => {
     expect(onDismiss).toHaveBeenCalledTimes(1)
   })
 
-  it('reports onClosed when the dialog closes', () => {
+  it('reports onClosed for the app-owned close (open turns false first)', () => {
     const onClosed = vi.fn()
     const { rerender } = render(<SheetHarness open onClosed={onClosed} />)
+    rerender(<SheetHarness open={false} onClosed={onClosed} />)
+    expect(onClosed).toHaveBeenCalledTimes(1)
+  })
+
+  it('re-enters the modal layer when the browser closes the dialog while the sheet is still open', () => {
+    const onClosed = vi.fn()
+    render(<SheetHarness open onClosed={onClosed} />)
+    const dialog = sheetDialog()
+    // F11: a browser-initiated close (close watcher, Android back) is
+    // vetoed — showModal() again, and the close is never reported because
+    // from the app's view the sheet never dismissed.
+    act(() => {
+      dialog.close()
+    })
+    expect(dialog.open).toBe(true)
+    expect(onClosed).not.toHaveBeenCalled()
+  })
+
+  it('an open foreign dialog wins over the re-entry: no re-show, close reported', () => {
+    const onClosed = vi.fn()
+    render(<SheetHarness open onClosed={onClosed} />)
+    // The sheet is shown; then a reward dialog opens above it before the
+    // browser closes the sheet dialog (the race the guard protects).
+    const foreign = document.createElement('dialog')
+    foreign.setAttribute('open', '')
+    document.body.append(foreign)
     act(() => {
       sheetDialog().close()
     })
-    expect(onClosed).toHaveBeenCalledTimes(1)
-    // The dialog is already closed, so syncing open={false} is a no-op and
-    // must not report a second close.
-    rerender(<SheetHarness open={false} onClosed={onClosed} />)
+    // No re-show while the reward owns the top layer; the close is
+    // reported so the shell's sheet state stays consistent.
+    expect(sheetDialog().open).toBe(false)
     expect(onClosed).toHaveBeenCalledTimes(1)
   })
 

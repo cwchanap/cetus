@@ -243,6 +243,18 @@ export function GameSheet({
       }
     }
     const onClose = () => {
+      // F11: a browser-initiated close (close watcher, Android back) while
+      // the sheet is still wanted never dismisses — re-enter the top
+      // layer. An open foreign dialog (reward) still wins: no re-show
+      // beneath it, and that close IS reported so the shell's sheet state
+      // stays consistent. A re-shown close never happened from the app's
+      // view, so onClosed is not reported for it.
+      if (openRef.current && !dialog.open) {
+        if (!document.querySelector('dialog[open]')) {
+          dialog.showModal()
+          return
+        }
+      }
       onClosedRef.current?.()
     }
     dialog.addEventListener('cancel', onCancel)
