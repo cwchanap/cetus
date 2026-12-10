@@ -567,9 +567,7 @@ describe('initializeCircuitHackerGame', () => {
             ready.app.canvas,
             'addEventListener'
         )
-        const intervalSpy = vi
-            .spyOn(window, 'setInterval')
-            .mockImplementation(() => 0)
+        const intervalSpy = vi.spyOn(globalThis, 'setInterval')
 
         let release!: (state: typeof ready) => void
         const held = new Promise<typeof ready>(resolve => {
