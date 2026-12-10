@@ -855,8 +855,9 @@ describe('MineGridScreen', () => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
     await waitFor(() => {
-      expect(screen.getByText('Previous best: 120')).toBeInTheDocument()
+      expect(screen.getByText('Previous best')).toBeInTheDocument()
     })
+    expect(document.querySelector('.std-record-value')?.textContent).toBe('120')
     expect(screen.queryByText('New best')).not.toBeInTheDocument()
   })
 

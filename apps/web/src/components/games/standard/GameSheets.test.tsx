@@ -464,6 +464,42 @@ describe('ResultsSheet', () => {
     expect(screen.getByRole('link', { name: 'All games' })).toBeInTheDocument()
   })
 
+  it('drops the kicker when it equals the outcome heading; the score is left-grouped with the record on the right (V3)', () => {
+    render(
+      <ResultsSheet
+        {...resultsProps({
+          record: (
+            <RecordLine
+              display={resolveRecordDisplay(
+                { status: 'known', value: 120 },
+                { score: 190, saveStatus: 'saved' }
+              )}
+              score={190}
+            />
+          ),
+        })}
+      />
+    )
+    // GameSheet renders "Run complete" as the outcome heading right above
+    // — a second "Run complete" kicker row would repeat it: gone.
+    expect(screen.queryByText('Run complete')).not.toBeInTheDocument()
+    // Left group: the Score label sits above the value in ONE block; the
+    // record (previous best) is the row's right side.
+    const row = document.querySelector('.std-score-row')
+    const main = row?.querySelector('.std-score-main')
+    expect(main).not.toBeNull()
+    expect(main?.contains(document.getElementById('final-score'))).toBe(true)
+    expect(main?.querySelector('.std-label')?.textContent).toBe('Score')
+    const record = row?.querySelector('.std-record')
+    expect(record?.textContent).toContain('Previous best')
+    expect(record?.querySelector('.std-record-value')?.textContent).toBe('120')
+  })
+
+  it('keeps the kicker for a non-repeating outcome heading', () => {
+    render(<ResultsSheet {...resultsProps({ outcome: 'Circuit powered!' })} />)
+    expect(screen.getByText('Run complete')).toBeInTheDocument()
+  })
+
   it('renders the record and save-status lines when supplied', () => {
     render(
       <ResultsSheet
@@ -854,13 +890,15 @@ describe('RecordLine', () => {
     }
   }
 
-  it('known baseline: Previous best: N, badge only on a qualifying New best', () => {
+  it('known baseline: muted Previous best label over the mono value, badge only on a qualifying New best (V3)', () => {
     const { rerender } = render(
       <RecordLine
         {...recordProps({ status: 'known', value: 120 }, 190, 'saved')}
       />
     )
-    expect(screen.getByText('Previous best: 120')).toBeInTheDocument()
+    expect(screen.getByText('Previous best')).toBeInTheDocument()
+    expect(screen.getByText('120')).toBeInTheDocument()
+    expect(document.querySelector('.std-record-value')).toHaveTextContent('120')
     expect(screen.getByText('New best')).toBeInTheDocument()
 
     // Equal-to-best saved scores are not New best.
@@ -869,25 +907,28 @@ describe('RecordLine', () => {
         {...recordProps({ status: 'known', value: 190 }, 190, 'saved')}
       />
     )
-    expect(screen.getByText('Previous best: 190')).toBeInTheDocument()
+    expect(screen.getByText('Previous best')).toBeInTheDocument()
+    expect(screen.getByText('190')).toBeInTheDocument()
     expect(screen.queryByText('New best')).not.toBeInTheDocument()
   })
 
-  it('none baseline: No previous best (+ badge when qualified)', () => {
+  it('none baseline: value None (+ badge when qualified)', () => {
     render(<RecordLine {...recordProps({ status: 'none' }, 190, 'saved')} />)
-    expect(screen.getByText('No previous best')).toBeInTheDocument()
+    expect(screen.getByText('Previous best')).toBeInTheDocument()
+    expect(screen.getByText('None')).toBeInTheDocument()
     expect(screen.getByText('New best')).toBeInTheDocument()
   })
 
-  it('unknown baseline: Previous best: — and never a badge (even for a saved score)', () => {
+  it('unknown baseline: value — and never a badge (even for a saved score)', () => {
     render(<RecordLine {...recordProps({ status: 'unknown' }, 190, 'saved')} />)
-    expect(screen.getByText('Previous best: —')).toBeInTheDocument()
+    expect(screen.getByText('Previous best')).toBeInTheDocument()
+    expect(document.querySelector('.std-record-value')).toHaveTextContent('—')
     expect(screen.queryByText('New best')).not.toBeInTheDocument()
   })
 
   it('shows no badge while the save is only pending', () => {
     render(<RecordLine {...recordProps({ status: 'none' }, 190, 'pending')} />)
-    expect(screen.getByText('No previous best')).toBeInTheDocument()
+    expect(screen.getByText('None')).toBeInTheDocument()
     expect(screen.queryByText('New best')).not.toBeInTheDocument()
   })
 })

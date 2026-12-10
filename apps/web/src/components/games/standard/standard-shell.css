@@ -461,22 +461,42 @@ dialog[data-game-sheet]::backdrop {
   border-bottom: 1px solid var(--cetus-hairline);
 }
 
+/* V3: the score is LEFT-GROUPED with its label (label above the display
+   value) — never right-aligned and detached from it. */
+.std-score-main {
+  min-width: 0;
+}
+
 .std-score-value {
+  display: block;
   font: 400 54px/1 var(--cetus-display-font);
 }
 
+/* V3: the previous best is the score row's right side — a muted label
+   over a mono value; magenta is reserved for the New best stamp below. */
 .std-record {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  min-width: 0;
+  text-align: right;
+}
+
+.std-record-value {
+  font: 400 17px/1.2 var(--font-mono);
+  color: var(--cetus-ink);
+}
+
+.std-record-badge {
+  margin-top: 2px;
+  padding: 1px 6px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
   color: var(--cetus-accent-3);
   font: 600 10px/1.4 var(--font-mono);
   letter-spacing: 0.18em;
   text-transform: uppercase;
-}
-
-.std-record-badge {
-  margin-left: 10px;
-  padding: 1px 6px;
-  border: 1px solid currentColor;
-  border-radius: 4px;
 }
 
 .std-rows {

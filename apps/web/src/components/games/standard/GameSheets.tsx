@@ -342,6 +342,7 @@ export interface ResultsSheetProps {
 
 export function ResultsSheet(props: ResultsSheetProps): JSX.Element {
   const {
+    outcome,
     score,
     stats,
     record,
@@ -353,15 +354,25 @@ export function ResultsSheet(props: ResultsSheetProps): JSX.Element {
 
   return (
     <div className="std-sheet-body">
-      <div className="std-sheet-top">
-        <span className="std-kicker">Run complete</span>
-        {record !== undefined && <span className="std-record">{record}</span>}
-      </div>
+      {/* V3: the kicker is dropped when it would repeat the outcome
+          heading right under it ("Run complete" twice); the New best
+          stamp lives in the score row's record block. */}
+      {outcome !== 'Run complete' && (
+        <div className="std-sheet-top">
+          <span className="std-kicker">Run complete</span>
+        </div>
+      )}
       <div className="std-score-row">
-        <span className="std-label">Score</span>
-        <span className="std-score-value" id="final-score">
-          {score}
-        </span>
+        {/* V3: the score is LEFT-GROUPED with its label; the previous
+            best (record) sits on the right as a muted label over a mono
+            value. */}
+        <div className="std-score-main">
+          <span className="std-label">Score</span>
+          <span className="std-score-value" id="final-score">
+            {score}
+          </span>
+        </div>
+        {record !== undefined && <div className="std-record">{record}</div>}
       </div>
       <dl className="std-rows">
         {stats.map(stat => (
@@ -420,9 +431,11 @@ export function ResultsSheet(props: ResultsSheetProps): JSX.Element {
 }
 
 /**
- * The uniform Results record line (HPA-1293): previous best from the
- * pre-run baseline plus the New best badge — the only record presentation
- * any pilot game renders.
+ * The uniform Results record line (HPA-1293): the previous best as a
+ * muted label over a mono value on the score row's right (V3) plus the
+ * New best badge — the only record presentation any pilot game renders.
+ * Magenta is reserved for the badge (V3): the previous best itself is
+ * muted.
  */
 export interface RecordLineProps {
   display: RecordDisplay
@@ -431,15 +444,16 @@ export interface RecordLineProps {
 
 export function RecordLine(props: RecordLineProps): JSX.Element | null {
   const { display } = props
-  const label =
+  const value =
     display.previousBestKind === 'known'
-      ? `Previous best: ${display.previousBest}`
+      ? String(display.previousBest ?? '—')
       : display.previousBestKind === 'none'
-        ? 'No previous best'
-        : 'Previous best: —'
+        ? 'None'
+        : '—'
   return (
     <>
-      {label}
+      <span className="std-label">Previous best</span>
+      <span className="std-record-value">{value}</span>
       {display.isNewBest && (
         // The run's score rides on the badge tooltip; the visible text is
         // fixed ("New best") so every pilot renders the same line.

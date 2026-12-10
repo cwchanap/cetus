@@ -1126,7 +1126,10 @@ describe('SnakeScreen', () => {
     await waitFor(() => {
       expect(screen.getByText('Score saved')).toBeInTheDocument()
     })
-    expect(screen.getByText('No previous best')).toBeInTheDocument()
+    expect(screen.getByText('Previous best')).toBeInTheDocument()
+    expect(document.querySelector('.std-record-value')?.textContent).toBe(
+      'None'
+    )
     expect(screen.getByText('New best')).toBeInTheDocument()
   })
 
@@ -1150,11 +1153,12 @@ describe('SnakeScreen', () => {
     await waitFor(() => {
       expect(screen.getByText('Score saved')).toBeInTheDocument()
     })
-    expect(screen.getByText('Previous best: 120')).toBeInTheDocument()
+    expect(screen.getByText('Previous best')).toBeInTheDocument()
+    expect(document.querySelector('.std-record-value')?.textContent).toBe('120')
     expect(screen.queryByText('New best')).not.toBeInTheDocument()
   })
 
-  it('guest run: Previous best: — and never New best', async () => {
+  it('guest run: value — and never New best', async () => {
     submitScoreMock.mockResolvedValueOnce({
       success: false,
       code: 'UNAUTHENTICATED',
@@ -1165,7 +1169,7 @@ describe('SnakeScreen', () => {
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
-    expect(screen.getByText('Previous best: —')).toBeInTheDocument()
+    expect(document.querySelector('.std-record-value')?.textContent).toBe('—')
     expect(screen.queryByText('New best')).not.toBeInTheDocument()
   })
 
@@ -1212,7 +1216,7 @@ describe('SnakeScreen', () => {
     })
     // The line keeps the pre-run unknown baseline even though the settle
     // refresh cleared the mark and returned a fresh best.
-    expect(screen.getByText('Previous best: —')).toBeInTheDocument()
+    expect(document.querySelector('.std-record-value')?.textContent).toBe('—')
     expect(screen.queryByText('New best')).not.toBeInTheDocument()
   })
 
@@ -1326,7 +1330,8 @@ describe('SnakeScreen', () => {
     // Let the settle refresh land: the hook updates, the line does not —
     // it keeps the immutable pre-run baseline.
     await act(async () => {})
-    expect(screen.getByText('Previous best: 5')).toBeInTheDocument()
+    expect(screen.getByText('Previous best')).toBeInTheDocument()
+    expect(document.querySelector('.std-record-value')?.textContent).toBe('5')
     expect(screen.getByText('New best')).toBeInTheDocument()
   })
 

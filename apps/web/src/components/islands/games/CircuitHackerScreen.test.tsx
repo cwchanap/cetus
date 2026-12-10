@@ -611,7 +611,8 @@ describe('CircuitHackerScreen (standard game shell)', () => {
     expect(results.getByText('Difficulty')).toBeInTheDocument()
     expect(results.getByText('5 × 5')).toBeInTheDocument()
     // Pending save: pending never qualifies as a New best.
-    expect(results.getByText('Previous best: 120')).toBeInTheDocument()
+    expect(results.getByText('Previous best')).toBeInTheDocument()
+    expect(document.querySelector('.std-record-value')?.textContent).toBe('120')
     expect(results.queryByText('New best')).not.toBeInTheDocument()
     expect(document.querySelector('.std-save-status')?.textContent).toBe(
       'Saving score…'

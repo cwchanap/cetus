@@ -572,9 +572,10 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         // with the sheet again.
         await shell.dismissAllRewards()
 
-        // Baseline none + confirmed positive save: No previous best,
-        // the New best badge, and the saved confirmation — never an error.
-        await expect(shell.resultsRecord()).toContainText('No previous best')
+        // Baseline none + confirmed positive save: previous best value
+        // None, the New best badge, and the saved confirmation — never an
+        // error.
+        await expect(shell.resultsRecordValue()).toHaveText('None')
         await expect(shell.resultsRecord()).toContainText('New best')
         await expect(shell.resultsSaveStatus()).toHaveText('Score saved')
 
@@ -600,8 +601,8 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         // over the Results sheet when the test ends.
         await shell.dismissAllRewards()
 
-        await expect(shell.resultsRecord()).toContainText(
-            `Previous best: ${SEEDED_RUN_SCORE}`
+        await expect(shell.resultsRecordValue()).toHaveText(
+            String(SEEDED_RUN_SCORE)
         )
         await expect(shell.resultsRecord().getByText('New best')).toHaveCount(0)
     })
@@ -634,8 +635,8 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         ).toHaveAttribute('href', '/login')
         await expect(shell.resultsSaveStatus()).not.toContainText('not saved')
         await expect(shell.sheet.locator('[role="alert"]')).toHaveCount(0)
-        // Unknown baseline renders the neutral em-dash line.
-        await expect(shell.resultsRecord()).toHaveText('Previous best: —')
+        // Unknown baseline renders the neutral em-dash value.
+        await expect(shell.resultsRecordValue()).toHaveText('—')
 
         // The result is never hidden for the save failure: the score and
         // all three stats are VISIBLY rendered, not merely present.
@@ -2574,7 +2575,7 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         // The guest Results sheet also renders the visible record and
         // save-status lines: unknown baseline record and the sign-in
         // prompt (never a failure alert).
-        await expect(shell.resultsRecord()).toHaveText('Previous best: —')
+        await expect(shell.resultsRecordValue()).toHaveText('—')
         await expect(
             shell
                 .resultsSaveStatus()
@@ -2862,9 +2863,9 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         // reward dialogs before interacting with the sheet again.
         await shell.dismissAllRewards()
 
-        // Baseline none + confirmed positive save: No previous best with
+        // Baseline none + confirmed positive save: value None with
         // the VISIBLE New best badge and the saved confirmation.
-        await expect(shell.resultsRecord()).toContainText('No previous best')
+        await expect(shell.resultsRecordValue()).toHaveText('None')
         await expect(shell.resultsRecord().getByText('New best')).toBeVisible()
         await expect(shell.resultsSaveStatus()).toHaveText('Score saved')
 
@@ -2901,7 +2902,7 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         // The pre-run baseline (run 1's exact 1460) renders as the
         // previous-best VALUE; the lower loss never shows the New best
         // badge.
-        await expect(shell.resultsRecord()).toContainText('Previous best: 1460')
+        await expect(shell.resultsRecordValue()).toHaveText('1460')
         await expect(shell.resultsRecord().getByText('New best')).toHaveCount(0)
         await expect(shell.resultsSaveStatus()).toHaveText('Score saved')
     })
@@ -2947,7 +2948,7 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         // for the settled run: a saved 0 is the first recorded run but
         // NEVER a New best badge, and the save line reads the saved
         // confirmation.
-        await expect(shell.resultsRecord()).toContainText('No previous best')
+        await expect(shell.resultsRecordValue()).toHaveText('None')
         await expect(shell.resultsRecord().getByText('New best')).toHaveCount(0)
         await expect(shell.resultsSaveStatus()).toHaveText('Score saved')
 
@@ -3810,7 +3811,7 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
             await saveHeld
             await route.continue()
         })
-        // Fresh user: the pre-run baseline is none → No previous best.
+        // Fresh user: the pre-run baseline is none → value None.
         await signInTestUser(page)
         await page.clock.install({ time: T0 })
         // Identical constant-draw PRNG in page and Node
@@ -3905,7 +3906,7 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
         // achievement; drain its modal before the sheet assertions (the
         // paused fake clock never auto-dismisses it).
         await shell.dismissAllRewards()
-        await expect(shell.resultsRecord()).toContainText('No previous best')
+        await expect(shell.resultsRecordValue()).toHaveText('None')
         await expect(shell.resultsRecord()).toContainText('New best')
         await expect(shell.resultsSaveStatus()).toHaveText('Score saved')
     })
@@ -3998,7 +3999,7 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
         // NO save line: the polite live region renders EMPTY for a failed
         // run (an absent status renders nothing — never an error).
         await expect(shell.resultsSaveStatus()).toHaveText('')
-        await expect(shell.resultsRecord()).toHaveText('Previous best: —')
+        await expect(shell.resultsRecordValue()).toHaveText('—')
         // Observation barrier before the no-POST verdict: hold the result
         // open for several fake seconds + a network drain — a DELAYED save
         // attempt would surface here.
@@ -4115,7 +4116,7 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
         // empty) — and no POST: the verdict waits for the observation
         // barrier, so a delayed save attempt cannot slip past it.
         await expect(shell.resultsSaveStatus()).toHaveText('')
-        await expect(shell.resultsRecord()).toHaveText('Previous best: —')
+        await expect(shell.resultsRecordValue()).toHaveText('—')
         await expectNoScorePostAfterDrain(
             page,
             scorePosts,
