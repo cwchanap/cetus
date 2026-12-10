@@ -371,7 +371,7 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
             ).toBeVisible()
         }
         await expect(page.locator('#snake-score')).toHaveText('0')
-        await expect(page.locator('#snake-time')).toHaveText('60')
+        await expect(page.locator('#snake-time')).toHaveText('60s')
         await expect(page.locator('#snake-length')).toHaveText('3')
         await expect(shell.timerBar).toBeVisible()
         await expect(shell.timerBar).toHaveAttribute('aria-valuenow', '100')
@@ -3342,10 +3342,10 @@ test.describe('Standard game shell — Mine Grid (phone 390×844 touch)', () => 
 /** Tier radios with the exact Start-sheet labels and HUD timer bases
  * (DIFFICULTY_CONFIGS durations 120/180/240/300 for easy→expert). */
 const CH_DIFFICULTIES = {
-    easy: { label: '5 × 5', duration: '02:00' },
-    medium: { label: '7 × 7', duration: '03:00' },
-    hard: { label: '9 × 9', duration: '04:00' },
-    expert: { label: '11 × 11', duration: '05:00' },
+    easy: { label: '5 × 5', duration: '120s' },
+    medium: { label: '7 × 7', duration: '180s' },
+    hard: { label: '9 × 9', duration: '240s' },
+    expert: { label: '11 × 11', duration: '300s' },
 } as const
 
 const CH_KICKER = 'N°·15 · Mid-water'
@@ -3424,12 +3424,12 @@ function expectExactlyOneRotation(
     )
 }
 
-/** HUD Time text as seconds (MM:SS). */
+/** HUD Time text as seconds (P4: seconds with a unit, e.g. 177s). */
 async function chHudSeconds(page: Page) {
     const text = await page.locator('#circuit-hacker-time').textContent()
-    const match = text?.match(/^(\d{2}):(\d{2})$/)
-    expect(match, `HUD time ${text} reads MM:SS`).not.toBeNull()
-    return Number(match?.[1]) * 60 + Number(match?.[2])
+    const match = text?.match(/^(\d+)s$/)
+    expect(match, `HUD time ${text} reads seconds + 's'`).not.toBeNull()
+    return Number(match?.[1])
 }
 
 /**
@@ -3559,7 +3559,7 @@ async function expectSheetPinnedToBottom(shell: GameShellPage, what: string) {
  * restored rAF, so the advance can neither kill a render loop nor drop a
  * frame-chained callback's work). The 96ms flush window stays < 1000 so
  * the game's 1s countdown interval cannot add a tick inside an exact-HUD
- * window (e.g. 04:00 / 80% HUD assertions after an advance).
+ * window (e.g. 240s / 80% HUD assertions after an advance).
  *
  * The shell additionally REQUIRES a self-sustaining render loop to have
  * resumed: some lineage must have executed on ≥3 DISTINCT and CONSECUTIVE
@@ -3714,7 +3714,7 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
         await shell.expectNoSheet()
         await shell.expectBoardFocused()
         await advanceGameTime(page, 60_000)
-        await expect(page.locator('#circuit-hacker-time')).toHaveText('04:00')
+        await expect(page.locator('#circuit-hacker-time')).toHaveText('240s')
         await expect(shell.timerBar).toHaveAttribute('aria-valuenow', '80')
     })
 

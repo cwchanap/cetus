@@ -120,12 +120,6 @@ const CIRCUIT_HELP_SECTIONS: HelpSection[] = [
   },
 ]
 
-function formatTime(seconds: number): string {
-  return `${Math.floor(seconds / 60)
-    .toString()
-    .padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}`
-}
-
 function tierLabel(difficulty: Difficulty): string {
   const tier = DIFFICULTY_CONFIGS[difficulty]
   return `${tier.rows} × ${tier.cols}`
@@ -630,7 +624,9 @@ export default function CircuitHackerScreen({
         },
         {
           label: 'Time',
-          value: formatTime(Math.ceil(snapshot.timeRemaining)),
+          // P4 (pilot mockups): the HUD timer reads seconds with a unit
+          // (e.g. 177s); the Results 'Time left' stat is already seconds.
+          value: `${Math.ceil(snapshot.timeRemaining)}s`,
           id: 'circuit-hacker-time',
         },
         {

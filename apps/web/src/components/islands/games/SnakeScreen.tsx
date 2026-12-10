@@ -474,7 +474,8 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
         { label: 'Score', value: snapshot.score, id: 'snake-score' },
         {
           label: 'Time',
-          value: Math.ceil(snapshot.timeRemaining),
+          // P4 (pilot mockups): Snake shows seconds with a unit.
+          value: `${Math.ceil(snapshot.timeRemaining)}s`,
           id: 'snake-time',
         },
         {
