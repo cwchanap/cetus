@@ -456,7 +456,11 @@ describe('initializeCircuitHackerGame', () => {
             onEnd: vi.fn(),
         })
         await handle.start('easy')
-        solveGameForTest(handle.getGame()!)
+        const game = handle.getGame()
+        if (!game) {
+            throw new Error('game did not start')
+        }
+        solveGameForTest(game)
         await vi.runAllTimersAsync()
 
         const savedScore = saveGameScore.mock.calls[0][1]
@@ -501,7 +505,11 @@ describe('initializeCircuitHackerGame', () => {
             onEnd: vi.fn(),
         })
         await handle.start('easy')
-        solveGameForTest(handle.getGame()!)
+        const throwingGame = handle.getGame()
+        if (!throwingGame) {
+            throw new Error('game did not start')
+        }
+        solveGameForTest(throwingGame)
         await vi.runAllTimersAsync()
 
         const savedScore = saveGameScore.mock.calls[0][1]

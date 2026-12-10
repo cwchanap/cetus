@@ -594,7 +594,7 @@ describe('GameSheet', () => {
     })
 
     it('a reward closing while a game sheet is open does NOT move focus to the board (C4: the sheet owns focus)', async () => {
-      const { rerender } = render(<SheetHarness open phase="running" />)
+      render(<SheetHarness open phase="running" />)
       const reward = document.createElement('dialog')
       reward.tabIndex = -1
       reward.setAttribute('open', '')
