@@ -177,6 +177,17 @@ describe('StandardGameShell', () => {
         `${axis}: max(288px, calc(100dvh - 56px - var(--std-chrome, 0px)))`
       )
     }
+    // Exclusivity: strip ONLY the fallback block (same exact condition)
+    // and check the REST of the stylesheet — comments are not CSS
+    // references, so they are stripped too. No rule outside the block
+    // may consult --std-chrome: a cap added in another rule would
+    // re-bind the caps in container-unit browsers and regress the
+    // required scope.
+    const rest = shellCss
+      .replace(/@supports\s*not\s*\(width:\s*1cqw\)\s*\{[\s\S]*?\n\}/, '')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+    expect(rest).not.toContain('--std-chrome')
+    expect(rest).not.toMatch(/max-(?:width|height)\s*:[^;]*--std-chrome/)
     // Match and strip ONLY the container-units block, not every @supports.
     const containerQuery = shellCss.match(
       /@supports\s*\(width:\s*1cqw\)\s*\{[\s\S]*?\n\}/
