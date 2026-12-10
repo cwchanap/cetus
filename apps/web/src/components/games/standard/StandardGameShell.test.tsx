@@ -367,6 +367,9 @@ describe('StandardGameShell', () => {
     }
     expect(grab).toContain('content:')
     expect(grab).toContain('align-self: center')
+    // P5: the marker is inset from the sheet's top border (mockup .grab
+    // inside the 14px top padding), not glued to it.
+    expect(grab).toContain('margin-top: 14px')
   })
 
   it('help summaries read Inter 15px sentence case with a +/– indicator (P2)', () => {

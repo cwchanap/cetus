@@ -646,15 +646,17 @@ dialog[data-game-sheet] .std-actions a:not(.hover-glow-cyan):hover {
     max-height: calc(100dvh - 96px);
   }
 
-  /* V6: the phone bottom sheet's grab marker (mockup .grab) — the sheet
-     is a flex column, so the ::before is its first row, above the
-     focused heading. */
+  /* V6/P5: the phone bottom sheet's grab marker (mockup .grab) — the
+     sheet is a flex column, so the ::before is its first row, above the
+     focused heading, INSET from the top border like the mockup's 14px
+     sheet padding. */
   .std-sheet::before {
     content: '';
     flex-shrink: 0;
     align-self: center;
     width: 40px;
     height: 4px;
+    margin-top: 14px;
     margin-bottom: 10px;
     border-radius: 2px;
     background: var(--cetus-hairline);
