@@ -736,7 +736,7 @@ test.describe('Authenticated score submit smoke', () => {
         // above Results and must be drained first.
         await shell.waitForSaveSettled('saved')
         await shell.dismissAllRewards()
-        await expect(shell.resultsRecord()).toContainText('No previous best')
+        await expect(shell.resultsRecordValue()).toHaveText('None')
         await expect(shell.resultsRecord()).toContainText('New best')
         await expect(shell.resultsSaveStatus()).toHaveText('Score saved')
 
@@ -921,7 +921,7 @@ test.describe('Authenticated score submit smoke', () => {
         expect(scorePosts, 'no delayed duplicate save').toHaveLength(1)
 
         // Sheet assertions: the first-save achievement was drained above.
-        await expect(shell.resultsRecord()).toContainText('No previous best')
+        await expect(shell.resultsRecordValue()).toHaveText('None')
         await expect(shell.resultsRecord()).toContainText('New best')
         await expect(shell.resultsSaveStatus()).toHaveText('Score saved')
 
@@ -1083,7 +1083,7 @@ test.describe('Authenticated score submit smoke', () => {
 
         await shell.waitForSaveSettled('saved')
         await shell.dismissAllRewards()
-        await expect(shell.resultsRecord()).toContainText('No previous best')
+        await expect(shell.resultsRecordValue()).toHaveText('None')
         await expect(shell.resultsRecord()).toContainText('New best')
         await expect(shell.resultsSaveStatus()).toHaveText('Score saved')
         await observeNoLateSave(page)
@@ -1185,7 +1185,7 @@ test.describe('Authenticated score submit smoke', () => {
         await shell.waitForSaveSettled('saved')
         // A saved 0 is the first recorded run but NEVER a New best badge.
         await shell.dismissAllRewards()
-        await expect(shell.resultsRecord()).toContainText('No previous best')
+        await expect(shell.resultsRecordValue()).toHaveText('None')
         await expect(shell.resultsRecord().getByText('New best')).toHaveCount(0)
         await expect(shell.resultsSaveStatus()).toHaveText('Score saved')
         await observeNoLateSave(page)

@@ -323,6 +323,12 @@ export class GameShellPage {
         return this.sheet.locator('.std-record')
     }
 
+    /** The Results record line's mono previous-best VALUE cell (V3: the
+     * line is a muted label over this value — 'N', 'None' or '—'). */
+    resultsRecordValue() {
+        return this.sheet.locator('.std-record-value')
+    }
+
     /** The uniform save-status line of the open Results sheet. */
     resultsSaveStatus() {
         return this.sheet.locator('.std-save-status')
