@@ -17,8 +17,12 @@ import {
 
 type RunRecordsGame = Pick<BaseGame, 'getRunId' | 'on' | 'off'>
 
-/** Default bound for a pending save's freshness mark (see below). */
-const PENDING_SAVE_TIMEOUT_MS = 30_000
+/**
+ * Default bound for a pending save's freshness mark (see below). 120s:
+ * this fallback is only for a LOST settle signal — a POST still in flight
+ * is not dead, and expiring early would trust a stale best.
+ */
+const PENDING_SAVE_TIMEOUT_MS = 120_000
 
 export interface UseRunRecordsOptions {
     gameId: GameID
