@@ -123,22 +123,27 @@
   background: var(--cetus-accent);
 }
 
-/* board stage: the flexible child; the host is a square (inline-size sizing
-   in the fallback below, container units behind @supports). Usable floor
-   (~260px board + padding): on short viewports the PAGE scrolls vertically
-   around a usable board instead of the stage collapsing the board;
-   smaller/landscape windows may scroll, never horizontally. Content-based
-   basis and NO size containment here: the fallback stage must size from
-   (and grow with) its square board — a zero basis could size it from the
-   floor and the free space instead, letting a wide short viewport push the
-   board into the hint/dock (see @supports below). */
+/* board stage: the flexible child and the centered COLUMN (V2/V7): board,
+   then the desktop hint, then the optional dock — 14px apart, the whole
+   group centered in the remaining space on BOTH viewports. The host is a
+   square (inline-size sizing in the fallback below, container units
+   behind @supports). Usable floor (~260px board + padding): on short
+   viewports the PAGE scrolls vertically around a usable board instead of
+   the stage collapsing the board; smaller/landscape windows may scroll,
+   never horizontally. Content-based basis and NO size containment here:
+   the fallback stage must size from (and grow with) its square board — a
+   zero basis could size it from the floor and the free space instead,
+   letting a wide short viewport push the board into the hint/dock (see
+   @supports below). */
 .std-stage {
   flex: 1 0 auto;
   min-width: 0;
   min-height: 288px;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 14px;
   padding: 14px 16px;
 }
 
@@ -164,38 +169,47 @@
 @supports (width: 1cqw) {
   /* Container-query path: zero basis + size containment on the stage feed
      the 100cqw/100cqh units; the board is sized by BOTH available inline
-     and remaining block size, capped by the same --std-board-max. The
-     288px floor is kept. Containment and the zero basis live here only —
-     in the non-CQ fallback they would stop the square board from growing
-     the stage (overflowing neighboring rows instead of scrolling the
-     page). */
+     size and the remaining block size minus the hint/dock rows below it
+     (--std-below, measured by the shell — V2/V7), capped by the same
+     --std-board-max. The 288px floor is kept. Containment and the zero
+     basis live here only — in the non-CQ fallback they would stop the
+     square board from growing the stage (overflowing neighboring rows
+     instead of scrolling the page). */
   .std-stage {
     flex: 1 1 0;
     container-type: size;
   }
 
   .std-board-host {
-    width: min(100cqw, 100cqh, var(--std-board-max, 560px));
+    width: min(
+      100cqw,
+      calc(100cqh - var(--std-below, 0px)),
+      var(--std-board-max, 560px)
+    );
   }
 }
 
-/* desktop-only keyboard hint */
+/* desktop-only keyboard hint: the column row directly under the board
+   (the stage's 14px gap owns the spacing — no own padding) */
 .std-hint {
   font: 400 11px/1.4 var(--font-mono);
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--cetus-ink-muted);
   text-align: center;
-  padding: 0 16px 14px;
+  padding: 0 16px;
 }
 
-/* control dock */
+/* control dock: the column row under the board (desktop) or under the
+   hint slot (phone, where the hint is hidden); V1 — its content is
+   centered (the D-pad is not left-aligned), the safe-area inset rides
+   on the bottom padding and is part of the shell's --std-below reserve */
 .std-dock {
   display: flex;
+  justify-content: center;
   gap: 8px;
   width: min(100%, 480px);
-  margin: 0 auto;
-  padding: 0 16px calc(14px + env(safe-area-inset-bottom, 0px));
+  padding: 0 16px env(safe-area-inset-bottom, 0px);
   min-width: 0;
 }
 
