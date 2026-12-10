@@ -24,8 +24,11 @@ const menuItemClass =
 const defaultTriggerClass =
   'inline-flex items-center justify-center h-11 rounded-md px-4 bg-cetus-surface/50 border border-cetus-hairline text-cetus-accent hover:border-cetus-accent/50 hover:text-cetus-accent font-medium transition-all duration-300 text-sm backdrop-blur-sm'
 
+// P3 (mockup .chip): the compact GameBar trigger is a solid-teal chip
+// with dark initials — same fixed 36px round size, default (non-compact)
+// variant untouched.
 const compactTriggerClass =
-  'inline-flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-cetus-surface/50 border border-cetus-hairline text-cetus-accent hover:border-cetus-accent/50 transition-all duration-300 backdrop-blur-sm'
+  'inline-flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-cetus-accent text-slate-900 transition-all duration-300'
 
 export function UserDropdown({
   user,
