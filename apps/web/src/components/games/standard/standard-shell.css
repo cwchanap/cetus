@@ -127,7 +127,9 @@
    then the desktop hint, then the optional dock — 14px apart, the whole
    group centered in the remaining space on BOTH viewports. The host is a
    square (inline-size sizing in the fallback below, container units
-   behind @supports). Usable floor (~260px board + padding): on short
+   behind @supports; the fallback additionally caps both axes at the
+   viewport minus the measured --std-chrome, set by the shell on this
+   stage). Usable floor (~260px board + padding): on short
    viewports the PAGE scrolls vertically around a usable board instead of
    the stage collapsing the board; smaller/landscape windows may scroll,
    never horizontally. Content-based basis and NO size containment here:
@@ -150,13 +152,23 @@
 .std-board-host {
   /* Fallback path (no container units): the board is sized ONLY by inline
      size and stays square via aspect-ratio — never height-clamped to the
-     stage (a wide short stage would squash it non-square). The natural
-     board size caps it (--std-board-max, boardMaxPx; default 560) — the
-     cap must hold here too, not only in the container-query path below.
-     Stage/root heights are min-heights, so a too-tall board grows the
-     layout and the PAGE scrolls vertically on short viewports — never
-     horizontally. */
+     stage (a wide short stage would squash it non-square). S4: the
+     fallback still reserves VERTICAL space — on BOTH axes the board is
+     capped at the viewport minus the 56px GameBar minus the measured
+     non-board chrome (--std-chrome, set by the shell when 1cqw is
+     unsupported; never an overflow:hidden fake — the board simply stops
+     growing and the page scrolls only when the usable floor binds). Both
+     maxes carry the SAME value so the square survives the clamp. The
+     natural board size still caps it (--std-board-max, boardMaxPx;
+     default 560) — the cap must hold here too, not only in the
+     container-query path below. Stage/root heights are min-heights, so a
+     too-tall board grows the layout and the PAGE scrolls vertically on
+     short viewports — never horizontally. */
   width: min(100%, var(--std-board-max, 560px));
+  max-height: calc(100vh - 56px - var(--std-chrome, 0px));
+  max-height: calc(100dvh - 56px - var(--std-chrome, 0px));
+  max-width: calc(100vh - 56px - var(--std-chrome, 0px));
+  max-width: calc(100dvh - 56px - var(--std-chrome, 0px));
   aspect-ratio: 1;
   border: 1px solid var(--cetus-hairline);
   border-radius: 6px;
