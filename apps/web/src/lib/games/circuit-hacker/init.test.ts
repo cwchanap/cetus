@@ -550,9 +550,18 @@ describe('initializeCircuitHackerGame', () => {
         })
 
         // A real renderer state built on a detached scratch host, to
-        // release the held setup with.
+        // release the held setup with. The pointerdown registration and
+        // the game's timer are spied so the obsolete continuation can be
+        // proven inert (C3).
         const scratch = document.createElement('div')
         const ready = await setupPixiJS(scratch, 5, 5, CELL_SIZE)
+        const pointerListenerSpy = vi.spyOn(
+            ready.app.canvas,
+            'addEventListener'
+        )
+        const intervalSpy = vi
+            .spyOn(window, 'setInterval')
+            .mockImplementation(() => 0)
 
         let release!: (state: typeof ready) => void
         const held = new Promise<typeof ready>(resolve => {
@@ -568,12 +577,27 @@ describe('initializeCircuitHackerGame', () => {
         // starting anything.
         await startPromise
 
-        expect(container.querySelector('canvas')).toBeNull()
+        // C3, on the ACTUAL host the island renders: NO canvas mounts,
+        // the released renderer is DESTROYED (so no pointer listener can
+        // exist on its canvas) and NO timer was created.
+        expect(
+            document
+                .getElementById('game-canvas-container')
+                ?.querySelector('canvas')
+        ).toBeNull()
+        expect(ready.app.destroy).toHaveBeenCalled()
+        expect(
+            pointerListenerSpy.mock.calls.some(
+                ([type]) => type === 'pointerdown'
+            )
+        ).toBe(false)
+        expect(intervalSpy).not.toHaveBeenCalled()
         expect(started).not.toHaveBeenCalled()
         expect(ended).not.toHaveBeenCalled()
         // The scratch renderer is untouched by the teardown path.
         expect(scratch.querySelector('canvas')).not.toBeNull()
         scratch.querySelector('canvas')?.remove()
+        intervalSpy.mockRestore()
     })
 
     it('publishes `started` only after startGame and the first render (C2)', async () => {
