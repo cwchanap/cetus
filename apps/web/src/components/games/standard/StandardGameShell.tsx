@@ -3,6 +3,7 @@ import {
   useEffect,
   useInsertionEffect,
   useRef,
+  useState,
   type CSSProperties,
   type JSX,
   type ReactNode,
@@ -90,6 +91,47 @@ export function StandardGameShell({
   const rootRef = useRef<HTMLDivElement>(null)
   const toolsRef = useRef<HTMLDivElement>(null)
   const hostRef = useRef<HTMLElement | null>(null)
+  const hintRef = useRef<HTMLDivElement | null>(null)
+  const dockRef = useRef<HTMLDivElement | null>(null)
+
+  // V2/V7 composition: board, hint (desktop) and dock form ONE centered
+  // column inside the stage, 14px apart. The container-units board budget
+  // must exclude the rows below the board — measured, not hardcoded (the
+  // dock's height is the island's content: the D-pad renders only on
+  // coarse pointers, the safe-area inset rides on the dock's padding).
+  // The non-CQ fallback sizes the board by width only and never reads
+  // this variable; jsdom has no ResizeObserver and measures 0.
+  const [belowReserve, setBelowReserve] = useState(0)
+  const hasHint = hint !== undefined
+  const hasDock = dock !== undefined
+  useEffect(() => {
+    const remeasure = () => {
+      const hint = hasHint ? hintRef.current : null
+      const dock = hasDock ? dockRef.current : null
+      let reserve = 0
+      if (hint) {
+        reserve += hint.offsetHeight + 14
+      }
+      if (dock) {
+        reserve += dock.offsetHeight + 14
+      }
+      setBelowReserve(reserve)
+    }
+    remeasure()
+    if (typeof ResizeObserver === 'undefined') {
+      return
+    }
+    const observer = new ResizeObserver(remeasure)
+    if (hasHint && hintRef.current) {
+      observer.observe(hintRef.current)
+    }
+    if (hasDock && dockRef.current) {
+      observer.observe(dockRef.current)
+    }
+    return () => {
+      observer.disconnect()
+    }
+  }, [hasHint, hasDock])
 
   // Stable identity: a fresh callback ref would make React detach and
   // reattach (null → element) on every HUD update.
@@ -236,7 +278,10 @@ export function StandardGameShell({
           </div>
         )}
       </div>
-      <div className="std-stage">
+      <div
+        className="std-stage"
+        style={{ '--std-below': `${belowReserve}px` } as CSSProperties}
+      >
         <div
           ref={setHostRef}
           id={boardId}
@@ -246,9 +291,20 @@ export function StandardGameShell({
         >
           {board}
         </div>
+        {/* V2/V7: hint and dock are the column's next rows — directly
+            under the board on BOTH viewports, the whole group centered
+            in the stage's remaining space. */}
+        {hint !== undefined && (
+          <div ref={hintRef} className="std-hint">
+            {hint}
+          </div>
+        )}
+        {dock !== undefined && (
+          <div ref={dockRef} className="std-dock">
+            {dock}
+          </div>
+        )}
       </div>
-      {hint !== undefined && <div className="std-hint">{hint}</div>}
-      {dock !== undefined && <div className="std-dock">{dock}</div>}
       {children}
     </div>
   )

@@ -166,6 +166,60 @@ describe('StandardGameShell', () => {
     expect(containerQuery).toContain('flex: 1 1 0')
   })
 
+  it('composes the stage as a centered column with the measured reserve (V2/V7)', () => {
+    const stage = shellCss.match(/\.std-stage\s*\{[^}]*\}/)?.[0]
+    if (!stage) {
+      throw new Error('.std-stage fallback rule missing')
+    }
+    // The group (board → hint → dock) is ONE centered column, 14px apart.
+    expect(stage).toContain('flex-direction: column')
+    expect(stage).toContain('align-items: center')
+    expect(stage).toContain('justify-content: center')
+    expect(stage).toContain('gap: 14px')
+    // The container-units board budget subtracts the measured hint/dock
+    // rows (--std-below) — the column can never overflow the stage.
+    const containerQuery = shellCss.match(
+      /@supports\s*\(width:\s*1cqw\)\s*\{[\s\S]*?\n\}/
+    )?.[0]
+    if (!containerQuery) {
+      throw new Error('@supports (width: 1cqw) block missing')
+    }
+    expect(containerQuery).toContain('calc(100cqh - var(--std-below, 0px))')
+    // V1: the dock centers its content — the D-pad is not left-aligned.
+    const dock = shellCss.match(/\.std-dock\s*\{[^}]*\}/)?.[0]
+    if (!dock) {
+      throw new Error('.std-dock rule missing')
+    }
+    expect(dock).toContain('justify-content: center')
+  })
+
+  it('renders hint and dock inside the stage column, board first (V2/V7)', () => {
+    render(
+      <StandardGameShell
+        {...props({
+          hint: <span>hint text</span>,
+          dock: <button type="button">Dock button</button>,
+        })}
+      />
+    )
+    const stage = document.querySelector('.std-stage')
+    const host = document.getElementById('game-board')
+    const hint = document.querySelector('.std-hint')
+    const dock = document.querySelector('.std-dock')
+    expect(stage).not.toBeNull()
+    expect(host).not.toBeNull()
+    expect(hint).not.toBeNull()
+    expect(dock).not.toBeNull()
+    expect(stage?.contains(host)).toBe(true)
+    expect(stage?.contains(hint)).toBe(true)
+    expect(stage?.contains(dock)).toBe(true)
+    expect(hint?.previousElementSibling).toBe(host)
+    expect(dock?.previousElementSibling).toBe(hint)
+    // The measured reserve rides on the stage: jsdom has no layout, so
+    // the rows measure 0 and only the two 14px gaps remain.
+    expect(stage?.getAttribute('style')).toContain('--std-below: 28px')
+  })
+
   it('lets a long unbroken leaderboard name shrink and wrap (F8)', () => {
     // The name cell is a flex item in .std-rows > div: without min-width:0
     // it cannot shrink and pushes the score off-screen; without

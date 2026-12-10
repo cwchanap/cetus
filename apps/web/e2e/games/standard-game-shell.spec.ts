@@ -1442,6 +1442,9 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
         expect((await snakeState(page))?.direction).toBe('up')
 
         await shell.expectGeometry({ barHeight: BAR_HEIGHT })
+        // V1: the pad is centered under the board, ~14px below it (the
+        // shared gate asserts the gap; this asserts the centering).
+        await shell.expectDpadCentered()
         await shell.expectNoHorizontalOverflow()
     })
 

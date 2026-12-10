@@ -125,6 +125,10 @@ export class GameShellPage {
      * the dock below. Games without a dock (Circuit Hacker is purely
      * click-driven) pass `requireDock: false` — the dock-related boxes
      * and constraints are then skipped instead of failing on a null box.
+     * V2/V7: the hint (desktop) and dock are column rows directly under
+     * the board — each ~14px below the previous box (never the old
+     * stage-bottom pinning), which also keeps the dock inside the
+     * viewport and the board clear of overlap.
      */
     async expectGeometry({
         barHeight,
@@ -138,6 +142,7 @@ export class GameShellPage {
         const bar = await this.bar.boundingBox()
         const hud = await this.hud.boundingBox()
         const board = await this.boardHost.boundingBox()
+        const hint = await this.hint.boundingBox()
         const dock = requireDock ? await this.dock.boundingBox() : null
         requireBox(bar, 'GameBar is rendered')
         requireBox(hud, 'HUD is rendered')
@@ -155,11 +160,60 @@ export class GameShellPage {
         expect(board.x + board.width).toBeLessThanOrEqual(viewport.width)
         expect(board.y + board.height).toBeLessThanOrEqual(viewport.height)
         expect(board.y).toBeGreaterThanOrEqual(hud.y + hud.height)
+        // Column rows hug the board: hint and dock sit ~14px (12–18px
+        // measured) below the previous box — V2/V7's centered column.
+        if (hint) {
+            expect(
+                hint.y - (board.y + board.height),
+                'hint sits ~14px under the board'
+            ).toBeGreaterThanOrEqual(12)
+            expect(
+                hint.y - (board.y + board.height),
+                'hint hugs the board (no stage-bottom pinning)'
+            ).toBeLessThanOrEqual(18)
+            if (dock) {
+                expect(
+                    dock.y - (hint.y + hint.height),
+                    'dock sits ~14px under the hint'
+                ).toBeGreaterThanOrEqual(12)
+                expect(
+                    dock.y - (hint.y + hint.height),
+                    'dock hugs the hint'
+                ).toBeLessThanOrEqual(18)
+            }
+        } else if (dock) {
+            expect(
+                dock.y - (board.y + board.height),
+                'dock sits ~14px under the board'
+            ).toBeGreaterThanOrEqual(12)
+            expect(
+                dock.y - (board.y + board.height),
+                'dock hugs the board (no stage-bottom pinning)'
+            ).toBeLessThanOrEqual(18)
+        }
         // `dock` is non-null exactly when requireDock held (asserted above);
         // a dock-less shell (Circuit Hacker) skips the constraint.
         if (dock) {
             expect(board.y + board.height).toBeLessThanOrEqual(dock.y)
         }
+    }
+
+    /**
+     * V1: the D-pad is horizontally CENTERED under the board — its center
+     * matches the square board's center (±2px), never the old left-aligned
+     * placement.
+     */
+    async expectDpadCentered() {
+        const board = await this.boardHost.boundingBox()
+        const pad = await this.page
+            .getByRole('group', { name: 'Direction pad' })
+            .boundingBox()
+        requireBox(board, 'board host is rendered')
+        requireBox(pad, 'D-pad is rendered')
+        expect(
+            Math.abs(pad.x + pad.width / 2 - (board.x + board.width / 2)),
+            'D-pad is centered under the board'
+        ).toBeLessThanOrEqual(2)
     }
 
     /**
