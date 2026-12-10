@@ -166,6 +166,14 @@
   min-height: 0;
 }
 
+/* V5: a focused board host shows the THEMED ring (accent) instead of the
+   browser's bright default outline — keyboard focus keeps a clearly
+   visible indicator. */
+.std-board-host:focus-visible {
+  outline: 2px solid var(--cetus-accent);
+  outline-offset: 2px;
+}
+
 @supports (width: 1cqw) {
   /* Container-query path: zero basis + size containment on the stage feed
      the 100cqw/100cqh units; the board is sized by BOTH available inline
@@ -546,6 +554,32 @@ dialog[data-game-sheet]::backdrop {
   margin-top: 16px;
 }
 
+/* V4: SECONDARY sheet actions are quiet — muted text, hairline border, no
+   glow, with a restrained teal accent on hover. The shared @cetus/ui
+   Button keeps the PRIMARY look untouched (ruling R42): only primary
+   buttons carry its .hover-glow-cyan class, so :not(.hover-glow-cyan)
+   selects every secondary action (buttons and anchor actions alike)
+   without touching the component. */
+dialog[data-game-sheet] .std-actions button:not(.hover-glow-cyan),
+dialog[data-game-sheet] .std-actions a:not(.hover-glow-cyan) {
+  border-width: 1px;
+  border-color: var(--cetus-hairline);
+  color: var(--cetus-ink-muted);
+  background-color: var(--cetus-surface);
+  box-shadow: none;
+}
+
+dialog[data-game-sheet] .std-actions button:not(.hover-glow-cyan):hover,
+dialog[data-game-sheet] .std-actions a:not(.hover-glow-cyan):hover {
+  border-color: color-mix(
+    in srgb,
+    var(--cetus-accent) 45%,
+    var(--cetus-hairline)
+  );
+  color: var(--cetus-ink);
+  background-color: var(--cetus-surface);
+}
+
 .std-pair {
   display: flex;
   gap: 8px;
@@ -555,16 +589,31 @@ dialog[data-game-sheet]::backdrop {
   flex: 1;
 }
 
-/* phone: bottom sheet pinned to the bottom, rounded top corners,
-   safe-area padding, internal scroll */
+/* phone: bottom sheet pinned to the bottom, rounded corners with the
+   mockup's larger bottom radius (V6), safe-area padding, internal
+   scroll */
 @media (max-width: 640px) {
   dialog[data-game-sheet] {
     width: 100vw;
     max-width: 100vw;
     margin: auto auto 0;
-    border-radius: 20px 20px 0 0;
+    border-radius: 20px 20px 28px 28px;
     border-bottom: 0;
     max-height: calc(100dvh - 96px);
+  }
+
+  /* V6: the phone bottom sheet's grab marker (mockup .grab) — the sheet
+     is a flex column, so the ::before is its first row, above the
+     focused heading. */
+  .std-sheet::before {
+    content: '';
+    flex-shrink: 0;
+    align-self: center;
+    width: 40px;
+    height: 4px;
+    margin-bottom: 10px;
+    border-radius: 2px;
+    background: var(--cetus-hairline);
   }
 
   .std-sheet {
