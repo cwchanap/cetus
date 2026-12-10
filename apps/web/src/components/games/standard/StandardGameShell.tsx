@@ -90,6 +90,8 @@ export function StandardGameShell({
 }: StandardGameShellProps): JSX.Element {
   const rootRef = useRef<HTMLDivElement>(null)
   const toolsRef = useRef<HTMLDivElement>(null)
+  const trowRef = useRef<HTMLDivElement>(null)
+  const hudRef = useRef<HTMLDivElement>(null)
   const hostRef = useRef<HTMLElement | null>(null)
   const hintRef = useRef<HTMLDivElement | null>(null)
   const dockRef = useRef<HTMLDivElement | null>(null)
@@ -99,8 +101,6 @@ export function StandardGameShell({
   // must exclude the rows below the board — measured, not hardcoded (the
   // dock's height is the island's content: the D-pad renders only on
   // coarse pointers, the safe-area inset rides on the dock's padding).
-  // The non-CQ fallback sizes the board by width only and never reads
-  // this variable; jsdom has no ResizeObserver and measures 0.
   const [belowReserve, setBelowReserve] = useState(0)
   const hasHint = hint !== undefined
   const hasDock = dock !== undefined
@@ -127,6 +127,66 @@ export function StandardGameShell({
     }
     if (hasDock && dockRef.current) {
       observer.observe(dockRef.current)
+    }
+    return () => {
+      observer.disconnect()
+    }
+  }, [hasHint, hasDock])
+
+  // S4: the NON-container-query fallback sizes the board by width only,
+  // so a 540px board plus the chrome rows can exceed the viewport height
+  // and scroll the document (e.g. at 1280×800). When container units are
+  // unsupported, the shell measures the NON-BOARD chrome rows (title row
+  // + HUD + hint + dock, plus the stage's own padding and the column gaps
+  // below the board) with a ResizeObserver and publishes --std-chrome on
+  // the stage; the fallback CSS caps the square board at
+  // calc(100dvh - 56px - var(--std-chrome)) on BOTH axes. This is a chrome
+  // measurement only — the game itself is never resized from JS. The CQ
+  // path (1cqw supported) keeps its cqh-based sizing and never runs this
+  // measurement. jsdom's CSS.supports claims 1cqw support and has no
+  // ResizeObserver, so unit tests mock both.
+  const [chromeReserve, setChromeReserve] = useState(0)
+  useEffect(() => {
+    if (
+      typeof CSS !== 'undefined' &&
+      typeof CSS.supports === 'function' &&
+      CSS.supports('width', '1cqw')
+    ) {
+      return
+    }
+    const remeasure = () => {
+      // 28px = the stage's own padding-block (2×14); each row below the
+      // board adds its height plus one 14px column gap — the constants
+      // the fallback CSS lays out with.
+      let reserve = 28
+      if (trowRef.current) {
+        reserve += trowRef.current.offsetHeight
+      }
+      if (hudRef.current) {
+        reserve += hudRef.current.offsetHeight
+      }
+      if (hasHint && hintRef.current) {
+        reserve += hintRef.current.offsetHeight + 14
+      }
+      if (hasDock && dockRef.current) {
+        reserve += dockRef.current.offsetHeight + 14
+      }
+      setChromeReserve(reserve)
+    }
+    remeasure()
+    if (typeof ResizeObserver === 'undefined') {
+      return
+    }
+    const observer = new ResizeObserver(remeasure)
+    for (const row of [
+      trowRef.current,
+      hudRef.current,
+      hasHint ? hintRef.current : null,
+      hasDock ? dockRef.current : null,
+    ]) {
+      if (row) {
+        observer.observe(row)
+      }
     }
     return () => {
       observer.disconnect()
@@ -235,7 +295,7 @@ export function StandardGameShell({
 
   return (
     <div ref={rootRef} className="std-shell">
-      <div className="std-trow">
+      <div ref={trowRef} className="std-trow">
         <div className="std-trow-text">
           <p className="std-kicker">{gameKicker(gameId)}</p>
           <h1 className="std-title">{title}</h1>
@@ -246,7 +306,7 @@ export function StandardGameShell({
           </div>
         )}
       </div>
-      <div className="std-hud">
+      <div ref={hudRef} className="std-hud">
         <div className="std-hud-row">
           {hud.slice(0, 4).map((item, index) => (
             <div className="std-stat" key={item.id ?? item.label}>
@@ -280,7 +340,12 @@ export function StandardGameShell({
       </div>
       <div
         className="std-stage"
-        style={{ '--std-below': `${belowReserve}px` } as CSSProperties}
+        style={
+          {
+            '--std-below': `${belowReserve}px`,
+            '--std-chrome': `${chromeReserve}px`,
+          } as CSSProperties
+        }
       >
         <div
           ref={setHostRef}

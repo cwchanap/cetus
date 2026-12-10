@@ -1,6 +1,6 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import { GameID } from '@cetus/shared/games'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import type { Ref, RefObject } from 'react'
@@ -32,6 +32,22 @@ function props(overrides: Partial<StandardGameShellProps> = {}) {
   }
 }
 
+/** Fake ResizeObserver collecting instances so tests can fire remeasures. */
+const observerInstances: { fire(): void }[] = []
+class FakeResizeObserver {
+  callback: ResizeObserverCallback
+  constructor(callback: ResizeObserverCallback) {
+    this.callback = callback
+    observerInstances.push(this)
+  }
+  observe(): void {}
+  unobserve(): void {}
+  disconnect(): void {}
+  fire(): void {
+    this.callback([], this as unknown as ResizeObserver)
+  }
+}
+
 describe('gameKicker', () => {
   it('composes the padded catalog number and depth zone', () => {
     expect(gameKicker(GameID.SNAKE)).toBe('N°·13 · Mid-water')
@@ -43,6 +59,12 @@ describe('gameKicker', () => {
 })
 
 describe('StandardGameShell', () => {
+  afterEach(() => {
+    observerInstances.length = 0
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
   it('renders the kicker, title, board host and optional slots', () => {
     render(
       <StandardGameShell
@@ -129,11 +151,19 @@ describe('StandardGameShell', () => {
       throw new Error('.std-board-host fallback rule missing')
     }
     expect(fallback).toContain('var(--std-board-max')
-    // No height clamp in the fallback: the board stays square by WIDTH
-    // (aspect-ratio follows) — a wide, short stage must never squash it
-    // non-square; the layout grows and the page scrolls vertically.
-    expect(fallback).not.toContain('max-height')
-    expect(fallback).not.toMatch(/[^-\w]height\s*:/)
+    // S4: the non-CQ fallback reserves vertical space WITHOUT hiding
+    // overflow — both axes capped at the viewport minus the GameBar minus
+    // the measured chrome, so the square survives the clamp (the board
+    // stops growing; the page scrolls only when the usable floor binds).
+    for (const axis of ['max-height', 'max-width']) {
+      expect(fallback).toContain(
+        `${axis}: calc(100vh - 56px - var(--std-chrome, 0px))`
+      )
+      expect(fallback).toContain(
+        `${axis}: calc(100dvh - 56px - var(--std-chrome, 0px))`
+      )
+    }
+    expect(fallback).toContain('aspect-ratio: 1')
     // Match and strip ONLY the container-units block, not every @supports.
     const containerQuery = shellCss.match(
       /@supports\s*\(width:\s*1cqw\)\s*\{[\s\S]*?\n\}/
@@ -142,6 +172,10 @@ describe('StandardGameShell', () => {
       throw new Error('@supports (width: 1cqw) block missing')
     }
     expect(containerQuery).toContain('var(--std-board-max')
+    // The CQ path is untouched by S4: it keeps its cqh-based sizing and
+    // never consults the fallback's viewport clamps.
+    expect(containerQuery).not.toContain('--std-chrome')
+    expect(containerQuery).not.toContain('dvh')
     // Size containment only behind @supports: in the non-CQ fallback the
     // stage must grow with its square board (the page scrolls vertically),
     // not clamp it into overflowing neighboring rows.
@@ -218,6 +252,73 @@ describe('StandardGameShell', () => {
     // The measured reserve rides on the stage: jsdom has no layout, so
     // the rows measure 0 and only the two 14px gaps remain.
     expect(stage?.getAttribute('style')).toContain('--std-below: 28px')
+  })
+
+  it('measures the non-board chrome into --std-chrome when container units are unsupported (S4)', () => {
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+    const supportsSpy = vi.spyOn(CSS, 'supports').mockReturnValue(false)
+    render(
+      <StandardGameShell
+        {...props({
+          hint: <span>hint text</span>,
+          dock: <button type="button">Dock button</button>,
+        })}
+      />
+    )
+    const stage = document.querySelector('.std-stage')
+    // The mount-time measure runs with jsdom's zero layout: only the
+    // stage's own 28px padding plus one 14px gap per row below the board.
+    expect(stage?.getAttribute('style')).toContain('--std-chrome: 56px')
+
+    const trow = document.querySelector('.std-trow') as HTMLElement
+    const hud = document.querySelector('.std-hud') as HTMLElement
+    const hint = document.querySelector('.std-hint') as HTMLElement
+    const dock = document.querySelector('.std-dock') as HTMLElement
+    for (const [el, height] of [
+      [trow, 100],
+      [hud, 80],
+      [hint, 12],
+      [dock, 20],
+    ] as const) {
+      Object.defineProperty(el, 'offsetHeight', {
+        value: height,
+        configurable: true,
+      })
+    }
+    // 28 stage padding + 100 title row + 80 HUD + (12 hint + 14 gap) +
+    // (20 dock + 14 gap) = 268 — the fallback board cap subtracts ALL of
+    // it (calc(100dvh - 56px - var(--std-chrome))).
+    act(() => {
+      for (const observer of observerInstances) {
+        observer.fire()
+      }
+    })
+    expect(stage?.getAttribute('style')).toContain('--std-chrome: 268px')
+    supportsSpy.mockRestore()
+  })
+
+  it('never measures --std-chrome when container units are supported (the CQ path stays as is)', () => {
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+    const supportsSpy = vi.spyOn(CSS, 'supports').mockReturnValue(true)
+    render(<StandardGameShell {...props({ hint: <span>hint text</span> })} />)
+    const stage = document.querySelector('.std-stage')
+    // Only the V2/V7 below-reserve observer exists (it is CQ-agnostic);
+    // firing it must never touch the chrome reserve.
+    expect(observerInstances).toHaveLength(1)
+    const hud = document.querySelector('.std-hud') as HTMLElement
+    Object.defineProperty(hud, 'offsetHeight', {
+      value: 90,
+      configurable: true,
+    })
+    act(() => {
+      for (const observer of observerInstances) {
+        observer.fire()
+      }
+    })
+    // The CQ path sizes the board from the container units alone: the
+    // fallback variable stays at its 0px default.
+    expect(stage?.getAttribute('style')).toContain('--std-chrome: 0px')
+    supportsSpy.mockRestore()
   })
 
   it('quiets secondary sheet actions while keeping the shared primary Button (V4/R42)', () => {
