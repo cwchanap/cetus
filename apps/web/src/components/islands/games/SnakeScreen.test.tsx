@@ -396,7 +396,7 @@ describe('SnakeScreen', () => {
     ).not.toBeInTheDocument()
   })
 
-  it('a rapid double click on Start leaves exactly one live run (C2: every attempt resets first)', async () => {
+  it('a rapid double click on Start is accepted ONCE (S2: one accepted start per attempt)', async () => {
     render(<SnakeScreen signedIn={false} />)
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
@@ -419,10 +419,11 @@ describe('SnakeScreen', () => {
     await waitFor(() => {
       expect(sheetDialog().open).toBe(false)
     })
-    // C2: EVERY start attempt resets first (not only recovery attempts),
-    // so the second attempt restarts the just-started run — onGameStart
-    // fires twice and exactly ONE run is live afterwards.
-    expect(stubGame.onGameStartCount).toBe(2)
+    // S2: the re-entry guard accepts only the FIRST activation — the
+    // second (pre-commit) click must not reset+start the just-started run
+    // again. Exactly one run is live afterwards. (The reset-before-every-
+    // attempt rule still holds for each ACCEPTED attempt.)
+    expect(stubGame.onGameStartCount).toBe(1)
     expect(stubGame.getState().isActive).toBe(true)
   })
 

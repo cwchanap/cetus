@@ -134,6 +134,8 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
   const [initError, setInitError] = useState(false)
   // Start-sheet error for a thrown actions.start() (retryable in place).
   const [startError, setStartError] = useState(false)
+  // S2: true between an accepted start and the next Start-sheet render.
+  const startAcceptedRef = useRef(false)
   // Re-running the mount effect re-runs initialization (Retry).
   const [initAttempt, setInitAttempt] = useState(0)
   const { snapshot, actions, capabilities } = useGameSession(
@@ -236,6 +238,15 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
   // error is set — the sheet keeps its actionable Retry. `started` is
   // sent only once the run is actually running.
   const handleStart = () => {
+    // S2: one accepted start per attempt. Two Start activations can land
+    // on the still-mounted Start button inside one batch (before the
+    // sheet-close commit), and without this guard the second would reset
+    // and start the just-started run AGAIN. A THROWN start never sets the
+    // guard (Retry must keep working); it re-arms whenever the Start sheet
+    // renders again (play again / restart), see the effect below.
+    if (startAcceptedRef.current) {
+      return
+    }
     // The hook snapshots the pre-run best from its freshness verdict;
     // the value is computed here, BEFORE the run begins.
     captureBaseline()
@@ -246,6 +257,7 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
       setStartError(true)
       return
     }
+    startAcceptedRef.current = true
     setStartError(false)
     send({ type: 'started' })
   }
@@ -283,6 +295,14 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
   const resultStats = snapshot.result?.stats as SnakeStats | undefined
 
   const sheet = sheetState.sheet
+  // S2: the accepted-start guard re-arms whenever the Start sheet renders
+  // again (initial mount, play again / restart). The pre-commit double
+  // click never passes through a render, so the guard still holds there.
+  useEffect(() => {
+    if (sheet === 'start') {
+      startAcceptedRef.current = false
+    }
+  }, [sheet])
   // With no active sheet the dialog stays mounted (open={false}) for close
   // and focus handling, but renders no sheet content and no title.
   let sheetTitle: ReactNode = null
