@@ -90,18 +90,19 @@ vi.mock('@/lib/services/scoreService', () => ({
     saveGameScore: (...args: unknown[]) => saveGameScore(...args),
 }))
 
-// Wrap setupPixiJS so individual tests can hold a pending setup (F4);
-// renderGrid and the rest pass through untouched.
+// Wrap setupPixiJS and renderGrid so individual tests can hold a pending
+// setup (F4) or explode the first render (C2); the rest passes through.
 vi.mock('./renderer', async importOriginal => {
     const actual = await importOriginal<typeof import('./renderer')>()
     return {
         ...actual,
         setupPixiJS: vi.fn(actual.setupPixiJS),
+        renderGrid: vi.fn(actual.renderGrid),
     }
 })
 
 import { CELL_SIZE, initializeCircuitHackerGame } from './init'
-import { setupPixiJS } from './renderer'
+import { setupPixiJS, renderGrid } from './renderer'
 import { GameID } from '@cetus/shared/games'
 import { SCORE_SETTLED_EVENT } from '@/lib/services/scoreSettled'
 import { computeFinalScore } from '@cetus/games/circuit-hacker/utils'
@@ -573,6 +574,39 @@ describe('initializeCircuitHackerGame', () => {
         // The scratch renderer is untouched by the teardown path.
         expect(scratch.querySelector('canvas')).not.toBeNull()
         scratch.querySelector('canvas')?.remove()
+    })
+
+    it('publishes `started` only after startGame and the first render (C2)', async () => {
+        const onStart = vi.fn()
+        const container = setupDom()
+        const handle = await initializeCircuitHackerGame(container, {
+            onTimeUpdate: vi.fn(),
+            onRotation: vi.fn(),
+            onStart,
+            onEnd: vi.fn(),
+        })
+
+        // The FIRST render (inside startGame) explodes: start() rejects —
+        // the island's catch keeps the Start sheet with its Retry — and
+        // `started` is never published for a run whose board never
+        // painted.
+        vi.mocked(renderGrid).mockImplementationOnce(() => {
+            throw new Error('render exploded')
+        })
+        await expect(handle.start('easy')).rejects.toThrow('render exploded')
+        expect(onStart).not.toHaveBeenCalled()
+
+        // Recovery: a plain start publishes `started` AFTER the model
+        // actually started and the first render landed — the render call
+        // strictly precedes the onStart callback.
+        await handle.start('easy')
+        expect(onStart).toHaveBeenCalledTimes(1)
+        expect(handle.getGame()?.getState().isGameActive).toBe(true)
+        expect(container.querySelector('canvas')).not.toBeNull()
+        expect(vi.mocked(renderGrid).mock.invocationCallOrder[0]).toBeLessThan(
+            onStart.mock.invocationCallOrder[0]
+        )
+        handle.cleanup()
     })
 
     it('rejects a second start while a start is still pending', async () => {

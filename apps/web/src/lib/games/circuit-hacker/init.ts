@@ -138,13 +138,11 @@ export async function initializeCircuitHackerGame(
                 { difficulty, cellSize: CELL_SIZE },
                 {
                     onGameStart: () => {
-                        // First render BEFORE publishing `started` (final
-                        // review F3): a throwing render propagates out of
+                        // First render BEFORE `started` is published below
+                        // (C2): a throwing render propagates out of
                         // startGame() → start() rejects → the island keeps
-                        // the Start sheet with its Retry, and `started` is
-                        // only ever sent for a run whose board painted.
+                        // the Start sheet with its Retry.
                         render()
-                        callbacks.onStart()
                     },
                     onTimeUpdate: (t: number) => callbacks.onTimeUpdate(t),
                     onRotation: n => {
@@ -311,6 +309,12 @@ export async function initializeCircuitHackerGame(
 
             game.startGame()
             render()
+            // C2: `started` only after the model has ACTUALLY started —
+            // startGame() (with its first render) already ran, so every
+            // throwing step above rejects start() and keeps the Start
+            // sheet with its actionable Retry; `started` is only ever
+            // sent for a run whose board painted.
+            callbacks.onStart()
         } finally {
             startInFlight = false
         }

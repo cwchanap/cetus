@@ -396,7 +396,7 @@ describe('SnakeScreen', () => {
     ).not.toBeInTheDocument()
   })
 
-  it('a rapid double click on Start starts exactly one run', async () => {
+  it('a rapid double click on Start leaves exactly one live run (C2: every attempt resets first)', async () => {
     render(<SnakeScreen signedIn={false} />)
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
@@ -408,9 +408,7 @@ describe('SnakeScreen', () => {
     // (now detached) node and never reach React. Dispatching both inside
     // one act() keeps the started transition uncommitted until the batch
     // ends — a controlled pending window in which the second click lands
-    // on the still-mounted button and exercises the screen's reentry plus
-    // the game's active guard (onGameStart fires only for an effective
-    // start, past the guard).
+    // on the still-mounted button.
     const start = screen.getByRole('button', { name: 'Start' })
     const clickOnce = () =>
       start.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -421,7 +419,10 @@ describe('SnakeScreen', () => {
     await waitFor(() => {
       expect(sheetDialog().open).toBe(false)
     })
-    expect(stubGame.onGameStartCount).toBe(1)
+    // C2: EVERY start attempt resets first (not only recovery attempts),
+    // so the second attempt restarts the just-started run — onGameStart
+    // fires twice and exactly ONE run is live afterwards.
+    expect(stubGame.onGameStartCount).toBe(2)
     expect(stubGame.getState().isActive).toBe(true)
   })
 
@@ -1088,19 +1089,17 @@ describe('SnakeScreen', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(
       'Could not start the run.'
     )
-    // The finding's premise: the half-started run survives the throw —
-    // the first attempt performs NO leading reset, so it is still active.
-    expect(stubGame.getState().isActive).toBe(true)
-    expect(resetSpy.mock.calls).toHaveLength(0)
+    // C2: EVERY attempt resets first (not only after a failed one) — the
+    // first attempt's reset ran before the throwing start.
+    expect(resetSpy.mock.calls).toHaveLength(1)
 
-    // Retry: reset first (every attempt after a thrown one resets
-    // unconditionally), then a clean start — running, sheet closed,
+    // Retry: reset again, then a clean start — running, sheet closed,
     // board focused.
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     await waitFor(() => {
       expect(sheetDialog().open).toBe(false)
     })
-    expect(resetSpy.mock.calls).toHaveLength(1)
+    expect(resetSpy.mock.calls).toHaveLength(2)
     expect(stubGame.getState().isActive).toBe(true)
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(boardHost()).toHaveFocus()

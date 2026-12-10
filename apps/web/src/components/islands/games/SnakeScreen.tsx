@@ -224,28 +224,23 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
       phase: snapshot.status,
     })
 
-  // Start and Retry share one sequence — captureBaseline → (recovery:
-  // reset) → start → `started`. A thrown start can leave a half-started
-  // run (BaseGame marks it active before the step that throws — e.g. the
-  // timer start — and the failure may emit no event, so the session's
-  // cached snapshot still reports idle and cannot be probed); every
-  // attempt AFTER a thrown one therefore resets UNCONDITIONALLY before
-  // starting (reset() on an already-idle game is a harmless no-op), and
-  // both paths share one catch so a throwing reset cannot escape before
-  // the error is set — the sheet keeps its actionable Retry. The FIRST
-  // attempt skips the leading reset: a rapid double click reaches the
-  // still-mounted button before the sheet-close commits, and the extra
-  // reset would tear down the live run and re-start it (the game's own
-  // active guard is what keeps "exactly one run"). `started` is sent only
-  // once the run is actually running.
+  // Start and Retry share one sequence — captureBaseline → reset → start
+  // → `started` (C2). The reset is UNCONDITIONAL before EVERY start
+  // attempt, not only after a failed one: a thrown start can leave a
+  // half-started run (BaseGame marks it active before the step that
+  // throws — e.g. the timer start — and the failure may emit no event, so
+  // the session's cached snapshot still reports idle and cannot be
+  // probed); reset() on an already-idle game is a harmless no-op (it
+  // recreates the initial state and re-emits idle). Retry and the initial
+  // start share one catch, so a throwing reset cannot escape before the
+  // error is set — the sheet keeps its actionable Retry. `started` is
+  // sent only once the run is actually running.
   const handleStart = () => {
     // The hook snapshots the pre-run best from its freshness verdict;
     // the value is computed here, BEFORE the run begins.
     captureBaseline()
     try {
-      if (startError) {
-        actions.reset()
-      }
+      actions.reset()
       actions.start()
     } catch {
       setStartError(true)
