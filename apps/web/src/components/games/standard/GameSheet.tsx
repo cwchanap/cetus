@@ -88,6 +88,9 @@ export function GameSheet({
   const onDismissRef = useRef(onDismiss)
   const onClosedRef = useRef(onClosed)
   const detachForeignRef = useRef<(() => void) | null>(null)
+  // C5: detach for the deferred RE-ENTRY armed by the native close below
+  // (a browser-initiated close while a reward owns the top layer).
+  const detachReentryRef = useRef<(() => void) | null>(null)
   // Registered dialog-wide keydown handler (sheetKeyDownRegistry), attached
   // at the .std-sheet wrapper below.
   const [sheetKeyDown, setSheetKeyDown] = useState<SheetKeyDownHandler | null>(
@@ -127,6 +130,9 @@ export function GameSheet({
     if (!open) {
       detachForeignRef.current?.()
       detachForeignRef.current = null
+      // A pending C5 re-entry dies with the sheet being closed.
+      detachReentryRef.current?.()
+      detachReentryRef.current = null
       if (dialog.open) {
         dialog.close()
       }
@@ -250,16 +256,43 @@ export function GameSheet({
       // stays consistent. A re-shown close never happened from the app's
       // view, so onClosed is not reported for it.
       if (openRef.current && !dialog.open) {
-        if (!document.querySelector('dialog[open]')) {
+        const foreign = document.querySelector('dialog[open]')
+        if (!foreign) {
           dialog.showModal()
           return
         }
+        // C5: DEFER the re-entry to the reward's close (chaining across a
+        // replacement reward like the open-time deferral) — Start/Results
+        // are mandatory and must not stay closed with `open` still true.
+        const reenter = () => {
+          detachReentryRef.current?.()
+          detachReentryRef.current = null
+          if (!openRef.current || dialog.open) {
+            return
+          }
+          const next = document.querySelector('dialog[open]')
+          if (next) {
+            next.addEventListener('close', reenter)
+            detachReentryRef.current = () =>
+              next.removeEventListener('close', reenter)
+            return
+          }
+          dialog.showModal()
+          focusHeading()
+        }
+        foreign.addEventListener('close', reenter)
+        detachReentryRef.current = () =>
+          foreign.removeEventListener('close', reenter)
+        onClosedRef.current?.()
+        return
       }
       onClosedRef.current?.()
     }
     dialog.addEventListener('cancel', onCancel)
     dialog.addEventListener('close', onClose)
     return () => {
+      detachReentryRef.current?.()
+      detachReentryRef.current = null
       dialog.removeEventListener('cancel', onCancel)
       dialog.removeEventListener('close', onClose)
     }

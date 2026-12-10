@@ -148,6 +148,42 @@ export function StandardGameShell({
     return () => root.removeEventListener('close', onSheetClose, true)
   }, [])
 
+  // C4: when a FOREIGN (reward) dialog closes while NO game sheet is
+  // open, focus returns to the board host unless it already sits inside
+  // the board. The listener exists in that state too — the sheet dialog
+  // may never have opened — and never steals focus while any dialog is
+  // still open (a replacement reward won the top layer). Our own sheet
+  // dialogs are excluded both as the event source and while open: their
+  // closes run the phase-dependent return above / GameSheet's F5 restore.
+  useEffect(() => {
+    const onForeignClose = (event: Event) => {
+      const foreign = event.target
+      if (!(foreign instanceof HTMLDialogElement)) {
+        return
+      }
+      if (foreign.hasAttribute('data-game-sheet')) {
+        return
+      }
+      // A replacement dialog still owns the top layer — never steal.
+      if (document.querySelector('dialog[open]')) {
+        return
+      }
+      // A game sheet is open: its own machinery owns focus.
+      if (document.querySelector('dialog[data-game-sheet][open]')) {
+        return
+      }
+      const active = document.activeElement
+      if (active instanceof Node && hostRef.current?.contains(active)) {
+        return
+      }
+      hostRef.current?.focus({ preventScroll: true })
+    }
+    document.addEventListener('close', onForeignClose, true)
+    return () => {
+      document.removeEventListener('close', onForeignClose, true)
+    }
+  }, [])
+
   const boardMaxPx = boardMaxPxProp ?? 560
 
   const timerPercent =
