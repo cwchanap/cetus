@@ -151,19 +151,32 @@ describe('StandardGameShell', () => {
       throw new Error('.std-board-host fallback rule missing')
     }
     expect(fallback).toContain('var(--std-board-max')
-    // S4: the non-CQ fallback reserves vertical space WITHOUT hiding
-    // overflow — both axes capped at the viewport minus the GameBar minus
-    // the measured chrome, so the square survives the clamp (the board
-    // stops growing; the page scrolls only when the usable floor binds).
+    expect(fallback).toContain('aspect-ratio: 1')
+    // S4 fix: the --std-chrome viewport caps live ONLY in the non-CQ
+    // @supports not block — the base rule must not leak them into
+    // container-unit browsers (where the CQ sizing already fits the
+    // board and a cap would shrink it below the usable floor).
+    expect(fallback).not.toContain('--std-chrome')
+    expect(fallback).not.toContain('max-height')
+    expect(fallback).not.toContain('max-width')
+    // …and the caps carry the usable floor: on a short viewport they
+    // never drop below the ~288px usable board (100vh line + 100dvh
+    // override) — the PAGE scrolls vertically around a usable board
+    // instead of collapsing it; no overflow hiding.
+    const nonCq = shellCss.match(
+      /@supports\s*not\s*\(width:\s*1cqw\)\s*\{[\s\S]*?\n\}/
+    )?.[0]
+    if (!nonCq) {
+      throw new Error('@supports not (width: 1cqw) block missing')
+    }
     for (const axis of ['max-height', 'max-width']) {
-      expect(fallback).toContain(
-        `${axis}: calc(100vh - 56px - var(--std-chrome, 0px))`
+      expect(nonCq).toContain(
+        `${axis}: max(288px, calc(100vh - 56px - var(--std-chrome, 0px)))`
       )
-      expect(fallback).toContain(
-        `${axis}: calc(100dvh - 56px - var(--std-chrome, 0px))`
+      expect(nonCq).toContain(
+        `${axis}: max(288px, calc(100dvh - 56px - var(--std-chrome, 0px)))`
       )
     }
-    expect(fallback).toContain('aspect-ratio: 1')
     // Match and strip ONLY the container-units block, not every @supports.
     const containerQuery = shellCss.match(
       /@supports\s*\(width:\s*1cqw\)\s*\{[\s\S]*?\n\}/
@@ -173,7 +186,8 @@ describe('StandardGameShell', () => {
     }
     expect(containerQuery).toContain('var(--std-board-max')
     // The CQ path is untouched by S4: it keeps its cqh-based sizing and
-    // never consults the fallback's viewport clamps.
+    // never consults the fallback's viewport clamps (--std-chrome and
+    // dvh never appear there).
     expect(containerQuery).not.toContain('--std-chrome')
     expect(containerQuery).not.toContain('dvh')
     // Size containment only behind @supports: in the non-CQ fallback the
