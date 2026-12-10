@@ -14,6 +14,7 @@ import type {
     RunEndReason,
 } from '@cetus/games/circuit-hacker/types'
 import { saveGameScore } from '@/lib/services/scoreService'
+import { dispatchScoreSettled } from '@/lib/services/scoreSettled'
 import type { ScoreSubmissionResult } from '@cetus/shared/scores'
 import { GameID } from '@cetus/shared/games'
 import { createRunGuard } from '@cetus/games'
@@ -228,6 +229,16 @@ export async function initializeCircuitHackerGame(
                                 runToken,
                             })
                         }
+                        // C1b: the settlement is observable even for a
+                        // SUPERSEDED run — stale suppression skips the
+                        // callbacks above, but the promise has settled
+                        // either way. Display-only: the shell's
+                        // useRunRecords clears its pending mark; reward
+                        // toasts stay owned (suppressed) by the callbacks.
+                        dispatchScoreSettled({
+                            gameId: GameID.CIRCUIT_HACKER,
+                            score: finalScore,
+                        })
                     },
                     onFail: (stats, reason) => {
                         render()

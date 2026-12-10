@@ -215,20 +215,14 @@ export default function CircuitHackerScreen({
     resume: () => actions.resume(),
   })
 
-  const {
-    best,
-    leaderboard,
-    startBest,
-    captureBaseline,
-    recordDisplay,
-    notifySettled,
-  } = useRunRecords({
-    gameId: GameID.CIRCUIT_HACKER,
-    signedIn,
-    recordsOpen: sheetState.sheet === 'records',
-    result: snapshot.result,
-    phase: snapshot.status,
-  })
+  const { best, leaderboard, startBest, captureBaseline, recordDisplay } =
+    useRunRecords({
+      gameId: GameID.CIRCUIT_HACKER,
+      signedIn,
+      recordsOpen: sheetState.sheet === 'records',
+      result: snapshot.result,
+      phase: snapshot.status,
+    })
 
   // The baseline captures at ACTUAL start (initializer onStart callback),
   // which lives inside the mount effect — read the latest closure through
@@ -283,16 +277,6 @@ export default function CircuitHackerScreen({
             send({ type: 'started' })
           },
           onEnd: (stats, outcome) => {
-            // R40 settlement intake: the initializer reports saved|unconfirmed
-            // for EVERY run incl. superseded ones — report the settle to
-            // useRunRecords BEFORE the run-token display gate, so a
-            // superseded run's save still settles the pending mark.
-            if (
-              outcome.saveStatus === 'saved' ||
-              outcome.saveStatus === 'unconfirmed'
-            ) {
-              notifySettled(stats.finalScore)
-            }
             if (awaitingEndRef.current) {
               // First outcome of the live run: accept only a newer run
               // token, so a superseded run's late callback can never come

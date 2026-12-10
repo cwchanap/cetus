@@ -418,13 +418,16 @@ describe('useRunRecords', () => {
   // Second pending replay: the threshold is the MAX over all pending
   // replays — 20 then 3 stays 20 (a GET returning 5 keeps the unobserved
   // mark; had the threshold dropped to 3, the same 5 would have cleared).
-  it('a second pending replay keeps the MAX threshold (20 then 3 → 20)', async () => {
+  // C1a: the smaller run's settle also must not SATISFY the mark — only
+  // the marked run's own (or bigger) settle does.
+  it('a second pending replay keeps the MAX threshold (20 then 3 → 20); the 3-run settle does not satisfy it', async () => {
     const client = makeClient()
     client.getBestScore
       .mockResolvedValueOnce({ bestScore: 5 }) // initial
       .mockResolvedValueOnce({ bestScore: 5 }) // reset refresh after PA1: old score
       .mockResolvedValueOnce({ bestScore: 5 }) // reset refresh after PA2: old score
-      .mockResolvedValueOnce({ bestScore: 5 }) // settle refresh: observed — clears via (b)
+      .mockResolvedValueOnce({ bestScore: 5 }) // settle refresh (3-run): old score
+      .mockResolvedValueOnce({ bestScore: 5 }) // settle refresh (20-run): clears via (b)
     const h = renderRunRecords(client)
     await waitFor(() => {
       expect(h.result.current.best.data).toEqual({ bestScore: 5 })
@@ -446,9 +449,63 @@ describe('useRunRecords', () => {
     act(() => h.result.current.captureBaseline())
     expect(h.result.current.baseline).toEqual({ status: 'unknown' })
 
-    // A settle is then observed: the refreshed 5 clears via (b) (any
-    // value — the unobserved window is over).
+    // C1a: the 3-point run's settle arrives — a settle from a different,
+    // SMALLER run must not satisfy the 20 mark (the reviewer's
+    // counterexample at threshold scale).
     await dispatchSettled(3)
+    await waitFor(() => {
+      expect(client.getBestScore).toHaveBeenCalledTimes(4)
+    })
+    await act(async () => {})
+    expect(h.result.current.startBest).toBeNull()
+
+    // The marked run's own settle satisfies the mark (20 <= 20): the
+    // refreshed 5 clears via (b).
+    await dispatchSettled(20)
+    await waitFor(() => {
+      expect(client.getBestScore).toHaveBeenCalledTimes(5)
+    })
+    await waitFor(() => {
+      expect(h.result.current.startBest).toBe(5)
+    })
+  })
+
+  // C1a, the reviewer's counterexample verbatim: a 3-point run settling
+  // while a 100-point save is pending does NOT clear the 100 mark — only
+  // the 100's own settlement does.
+  it('a 3-point run settling while a 100-point save is pending does NOT clear the 100 mark', async () => {
+    const client = makeClient()
+    client.getBestScore
+      .mockResolvedValueOnce({ bestScore: 5 }) // initial
+      .mockResolvedValueOnce({ bestScore: 5 }) // reset refresh after the 100-run: old score
+      .mockResolvedValueOnce({ bestScore: 5 }) // settle refresh (3-run): old score
+      .mockResolvedValueOnce({ bestScore: 5 }) // settle refresh (100-run): clears via (b)
+    const h = renderRunRecords(client)
+    await waitFor(() => {
+      expect(h.result.current.best.data).toEqual({ bestScore: 5 })
+    })
+
+    // A 100-point save is pending and its run is reset (superseded):
+    // the mark holds at 100, Start shows '—'.
+    h.set({ result: runResult(100, 'pending'), phase: 'finished' })
+    h.set({ result: null, phase: 'idle' })
+    await act(async () => {})
+    expect(h.result.current.startBest).toBeNull()
+
+    // A small 3-point run's save settles in the window: 3 < 100 — the
+    // mark must survive.
+    await dispatchSettled(3)
+    await waitFor(() => {
+      expect(client.getBestScore).toHaveBeenCalledTimes(3)
+    })
+    await act(async () => {})
+    expect(h.result.current.startBest).toBeNull()
+    act(() => h.result.current.captureBaseline())
+    expect(h.result.current.baseline).toEqual({ status: 'unknown' })
+
+    // The 100's own settlement satisfies the mark (100 <= 100) and the
+    // refreshed resolved best clears it via (b).
+    await dispatchSettled(100)
     await waitFor(() => {
       expect(client.getBestScore).toHaveBeenCalledTimes(4)
     })
@@ -641,17 +698,19 @@ describe('useRunRecords', () => {
     expect(h.result.current.baseline).toEqual({ status: 'unknown' })
   })
 
-  // Fix-round regression: the reset re-baselines the judgment at the
-  // PREVIOUSLY rendered object, so a fresh qualifying resolution landing
-  // in the SAME committed render as the reset is still judged — even
-  // though the reset's own best-effort refresh then FAILS.
-  it('a qualifying resolution landing in the reset render clears the mark even though the reset refresh fails', async () => {
+  // Fix-round regression, restated under C1a: the reset re-baselines the
+  // judgment at the PREVIOUSLY rendered object, but a held qualifying
+  // resolution racing the reset refresh LOSES to the generation guard —
+  // so the mark survives the reset render, a SMALLER run's settle must
+  // not satisfy it, and only the MARKED run's own settle clears it.
+  it('a held resolution racing a failing reset refresh keeps the mark; only the marked run settle clears it', async () => {
     const client = makeClient()
     client.getBestScore.mockResolvedValueOnce({ bestScore: 5 }) // initial
     const settleGet = deferred<BestScoreResponse>()
     client.getBestScore.mockImplementationOnce(() => settleGet.promise) // settle report refresh: HELD
     client.getBestScore.mockRejectedValueOnce(new Error('offline')) // reset refresh FAILS
-    client.getBestScore.mockResolvedValueOnce({ bestScore: 7 }) // run 2 settle refresh: 7 < 25
+    client.getBestScore.mockResolvedValueOnce({ bestScore: 7 }) // 4-run settle refresh: 7 < 25
+    client.getBestScore.mockResolvedValueOnce({ bestScore: 7 }) // marked-run settle refresh: clears
     const h = renderRunRecords(client)
     await waitFor(() => {
       expect(h.result.current.best.data).toEqual({ bestScore: 5 })
@@ -670,18 +729,29 @@ describe('useRunRecords', () => {
       queueMicrotask(() => h.set({ result: null, phase: 'idle' }))
     })
 
-    // The reset's own refresh fails — it must not resurrect anything:
-    // the 30 that landed with the reset already cleared the mark (30 ≥ 25).
+    // The reset's own refresh fails, and the held 30 lost the generation
+    // race against it — it never lands as data, so the 25 mark SURVIVES.
     await waitFor(() => {
       expect(h.result.current.best.error).toBeInstanceOf(Error)
     })
-    // Proof the mark is gone: a later ORDINARY settle (7 < 25, observed)
-    // is trusted again.
+    expect(h.result.current.startBest).toBeNull()
+
+    // A smaller run (4) saves and settles in the window: its settle must
+    // NOT satisfy the 25 mark (C1a), and the refreshed 7 < 25 keeps it.
     h.set({ result: runResult(4, 'pending'), phase: 'finished' })
     h.set({ result: runResult(4, 'saved'), phase: 'finished' })
     await dispatchSettled(4)
     await waitFor(() => {
       expect(client.getBestScore).toHaveBeenCalledTimes(4)
+    })
+    await act(async () => {})
+    expect(h.result.current.startBest).toBeNull()
+
+    // The MARKED run's own settle satisfies the mark (25 <= 25): the
+    // next resolved best clears via (b).
+    await dispatchSettled(25)
+    await waitFor(() => {
+      expect(client.getBestScore).toHaveBeenCalledTimes(5)
     })
     await waitFor(() => {
       expect(h.result.current.startBest).toBe(7)
@@ -725,11 +795,11 @@ describe('useRunRecords', () => {
     act(() => h.result.current.captureBaseline())
     expect(h.result.current.baseline).toEqual({ status: 'unknown' })
 
-    // The raised mark is still live: an observed settle whose refresh
-    // reaches 25 clears it via (a).
+    // The raised mark is still live: an observed settle OF THE MARKED
+    // RUN (25 <= 25, C1a) whose refresh reaches 25 clears it via (a).
     h.set({ result: runResult(4, 'pending'), phase: 'finished' })
     h.set({ result: runResult(4, 'saved'), phase: 'finished' })
-    await dispatchSettled(4)
+    await dispatchSettled(25)
     await waitFor(() => {
       expect(client.getBestScore).toHaveBeenCalledTimes(4)
     })
@@ -957,7 +1027,8 @@ describe('useRunRecords', () => {
         .mockResolvedValueOnce({ bestScore: 5 }) // initial
         .mockResolvedValueOnce({ bestScore: 5 }) // reset refresh: old score
         .mockResolvedValueOnce({ bestScore: 5 }) // entry refresh BEFORE fallback: old score
-        .mockResolvedValueOnce({ bestScore: 8 }) // entry refresh AFTER fallback
+        .mockResolvedValueOnce({ bestScore: 8 }) // FALLBACK refresh (C1c): clears
+        .mockResolvedValueOnce({ bestScore: 8 }) // entry refresh AFTER the fallback
       const h = renderRunRecords(client)
       await act(async () => {})
       expect(h.result.current.best.data).toEqual({ bestScore: 5 })
@@ -984,6 +1055,38 @@ describe('useRunRecords', () => {
       await act(async () => {}) // entry refresh resolves 8
       await act(async () => {}) // judgment settles through
       expect(h.result.current.startBest).toBe(8)
+    })
+
+    // C1c: the fallback TRIGGERS the mark's refresh itself — a lost
+    // settle event means the settle-driven refresh never ran, so without
+    // this the settled flag would wait for an unrelated fetch to judge.
+    it('the fallback fires the refresh: the settled mark judges its own refreshed best', async () => {
+      vi.useFakeTimers()
+      const client = makeClient()
+      client.getBestScore
+        .mockResolvedValueOnce({ bestScore: 5 }) // initial
+        .mockResolvedValueOnce({ bestScore: 5 }) // reset refresh: old score
+        .mockResolvedValueOnce({ bestScore: 7 }) // FALLBACK refresh
+      const h = renderRunRecords(client)
+      await act(async () => {})
+
+      h.set({ result: runResult(20, 'pending'), phase: 'finished' })
+      h.set({ result: null, phase: 'idle' })
+      await act(async () => {}) // reset refresh resolves (old 5)
+      expect(h.result.current.startBest).toBeNull()
+      expect(client.getBestScore).toHaveBeenCalledTimes(2)
+
+      act(() => {
+        vi.advanceTimersByTime(SETTLE_FALLBACK_MS + 1000)
+      })
+      // The refresh was triggered BY the fallback (3rd call); its
+      // resolved 7 (< 20) clears via (b) — settled observed.
+      await act(async () => {})
+      await act(async () => {})
+      expect(client.getBestScore).toHaveBeenCalledTimes(3)
+      expect(h.result.current.startBest).toBe(7)
+      act(() => h.result.current.captureBaseline())
+      expect(h.result.current.baseline).toEqual({ status: 'known', value: 7 })
     })
 
     it('a settle observed before the fallback clears immediately on the next resolved best', async () => {

@@ -53,9 +53,12 @@ export interface UseRunRecordsResult {
      * independent of the displayed result (R40) — a replayed run's save
      * never reaches the session adapter. Clearing the settle-pending mark
      * requires this observation (or the bounded fallback) so Start can
-     * trust the next resolved best. Pilots either call this directly
-     * (Circuit Hacker) or dispatch `cetus:score-settled` from the wrapped
-     * submitter (Snake, Mine Grid — this hook listens for that event).
+     * trust the next resolved best. A settle only SATISFIES the mark when
+     * its score reaches the marked threshold (C1a) — a settle from a
+     * different, smaller run must not clear a bigger pending save. Pilots
+     * report through `cetus:score-settled` (Snake, Mine Grid via the
+     * wrapped submitter; Circuit Hacker from init after saveGameScore
+     * settles — this hook listens for that event).
      */
     notifySettled(score: number): void
 }
@@ -143,15 +146,20 @@ export function useRunRecords(
     const recordDisplay = (finished: GameSessionResult | null) =>
         resolveRecordDisplay(baseline, finished)
 
-    // R40 settle intake: flip the mark's settled flag (any observed settle
-    // counts — the ruling clears via (b) with any later resolved best)
-    // and refresh the authoritative records (the POST just resolved, so
-    // the best may have changed — this is also the only settle-driven
-    // refresh for a normally displayed run).
+    // R40 settle intake (C1a): flip the mark's settled flag ONLY when the
+    // settling score reaches the marked threshold — a settle from a
+    // different, smaller run must not clear a bigger pending save (100
+    // pending, a replayed 3-run settles: the mark stays). The threshold
+    // comparison is `<=` on the mark: the mark's own score satisfies it.
+    // The authoritative records still refresh on EVERY settle (the POST
+    // just resolved, so the best may have changed — this is also the only
+    // settle-driven refresh for a normally displayed run).
     const notifySettled = useCallback(
-        (_score: number) => {
+        (score: number) => {
             setSettlePending(current =>
-                current === null || current.settled
+                current === null ||
+                current.settled ||
+                current.pendingScore > score
                     ? current
                     : { ...current, settled: true }
             )
@@ -177,9 +185,12 @@ export function useRunRecords(
         }
     }, [gameId, notifySettled])
 
-    // Bounded fallback: an unobserved settle becomes settled after
-    // SETTLE_FALLBACK_MS so Start cannot show '—' forever. Re-armed on
-    // every new unsettled mark (a replay resets `settled`).
+    // Bounded fallback (C1c): an unobserved settle becomes settled after
+    // SETTLE_FALLBACK_MS so Start cannot show '—' forever — and the mark's
+    // refresh is TRIGGERED here too (a lost event means the settle-driven
+    // refresh never ran; without this the settled flag would wait for an
+    // unrelated fetch to judge against). Re-armed on every new unsettled
+    // mark (a replay resets `settled`).
     useEffect(() => {
         if (settlePending === null || settlePending.settled) {
             return
@@ -190,11 +201,12 @@ export function useRunRecords(
                     ? current
                     : { ...current, settled: true }
             )
+            refreshAll()
         }, SETTLE_FALLBACK_MS)
         return () => {
             window.clearTimeout(timer)
         }
-    }, [settlePending])
+    }, [settlePending, refreshAll])
 
     // ONE ordered lifecycle effect over the committed snapshot: the
     // PREVIOUS committed snapshot is kept in prevRef (updated at the END

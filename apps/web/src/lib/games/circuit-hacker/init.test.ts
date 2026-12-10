@@ -103,6 +103,7 @@ vi.mock('./renderer', async importOriginal => {
 import { CELL_SIZE, initializeCircuitHackerGame } from './init'
 import { setupPixiJS } from './renderer'
 import { GameID } from '@cetus/shared/games'
+import { SCORE_SETTLED_EVENT } from '@/lib/services/scoreSettled'
 import { computeFinalScore } from '@cetus/games/circuit-hacker/utils'
 import { solveGameForTest } from '@cetus/games/circuit-hacker/test-utils'
 
@@ -436,6 +437,80 @@ describe('initializeCircuitHackerGame', () => {
             saveStatus: 'saved',
             runToken: pendingOutcome.runToken,
         })
+        handle.cleanup()
+    })
+
+    it('still dispatches cetus:score-settled for a SUPERSEDED run\u2019s save (C1b)', async () => {
+        const deliverSuccess = mockDeferredSave()
+        const settled = vi.fn()
+        const onSettled = (event: Event) => {
+            settled((event as CustomEvent).detail)
+        }
+        window.addEventListener(SCORE_SETTLED_EVENT, onSettled)
+        const container = setupDom()
+        const handle = await initializeCircuitHackerGame(container, {
+            onTimeUpdate: vi.fn(),
+            onRotation: vi.fn(),
+            onStart: vi.fn(),
+            onEnd: vi.fn(),
+        })
+        await handle.start('easy')
+        solveGameForTest(handle.getGame()!)
+        await vi.runAllTimersAsync()
+
+        const savedScore = saveGameScore.mock.calls[0][1]
+        const opts = saveGameScore.mock.calls[0][5] as {
+            isStale: () => boolean
+        }
+
+        // A new run starts before the save settles: the old run's result
+        // and reward callbacks are isStale-suppressed — but the SETTLE
+        // itself must stay observable (C1b): the shell's useRunRecords
+        // clears its pending mark from it (display-only; toasts stay
+        // suppressed).
+        await handle.start('easy')
+        expect(opts.isStale()).toBe(true)
+        deliverSuccess()
+        await vi.runAllTimersAsync()
+
+        expect(settled).toHaveBeenCalledTimes(1)
+        expect(settled.mock.calls[0][0]).toEqual({
+            gameId: GameID.CIRCUIT_HACKER,
+            score: savedScore,
+        })
+        window.removeEventListener(SCORE_SETTLED_EVENT, onSettled)
+        handle.cleanup()
+    })
+
+    it('dispatches cetus:score-settled when the save THROWS (C1b)', async () => {
+        saveGameScore.mockRejectedValueOnce(new Error('network down'))
+        const settled = vi.fn()
+        const onSettled = (event: Event) => {
+            settled((event as CustomEvent).detail)
+        }
+        window.addEventListener(SCORE_SETTLED_EVENT, onSettled)
+        const consoleError = vi
+            .spyOn(console, 'error')
+            .mockImplementation(() => {})
+        const container = setupDom()
+        const handle = await initializeCircuitHackerGame(container, {
+            onTimeUpdate: vi.fn(),
+            onRotation: vi.fn(),
+            onStart: vi.fn(),
+            onEnd: vi.fn(),
+        })
+        await handle.start('easy')
+        solveGameForTest(handle.getGame()!)
+        await vi.runAllTimersAsync()
+
+        const savedScore = saveGameScore.mock.calls[0][1]
+        expect(settled).toHaveBeenCalledTimes(1)
+        expect(settled.mock.calls[0][0]).toEqual({
+            gameId: GameID.CIRCUIT_HACKER,
+            score: savedScore,
+        })
+        window.removeEventListener(SCORE_SETTLED_EVENT, onSettled)
+        consoleError.mockRestore()
         handle.cleanup()
     })
 
