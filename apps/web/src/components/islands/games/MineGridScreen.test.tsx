@@ -612,7 +612,7 @@ describe('MineGridScreen', () => {
     expect(details[0].querySelector('summary')).toHaveTextContent('Rules')
     expect(details[0]).toHaveAttribute('open')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
     await waitFor(() => {
       expect(sheetDialog().open).toBe(false)
       // Still running — never paused, so back needs no resume.
@@ -698,7 +698,7 @@ describe('MineGridScreen', () => {
     expect(
       screen.queryByText('Time keeps running while this sheet is open.')
     ).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
     })
@@ -716,7 +716,7 @@ describe('MineGridScreen', () => {
     expect(
       screen.getByText('Time keeps running while this sheet is open.')
     ).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
     await waitFor(() => {
       expect(sheetDialog().open).toBe(false)
     })
@@ -918,9 +918,9 @@ describe('MineGridScreen', () => {
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
     })
-    expect(screen.getByRole('button', { name: 'Back' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Got it' })).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
     })

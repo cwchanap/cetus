@@ -355,7 +355,9 @@ dialog[data-game-sheet]::backdrop {
   border-top: 1px solid var(--cetus-hairline);
 }
 
-/* Help sheet: collapsible sections (native details/summary) */
+/* Help sheet: collapsible sections (native details/summary). P2, mockup
+   D: Inter 15px sentence-case summaries with a right-aligned +/–
+   indicator (the native marker is hidden; open shows an accent –). */
 .std-help {
   margin-top: 14px;
   border-top: 1px solid var(--cetus-hairline);
@@ -366,12 +368,30 @@ dialog[data-game-sheet]::backdrop {
 }
 
 .std-help summary {
-  padding: 11px 0;
+  list-style: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 0;
   cursor: pointer;
-  font: 500 11px/1.4 var(--font-mono);
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  font: 500 15px/1.4 var(--font-sans);
   color: var(--cetus-ink);
+}
+
+.std-help summary::-webkit-details-marker {
+  display: none;
+}
+
+.std-help summary::after {
+  content: '+';
+  font: 400 18px/1 var(--font-mono);
+  color: var(--cetus-ink-muted);
+}
+
+.std-help details[open] summary::after {
+  content: '–';
+  color: var(--cetus-accent);
 }
 
 .std-help-content {

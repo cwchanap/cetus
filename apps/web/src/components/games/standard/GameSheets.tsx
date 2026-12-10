@@ -553,8 +553,9 @@ export interface HelpSheetProps {
 
 /**
  * Help content: pure information — collapsible native details/summary
- * sections (the first one starts expanded) and a Back action. No game
- * actions beyond Back.
+ * sections (the first one starts expanded, P2 sentence-case summaries with
+ * a right-aligned +/– indicator) and a close action ("Got it", mockup D).
+ * No game actions beyond closing.
  */
 export function HelpSheet(props: HelpSheetProps): JSX.Element {
   const { sections, note, onBack } = props
@@ -577,7 +578,7 @@ export function HelpSheet(props: HelpSheetProps): JSX.Element {
           className="w-full"
           onClick={onBack}
         >
-          Back
+          Got it
         </Button>
       </div>
     </div>

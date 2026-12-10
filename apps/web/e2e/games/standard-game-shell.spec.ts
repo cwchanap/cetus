@@ -2767,10 +2767,10 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         await shell.expectBoardFocused()
 
         // Help from the live board (nonpausable — the preset keeps
-        // running) and put focus on its Back button.
+        // running) and put focus on its close ("Got it") button.
         await shell.openHelpFromTools()
         await shell.expectHeadingFocused()
-        await shell.sheet.getByRole('button', { name: 'Back' }).focus()
+        await shell.sheet.getByRole('button', { name: 'Got it' }).focus()
 
         // Burn the preset down to its final seconds BEFORE the reward
         // opens: the reward must still be within its 5 s auto-dismiss

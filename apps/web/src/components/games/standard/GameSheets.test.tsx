@@ -618,12 +618,12 @@ describe('HelpSheet', () => {
     expect(screen.getByText(/time keeps running/)).toBeInTheDocument()
   })
 
-  it('wires Back and renders no game actions', () => {
+  it('wires the Got it close action and renders no game actions', () => {
     const props = helpProps()
     render(<HelpSheet {...props} />)
-    const back = screen.getByRole('button', { name: 'Back' })
+    const close = screen.getByRole('button', { name: 'Got it' })
     expect(document.querySelectorAll('button')).toHaveLength(1)
-    fireEvent.click(back)
+    fireEvent.click(close)
     expect(props.onBack).toHaveBeenCalledTimes(1)
   })
 })

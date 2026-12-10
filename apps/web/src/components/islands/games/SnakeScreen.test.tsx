@@ -467,7 +467,7 @@ describe('SnakeScreen', () => {
       screen.getByRole('heading', { level: 2, name: 'How to play' })
     ).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
 
     await waitFor(() => {
       expect(sheetDialog().open).toBe(false)
@@ -524,7 +524,7 @@ describe('SnakeScreen', () => {
     expect(details[2].querySelector('summary')).toHaveTextContent('Controls')
     expect(details[2]).not.toHaveAttribute('open')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
 
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
@@ -553,7 +553,7 @@ describe('SnakeScreen', () => {
     expect(sheetDialog().open).toBe(true)
     expect(stubGame.getState().isPaused).toBe(true)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
 
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')

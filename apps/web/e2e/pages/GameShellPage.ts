@@ -281,10 +281,11 @@ export class GameShellPage {
         await this.expectSheet('How to play')
     }
 
-    /** Help sheet Back action — the caller asserts the landing state. */
+    /** Help sheet close action (P2: reads "Got it") — the caller asserts
+     * the landing state. */
     async helpBack() {
         await this.sheet
-            .getByRole('button', { name: 'Back', exact: true })
+            .getByRole('button', { name: 'Got it', exact: true })
             .click()
     }
 
@@ -307,7 +308,9 @@ export class GameShellPage {
 
     /** Records sheet Back action — the caller asserts the landing state. */
     async recordsBack() {
-        await this.helpBack()
+        await this.sheet
+            .getByRole('button', { name: 'Back', exact: true })
+            .click()
     }
 
     /** The Personal best value cell of the open Records sheet. */
