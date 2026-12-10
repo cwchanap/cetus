@@ -18,6 +18,7 @@ import {
   RecordsSheet,
   ResultsSheet,
   SaveStatusLine,
+  StartEyebrow,
   StartSheet,
   type HelpSection,
 } from '@/components/games/standard/GameSheets'
@@ -370,8 +371,6 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
           <StartSheet
             gameTitle="Snake"
             rules={SNAKE_RULES}
-            // Freshness-checked by the hook: known value or '—'.
-            best={startBest === null ? '—' : String(startBest)}
             onStart={handleStart}
             startDisabled={session === null}
             onHelp={() => send({ type: 'openHelp' })}
@@ -508,6 +507,11 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
         open={sheet !== null}
         sheet={sheet ?? 'start'}
         title={sheetTitle}
+        eyebrow={
+          sheet === 'start' ? (
+            <StartEyebrow best={startBest === null ? '—' : String(startBest)} />
+          ) : undefined
+        }
         mandatory={sheet === 'start' || sheet === 'results'}
         onDismiss={
           sheet === 'pause' || sheet === 'help' || sheet === 'records'

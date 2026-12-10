@@ -24,6 +24,7 @@ import {
   ResultsSheet,
   SaveStatusLine,
   SegmentedOption,
+  StartEyebrow,
   StartSheet,
   type HelpSection,
 } from '@/components/games/standard/GameSheets'
@@ -439,8 +440,6 @@ export default function CircuitHackerScreen({
           <StartSheet
             gameTitle="Circuit Hacker"
             rules={CIRCUIT_RULES}
-            // Freshness-checked by the hook: known value or '—'.
-            best={startBest === null ? '—' : String(startBest)}
             option={
               <SegmentedOption
                 label="Difficulty"
@@ -664,6 +663,11 @@ export default function CircuitHackerScreen({
         open={sheet !== null}
         sheet={sheet ?? 'start'}
         title={sheetTitle}
+        eyebrow={
+          sheet === 'start' ? (
+            <StartEyebrow best={startBest === null ? '—' : String(startBest)} />
+          ) : undefined
+        }
         mandatory={sheet === 'start' || sheet === 'results'}
         onDismiss={
           sheet === 'help' || sheet === 'records'

@@ -15,6 +15,7 @@ import {
   ResultsSheet,
   SaveStatusLine,
   SegmentedOption,
+  StartEyebrow,
   StartSheet,
   type HelpSheetProps,
   type PauseSheetProps,
@@ -49,10 +50,12 @@ describe('StartSheet', () => {
     } satisfies StartSheetProps
   }
 
-  it('renders the label, the three rules and Start', () => {
+  it('renders the three rules and Start', () => {
     const props = startProps()
     render(<StartSheet {...props} />)
-    expect(screen.getByText('Before you play')).toBeInTheDocument()
+    // P1: the kicker row moved OUT of the body — the island renders it
+    // through GameSheet's eyebrow slot above the heading (StartEyebrow).
+    expect(screen.queryByText('Before you play')).not.toBeInTheDocument()
     expect(screen.getByText('01')).toBeInTheDocument()
     expect(screen.getByText('02')).toBeInTheDocument()
     expect(screen.getByText('03')).toBeInTheDocument()
@@ -66,13 +69,8 @@ describe('StartSheet', () => {
     expect(props.onStart).toHaveBeenCalledTimes(1)
   })
 
-  it('renders best and the single option when supplied', () => {
-    render(
-      <StartSheet
-        {...startProps({ best: '2 140', option: <div>Difficulty</div> })}
-      />
-    )
-    expect(screen.getByText(/Best · 2 140/)).toBeInTheDocument()
+  it('renders the single option when supplied', () => {
+    render(<StartSheet {...startProps({ option: <div>Difficulty</div> })} />)
     expect(screen.getByText('Difficulty')).toBeInTheDocument()
   })
 
@@ -210,6 +208,21 @@ describe('SegmentedOption', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Easy · 8×8' }))
     expect(onChange).not.toHaveBeenCalled()
     expect(screen.getByRole('radio', { name: 'Medium · 10×10' })).toBeChecked()
+  })
+})
+
+describe('StartEyebrow', () => {
+  it('renders the kicker and the Best value — the P1 row above the heading', () => {
+    render(<StartEyebrow best="2 140" />)
+    const row = screen.getByText('Before you play').closest('.std-sheet-top')
+    expect(row).not.toBeNull()
+    expect(screen.getByText('Best · 2 140')).toBeInTheDocument()
+  })
+
+  it('renders the kicker alone when no best is supplied', () => {
+    render(<StartEyebrow />)
+    expect(screen.getByText('Before you play')).toBeInTheDocument()
+    expect(screen.queryByText(/Best ·/)).not.toBeInTheDocument()
   })
 })
 

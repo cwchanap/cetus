@@ -329,6 +329,18 @@ dialog[data-game-sheet]::backdrop {
   padding-top: 14px;
 }
 
+/* P1: the Start sheet's eyebrow row is a DIRECT child of .std-sheet
+   (GameSheet's slot above the focused heading) — unlike the in-content
+   .std-sheet-top rows it carries the dialog's own side padding, and the
+   heading under it keeps only the mockup's small gap. */
+.std-sheet > .std-sheet-top {
+  padding: 26px 26px 0;
+}
+
+.std-sheet > .std-sheet-top + .std-sheet-title {
+  padding-top: 8px;
+}
+
 .std-label {
   font: 500 9.5px/1.4 var(--font-mono);
   letter-spacing: 0.2em;
@@ -635,6 +647,17 @@ dialog[data-game-sheet] .std-actions a:not(.hover-glow-cyan):hover {
   .std-sheet-title {
     padding: 14px 20px 0;
     font-size: 26px;
+  }
+
+  /* P1: the eyebrow rides between the grab marker and the heading — the
+     grab's 10px bottom margin owns the vertical gap, the row only carries
+     the sheet's side padding. */
+  .std-sheet > .std-sheet-top {
+    padding: 0 20px;
+  }
+
+  .std-sheet > .std-sheet-top + .std-sheet-title {
+    padding-top: 8px;
   }
 
   .std-sheet-content {

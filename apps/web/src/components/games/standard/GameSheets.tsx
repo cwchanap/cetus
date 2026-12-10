@@ -33,8 +33,6 @@ export interface StartSheetProps {
   gameTitle: string
   /** Exactly 3 short rules. */
   rules: string[]
-  /** Known personal best or '—'; supplied later by the island. */
-  best?: ReactNode
   /** At most one Start option control. */
   option?: ReactNode
   onStart(): void
@@ -49,9 +47,11 @@ export interface StartSheetProps {
 
 export function StartSheet(props: StartSheetProps): JSX.Element {
   // gameTitle is not rendered here — GameSheet renders it as the heading.
+  // The "Before you play · Best" kicker row is NOT part of the body: the
+  // island renders it through GameSheet's eyebrow slot ABOVE the heading
+  // (P1, mockup A) via <StartEyebrow>.
   const {
     rules,
-    best,
     option,
     onStart,
     startDisabled,
@@ -65,10 +65,6 @@ export function StartSheet(props: StartSheetProps): JSX.Element {
 
   return (
     <div className="std-sheet-body">
-      <div className="std-sheet-top">
-        <span className="std-kicker">Before you play</span>
-        {best !== undefined && <span className="std-label">Best · {best}</span>}
-      </div>
       <ul className="std-rules">
         {rules.map((rule, index) => (
           <li key={index}>
@@ -152,6 +148,29 @@ export interface SegmentedOptionProps<T extends string> {
   value: T
   onChange(value: T): void
   disabled?: boolean
+}
+
+/**
+ * The Start sheet's eyebrow row (P1, mockup A): the "Before you play ·
+ * Best" kicker rendered ABOVE the focused heading through GameSheet's
+ * slot — never inside the scrollable content. The h2 stays the dialog's
+ * accessible name and the initial focus target (programmatic focus does
+ * not care about visual order).
+ */
+export interface StartEyebrowProps {
+  /** Known personal best or '—'; supplied by the island. */
+  best?: ReactNode
+}
+
+export function StartEyebrow(props: StartEyebrowProps): JSX.Element {
+  return (
+    <div className="std-sheet-top">
+      <span className="std-kicker">Before you play</span>
+      {props.best !== undefined && (
+        <span className="std-label">Best · {props.best}</span>
+      )}
+    </div>
+  )
 }
 
 /**
