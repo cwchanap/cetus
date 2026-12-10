@@ -698,6 +698,67 @@ describe('useRunRecords', () => {
     expect(h.result.current.baseline).toEqual({ status: 'unknown' })
   })
 
+  // Parked overlap variant (S1): the sheet's entry refresh FAILS and the
+  // Retry's below-threshold resolution lands in the SAME committed render
+  // as Back — leaving Records never arms rule (b), so the unobserved mark
+  // stays either way.
+  it('FAILED entry refresh + Retry resolving below threshold + Back in the same render keep the mark', async () => {
+    const client = makeClient()
+    client.getBestScore
+      .mockResolvedValueOnce({ bestScore: 5 }) // initial
+      .mockResolvedValueOnce({ bestScore: 5 }) // reset refresh: old score
+      .mockRejectedValueOnce(new Error('offline')) // entry refresh FAILS
+      .mockResolvedValueOnce({ bestScore: 7 }) // Retry: authoritative old 7
+      .mockResolvedValueOnce({ bestScore: 7 }) // settle refresh: clears via (b)
+    client.getLeaderboard.mockResolvedValue(boardResponse())
+    const h = renderRunRecords(client)
+    await waitFor(() => {
+      expect(h.result.current.best.data).toEqual({ bestScore: 5 })
+    })
+
+    h.set({ result: runResult(20, 'pending'), phase: 'finished' })
+    h.set({ result: null, phase: 'idle' })
+    await act(async () => {})
+    expect(h.result.current.startBest).toBeNull()
+
+    // Records entry; the entry refresh FAILS.
+    h.set({ recordsOpen: true })
+    await waitFor(() => {
+      expect(client.getBestScore).toHaveBeenCalledTimes(3)
+    })
+    await waitFor(() => {
+      expect(h.result.current.best.error).toBeInstanceOf(Error)
+    })
+
+    // One committed render carries BOTH the Retry's below-threshold
+    // resolution and Back (same queueMicrotask batching as the resolved
+    // variant above).
+    await act(async () => {
+      queueMicrotask(() => {
+        act(() => {
+          h.result.current.best.refresh()
+        })
+        queueMicrotask(() => h.set({ recordsOpen: false }))
+      })
+    })
+
+    // 7 < 20 and no settle was observed (Back disarms nothing): the mark
+    // survives.
+    expect(h.result.current.startBest).toBeNull()
+    act(() => h.result.current.captureBaseline())
+    expect(h.result.current.baseline).toEqual({ status: 'unknown' })
+
+    // The mark is still live: the marked run's own settle + a resolved
+    // best clear it via (b).
+    await dispatchSettled(20)
+    await waitFor(() => {
+      expect(client.getBestScore).toHaveBeenCalledTimes(5)
+    })
+    await waitFor(() => {
+      expect(h.result.current.startBest).toBe(7)
+    })
+  })
+
   // Fix-round regression, restated under C1a: the reset re-baselines the
   // judgment at the PREVIOUSLY rendered object, but a held qualifying
   // resolution racing the reset refresh LOSES to the generation guard —

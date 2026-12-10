@@ -67,8 +67,17 @@ export interface UseRunRecordsResult {
  * Bounded fallback (R40): a settle never observed (the window event lost,
  * an initializer without the reporting wrapper) is treated as settled
  * after this long, so Start cannot show '—' forever.
+ *
+ * 120s (not 30s): the fallback must only ever fire when the settle signal
+ * was LOST — a POST still in flight is not dead, and firing early would
+ * clear the pending mark on a stale best. 120s is far beyond any realistic
+ * save round-trip (the settle event dispatches the moment the fetch
+ * settles, success or failure), so a mark surviving this long really does
+ * mean the event never arrives; Start showing '—' for two minutes in that
+ * pathological window is the acceptable cost of never trusting a stale
+ * best.
  */
-export const SETTLE_FALLBACK_MS = 30_000
+export const SETTLE_FALLBACK_MS = 120_000
 
 /**
  * Shared run-records lifecycle for the standard game shell (HPA-1293):
