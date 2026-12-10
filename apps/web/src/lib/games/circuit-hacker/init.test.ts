@@ -657,6 +657,7 @@ describe('initializeCircuitHackerGame', () => {
         canvas.getBoundingClientRect = () =>
             ({ left: 0, top: 0, width: 240, height: 240 }) as DOMRect
         const destroy = vi.fn()
+        const pointerListenerSpy = vi.spyOn(canvas, 'addEventListener')
         vi.mocked(Application).mockImplementationOnce(function () {
             return {
                 init: vi.fn(() => initGate),
@@ -669,22 +670,36 @@ describe('initializeCircuitHackerGame', () => {
         const onStart = vi.fn()
         const onTimeUpdate = vi.fn()
         const onEnd = vi.fn()
+        const onRotation = vi.fn()
         const handle = await initializeCircuitHackerGame(container, {
             onTimeUpdate,
-            onRotation: vi.fn(),
+            onRotation,
             onStart,
             onEnd,
         })
         const started = handle.start('easy')
-        // Disposal while Pixi initialization is still pending.
+        // Disposal while Pixi initialization is still pending. setupPixiJS
+        // appends only after init resolves, so the real host is still empty.
         handle.cleanup()
+        expect(container.childElementCount).toBe(0)
         releaseInit()
         await started
 
         // The late renderer is destroyed, no game/timer/callbacks leak.
         expect(destroy).toHaveBeenCalled()
         expect(container.contains(canvas)).toBe(false)
+        expect(container.childElementCount).toBe(0)
         expect(handle.getGame()).toBeNull()
+        expect(
+            pointerListenerSpy.mock.calls.some(
+                ([type]) => type === 'pointerdown'
+            )
+        ).toBe(false)
+        canvas.dispatchEvent(
+            new MouseEvent('pointerdown', { clientX: 10, clientY: 10 })
+        )
+        expect(onRotation).not.toHaveBeenCalled()
+        expect(vi.getTimerCount()).toBe(0)
         vi.advanceTimersByTime(10_000)
         expect(onStart).not.toHaveBeenCalled()
         expect(onTimeUpdate).not.toHaveBeenCalled()
