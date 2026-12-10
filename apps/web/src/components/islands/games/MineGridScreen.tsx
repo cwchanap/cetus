@@ -20,6 +20,7 @@ import {
   ResultsSheet,
   SaveStatusLine,
   SegmentedOption,
+  StartEyebrow,
   StartSheet,
   type HelpSection,
 } from '@/components/games/standard/GameSheets'
@@ -383,8 +384,6 @@ export default function MineGridScreen({ signedIn }: { signedIn: boolean }) {
           <StartSheet
             gameTitle="Mine Grid"
             rules={MINE_GRID_RULES}
-            // Freshness-checked by the hook: known value or '—'.
-            best={startBest === null ? '—' : String(startBest)}
             option={
               <SegmentedOption
                 label="Difficulty"
@@ -605,6 +604,11 @@ export default function MineGridScreen({ signedIn }: { signedIn: boolean }) {
         open={sheet !== null}
         sheet={sheet ?? 'start'}
         title={sheetTitle}
+        eyebrow={
+          sheet === 'start' ? (
+            <StartEyebrow best={startBest === null ? '—' : String(startBest)} />
+          ) : undefined
+        }
         mandatory={sheet === 'start' || sheet === 'results'}
         onDismiss={
           sheet === 'help' || sheet === 'records'
