@@ -369,6 +369,36 @@ describe('StandardGameShell', () => {
     expect(grab).toContain('align-self: center')
   })
 
+  it('help summaries read Inter 15px sentence case with a +/– indicator (P2)', () => {
+    // Mockup D: Inter (sans) 15px sentence case, native marker hidden, a
+    // right-aligned mono + that flips to an accent en dash when open.
+    const summary = shellCss.match(/\.std-help summary\s*\{[^}]*\}/)?.[0]
+    if (!summary) {
+      throw new Error('.std-help summary rule missing')
+    }
+    expect(summary).toContain('font: 500 15px/1.4 var(--font-sans)')
+    expect(summary).not.toContain('text-transform')
+    expect(summary).toContain('justify-content: space-between')
+    expect(
+      shellCss.match(
+        /\.std-help summary::-webkit-details-marker\s*\{[^}]*\}/
+      )?.[0]
+    ).toContain('display: none')
+    const plus = shellCss.match(/\.std-help summary::after\s*\{[^}]*\}/)?.[0]
+    if (!plus) {
+      throw new Error('.std-help summary::after rule missing')
+    }
+    expect(plus).toContain("content: '+'")
+    const open = shellCss.match(
+      /\.std-help details\[open\] summary::after\s*\{[^}]*\}/
+    )?.[0]
+    if (!open) {
+      throw new Error('.std-help details[open] summary::after rule missing')
+    }
+    expect(open).toContain("content: '–'")
+    expect(open).toContain('var(--cetus-accent)')
+  })
+
   it('lets a long unbroken leaderboard name shrink and wrap (F8)', () => {
     // The name cell is a flex item in .std-rows > div: without min-width:0
     // it cannot shrink and pushes the score off-screen; without
