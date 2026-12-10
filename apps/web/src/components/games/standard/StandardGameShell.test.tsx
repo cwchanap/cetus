@@ -220,6 +220,54 @@ describe('StandardGameShell', () => {
     expect(stage?.getAttribute('style')).toContain('--std-below: 28px')
   })
 
+  it('quiets secondary sheet actions while keeping the shared primary Button (V4/R42)', () => {
+    // The shell's own class restrains every NON-primary action: primary
+    // buttons are exactly the shared Button's .hover-glow-cyan carriers.
+    const rule = shellCss.match(
+      /dialog\[data-game-sheet\] \.std-actions button:not\(\.hover-glow-cyan\)[^}]*\}/
+    )?.[0]
+    if (!rule) {
+      throw new Error('secondary-action quiet rule missing')
+    }
+    expect(rule).toContain('border-color: var(--cetus-hairline)')
+    expect(rule).toContain('color: var(--cetus-ink-muted)')
+    expect(rule).toContain('box-shadow: none')
+    // The anchor actions (All games, sign-in prompt) are covered too.
+    expect(shellCss).toContain(
+      'dialog[data-game-sheet] .std-actions a:not(.hover-glow-cyan)'
+    )
+  })
+
+  it('themes the board-host focus ring instead of the browser default (V5)', () => {
+    const rule = shellCss.match(/\.std-board-host:focus[^{]*\{[^}]*\}/)?.[0]
+    if (!rule) {
+      throw new Error('board-host focus rule missing')
+    }
+    expect(rule).toContain('outline')
+    expect(rule).toContain('var(--cetus-accent)')
+    // The browser's default outline is replaced, not just re-colored.
+    expect(rule).not.toContain('auto')
+  })
+
+  it('adds the phone grab handle and rounds the sheet bottom corners (V6)', () => {
+    // V6 is phone-only: the rounded bottom corners and the grab marker
+    // live in the max-width media block.
+    const phoneBlock = shellCss.match(
+      /@media \(max-width: 640px\) \{[\s\S]*\n\}\s*$/
+    )?.[0]
+    if (!phoneBlock) {
+      throw new Error('phone media block missing')
+    }
+    expect(phoneBlock).toContain('border-radius: 20px 20px 28px 28px')
+    expect(phoneBlock).toContain('.std-sheet::before')
+    const grab = phoneBlock.match(/\.std-sheet::before\s*\{[^}]*\}/)?.[0]
+    if (!grab) {
+      throw new Error('grab handle rule missing')
+    }
+    expect(grab).toContain('content:')
+    expect(grab).toContain('align-self: center')
+  })
+
   it('lets a long unbroken leaderboard name shrink and wrap (F8)', () => {
     // The name cell is a flex item in .std-rows > div: without min-width:0
     // it cannot shrink and pushes the score off-screen; without
