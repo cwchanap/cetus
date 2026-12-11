@@ -87,6 +87,21 @@ describe('UserDropdown island toggle behavior', () => {
     })
     expect(trigger).toHaveAttribute('aria-expanded', 'false')
   })
+
+  it('restores focus to the trigger when Escape closes from a menu link', async () => {
+    render(<UserDropdown user={user} />)
+    await openMenu()
+    screen.getByRole('link', { name: /Profile Settings/ }).focus()
+    await act(async () => {
+      fireEvent.keyDown(document, { key: 'Escape' })
+    })
+    const trigger = screen.getByRole('button', {
+      name: /Welcome, Commander Vale/,
+    })
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    // The closing menu becomes inert and cannot hold focus.
+    expect(trigger).toHaveFocus()
+  })
 })
 
 describe('UserDropdown island logout', () => {

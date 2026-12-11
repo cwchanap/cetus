@@ -187,6 +187,28 @@ describe('GameSheet', () => {
     expect(dialog.open).toBe(true)
   })
 
+  it('opens when the foreign dialog is removed instead of closed', async () => {
+    const foreign = document.createElement('dialog')
+    foreign.setAttribute('open', '')
+    document.body.append(foreign)
+
+    const { rerender } = render(<SheetHarness />)
+    const dialog = sheetDialog()
+    const showModal = vi.spyOn(dialog, 'showModal')
+
+    rerender(<SheetHarness open />)
+    expect(showModal).not.toHaveBeenCalled()
+    expect(dialog.open).toBe(false)
+
+    // A parent unmounting the reward dialog fires no 'close'; the deferred
+    // sheet must still open once the blocker leaves the document.
+    await act(async () => {
+      foreign.remove()
+    })
+    expect(showModal).toHaveBeenCalledTimes(1)
+    expect(dialog.open).toBe(true)
+  })
+
   it('abandons a pending deferral when open turns false again', () => {
     const foreign = document.createElement('dialog')
     foreign.setAttribute('open', '')
@@ -295,6 +317,22 @@ describe('GameSheet', () => {
         <>
           <button type="button">Help</button>
           <button type="button">Records</button>
+        </>
+      )
+      const { rerender } = render(
+        <SheetHarness open phase="idle" tools={tools} />
+      )
+      rerender(<SheetHarness open={false} phase="idle" tools={tools} />)
+      expect(screen.getByRole('button', { name: 'Help' })).toHaveFocus()
+    })
+
+    it('skips a disabled first tool when returning focus', () => {
+      const tools = (
+        <>
+          <button type="button" disabled>
+            Pause
+          </button>
+          <button type="button">Help</button>
         </>
       )
       const { rerender } = render(

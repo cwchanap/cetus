@@ -192,4 +192,22 @@ describe('StandardGameShell', () => {
     )
     expect(callbackRef).toHaveBeenCalledWith(host)
   })
+
+  it('runs a cleanup returned by a callback boardHostRef on unmount', () => {
+    const cleanup = vi.fn()
+    const callbackRef = vi.fn(() => cleanup)
+    const { unmount } = render(
+      <StandardGameShell
+        {...props({
+          boardHostRef: callbackRef as unknown as Ref<HTMLElement>,
+        })}
+      />
+    )
+    expect(callbackRef).toHaveBeenCalledWith(
+      document.getElementById('game-board')
+    )
+    expect(cleanup).not.toHaveBeenCalled()
+    unmount()
+    expect(cleanup).toHaveBeenCalledTimes(1)
+  })
 })

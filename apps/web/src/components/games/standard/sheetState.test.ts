@@ -224,9 +224,15 @@ describe('reduceSheet: finished', () => {
     })
 
     it('ignores finished when the session is not finished (e.g. reset already ran)', () => {
-        expect(
-            reduce(start, { type: 'finished' }, ctx({ status: 'idle' })).state
-        ).toBe(start)
+        // From board (not Start): the Start sheet alone would also reject
+        // finished, so only the board case pins the ctx.status guard.
+        const result = reduce(
+            board,
+            { type: 'finished' },
+            ctx({ status: 'idle' })
+        )
+        expect(result.state).toBe(board)
+        expect(result.effects).toEqual([])
     })
 })
 

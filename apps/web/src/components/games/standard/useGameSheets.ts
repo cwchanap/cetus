@@ -73,6 +73,20 @@ export function useGameSheets({
     })
 
     const send = useCallback((event: SheetEvent) => {
+        // Resume/back from Pause while the session is still paused: request
+        // the resume but keep Pause open until the session publishes
+        // running (reconciliation then closes it via a resume event with a
+        // running context). If resume() changes nothing, Pause stays up and
+        // the request can be retried instead of stranding a paused run
+        // behind a closed sheet.
+        if (
+            (event.type === 'resume' || event.type === 'back') &&
+            stateRef.current.sheet === 'pause' &&
+            ctxRef.current.status === 'paused'
+        ) {
+            resumeRef.current()
+            return
+        }
         const { state: next, effects } = reduceSheet(
             stateRef.current,
             event,

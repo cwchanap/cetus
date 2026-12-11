@@ -69,8 +69,8 @@ export function gameKicker(id: GameID, games: Game[] = GAMES): string {
  * never unmounted when a sheet opens. After the sheet dialog closes the
  * SHELL returns focus: to the board host during running/paused play (never
  * a toolbar button — arrow/WASD/P must work immediately), not at all while
- * another dialog (a reward) holds the top layer, and to the first tool
- * button otherwise.
+ * another dialog (a reward) holds the top layer, and to the first enabled
+ * tool button otherwise.
  */
 export function StandardGameShell({
   gameId,
@@ -97,7 +97,15 @@ export function StandardGameShell({
     (el: HTMLElement | null) => {
       hostRef.current = el
       if (typeof boardHostRef === 'function') {
-        boardHostRef(el)
+        const cleanup = boardHostRef(el)
+        // React 19: a callback ref may return a cleanup instead of being
+        // called with null on detach — preserve it (plus clearing hostRef).
+        if (el && typeof cleanup === 'function') {
+          return () => {
+            cleanup()
+            hostRef.current = null
+          }
+        }
       } else if (boardHostRef) {
         ;(boardHostRef as { current: HTMLElement | null }).current = el
       }
@@ -140,7 +148,7 @@ export function StandardGameShell({
         return
       }
       const firstTool = toolsRef.current?.querySelector<HTMLElement>(
-        'button, a, [tabindex]'
+        'button:not([disabled]), a, [tabindex]'
       )
       firstTool?.focus({ preventScroll: true })
     }
