@@ -630,9 +630,10 @@ export async function getUserRecentScores(
  *   the user genuinely has no unscoped rows for the game, and a number when a
  *   best score exists.
  * - `unavailable`: the `ensureGameScoresContextSchema` probe failed (the
- *   schema/capabilities could not be confirmed). This is a retryable state
- *   distinct from "no rows" so callers (notably `/api/scores/best`) can
- *   surface a coded 503 instead of silently reporting `null`/`0`.
+ *   schema/capabilities could not be confirmed) OR the best-score query
+ *   itself threw. This is a retryable state distinct from "no rows" so
+ *   callers (notably `/api/scores/best`) can surface a coded 503 instead
+ *   of silently reporting `null`/`0`.
  */
 export type UserBestScoreResult =
     | { status: 'ok'; bestScore: number | null }
@@ -642,10 +643,11 @@ export type UserBestScoreResult =
  * Get user's best score for a specific game.
  *
  * Returns a discriminated `UserBestScoreResult` so callers can distinguish a
- * failed score-context probe (`unavailable`) from a genuine absence of score
- * rows (`ok` with `bestScore: null`). Query-execution errors are still
- * swallowed to `ok`/`null` to preserve the existing graceful-degradation
- * behavior for transient read failures.
+ * failed score-context probe or query execution (`unavailable`) from a
+ * genuine absence of score rows (`ok` with `bestScore: null`). Query errors
+ * must NOT collapse to `ok`/`null`: a failed lookup is not evidence the
+ * player has no record (the start baseline would then misreport a later
+ * save as a first run / new best).
  */
 export async function getUserBestScore(
     userId: string,
@@ -681,7 +683,7 @@ export async function getUserBestScore(
             '[getUserBestScore] Database error:',
             sanitizeError(error)
         )
-        return { status: 'ok', bestScore: null }
+        return { status: 'unavailable', code: 'SCORE_CONTEXT_UNAVAILABLE' }
     }
 }
 
