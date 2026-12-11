@@ -17,10 +17,17 @@ const FIELD_PLATE_GAMES = new Set([
     '2048',
 ])
 
+// Standard shell pilots render the GameBar: no "Home" nav link — the CETUS
+// wordmark is the way home (href="/").
+const SHELL_GAMES = new Set(['snake'])
+
 test.describe('Game catalog navigation', () => {
     test('every specimen card on the homepage navigates to its game page', async ({
         page,
     }) => {
+        // 23 sequential page navigations through the dev server's on-demand
+        // compilation exceed the default 30s test timeout.
+        test.slow()
         for (const game of NAV_TARGETS) {
             await page.goto('/')
             // A specimen is an <a data-testid="specimen-card"> whose whole
@@ -40,6 +47,8 @@ test.describe('Game catalog navigation', () => {
     test('every game page has a working Home link back to the catalog', async ({
         page,
     }) => {
+        // Same 23-navigation loop as the specimen-card test above.
+        test.slow()
         for (const game of NAV_TARGETS) {
             await page.goto(game.url)
             if (FIELD_PLATE_GAMES.has(game.id)) {
@@ -53,6 +62,9 @@ test.describe('Game catalog navigation', () => {
                 await expect(page.locator('#field-sheet')).toBeHidden()
                 await page.getByRole('link', { name: '← Catalogue' }).click()
                 await expect(page).toHaveURL('/#games')
+            } else if (SHELL_GAMES.has(game.id)) {
+                await page.getByRole('link', { name: 'C CETUS' }).click()
+                await expect(page).toHaveURL('/')
             } else {
                 await page.getByRole('link', { name: 'Home' }).click()
                 await expect(page).toHaveURL('/')
