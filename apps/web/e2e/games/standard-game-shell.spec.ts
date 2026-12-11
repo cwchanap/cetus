@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Page, type Request } from '@playwright/test'
 import { signInTestUser } from '../helpers/test-auth'
 import { GameShellPage, requireBox } from '../pages/GameShellPage'
 
@@ -542,10 +542,13 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         // refresh re-runs the best fetch, and the personal-best cell
         // only reads 'No score yet' from resolved data. But the cell
         // also renders that text from CACHED data while the entry
-        // refresh is still in flight (loading), and the response event
-        // fires on headers before React applies the result — so the
-        // gate additionally waits for the entry refresh's body to
-        // finish and the network to idle (React applies the result in a
+        // refresh is still in flight (loading), and a response listener
+        // registered before the click can match the INITIAL lookup
+        // instead of the entry refresh — so the gate identifies the
+        // refresh as the first best request STARTED AFTER the Records
+        // click (an in-flight initial lookup finishing after the click
+        // cannot satisfy it), waits for its body to finish, and only
+        // then idles the network (React applies the result in a
         // microtask once the body lands — long before the 500ms idle
         // window elapses), and asserts the applied best is ERROR-FREE:
         // a failed refresh keeps the cached 'No score yet' cell but
@@ -553,16 +556,25 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         // then sees an error -> 'unknown'), so it must fail loudly
         // here instead of silently capturing an unknown baseline.
         // Test-only synchronization; production Start never waits.
-        const bestResponse = page.waitForResponse(
-            response =>
-                response.url().includes('/api/scores/best') && response.ok()
-        )
+        const bestRequests: Request[] = []
+        page.on('request', request => {
+            if (request.url().includes('/api/scores/best')) {
+                bestRequests.push(request)
+            }
+        })
+        const requestsBeforeRecords = bestRequests.length
         await shell.openRecordsFromSheet()
+        await expect
+            .poll(() => bestRequests.length, { timeout: 15000 })
+            .toBeGreaterThan(requestsBeforeRecords)
+        const entryResponse =
+            await bestRequests[requestsBeforeRecords].response()
+        expect(entryResponse?.ok(), 'Records entry best refresh').toBe(true)
+        await entryResponse?.finished()
+        await page.waitForLoadState('networkidle')
         await expect(shell.recordsBestValue()).toHaveText('No score yet', {
             timeout: 15000,
         })
-        await (await bestResponse).finished()
-        await page.waitForLoadState('networkidle')
         await expect(
             shell.sheet.getByText('Could not load your best score.')
         ).toHaveCount(0)
