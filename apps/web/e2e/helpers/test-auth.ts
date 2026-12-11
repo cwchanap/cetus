@@ -49,7 +49,7 @@ async function getDbClient() {
         // dev server holds the same file open, so writes from this process
         // need a busy timeout to survive brief cross-process lock contention.
         const client = libsql.createClient({
-            url: `file:${resolve(appRoot, 'db', 'db.sqlite')}`,
+            url: `file:${resolve(appRoot, 'db', 'e2e.sqlite')}`,
         })
         await client.execute('PRAGMA busy_timeout = 5000')
         cachedClient = client

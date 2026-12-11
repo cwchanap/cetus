@@ -42,7 +42,7 @@ bun run dev        # Runs database + web server in parallel (recommended)
 bun run db:dev     # Terminal 1: Start database (required for auth/scores)
 bun run web:dev    # Terminal 2: Start web server on localhost:4325
 ```
-The local database file is `apps/web/db/db.sqlite` (git-ignored). For E2E, `bun run e2e:db:init` (runs `apps/web/scripts/init-e2e-db.ts` from the web cwd) is the single canonical schema initializer — Better Auth migrations + `scripts/init-db.sql` + platform column backfill — and the Playwright `webServer` command runs it automatically before the dev server.
+The local database file is `apps/web/db/db.sqlite` (git-ignored) and is never touched by E2E. For E2E, `bun run e2e:db:init` (runs `apps/web/scripts/init-e2e-db.ts` from the web cwd) is the single canonical schema initializer — it wipes and recreates the dedicated `apps/web/db/e2e.sqlite` (Better Auth migrations + `scripts/init-db.sql` + platform column backfill), which the dev server (`E2E_FILE_DB=1`) and `e2e/helpers/test-auth.ts` both resolve — and the Playwright `webServer` command runs it automatically before the dev server.
 
 ### Environment Setup
 Required environment variables in `apps/web/.env` (the app lives in `apps/web`, so `.env` moved there from the repo root — never create one at the root):
