@@ -28,6 +28,11 @@ export function isEditableTarget(target: EventTarget | null): boolean {
  * handlers act instead), editable targets and button/anchor descendants act
  * on their own keys, and already-handled events must never be reinterpreted
  * as game input.
+ *
+ * Exception: controls marked `data-game-key-passthrough` (the DirectionPad
+ * buttons) let game keys through even though they are buttons — clicked or
+ * Tab-focused, they must not swallow arrow/WASD/P steering. Their own keys
+ * (Enter/Space) still block, via the button handler's preventDefault.
  */
 export function isGameKeyBlocked(event: KeyboardEvent): boolean {
     if (event.defaultPrevented) {
@@ -38,6 +43,12 @@ export function isGameKeyBlocked(event: KeyboardEvent): boolean {
     }
     if (isEditableTarget(event.target)) {
         return true
+    }
+    if (
+        event.target instanceof Element &&
+        event.target.closest('[data-game-key-passthrough]') !== null
+    ) {
+        return false
     }
     return (
         event.target instanceof Element &&

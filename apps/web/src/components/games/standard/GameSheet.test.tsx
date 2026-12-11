@@ -154,17 +154,35 @@ describe('GameSheet', () => {
     expect(onDismiss).toHaveBeenCalledTimes(1)
   })
 
-  it('reports onClosed when the dialog closes', () => {
+  it('reports onClosed when open turns false and the dialog closes', () => {
     const onClosed = vi.fn()
     const { rerender } = render(<SheetHarness open onClosed={onClosed} />)
-    act(() => {
-      sheetDialog().close()
-    })
-    expect(onClosed).toHaveBeenCalledTimes(1)
-    // The dialog is already closed, so syncing open={false} is a no-op and
-    // must not report a second close.
     rerender(<SheetHarness open={false} onClosed={onClosed} />)
+    expect(sheetDialog().open).toBe(false)
     expect(onClosed).toHaveBeenCalledTimes(1)
+  })
+
+  it('reopens when the dialog closes natively while still open (slipped Escape)', () => {
+    const onClosed = vi.fn()
+    render(<SheetHarness open onClosed={onClosed} />)
+    const dialog = sheetDialog()
+    const showModal = vi.spyOn(dialog, 'showModal')
+    // Simulate Chrome ignoring cancel's preventDefault: the native close
+    // lands while React state still says open.
+    act(() => {
+      dialog.close()
+    })
+    expect(showModal).toHaveBeenCalledTimes(1)
+    expect(dialog.open).toBe(true)
+    // The sheet never actually stayed closed, so nothing is reported.
+    expect(onClosed).not.toHaveBeenCalled()
+  })
+
+  it('marks mandatory sheets closedby="none" and leaves others unset', () => {
+    const { rerender } = render(<SheetHarness open mandatory />)
+    expect(sheetDialog()).toHaveAttribute('closedby', 'none')
+    rerender(<SheetHarness open mandatory={false} />)
+    expect(sheetDialog()).not.toHaveAttribute('closedby')
   })
 
   it('defers showModal while a foreign dialog is open, then opens on its close', () => {

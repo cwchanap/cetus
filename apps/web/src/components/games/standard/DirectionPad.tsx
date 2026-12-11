@@ -189,6 +189,11 @@ function PadButton<T extends string>({
     if (disabled) {
       return
     }
+    // Keep mouse/touch presses from moving focus onto the button: a focused
+    // button would otherwise swallow the game's arrow/WASD/P keys (see
+    // isGameKeyBlocked). Keyboard Tab focus still works, and the
+    // data-game-key-passthrough marker below lets game keys through there.
+    event.preventDefault()
     if (!beginPress({ type: 'pointer', pointerId: event.pointerId })) {
       return
     }
@@ -272,6 +277,7 @@ function PadButton<T extends string>({
     <button
       ref={buttonRef}
       type="button"
+      data-game-key-passthrough=""
       aria-label={label}
       aria-disabled={disabled || undefined}
       disabled={disabled}
