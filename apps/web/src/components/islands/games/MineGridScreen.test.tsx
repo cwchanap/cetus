@@ -9,6 +9,7 @@ import {
 } from 'vitest'
 import '@testing-library/jest-dom/vitest'
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -126,6 +127,15 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
   }
 
   cleanup(): void {}
+
+  // Counts EFFECTIVE starts only: BaseGame invokes this hook after its
+  // active guard, so a double start that the guard swallowed never
+  // reaches it (the S2 double-start test asserts on this counter).
+  onGameStartCount = 0
+
+  protected override onGameStart(): void {
+    this.onGameStartCount += 1
+  }
 }
 
 type WindowWithMineGridGame = Window & {
@@ -334,6 +344,29 @@ describe('MineGridScreen', () => {
     expect(stubGame.getState().isActive).toBe(true)
     expect(stubGame.getState().gameStarted).toBe(true)
     expect(container.querySelector('.std-board-host')).toHaveFocus()
+  })
+
+  it('a rapid double click on Start is accepted ONCE (S2: one accepted start per attempt)', async () => {
+    await renderReady()
+
+    // Both clicks land on the still-mounted Start button inside one
+    // batch (before the sheet-close commit) — the S2 re-entry guard must
+    // accept only the first, so the just-started run is never reset and
+    // started again.
+    const start = screen.getByRole('button', { name: 'Start' })
+    const clickOnce = () =>
+      start.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    act(() => {
+      clickOnce()
+      clickOnce()
+    })
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(stubGame.getState().isActive).toBe(true)
+    // S2: the re-entry guard accepted only the FIRST activation — the
+    // second (pre-commit) click never reset+started the run again.
+    expect(stubGame.onGameStartCount).toBe(1)
   })
 
   it('a thrown start keeps the Start sheet with a Retry that restarts cleanly', async () => {
@@ -579,7 +612,7 @@ describe('MineGridScreen', () => {
     expect(details[0].querySelector('summary')).toHaveTextContent('Rules')
     expect(details[0]).toHaveAttribute('open')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
     await waitFor(() => {
       expect(sheetDialog().open).toBe(false)
       // Still running — never paused, so back needs no resume.
@@ -665,7 +698,7 @@ describe('MineGridScreen', () => {
     expect(
       screen.queryByText('Time keeps running while this sheet is open.')
     ).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
     })
@@ -683,7 +716,7 @@ describe('MineGridScreen', () => {
     expect(
       screen.getByText('Time keeps running while this sheet is open.')
     ).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
     await waitFor(() => {
       expect(sheetDialog().open).toBe(false)
     })
@@ -855,8 +888,9 @@ describe('MineGridScreen', () => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
     await waitFor(() => {
-      expect(screen.getByText('Previous best: 120')).toBeInTheDocument()
+      expect(screen.getByText('Previous best')).toBeInTheDocument()
     })
+    expect(document.querySelector('.std-record-value')?.textContent).toBe('120')
     expect(screen.queryByText('New best')).not.toBeInTheDocument()
   })
 
@@ -884,9 +918,9 @@ describe('MineGridScreen', () => {
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
     })
-    expect(screen.getByRole('button', { name: 'Back' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Got it' })).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
     })

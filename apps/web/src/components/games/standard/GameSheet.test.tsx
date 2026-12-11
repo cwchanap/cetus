@@ -33,6 +33,7 @@ interface HarnessProps {
   phase?: 'idle' | 'running' | 'paused' | 'finished'
   mandatory?: boolean
   tools?: ReactNode
+  eyebrow?: ReactNode
   onDismiss?: () => void
   onClosed?: () => void
 }
@@ -44,6 +45,7 @@ function SheetHarness({
   phase = 'idle',
   mandatory = false,
   tools,
+  eyebrow,
   onDismiss,
   onClosed,
 }: HarnessProps) {
@@ -59,6 +61,7 @@ function SheetHarness({
       <GameSheet
         open={open}
         sheet={sheet}
+        eyebrow={eyebrow}
         title={
           sheet === 'pause'
             ? 'Paused'
@@ -77,6 +80,22 @@ function SheetHarness({
 }
 
 describe('GameSheet', () => {
+  it('P1: renders the eyebrow above the heading; the h2 stays the accessible name and the initial focus target', () => {
+    render(
+      <SheetHarness open eyebrow={<p data-testid="eyebrow">eyebrow row</p>} />
+    )
+    const dialog = sheetDialog()
+    const eyebrow = dialog.querySelector('[data-testid="eyebrow"]')
+    const heading = dialog.querySelector('.std-sheet-title')
+    expect(eyebrow).not.toBeNull()
+    expect(heading).not.toBeNull()
+    // Visual order: the eyebrow row precedes the focused heading...
+    expect(eyebrow?.nextElementSibling).toBe(heading)
+    // ...but the accessible name and the initial focus are still the h2.
+    expect(dialog).toHaveAccessibleName('Snake')
+    expect(heading).toHaveFocus()
+  })
+
   it('opens via showModal when open turns true and closes on false', () => {
     const { rerender } = render(<SheetHarness />)
     const dialog = sheetDialog()
@@ -594,7 +613,7 @@ describe('GameSheet', () => {
     })
 
     it('a reward closing while a game sheet is open does NOT move focus to the board (C4: the sheet owns focus)', async () => {
-      const { rerender } = render(<SheetHarness open phase="running" />)
+      render(<SheetHarness open phase="running" />)
       const reward = document.createElement('dialog')
       reward.tabIndex = -1
       reward.setAttribute('open', '')

@@ -1061,7 +1061,7 @@ test.describe('Circuit Hacker', () => {
         // Idle HUD: score 0, rotations 0, the default tier's full timer.
         await expect(page.locator('#circuit-hacker-score')).toHaveText('0')
         await expect(page.locator('#circuit-hacker-rotations')).toHaveText('0')
-        await expect(page.locator('#circuit-hacker-time')).toHaveText('03:00')
+        await expect(page.locator('#circuit-hacker-time')).toHaveText('180s')
         // Segmented difficulty replaces the legacy select; Medium (7 × 7)
         // is the default.
         await expect(page.getByRole('radio', { name: '7 × 7' })).toBeChecked()
@@ -1077,7 +1077,7 @@ test.describe('Circuit Hacker', () => {
         await expect(easyRadio).toBeEnabled()
         await startSheet.getByText('5 × 5', { exact: true }).click()
         await expect(easyRadio).toBeChecked()
-        await expect(page.locator('#circuit-hacker-time')).toHaveText('02:00')
+        await expect(page.locator('#circuit-hacker-time')).toHaveText('120s')
 
         // The Start button enables once the async initializer has mounted
         // (the island guards the pending async start itself).
@@ -1091,7 +1091,7 @@ test.describe('Circuit Hacker', () => {
         // Timer ticks off the initial value (easy = 120s) once the loop
         // is running.
         await expect(page.locator('#circuit-hacker-time')).not.toHaveText(
-            '02:00',
+            '120s',
             { timeout: 5000 }
         )
 

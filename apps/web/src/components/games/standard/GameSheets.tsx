@@ -33,8 +33,6 @@ export interface StartSheetProps {
   gameTitle: string
   /** Exactly 3 short rules. */
   rules: string[]
-  /** Known personal best or '—'; supplied later by the island. */
-  best?: ReactNode
   /** At most one Start option control. */
   option?: ReactNode
   onStart(): void
@@ -49,9 +47,11 @@ export interface StartSheetProps {
 
 export function StartSheet(props: StartSheetProps): JSX.Element {
   // gameTitle is not rendered here — GameSheet renders it as the heading.
+  // The "Before you play · Best" kicker row is NOT part of the body: the
+  // island renders it through GameSheet's eyebrow slot ABOVE the heading
+  // (P1, mockup A) via <StartEyebrow>.
   const {
     rules,
-    best,
     option,
     onStart,
     startDisabled,
@@ -65,10 +65,6 @@ export function StartSheet(props: StartSheetProps): JSX.Element {
 
   return (
     <div className="std-sheet-body">
-      <div className="std-sheet-top">
-        <span className="std-kicker">Before you play</span>
-        {best !== undefined && <span className="std-label">Best · {best}</span>}
-      </div>
       <ul className="std-rules">
         {rules.map((rule, index) => (
           <li key={index}>
@@ -152,6 +148,29 @@ export interface SegmentedOptionProps<T extends string> {
   value: T
   onChange(value: T): void
   disabled?: boolean
+}
+
+/**
+ * The Start sheet's eyebrow row (P1, mockup A): the "Before you play ·
+ * Best" kicker rendered ABOVE the focused heading through GameSheet's
+ * slot — never inside the scrollable content. The h2 stays the dialog's
+ * accessible name and the initial focus target (programmatic focus does
+ * not care about visual order).
+ */
+export interface StartEyebrowProps {
+  /** Known personal best or '—'; supplied by the island. */
+  best?: ReactNode
+}
+
+export function StartEyebrow(props: StartEyebrowProps): JSX.Element {
+  return (
+    <div className="std-sheet-top">
+      <span className="std-kicker">Before you play</span>
+      {props.best !== undefined && (
+        <span className="std-label">Best · {props.best}</span>
+      )}
+    </div>
+  )
 }
 
 /**
@@ -342,6 +361,7 @@ export interface ResultsSheetProps {
 
 export function ResultsSheet(props: ResultsSheetProps): JSX.Element {
   const {
+    outcome,
     score,
     stats,
     record,
@@ -353,15 +373,25 @@ export function ResultsSheet(props: ResultsSheetProps): JSX.Element {
 
   return (
     <div className="std-sheet-body">
-      <div className="std-sheet-top">
-        <span className="std-kicker">Run complete</span>
-        {record !== undefined && <span className="std-record">{record}</span>}
-      </div>
+      {/* V3: the kicker is dropped when it would repeat the outcome
+          heading right under it ("Run complete" twice); the New best
+          stamp lives in the score row's record block. */}
+      {outcome !== 'Run complete' && (
+        <div className="std-sheet-top">
+          <span className="std-kicker">Run complete</span>
+        </div>
+      )}
       <div className="std-score-row">
-        <span className="std-label">Score</span>
-        <span className="std-score-value" id="final-score">
-          {score}
-        </span>
+        {/* V3: the score is LEFT-GROUPED with its label; the previous
+            best (record) sits on the right as a muted label over a mono
+            value. */}
+        <div className="std-score-main">
+          <span className="std-label">Score</span>
+          <span className="std-score-value" id="final-score">
+            {score}
+          </span>
+        </div>
+        {record !== undefined && <div className="std-record">{record}</div>}
       </div>
       <dl className="std-rows">
         {stats.map(stat => (
@@ -420,9 +450,11 @@ export function ResultsSheet(props: ResultsSheetProps): JSX.Element {
 }
 
 /**
- * The uniform Results record line (HPA-1293): previous best from the
- * pre-run baseline plus the New best badge — the only record presentation
- * any pilot game renders.
+ * The uniform Results record line (HPA-1293): the previous best as a
+ * muted label over a mono value on the score row's right (V3) plus the
+ * New best badge — the only record presentation any pilot game renders.
+ * Magenta is reserved for the badge (V3): the previous best itself is
+ * muted.
  */
 export interface RecordLineProps {
   display: RecordDisplay
@@ -431,15 +463,16 @@ export interface RecordLineProps {
 
 export function RecordLine(props: RecordLineProps): JSX.Element | null {
   const { display } = props
-  const label =
+  const value =
     display.previousBestKind === 'known'
-      ? `Previous best: ${display.previousBest}`
+      ? String(display.previousBest ?? '—')
       : display.previousBestKind === 'none'
-        ? 'No previous best'
-        : 'Previous best: —'
+        ? 'None'
+        : '—'
   return (
     <>
-      {label}
+      <span className="std-label">Previous best</span>
+      <span className="std-record-value">{value}</span>
       {display.isNewBest && (
         // The run's score rides on the badge tooltip; the visible text is
         // fixed ("New best") so every pilot renders the same line.
@@ -520,8 +553,9 @@ export interface HelpSheetProps {
 
 /**
  * Help content: pure information — collapsible native details/summary
- * sections (the first one starts expanded) and a Back action. No game
- * actions beyond Back.
+ * sections (the first one starts expanded, P2 sentence-case summaries with
+ * a right-aligned +/– indicator) and a close action ("Got it", mockup D).
+ * No game actions beyond closing.
  */
 export function HelpSheet(props: HelpSheetProps): JSX.Element {
   const { sections, note, onBack } = props
@@ -544,7 +578,7 @@ export function HelpSheet(props: HelpSheetProps): JSX.Element {
           className="w-full"
           onClick={onBack}
         >
-          Back
+          Got it
         </Button>
       </div>
     </div>

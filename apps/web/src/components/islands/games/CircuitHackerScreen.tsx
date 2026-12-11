@@ -24,6 +24,7 @@ import {
   ResultsSheet,
   SaveStatusLine,
   SegmentedOption,
+  StartEyebrow,
   StartSheet,
   type HelpSection,
 } from '@/components/games/standard/GameSheets'
@@ -118,12 +119,6 @@ const CIRCUIT_HELP_SECTIONS: HelpSection[] = [
     ),
   },
 ]
-
-function formatTime(seconds: number): string {
-  return `${Math.floor(seconds / 60)
-    .toString()
-    .padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}`
-}
 
 function tierLabel(difficulty: Difficulty): string {
   const tier = DIFFICULTY_CONFIGS[difficulty]
@@ -439,8 +434,6 @@ export default function CircuitHackerScreen({
           <StartSheet
             gameTitle="Circuit Hacker"
             rules={CIRCUIT_RULES}
-            // Freshness-checked by the hook: known value or '—'.
-            best={startBest === null ? '—' : String(startBest)}
             option={
               <SegmentedOption
                 label="Difficulty"
@@ -631,7 +624,9 @@ export default function CircuitHackerScreen({
         },
         {
           label: 'Time',
-          value: formatTime(Math.ceil(snapshot.timeRemaining)),
+          // P4 (pilot mockups): the HUD timer reads seconds with a unit
+          // (e.g. 177s); the Results 'Time left' stat is already seconds.
+          value: `${Math.ceil(snapshot.timeRemaining)}s`,
           id: 'circuit-hacker-time',
         },
         {
@@ -664,6 +659,11 @@ export default function CircuitHackerScreen({
         open={sheet !== null}
         sheet={sheet ?? 'start'}
         title={sheetTitle}
+        eyebrow={
+          sheet === 'start' ? (
+            <StartEyebrow best={startBest === null ? '—' : String(startBest)} />
+          ) : undefined
+        }
         mandatory={sheet === 'start' || sheet === 'results'}
         onDismiss={
           sheet === 'help' || sheet === 'records'

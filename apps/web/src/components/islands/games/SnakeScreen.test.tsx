@@ -396,7 +396,7 @@ describe('SnakeScreen', () => {
     ).not.toBeInTheDocument()
   })
 
-  it('a rapid double click on Start leaves exactly one live run (C2: every attempt resets first)', async () => {
+  it('a rapid double click on Start is accepted ONCE (S2: one accepted start per attempt)', async () => {
     render(<SnakeScreen signedIn={false} />)
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
@@ -419,10 +419,11 @@ describe('SnakeScreen', () => {
     await waitFor(() => {
       expect(sheetDialog().open).toBe(false)
     })
-    // C2: EVERY start attempt resets first (not only recovery attempts),
-    // so the second attempt restarts the just-started run — onGameStart
-    // fires twice and exactly ONE run is live afterwards.
-    expect(stubGame.onGameStartCount).toBe(2)
+    // S2: the re-entry guard accepts only the FIRST activation — the
+    // second (pre-commit) click must not reset+start the just-started run
+    // again. Exactly one run is live afterwards. (The reset-before-every-
+    // attempt rule still holds for each ACCEPTED attempt.)
+    expect(stubGame.onGameStartCount).toBe(1)
     expect(stubGame.getState().isActive).toBe(true)
   })
 
@@ -466,7 +467,7 @@ describe('SnakeScreen', () => {
       screen.getByRole('heading', { level: 2, name: 'How to play' })
     ).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
 
     await waitFor(() => {
       expect(sheetDialog().open).toBe(false)
@@ -523,7 +524,7 @@ describe('SnakeScreen', () => {
     expect(details[2].querySelector('summary')).toHaveTextContent('Controls')
     expect(details[2]).not.toHaveAttribute('open')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
 
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
@@ -552,7 +553,7 @@ describe('SnakeScreen', () => {
     expect(sheetDialog().open).toBe(true)
     expect(stubGame.getState().isPaused).toBe(true)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
 
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')
@@ -1126,7 +1127,10 @@ describe('SnakeScreen', () => {
     await waitFor(() => {
       expect(screen.getByText('Score saved')).toBeInTheDocument()
     })
-    expect(screen.getByText('No previous best')).toBeInTheDocument()
+    expect(screen.getByText('Previous best')).toBeInTheDocument()
+    expect(document.querySelector('.std-record-value')?.textContent).toBe(
+      'None'
+    )
     expect(screen.getByText('New best')).toBeInTheDocument()
   })
 
@@ -1150,11 +1154,12 @@ describe('SnakeScreen', () => {
     await waitFor(() => {
       expect(screen.getByText('Score saved')).toBeInTheDocument()
     })
-    expect(screen.getByText('Previous best: 120')).toBeInTheDocument()
+    expect(screen.getByText('Previous best')).toBeInTheDocument()
+    expect(document.querySelector('.std-record-value')?.textContent).toBe('120')
     expect(screen.queryByText('New best')).not.toBeInTheDocument()
   })
 
-  it('guest run: Previous best: — and never New best', async () => {
+  it('guest run: value — and never New best', async () => {
     submitScoreMock.mockResolvedValueOnce({
       success: false,
       code: 'UNAUTHENTICATED',
@@ -1165,7 +1170,7 @@ describe('SnakeScreen', () => {
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
-    expect(screen.getByText('Previous best: —')).toBeInTheDocument()
+    expect(document.querySelector('.std-record-value')?.textContent).toBe('—')
     expect(screen.queryByText('New best')).not.toBeInTheDocument()
   })
 
@@ -1212,7 +1217,7 @@ describe('SnakeScreen', () => {
     })
     // The line keeps the pre-run unknown baseline even though the settle
     // refresh cleared the mark and returned a fresh best.
-    expect(screen.getByText('Previous best: —')).toBeInTheDocument()
+    expect(document.querySelector('.std-record-value')?.textContent).toBe('—')
     expect(screen.queryByText('New best')).not.toBeInTheDocument()
   })
 
@@ -1326,7 +1331,8 @@ describe('SnakeScreen', () => {
     // Let the settle refresh land: the hook updates, the line does not —
     // it keeps the immutable pre-run baseline.
     await act(async () => {})
-    expect(screen.getByText('Previous best: 5')).toBeInTheDocument()
+    expect(screen.getByText('Previous best')).toBeInTheDocument()
+    expect(document.querySelector('.std-record-value')?.textContent).toBe('5')
     expect(screen.getByText('New best')).toBeInTheDocument()
   })
 

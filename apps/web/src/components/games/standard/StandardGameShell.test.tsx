@@ -1,6 +1,6 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import { GameID } from '@cetus/shared/games'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import type { Ref, RefObject } from 'react'
@@ -32,6 +32,22 @@ function props(overrides: Partial<StandardGameShellProps> = {}) {
   }
 }
 
+/** Fake ResizeObserver collecting instances so tests can fire remeasures. */
+const observerInstances: { fire(): void }[] = []
+class FakeResizeObserver {
+  callback: ResizeObserverCallback
+  constructor(callback: ResizeObserverCallback) {
+    this.callback = callback
+    observerInstances.push(this)
+  }
+  observe(): void {}
+  unobserve(): void {}
+  disconnect(): void {}
+  fire(): void {
+    this.callback([], this as unknown as ResizeObserver)
+  }
+}
+
 describe('gameKicker', () => {
   it('composes the padded catalog number and depth zone', () => {
     expect(gameKicker(GameID.SNAKE)).toBe('N°·13 · Mid-water')
@@ -43,6 +59,12 @@ describe('gameKicker', () => {
 })
 
 describe('StandardGameShell', () => {
+  afterEach(() => {
+    observerInstances.length = 0
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
   it('renders the kicker, title, board host and optional slots', () => {
     render(
       <StandardGameShell
@@ -129,11 +151,43 @@ describe('StandardGameShell', () => {
       throw new Error('.std-board-host fallback rule missing')
     }
     expect(fallback).toContain('var(--std-board-max')
-    // No height clamp in the fallback: the board stays square by WIDTH
-    // (aspect-ratio follows) — a wide, short stage must never squash it
-    // non-square; the layout grows and the page scrolls vertically.
+    expect(fallback).toContain('aspect-ratio: 1')
+    // S4 fix: the --std-chrome viewport caps live ONLY in the non-CQ
+    // @supports not block — the base rule must not leak them into
+    // container-unit browsers (where the CQ sizing already fits the
+    // board and a cap would shrink it below the usable floor).
+    expect(fallback).not.toContain('--std-chrome')
     expect(fallback).not.toContain('max-height')
-    expect(fallback).not.toMatch(/[^-\w]height\s*:/)
+    expect(fallback).not.toContain('max-width')
+    // …and the caps carry the usable floor: on a short viewport they
+    // never drop below the ~288px usable board (100vh line + 100dvh
+    // override) — the PAGE scrolls vertically around a usable board
+    // instead of collapsing it; no overflow hiding.
+    const nonCq = shellCss.match(
+      /@supports\s*not\s*\(width:\s*1cqw\)\s*\{[\s\S]*?\n\}/
+    )?.[0]
+    if (!nonCq) {
+      throw new Error('@supports not (width: 1cqw) block missing')
+    }
+    for (const axis of ['max-height', 'max-width']) {
+      expect(nonCq).toContain(
+        `${axis}: max(288px, calc(100vh - 56px - var(--std-chrome, 0px)))`
+      )
+      expect(nonCq).toContain(
+        `${axis}: max(288px, calc(100dvh - 56px - var(--std-chrome, 0px)))`
+      )
+    }
+    // Exclusivity: strip ONLY the fallback block (same exact condition)
+    // and check the REST of the stylesheet — comments are not CSS
+    // references, so they are stripped too. No rule outside the block
+    // may consult --std-chrome: a cap added in another rule would
+    // re-bind the caps in container-unit browsers and regress the
+    // required scope.
+    const rest = shellCss
+      .replace(/@supports\s*not\s*\(width:\s*1cqw\)\s*\{[\s\S]*?\n\}/, '')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+    expect(rest).not.toContain('--std-chrome')
+    expect(rest).not.toMatch(/max-(?:width|height)\s*:[^;]*--std-chrome/)
     // Match and strip ONLY the container-units block, not every @supports.
     const containerQuery = shellCss.match(
       /@supports\s*\(width:\s*1cqw\)\s*\{[\s\S]*?\n\}/
@@ -142,6 +196,11 @@ describe('StandardGameShell', () => {
       throw new Error('@supports (width: 1cqw) block missing')
     }
     expect(containerQuery).toContain('var(--std-board-max')
+    // The CQ path is untouched by S4: it keeps its cqh-based sizing and
+    // never consults the fallback's viewport clamps (--std-chrome and
+    // dvh never appear there).
+    expect(containerQuery).not.toContain('--std-chrome')
+    expect(containerQuery).not.toContain('dvh')
     // Size containment only behind @supports: in the non-CQ fallback the
     // stage must grow with its square board (the page scrolls vertically),
     // not clamp it into overflowing neighboring rows.
@@ -164,6 +223,208 @@ describe('StandardGameShell', () => {
     expect(fallbackStage).not.toContain('1 1 0')
     expect(fallbackStage).toContain('min-height: 288px')
     expect(containerQuery).toContain('flex: 1 1 0')
+  })
+
+  it('composes the stage as a centered column with the measured reserve (V2/V7)', () => {
+    const stage = shellCss.match(/\.std-stage\s*\{[^}]*\}/)?.[0]
+    if (!stage) {
+      throw new Error('.std-stage fallback rule missing')
+    }
+    // The group (board → hint → dock) is ONE centered column, 14px apart.
+    expect(stage).toContain('flex-direction: column')
+    expect(stage).toContain('align-items: center')
+    expect(stage).toContain('justify-content: center')
+    expect(stage).toContain('gap: 14px')
+    // The container-units board budget subtracts the measured hint/dock
+    // rows (--std-below) — the column can never overflow the stage.
+    const containerQuery = shellCss.match(
+      /@supports\s*\(width:\s*1cqw\)\s*\{[\s\S]*?\n\}/
+    )?.[0]
+    if (!containerQuery) {
+      throw new Error('@supports (width: 1cqw) block missing')
+    }
+    expect(containerQuery).toContain('calc(100cqh - var(--std-below, 0px))')
+    // V1: the dock centers its content — the D-pad is not left-aligned.
+    const dock = shellCss.match(/\.std-dock\s*\{[^}]*\}/)?.[0]
+    if (!dock) {
+      throw new Error('.std-dock rule missing')
+    }
+    expect(dock).toContain('justify-content: center')
+  })
+
+  it('renders hint and dock inside the stage column, board first (V2/V7)', () => {
+    render(
+      <StandardGameShell
+        {...props({
+          hint: <span>hint text</span>,
+          dock: <button type="button">Dock button</button>,
+        })}
+      />
+    )
+    const stage = document.querySelector('.std-stage')
+    const host = document.getElementById('game-board')
+    const hint = document.querySelector('.std-hint')
+    const dock = document.querySelector('.std-dock')
+    expect(stage).not.toBeNull()
+    expect(host).not.toBeNull()
+    expect(hint).not.toBeNull()
+    expect(dock).not.toBeNull()
+    expect(stage?.contains(host)).toBe(true)
+    expect(stage?.contains(hint)).toBe(true)
+    expect(stage?.contains(dock)).toBe(true)
+    expect(hint?.previousElementSibling).toBe(host)
+    expect(dock?.previousElementSibling).toBe(hint)
+    // The measured reserve rides on the stage: jsdom has no layout, so
+    // the rows measure 0 and only the two 14px gaps remain.
+    expect(stage?.getAttribute('style')).toContain('--std-below: 28px')
+  })
+
+  it('measures the non-board chrome into --std-chrome when container units are unsupported (S4)', () => {
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+    const supportsSpy = vi.spyOn(CSS, 'supports').mockReturnValue(false)
+    render(
+      <StandardGameShell
+        {...props({
+          hint: <span>hint text</span>,
+          dock: <button type="button">Dock button</button>,
+        })}
+      />
+    )
+    const stage = document.querySelector('.std-stage')
+    // The mount-time measure runs with jsdom's zero layout: only the
+    // stage's own 28px padding plus one 14px gap per row below the board.
+    expect(stage?.getAttribute('style')).toContain('--std-chrome: 56px')
+
+    const trow = document.querySelector('.std-trow') as HTMLElement
+    const hud = document.querySelector('.std-hud') as HTMLElement
+    const hint = document.querySelector('.std-hint') as HTMLElement
+    const dock = document.querySelector('.std-dock') as HTMLElement
+    for (const [el, height] of [
+      [trow, 100],
+      [hud, 80],
+      [hint, 12],
+      [dock, 20],
+    ] as const) {
+      Object.defineProperty(el, 'offsetHeight', {
+        value: height,
+        configurable: true,
+      })
+    }
+    // 28 stage padding + 100 title row + 80 HUD + (12 hint + 14 gap) +
+    // (20 dock + 14 gap) = 268 — the fallback board cap subtracts ALL of
+    // it (calc(100dvh - 56px - var(--std-chrome))).
+    act(() => {
+      for (const observer of observerInstances) {
+        observer.fire()
+      }
+    })
+    expect(stage?.getAttribute('style')).toContain('--std-chrome: 268px')
+    supportsSpy.mockRestore()
+  })
+
+  it('never measures --std-chrome when container units are supported (the CQ path stays as is)', () => {
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+    const supportsSpy = vi.spyOn(CSS, 'supports').mockReturnValue(true)
+    render(<StandardGameShell {...props({ hint: <span>hint text</span> })} />)
+    const stage = document.querySelector('.std-stage')
+    // Only the V2/V7 below-reserve observer exists (it is CQ-agnostic);
+    // firing it must never touch the chrome reserve.
+    expect(observerInstances).toHaveLength(1)
+    const hud = document.querySelector('.std-hud') as HTMLElement
+    Object.defineProperty(hud, 'offsetHeight', {
+      value: 90,
+      configurable: true,
+    })
+    act(() => {
+      for (const observer of observerInstances) {
+        observer.fire()
+      }
+    })
+    // The CQ path sizes the board from the container units alone: the
+    // fallback variable stays at its 0px default.
+    expect(stage?.getAttribute('style')).toContain('--std-chrome: 0px')
+    supportsSpy.mockRestore()
+  })
+
+  it('quiets secondary sheet actions while keeping the shared primary Button (V4/R42)', () => {
+    // The shell's own class restrains every NON-primary action: primary
+    // buttons are exactly the shared Button's .hover-glow-cyan carriers.
+    const rule = shellCss.match(
+      /dialog\[data-game-sheet\] \.std-actions button:not\(\.hover-glow-cyan\)[^}]*\}/
+    )?.[0]
+    if (!rule) {
+      throw new Error('secondary-action quiet rule missing')
+    }
+    expect(rule).toContain('border-color: var(--cetus-hairline)')
+    expect(rule).toContain('color: var(--cetus-ink-muted)')
+    expect(rule).toContain('box-shadow: none')
+    // The anchor actions (All games, sign-in prompt) are covered too.
+    expect(shellCss).toContain(
+      'dialog[data-game-sheet] .std-actions a:not(.hover-glow-cyan)'
+    )
+  })
+
+  it('themes the board-host focus ring instead of the browser default (V5)', () => {
+    const rule = shellCss.match(/\.std-board-host:focus[^{]*\{[^}]*\}/)?.[0]
+    if (!rule) {
+      throw new Error('board-host focus rule missing')
+    }
+    expect(rule).toContain('outline')
+    expect(rule).toContain('var(--cetus-accent)')
+    // The browser's default outline is replaced, not just re-colored.
+    expect(rule).not.toContain('auto')
+  })
+
+  it('adds the phone grab handle and rounds the sheet bottom corners (V6)', () => {
+    // V6 is phone-only: the rounded bottom corners and the grab marker
+    // live in the max-width media block.
+    const phoneBlock = shellCss.match(
+      /@media \(max-width: 640px\) \{[\s\S]*\n\}\s*$/
+    )?.[0]
+    if (!phoneBlock) {
+      throw new Error('phone media block missing')
+    }
+    expect(phoneBlock).toContain('border-radius: 20px 20px 28px 28px')
+    expect(phoneBlock).toContain('.std-sheet::before')
+    const grab = phoneBlock.match(/\.std-sheet::before\s*\{[^}]*\}/)?.[0]
+    if (!grab) {
+      throw new Error('grab handle rule missing')
+    }
+    expect(grab).toContain('content:')
+    expect(grab).toContain('align-self: center')
+    // P5: the marker is inset from the sheet's top border (mockup .grab
+    // inside the 14px top padding), not glued to it.
+    expect(grab).toContain('margin-top: 14px')
+  })
+
+  it('help summaries read Inter 15px sentence case with a +/– indicator (P2)', () => {
+    // Mockup D: Inter (sans) 15px sentence case, native marker hidden, a
+    // right-aligned mono + that flips to an accent en dash when open.
+    const summary = shellCss.match(/\.std-help summary\s*\{[^}]*\}/)?.[0]
+    if (!summary) {
+      throw new Error('.std-help summary rule missing')
+    }
+    expect(summary).toContain('font: 500 15px/1.4 var(--font-sans)')
+    expect(summary).not.toContain('text-transform')
+    expect(summary).toContain('justify-content: space-between')
+    expect(
+      shellCss.match(
+        /\.std-help summary::-webkit-details-marker\s*\{[^}]*\}/
+      )?.[0]
+    ).toContain('display: none')
+    const plus = shellCss.match(/\.std-help summary::after\s*\{[^}]*\}/)?.[0]
+    if (!plus) {
+      throw new Error('.std-help summary::after rule missing')
+    }
+    expect(plus).toContain("content: '+'")
+    const open = shellCss.match(
+      /\.std-help details\[open\] summary::after\s*\{[^}]*\}/
+    )?.[0]
+    if (!open) {
+      throw new Error('.std-help details[open] summary::after rule missing')
+    }
+    expect(open).toContain("content: '–'")
+    expect(open).toContain('var(--cetus-accent)')
   })
 
   it('lets a long unbroken leaderboard name shrink and wrap (F8)', () => {

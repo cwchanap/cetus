@@ -456,7 +456,11 @@ describe('initializeCircuitHackerGame', () => {
             onEnd: vi.fn(),
         })
         await handle.start('easy')
-        solveGameForTest(handle.getGame()!)
+        const game = handle.getGame()
+        if (!game) {
+            throw new Error('game did not start')
+        }
+        solveGameForTest(game)
         await vi.runAllTimersAsync()
 
         const savedScore = saveGameScore.mock.calls[0][1]
@@ -501,7 +505,11 @@ describe('initializeCircuitHackerGame', () => {
             onEnd: vi.fn(),
         })
         await handle.start('easy')
-        solveGameForTest(handle.getGame()!)
+        const throwingGame = handle.getGame()
+        if (!throwingGame) {
+            throw new Error('game did not start')
+        }
+        solveGameForTest(throwingGame)
         await vi.runAllTimersAsync()
 
         const savedScore = saveGameScore.mock.calls[0][1]
@@ -542,27 +550,27 @@ describe('initializeCircuitHackerGame', () => {
         const container = setupDom()
         const started = vi.fn()
         const ended = vi.fn()
+        const rotated = vi.fn()
         const handle = await initializeCircuitHackerGame(container, {
             onTimeUpdate: vi.fn(),
-            onRotation: vi.fn(),
+            onRotation: rotated,
             onStart: started,
             onEnd: ended,
         })
 
         // A real renderer state built on a detached scratch host, to
-        // release the held setup with. The pointerdown registration and
-        // the game's timer are spied so the obsolete continuation can be
-        // proven inert (C3).
+        // release the held setup with. The pointerdown registration is
+        // spied so the obsolete continuation can be proven inert (C3).
         const scratch = document.createElement('div')
         const ready = await setupPixiJS(scratch, 5, 5, CELL_SIZE)
         const pointerListenerSpy = vi.spyOn(
             ready.app.canvas,
             'addEventListener'
         )
-        const intervalSpy = vi
-            .spyOn(window, 'setInterval')
-            .mockImplementation(() => 0)
 
+        // Hold setupPixiJS BEFORE anything is appended to the real host:
+        // start() parks inside the mocked setup and never reaches the
+        // append, so the ACTUAL host must stay empty throughout.
         let release!: (state: typeof ready) => void
         const held = new Promise<typeof ready>(resolve => {
             release = resolve
@@ -572,6 +580,7 @@ describe('initializeCircuitHackerGame', () => {
         const startPromise = handle.start('easy')
         // The island unmounts while the setup is still pending.
         handle.cleanup()
+        expect(container.childElementCount).toBe(0)
         release(ready)
         // The obsolete continuation resolves without throwing and without
         // starting anything.
@@ -579,7 +588,8 @@ describe('initializeCircuitHackerGame', () => {
 
         // C3, on the ACTUAL host the island renders: NO canvas mounts,
         // the released renderer is DESTROYED (so no pointer listener can
-        // exist on its canvas) and NO timer was created.
+        // exist on its canvas), a dispatched pointerdown reaches no
+        // handler and NO timer is left running.
         expect(
             document
                 .getElementById('game-canvas-container')
@@ -591,13 +601,19 @@ describe('initializeCircuitHackerGame', () => {
                 ([type]) => type === 'pointerdown'
             )
         ).toBe(false)
-        expect(intervalSpy).not.toHaveBeenCalled()
+        // Had the continuation run, the handler would be attached and a
+        // real pointerdown would rotate a tile through the callbacks.
+        ready.app.canvas.dispatchEvent(
+            new MouseEvent('pointerdown', { clientX: 10, clientY: 10 })
+        )
+        expect(rotated).not.toHaveBeenCalled()
+        // The game (and its 1s countdown interval) never started.
+        expect(vi.getTimerCount()).toBe(0)
         expect(started).not.toHaveBeenCalled()
         expect(ended).not.toHaveBeenCalled()
         // The scratch renderer is untouched by the teardown path.
         expect(scratch.querySelector('canvas')).not.toBeNull()
         scratch.querySelector('canvas')?.remove()
-        intervalSpy.mockRestore()
     })
 
     it('publishes `started` only after startGame and the first render (C2)', async () => {

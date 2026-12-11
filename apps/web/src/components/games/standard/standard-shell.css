@@ -123,22 +123,29 @@
   background: var(--cetus-accent);
 }
 
-/* board stage: the flexible child; the host is a square (inline-size sizing
-   in the fallback below, container units behind @supports). Usable floor
-   (~260px board + padding): on short viewports the PAGE scrolls vertically
-   around a usable board instead of the stage collapsing the board;
-   smaller/landscape windows may scroll, never horizontally. Content-based
-   basis and NO size containment here: the fallback stage must size from
-   (and grow with) its square board — a zero basis could size it from the
-   floor and the free space instead, letting a wide short viewport push the
-   board into the hint/dock (see @supports below). */
+/* board stage: the flexible child and the centered COLUMN (V2/V7): board,
+   then the desktop hint, then the optional dock — 14px apart, the whole
+   group centered in the remaining space on BOTH viewports. The host is a
+   square (inline-size sizing in the fallback below, container units
+   behind @supports; the fallback additionally caps both axes at the
+   viewport minus the measured --std-chrome, set by the shell on this
+   stage). Usable floor (~260px board + padding): on short
+   viewports the PAGE scrolls vertically around a usable board instead of
+   the stage collapsing the board; smaller/landscape windows may scroll,
+   never horizontally. Content-based basis and NO size containment here:
+   the fallback stage must size from (and grow with) its square board — a
+   zero basis could size it from the floor and the free space instead,
+   letting a wide short viewport push the board into the hint/dock (see
+   @supports below). */
 .std-stage {
   flex: 1 0 auto;
   min-width: 0;
   min-height: 288px;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 14px;
   padding: 14px 16px;
 }
 
@@ -147,10 +154,10 @@
      size and stays square via aspect-ratio — never height-clamped to the
      stage (a wide short stage would squash it non-square). The natural
      board size caps it (--std-board-max, boardMaxPx; default 560) — the
-     cap must hold here too, not only in the container-query path below.
-     Stage/root heights are min-heights, so a too-tall board grows the
-     layout and the PAGE scrolls vertically on short viewports — never
-     horizontally. */
+     cap must hold in BOTH sizing paths, not only in the container-query
+     path below. The viewport caps that reserve vertical space (S4) live
+     ONLY in the @supports not block below — here they would also bind in
+     container-unit browsers and collapse the board on short viewports. */
   width: min(100%, var(--std-board-max, 560px));
   aspect-ratio: 1;
   border: 1px solid var(--cetus-hairline);
@@ -161,41 +168,78 @@
   min-height: 0;
 }
 
+/* V5: a focused board host shows the THEMED ring (accent) instead of the
+   browser's bright default outline — keyboard focus keeps a clearly
+   visible indicator. */
+.std-board-host:focus-visible {
+  outline: 2px solid var(--cetus-accent);
+  outline-offset: 2px;
+}
+
+/* S4 (fallback only): reserve VERTICAL space without hiding overflow —
+   on BOTH axes the board is capped at the viewport minus the 56px GameBar
+   minus the measured non-board chrome (--std-chrome, set by the shell
+   when 1cqw is unsupported). Both maxes carry the SAME value so the
+   square survives the clamp; the 100vh lines are the pre-dvh fallback.
+   The max() floor keeps a ~288px usable board: a short viewport scrolls
+   the PAGE vertically around a usable board (never horizontally) instead
+   of collapsing the board toward zero — never an overflow:hidden fake.
+   Scoped to the non-CQ path: container-unit browsers fit the board with
+   the cqh sizing in the @supports block below, and a base-rule cap would
+   shrink the board below the floor there too. */
+@supports not (width: 1cqw) {
+  .std-board-host {
+    max-height: max(288px, calc(100vh - 56px - var(--std-chrome, 0px)));
+    max-height: max(288px, calc(100dvh - 56px - var(--std-chrome, 0px)));
+    max-width: max(288px, calc(100vh - 56px - var(--std-chrome, 0px)));
+    max-width: max(288px, calc(100dvh - 56px - var(--std-chrome, 0px)));
+  }
+}
+
 @supports (width: 1cqw) {
   /* Container-query path: zero basis + size containment on the stage feed
      the 100cqw/100cqh units; the board is sized by BOTH available inline
-     and remaining block size, capped by the same --std-board-max. The
-     288px floor is kept. Containment and the zero basis live here only —
-     in the non-CQ fallback they would stop the square board from growing
-     the stage (overflowing neighboring rows instead of scrolling the
-     page). */
+     size and the remaining block size minus the hint/dock rows below it
+     (--std-below, measured by the shell — V2/V7), capped by the same
+     --std-board-max. The 288px floor is kept. Containment and the zero
+     basis live here only — in the non-CQ fallback they would stop the
+     square board from growing the stage (overflowing neighboring rows
+     instead of scrolling the page). */
   .std-stage {
     flex: 1 1 0;
     container-type: size;
   }
 
   .std-board-host {
-    width: min(100cqw, 100cqh, var(--std-board-max, 560px));
+    width: min(
+      100cqw,
+      calc(100cqh - var(--std-below, 0px)),
+      var(--std-board-max, 560px)
+    );
   }
 }
 
-/* desktop-only keyboard hint */
+/* desktop-only keyboard hint: the column row directly under the board
+   (the stage's 14px gap owns the spacing — no own padding) */
 .std-hint {
   font: 400 11px/1.4 var(--font-mono);
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--cetus-ink-muted);
   text-align: center;
-  padding: 0 16px 14px;
+  padding: 0 16px;
 }
 
-/* control dock */
+/* control dock: the column row under the board (desktop) or under the
+   hint slot (phone, where the hint is hidden); V1 — its content is
+   centered (the D-pad is not left-aligned), the safe-area inset rides
+   on the bottom padding and is part of the shell's --std-below reserve */
 .std-dock {
   display: flex;
+  justify-content: center;
   gap: 8px;
   width: min(100%, 480px);
-  margin: 0 auto;
-  padding: 0 16px calc(14px + env(safe-area-inset-bottom, 0px));
+  padding: 0 16px env(safe-area-inset-bottom, 0px);
   min-width: 0;
 }
 
@@ -295,6 +339,18 @@ dialog[data-game-sheet]::backdrop {
   padding-top: 14px;
 }
 
+/* P1: the Start sheet's eyebrow row is a DIRECT child of .std-sheet
+   (GameSheet's slot above the focused heading) — unlike the in-content
+   .std-sheet-top rows it carries the dialog's own side padding, and the
+   heading under it keeps only the mockup's small gap. */
+.std-sheet > .std-sheet-top {
+  padding: 26px 26px 0;
+}
+
+.std-sheet > .std-sheet-top + .std-sheet-title {
+  padding-top: 8px;
+}
+
 .std-label {
   font: 500 9.5px/1.4 var(--font-mono);
   letter-spacing: 0.2em;
@@ -309,7 +365,9 @@ dialog[data-game-sheet]::backdrop {
   border-top: 1px solid var(--cetus-hairline);
 }
 
-/* Help sheet: collapsible sections (native details/summary) */
+/* Help sheet: collapsible sections (native details/summary). P2, mockup
+   D: Inter 15px sentence-case summaries with a right-aligned +/–
+   indicator (the native marker is hidden; open shows an accent –). */
 .std-help {
   margin-top: 14px;
   border-top: 1px solid var(--cetus-hairline);
@@ -320,12 +378,30 @@ dialog[data-game-sheet]::backdrop {
 }
 
 .std-help summary {
-  padding: 11px 0;
+  list-style: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 0;
   cursor: pointer;
-  font: 500 11px/1.4 var(--font-mono);
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  font: 500 15px/1.4 var(--font-sans);
   color: var(--cetus-ink);
+}
+
+.std-help summary::-webkit-details-marker {
+  display: none;
+}
+
+.std-help summary::after {
+  content: '+';
+  font: 400 18px/1 var(--font-mono);
+  color: var(--cetus-ink-muted);
+}
+
+.std-help details[open] summary::after {
+  content: '–';
+  color: var(--cetus-accent);
 }
 
 .std-help-content {
@@ -447,22 +523,42 @@ dialog[data-game-sheet]::backdrop {
   border-bottom: 1px solid var(--cetus-hairline);
 }
 
+/* V3: the score is LEFT-GROUPED with its label (label above the display
+   value) — never right-aligned and detached from it. */
+.std-score-main {
+  min-width: 0;
+}
+
 .std-score-value {
+  display: block;
   font: 400 54px/1 var(--cetus-display-font);
 }
 
+/* V3: the previous best is the score row's right side — a muted label
+   over a mono value; magenta is reserved for the New best stamp below. */
 .std-record {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  min-width: 0;
+  text-align: right;
+}
+
+.std-record-value {
+  font: 400 17px/1.2 var(--font-mono);
+  color: var(--cetus-ink);
+}
+
+.std-record-badge {
+  margin-top: 2px;
+  padding: 1px 6px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
   color: var(--cetus-accent-3);
   font: 600 10px/1.4 var(--font-mono);
   letter-spacing: 0.18em;
   text-transform: uppercase;
-}
-
-.std-record-badge {
-  margin-left: 10px;
-  padding: 1px 6px;
-  border: 1px solid currentColor;
-  border-radius: 4px;
 }
 
 .std-rows {
@@ -512,6 +608,32 @@ dialog[data-game-sheet]::backdrop {
   margin-top: 16px;
 }
 
+/* V4: SECONDARY sheet actions are quiet — muted text, hairline border, no
+   glow, with a restrained teal accent on hover. The shared @cetus/ui
+   Button keeps the PRIMARY look untouched (ruling R42): only primary
+   buttons carry its .hover-glow-cyan class, so :not(.hover-glow-cyan)
+   selects every secondary action (buttons and anchor actions alike)
+   without touching the component. */
+dialog[data-game-sheet] .std-actions button:not(.hover-glow-cyan),
+dialog[data-game-sheet] .std-actions a:not(.hover-glow-cyan) {
+  border-width: 1px;
+  border-color: var(--cetus-hairline);
+  color: var(--cetus-ink-muted);
+  background-color: var(--cetus-surface);
+  box-shadow: none;
+}
+
+dialog[data-game-sheet] .std-actions button:not(.hover-glow-cyan):hover,
+dialog[data-game-sheet] .std-actions a:not(.hover-glow-cyan):hover {
+  border-color: color-mix(
+    in srgb,
+    var(--cetus-accent) 45%,
+    var(--cetus-hairline)
+  );
+  color: var(--cetus-ink);
+  background-color: var(--cetus-surface);
+}
+
 .std-pair {
   display: flex;
   gap: 8px;
@@ -521,16 +643,33 @@ dialog[data-game-sheet]::backdrop {
   flex: 1;
 }
 
-/* phone: bottom sheet pinned to the bottom, rounded top corners,
-   safe-area padding, internal scroll */
+/* phone: bottom sheet pinned to the bottom, rounded corners with the
+   mockup's larger bottom radius (V6), safe-area padding, internal
+   scroll */
 @media (max-width: 640px) {
   dialog[data-game-sheet] {
     width: 100vw;
     max-width: 100vw;
     margin: auto auto 0;
-    border-radius: 20px 20px 0 0;
+    border-radius: 20px 20px 28px 28px;
     border-bottom: 0;
     max-height: calc(100dvh - 96px);
+  }
+
+  /* V6/P5: the phone bottom sheet's grab marker (mockup .grab) — the
+     sheet is a flex column, so the ::before is its first row, above the
+     focused heading, INSET from the top border like the mockup's 14px
+     sheet padding. */
+  .std-sheet::before {
+    content: '';
+    flex-shrink: 0;
+    align-self: center;
+    width: 40px;
+    height: 4px;
+    margin-top: 14px;
+    margin-bottom: 10px;
+    border-radius: 2px;
+    background: var(--cetus-hairline);
   }
 
   .std-sheet {
@@ -540,6 +679,17 @@ dialog[data-game-sheet]::backdrop {
   .std-sheet-title {
     padding: 14px 20px 0;
     font-size: 26px;
+  }
+
+  /* P1: the eyebrow rides between the grab marker and the heading — the
+     grab's 10px bottom margin owns the vertical gap, the row only carries
+     the sheet's side padding. */
+  .std-sheet > .std-sheet-top {
+    padding: 0 20px;
+  }
+
+  .std-sheet > .std-sheet-top + .std-sheet-title {
+    padding-top: 8px;
   }
 
   .std-sheet-content {

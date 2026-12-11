@@ -230,7 +230,7 @@ describe('CircuitHackerScreen (standard game shell)', () => {
       '0'
     )
     expect(document.querySelector('#circuit-hacker-time')?.textContent).toBe(
-      '03:00'
+      '180s'
     )
     expect(
       document.querySelector('#circuit-hacker-rotations')?.textContent
@@ -268,7 +268,7 @@ describe('CircuitHackerScreen (standard game shell)', () => {
     expect(screen.getByRole('radio', { name: '7 × 7' })).toBeEnabled()
   })
 
-  it('selecting Expert updates the timer base to the tier duration (300s → 05:00)', async () => {
+  it('selecting Expert updates the timer base to the tier duration (300s)', async () => {
     const { container } = await renderReady()
 
     fireEvent.click(screen.getByRole('radio', { name: '11 × 11' }))
@@ -277,7 +277,7 @@ describe('CircuitHackerScreen (standard game shell)', () => {
     })
     // Idle projection follows the selected tier.
     expect(container.querySelector('#circuit-hacker-time')?.textContent).toBe(
-      '05:00'
+      '300s'
     )
     expect(container.querySelector('.std-tbar')).toHaveAttribute(
       'aria-valuenow',
@@ -288,7 +288,7 @@ describe('CircuitHackerScreen (standard game shell)', () => {
     fireEvent.click(screen.getByRole('radio', { name: '7 × 7' }))
     await waitFor(() => {
       expect(container.querySelector('#circuit-hacker-time')?.textContent).toBe(
-        '03:00'
+        '180s'
       )
     })
   })
@@ -415,7 +415,7 @@ describe('CircuitHackerScreen (standard game shell)', () => {
     expect(details[0].querySelector('summary')).toHaveTextContent('Rules')
     expect(details[0]).toHaveAttribute('open')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
     await waitFor(() => {
       expect(sheetDialog().open).toBe(false)
     })
@@ -428,7 +428,7 @@ describe('CircuitHackerScreen (standard game shell)', () => {
       callbacks.onRotation(3)
     })
     expect(document.querySelector('#circuit-hacker-time')?.textContent).toBe(
-      '01:59'
+      '119s'
     )
     expect(
       document.querySelector('#circuit-hacker-rotations')?.textContent
@@ -523,7 +523,7 @@ describe('CircuitHackerScreen (standard game shell)', () => {
     expect(
       screen.queryByText('Time keeps running while this sheet is open.')
     ).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
     })
@@ -544,7 +544,7 @@ describe('CircuitHackerScreen (standard game shell)', () => {
     expect(
       screen.getByText('Time keeps running while this sheet is open.')
     ).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
     await waitFor(() => {
       expect(sheetDialog().open).toBe(false)
     })
@@ -611,7 +611,8 @@ describe('CircuitHackerScreen (standard game shell)', () => {
     expect(results.getByText('Difficulty')).toBeInTheDocument()
     expect(results.getByText('5 × 5')).toBeInTheDocument()
     // Pending save: pending never qualifies as a New best.
-    expect(results.getByText('Previous best: 120')).toBeInTheDocument()
+    expect(results.getByText('Previous best')).toBeInTheDocument()
+    expect(document.querySelector('.std-record-value')?.textContent).toBe('120')
     expect(results.queryByText('New best')).not.toBeInTheDocument()
     expect(document.querySelector('.std-save-status')?.textContent).toBe(
       'Saving score…'
@@ -765,7 +766,7 @@ describe('CircuitHackerScreen (standard game shell)', () => {
     expect(screen.getByRole('radio', { name: '9 × 9' })).toBeChecked()
     expect(screen.getByRole('radio', { name: '9 × 9' })).toBeEnabled()
     expect(document.querySelector('#circuit-hacker-time')?.textContent).toBe(
-      '04:00'
+      '240s'
     )
     expect(
       document.querySelector('#circuit-hacker-rotations')?.textContent

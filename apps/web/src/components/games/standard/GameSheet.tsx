@@ -21,6 +21,11 @@ export interface GameSheetProps {
   sheet: GameSheetId
   /** Accessible name; rendered as the focused heading (tabIndex -1). */
   title: ReactNode
+  /** Eyebrow row rendered ABOVE the heading (P1, mockup A: the Start
+   * sheet's "Before you play · Best" row). Purely visual: the h2 stays
+   * the dialog's accessible name and the initial focus target — the
+   * programmatic focus() does not care about visual DOM order. */
+  eyebrow?: ReactNode
   /** Stable id for aria-labelledby (default: useId). */
   titleId?: string
   /** Start/Results: Escape and backdrop cannot dismiss. */
@@ -67,6 +72,7 @@ export function GameSheet({
   open,
   sheet,
   title,
+  eyebrow,
   titleId,
   mandatory = false,
   onDismiss,
@@ -320,6 +326,10 @@ export function GameSheet({
           sheetKeyDown?.(event)
         }}
       >
+        {/* P1: the eyebrow rides above the focused heading — focus() still
+            lands on the h2 (the accessible name), whatever the visual
+            order. */}
+        {eyebrow}
         <h2
           ref={headingRef}
           id={headingId}
