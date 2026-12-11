@@ -234,7 +234,11 @@
 /* ---------- game sheet dialog ---------- */
 
 dialog[data-game-sheet] {
+  /* Tailwind preflight zeroes margins, overriding the UA dialog centering —
+     restore it so desktop sheets stay centered (phone rule below pins bottom). */
+  margin: auto;
   width: min(430px, calc(100vw - 32px));
+  max-height: min(680px, calc(100vh - 48px));
   max-height: min(680px, calc(100dvh - 48px));
   padding: 0;
   border: 1px solid var(--cetus-hairline);
@@ -251,6 +255,7 @@ dialog[data-game-sheet]::backdrop {
 .std-sheet {
   display: flex;
   flex-direction: column;
+  max-height: min(680px, calc(100vh - 48px));
   max-height: min(680px, calc(100dvh - 48px));
   min-height: 0;
 }
@@ -409,10 +414,12 @@ dialog[data-game-sheet]::backdrop {
     margin: auto auto 0;
     border-radius: 20px 20px 0 0;
     border-bottom: 0;
+    max-height: calc(100vh - 96px);
     max-height: calc(100dvh - 96px);
   }
 
   .std-sheet {
+    max-height: calc(100vh - 96px);
     max-height: calc(100dvh - 96px);
   }
 

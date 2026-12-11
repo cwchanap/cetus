@@ -186,7 +186,7 @@ function PadButton<T extends string>({
   }
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    if (disabled) {
+    if (disabled || event.button !== 0) {
       return
     }
     // Keep mouse/touch presses from moving focus onto the button: a focused
@@ -226,6 +226,10 @@ function PadButton<T extends string>({
     if (event.key !== 'Enter' && event.key !== ' ') {
       return
     }
+    // Stop Firefox synthesizing a Space click on keyup (it fires even when
+    // keydown was prevented): after endPress clears the owner, that click
+    // would look assistive (detail 0) and double-fire press+release.
+    event.preventDefault()
     const active = activeRef.current
     if (active?.owner.type !== 'key' || active.owner.key !== event.key) {
       return

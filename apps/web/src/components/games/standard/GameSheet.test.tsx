@@ -258,6 +258,25 @@ describe('GameSheet', () => {
       expect(document.getElementById('game-board')).toHaveFocus()
     })
 
+    it('does not move focus at all when a slipped Escape reopens the sheet', () => {
+      render(<SheetHarness open phase="running" />)
+      const dialog = sheetDialog()
+      const board = document.getElementById('game-board')
+      if (!board) {
+        throw new Error('board host missing')
+      }
+      const boardFocus = vi.spyOn(board, 'focus')
+      // Native close lands while open is still true: GameSheet reopens and
+      // refocuses the heading. The shell must not steal focus to the board
+      // in between (capture-phase close ran before the reopen).
+      act(() => {
+        dialog.close()
+      })
+      expect(dialog.open).toBe(true)
+      expect(boardFocus).not.toHaveBeenCalled()
+      expect(board).not.toHaveFocus()
+    })
+
     it('never moves focus to a tool button on active-play return', () => {
       const tools = (
         <>

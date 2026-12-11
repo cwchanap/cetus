@@ -14,6 +14,7 @@ import {
   getCatalogNumber,
   getDepth,
 } from '@cetus/shared/organisms'
+import { SHEET_CONFIRMED_CLOSE_EVENT } from './GameSheet'
 import type { GamePhase } from './sheetState'
 import './standard-shell.css'
 
@@ -118,10 +119,12 @@ export function StandardGameShell({
     phaseRef.current = phase
   })
 
-  // Focus return on the sheet dialog's ACTUAL close event. Capture phase
-  // reaches the non-bubbling native dispatch through the shell root; the
-  // dialog can also open/close between renders (a reward's close event
-  // opens a deferred sheet), so prop sampling after render cannot be trusted.
+  // Focus return only on GameSheet's confirmed-close event (its verified
+  // !open branch): the native `close` in capture phase runs BEFORE
+  // GameSheet can reopen a slipped Escape, so it cannot tell a real close
+  // from a reopen. The dialog can also open/close between renders (a
+  // reward's close event opens a deferred sheet), so prop sampling after
+  // render cannot be trusted either.
   useEffect(() => {
     const root = rootRef.current
     if (!root) {
@@ -135,7 +138,8 @@ export function StandardGameShell({
       if (!dialog.hasAttribute('data-game-sheet')) {
         return
       }
-      // The sheet reopened behind our backs — it owns focus again.
+      // Defensive: a confirmed close should be closed; if it reopened
+      // synchronously inside onClosed, it owns focus again.
       if (dialog.open) {
         return
       }
@@ -152,8 +156,9 @@ export function StandardGameShell({
       )
       firstTool?.focus({ preventScroll: true })
     }
-    root.addEventListener('close', onSheetClose, true)
-    return () => root.removeEventListener('close', onSheetClose, true)
+    root.addEventListener(SHEET_CONFIRMED_CLOSE_EVENT, onSheetClose)
+    return () =>
+      root.removeEventListener(SHEET_CONFIRMED_CLOSE_EVENT, onSheetClose)
   }, [])
 
   const boardMaxPx = boardMaxPxProp ?? 560
