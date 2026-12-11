@@ -1764,6 +1764,117 @@ describe('SnakeScreen', () => {
     })
   })
 
+  // Overlapping pending saves (re-review): run 1's 50 and run 2's 40 are
+  // both pending when run 1's save FAILS. Dropping only run 1 keeps the
+  // mark at 40 (and the settle listener attached) until run 2 settles —
+  // clearing outright would let run 3 trust the old best of 5 and later
+  // flaunt a false "New best" for 20.
+  it('a failed maximum pending save keeps the mark until the lower pending save settles', async () => {
+    let releaseFirst!: (value: { success: boolean; code?: string }) => void
+    let releaseSecond!: (value: { success: boolean }) => void
+    recordsClient.getBestScore
+      .mockResolvedValueOnce({ bestScore: 5 }) // initial
+      .mockResolvedValueOnce({ bestScore: 5 }) // PA1 reset refresh
+      .mockResolvedValueOnce({ bestScore: 5 }) // PA2 reset refresh
+      .mockResolvedValueOnce({ bestScore: 5 }) // run-1 failure refresh: 5 < 40
+      .mockResolvedValue({ bestScore: 40 }) // run-2 settle + later refreshes
+    render(<SnakeScreen signedIn />)
+    const startButton = await screen.findByRole('button', { name: 'Start' })
+    await waitFor(() => {
+      expect(screen.getByText('Best · 5')).toBeInTheDocument()
+    })
+
+    // Run 1: pending 50, reset mid-save.
+    fireEvent.click(startButton)
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    submitScoreMock.mockImplementationOnce(
+      () =>
+        new Promise<{ success: boolean; code?: string }>(resolve => {
+          releaseFirst = resolve
+        })
+    )
+    stubGame.addScore(50, 'test')
+    void stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+      expect(recordsClient.getBestScore).toHaveBeenCalledTimes(2)
+    })
+    await act(async () => {})
+    expect(screen.getByText('Best · —')).toBeInTheDocument()
+
+    // Run 2: pending 40, reset mid-save — both saves now outstanding.
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(captureBestBaselineMock).toHaveBeenNthCalledWith(2, null)
+    submitScoreMock.mockImplementationOnce(
+      () =>
+        new Promise<{ success: boolean }>(resolve => {
+          releaseSecond = resolve
+        })
+    )
+    stubGame.addScore(40, 'test')
+    void stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+      expect(recordsClient.getBestScore).toHaveBeenCalledTimes(3)
+    })
+    await act(async () => {})
+
+    // Run 1's save fails: its 50 will never land, but run 2's 40 is
+    // still pending — the mark survives at 40.
+    await act(async () => {
+      releaseFirst({ success: false, code: 'NETWORK_ERROR' })
+    })
+    await waitFor(() => {
+      expect(recordsClient.getBestScore).toHaveBeenCalledTimes(4)
+    })
+    await act(async () => {})
+    expect(screen.getByText('Best · —')).toBeInTheDocument()
+
+    // Run 3 starts under the surviving mark: baseline stays unknown.
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(captureBestBaselineMock).toHaveBeenNthCalledWith(3, null)
+
+    // Run 2's save commits: the still-attached listener refreshes
+    // records (call 5) and the committed 40 clears the mark.
+    await act(async () => {
+      releaseSecond({ success: true })
+    })
+    await waitFor(() => {
+      expect(recordsClient.getBestScore).toHaveBeenCalledTimes(5)
+    })
+    await act(async () => {})
+
+    // Run 3 settles at 20 against the unknown baseline: never New best.
+    stubGame.addScore(20, 'test')
+    await stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    expect(screen.queryByText('New best')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+      expect(screen.getByText('Best · 40')).toBeInTheDocument()
+    })
+  })
+
   it('refreshes records once when the save settles and once on Records entry', async () => {
     recordsClient.getBestScore.mockResolvedValue({ bestScore: 5 })
     await renderStarted(true)
