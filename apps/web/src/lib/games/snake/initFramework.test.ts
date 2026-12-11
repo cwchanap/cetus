@@ -333,6 +333,37 @@ describe('initSnakeGameFramework', () => {
             expect(gameMock.resume).toHaveBeenCalled()
         })
 
+        it('ignores auto-repeated P while leaving steering repeats active', async () => {
+            const { SnakeGame } = await import('@cetus/games/snake/SnakeGame')
+            result = await initSnakeGameFramework(getContainer())
+            const gameMock = vi.mocked(SnakeGame).mock.results[0].value
+
+            vi.mocked(gameMock.getState).mockReturnValue({
+                ...gameMock.getState(),
+                gameStarted: true,
+                isGameOver: false,
+                isPaused: false,
+            } as any)
+
+            document.dispatchEvent(
+                new KeyboardEvent('keydown', {
+                    key: 'p',
+                    repeat: true,
+                    bubbles: true,
+                })
+            )
+            expect(gameMock.pause).not.toHaveBeenCalled()
+
+            document.dispatchEvent(
+                new KeyboardEvent('keydown', {
+                    key: 'ArrowUp',
+                    repeat: true,
+                    bubbles: true,
+                })
+            )
+            expect(gameMock.changeDirection).toHaveBeenCalledWith('up')
+        })
+
         describe('keyboard guard (isGameKeyBlocked)', () => {
             async function getActiveGameMock() {
                 const { SnakeGame } =
