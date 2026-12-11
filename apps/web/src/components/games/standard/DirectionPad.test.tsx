@@ -296,6 +296,20 @@ describe('DirectionPad', () => {
     expect(pad.onRelease).toHaveBeenCalledWith('n')
   })
 
+  it('prevents the pointerdown default so presses never steal focus, and marks buttons passthrough', () => {
+    const pad = props()
+    render(<DirectionPad {...pad} />)
+    const up = screen.getByRole('button', { name: 'Up' })
+    expect(up).toHaveAttribute('data-game-key-passthrough', '')
+    // fireEvent returns false when the handler preventDefault'ed: the
+    // press must still dispatch, but focus stays where it was (the board)
+    // instead of landing on the button and blocking game keys.
+    expect(fireEvent.pointerDown(up, { pointerId: 1 })).toBe(false)
+    expect(pad.onPress).toHaveBeenCalledWith('n')
+    release(up, 1)
+    expect(pad.onRelease).toHaveBeenCalledWith('n')
+  })
+
   it('does not double-fire the browser pointer sequence (pointerdown → pointerup → click)', () => {
     const pad = props()
     render(<DirectionPad {...pad} />)

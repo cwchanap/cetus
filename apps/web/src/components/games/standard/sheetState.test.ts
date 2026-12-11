@@ -46,18 +46,33 @@ describe('INITIAL_SHEET_STATE', () => {
 
 describe('reduceSheet: started', () => {
     it('closes Start into the board once the run is actually running', () => {
-        expect(reduce(start, { type: 'started' })).toEqual({
+        expect(
+            reduce(start, { type: 'started' }, ctx({ status: 'running' }))
+        ).toEqual({
             state: { sheet: null, origin: 'board', autoPaused: false },
             effects: [],
         })
     })
 
-    it('returns the same object when already on the board', () => {
-        expect(reduce(board, { type: 'started' }).state).toBe(board)
+    it('is ignored while the session is not running (start pending/failed)', () => {
+        for (const status of ['idle', 'paused', 'finished'] as const) {
+            expect(
+                reduce(start, { type: 'started' }, ctx({ status })).state
+            ).toBe(start)
+        }
     })
 
-    it('overrides an open pause sheet', () => {
-        expect(reduce(pauseSheet, { type: 'started' }).state).toEqual(board)
+    it('returns the same object when already on the board', () => {
+        expect(
+            reduce(board, { type: 'started' }, ctx({ status: 'running' })).state
+        ).toBe(board)
+    })
+
+    it('does not close an open pause sheet (would strand the paused run)', () => {
+        expect(
+            reduce(pauseSheet, { type: 'started' }, ctx({ status: 'running' }))
+                .state
+        ).toBe(pauseSheet)
     })
 })
 
@@ -301,8 +316,17 @@ describe('reconcilePhase', () => {
         expect(reconcilePhase('paused', 'running', pauseSheet)).toEqual({
             type: 'resume',
         })
-        expect(reconcilePhase('paused', 'running', start)).toBeUndefined()
         expect(reconcilePhase('paused', 'running', board)).toBeUndefined()
+    })
+
+    it('maps into running → started only while the Start sheet is open', () => {
+        for (const prev of ['idle', 'finished', 'paused'] as const) {
+            expect(reconcilePhase(prev, 'running', start)).toEqual({
+                type: 'started',
+            })
+        }
+        expect(reconcilePhase('idle', 'running', board)).toBeUndefined()
+        expect(reconcilePhase('finished', 'running', board)).toBeUndefined()
     })
 
     it('maps into finished → finished event from any sheet', () => {
@@ -323,9 +347,8 @@ describe('reconcilePhase', () => {
     })
 
     it('is undefined for phase changes with no sheet consequence', () => {
-        expect(reconcilePhase('idle', 'running', start)).toBeUndefined()
         expect(reconcilePhase('idle', 'running', board)).toBeUndefined()
-        expect(reconcilePhase('finished', 'running', start)).toBeUndefined()
+        expect(reconcilePhase('finished', 'running', board)).toBeUndefined()
     })
 
     it('is undefined when the phase did not change', () => {

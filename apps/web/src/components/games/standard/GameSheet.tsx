@@ -212,6 +212,18 @@ export function GameSheet({
       }
     }
     const onClose = () => {
+      if (openRef.current) {
+        // Escape slipped past cancel's preventDefault (Chrome ignores it
+        // without transient activation, e.g. right after page load) — the
+        // sheet never stopped being open, so reopen instead of stranding
+        // React state ahead of the DOM. A legit close syncs openRef to
+        // false first (insertion effect), so it never lands here.
+        if (!dialog.open) {
+          dialog.showModal()
+          focusHeading()
+        }
+        return
+      }
       onClosedRef.current?.()
     }
     dialog.addEventListener('cancel', onCancel)
@@ -220,7 +232,7 @@ export function GameSheet({
       dialog.removeEventListener('cancel', onCancel)
       dialog.removeEventListener('close', onClose)
     }
-  }, [])
+  }, [focusHeading])
 
   const handleBackdropClick = (event: ReactMouseEvent<HTMLDialogElement>) => {
     // Backdrop clicks never close by themselves; non-mandatory sheets ask
@@ -236,6 +248,10 @@ export function GameSheet({
       data-game-sheet=""
       data-sheet={sheet}
       aria-labelledby={headingId}
+      // Mandatory sheets (Start/Results) must stay open: browsers that
+      // support closedby never let Escape/light-dismiss close them at
+      // all; the close-listener reopen above covers the rest.
+      closedby={mandatory ? 'none' : undefined}
       onClick={handleBackdropClick}
     >
       <div

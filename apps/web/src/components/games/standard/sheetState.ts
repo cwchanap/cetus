@@ -97,7 +97,13 @@ export function reduceSheet(
 ): SheetTransition {
     switch (event.type) {
         case 'started':
-            // Start closes once the run is actually running.
+            // Start closes only once the run is actually running — a
+            // premature started (async start still pending/failed) leaves
+            // Start up, and a started from any other sheet (e.g. Pause)
+            // must not strand a paused run behind a closed sheet.
+            if (state.sheet !== 'start' || ctx.status !== 'running') {
+                return unchanged(state)
+            }
             return transition(state, BOARD)
         case 'pause':
             // The sheet only opens; an explicit Pause tool is paired by the
@@ -175,7 +181,13 @@ export function reconcilePhase(
         case 'paused':
             return { type: 'pause' }
         case 'running':
-            return state.sheet === 'pause' ? { type: 'resume' } : undefined
+            if (state.sheet === 'pause') {
+                return { type: 'resume' }
+            }
+            // A run that started by any path other than the Start button
+            // (idle/finished → running) must not leave Start covering live
+            // play — that would also strand the later finished event.
+            return state.sheet === 'start' ? { type: 'started' } : undefined
         case 'finished':
             return { type: 'finished' }
         case 'idle':

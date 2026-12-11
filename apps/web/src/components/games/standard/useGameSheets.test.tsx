@@ -45,6 +45,29 @@ describe('useGameSheets', () => {
     expect(result.current.state).toEqual(BOARD)
   })
 
+  it('started is ignored while the session is still idle', () => {
+    const { result } = renderSheets(options({ status: 'idle' }))
+    act(() => result.current.send({ type: 'started' }))
+    expect(result.current.state).toEqual(INITIAL_SHEET_STATE)
+  })
+
+  it('reconciles idle→running into closing Start (start by another path)', () => {
+    const { result, rerender } = renderSheets(options({ status: 'idle' }))
+    rerender(options({ status: 'running' }))
+    expect(result.current.state).toEqual(BOARD)
+  })
+
+  it('reconciles finished→running into closing Start after playAgain', () => {
+    const { result, rerender } = renderSheets(options({ status: 'running' }))
+    act(() => result.current.send({ type: 'started' }))
+    rerender(options({ status: 'finished' }))
+    expect(result.current.state).toEqual(RESULTS)
+    act(() => result.current.send({ type: 'playAgain' }))
+    expect(result.current.state).toEqual(INITIAL_SHEET_STATE)
+    rerender(options({ status: 'running' }))
+    expect(result.current.state).toEqual(BOARD)
+  })
+
   it('an explicit pause opens Pause and never pauses by itself', () => {
     const opts = options({ status: 'running' })
     const { result } = renderSheets(opts)

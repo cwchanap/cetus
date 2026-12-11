@@ -63,6 +63,20 @@ describe('isGameKeyBlocked', () => {
         expect(isGameKeyBlocked(keyDownOn(anchor))).toBe(true)
     })
 
+    it('lets keys through on data-game-key-passthrough descendants', () => {
+        // DirectionPad buttons: even focused, arrows/WASD/P must reach the
+        // game handler instead of being swallowed as button keys.
+        document.body.innerHTML =
+            '<button id="b" data-game-key-passthrough=""><span id="s">↑</span></button>'
+        const button = document.getElementById('b')
+        const span = document.getElementById('s')
+        if (!button || !span) {
+            throw new Error('passthrough fixtures missing')
+        }
+        expect(isGameKeyBlocked(keyDownOn(button))).toBe(false)
+        expect(isGameKeyBlocked(keyDownOn(span))).toBe(false)
+    })
+
     it('lets plain targets through when nothing blocks them', () => {
         expect(isGameKeyBlocked(keyDownOn(document.body))).toBe(false)
     })
