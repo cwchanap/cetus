@@ -101,40 +101,43 @@ export function StartSheet(props: StartSheetProps): JSX.Element {
         >
           {startLabel}
         </Button>
-        <div className="std-pair">
-          {onHelp !== undefined && (
-            <Button
-              type="button"
-              variant="outline"
-              size="lg"
-              className="flex-1"
-              onClick={onHelp}
-            >
-              How to play
-            </Button>
-          )}
-          {onRecords !== undefined && (
-            <Button
-              type="button"
-              variant="outline"
-              size="lg"
-              className="flex-1"
-              onClick={onRecords}
-            >
-              Records
-            </Button>
-          )}
-          {/* A real anchor keeps middle-click / open-in-new-tab (same
-              treatment as ResultsSheet's All games link). */}
-          <a
-            href={allGamesHref}
-            className={buttonClassName('outline', 'lg', 'flex-1')}
-          >
-            <span className="relative z-10 flex items-center gap-2">
-              All games
-            </span>
-          </a>
-        </div>
+        {(onHelp !== undefined || onRecords !== undefined) && (
+          <div className="std-pair">
+            {onHelp !== undefined && (
+              <Button
+                type="button"
+                variant="outline"
+                size="lg"
+                className="flex-1"
+                onClick={onHelp}
+              >
+                How to play
+              </Button>
+            )}
+            {onRecords !== undefined && (
+              <Button
+                type="button"
+                variant="outline"
+                size="lg"
+                className="flex-1"
+                onClick={onRecords}
+              >
+                Records
+              </Button>
+            )}
+          </div>
+        )}
+        {/* A real anchor keeps middle-click / open-in-new-tab (same
+            treatment as ResultsSheet's All games link). Full-width row of
+            its own so the pair above stays two actions on narrow sheets. */}
+        <a
+          href={allGamesHref}
+          className={buttonClassName('outline', 'lg', 'w-full')}
+        >
+          <span className="relative z-10 flex items-center gap-2">
+            All games
+          </span>
+        </a>
       </div>
     </div>
   )

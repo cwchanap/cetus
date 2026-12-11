@@ -529,6 +529,24 @@ describe('AppNotifications modal reward presentation', () => {
     }
   })
 
+  it('unmounting while a reward is parked disconnects the presentable-wait observer', async () => {
+    const { unmount } = render(<AppNotifications modal />)
+    const sheet = document.createElement('dialog')
+    sheet.setAttribute('data-game-sheet', '')
+    document.body.appendChild(sheet)
+    try {
+      act(() => {
+        bridge()([achievement()])
+      })
+      expect(rewardDialog().open).toBe(false)
+      const disconnect = vi.spyOn(MutationObserver.prototype, 'disconnect')
+      unmount()
+      expect(disconnect).toHaveBeenCalled()
+    } finally {
+      sheet.remove()
+    }
+  })
+
   it('Strict Mode replay keeps the drain alive: a reward queued after mount displays and drains', async () => {
     // Strict Mode replays mount effects (setup -> cleanup -> setup) without
     // unmounting; the replayed cleanup must not leave the new lifetime

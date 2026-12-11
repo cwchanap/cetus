@@ -1030,6 +1030,48 @@ describe('SnakeScreen', () => {
     })
   })
 
+  it('Play again during a pending ZERO-score save does not poison the next baseline', async () => {
+    recordsClient.getBestScore.mockResolvedValue({ bestScore: null })
+    render(<SnakeScreen signedIn />)
+    const startButton = await screen.findByRole('button', { name: 'Start' })
+    await waitFor(() => {
+      expect(recordsClient.getBestScore).toHaveBeenCalledTimes(1)
+    })
+
+    fireEvent.click(startButton)
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(captureBestBaselineMock).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ data: { bestScore: null } })
+    )
+
+    // Zero-score run with a stalled save, reset mid-save: nothing is
+    // tracked, so no best-effort refresh fires either.
+    submitScoreMock.mockImplementationOnce(() => new Promise(() => {}))
+    void stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+    expect(recordsClient.getBestScore).toHaveBeenCalledTimes(1)
+
+    // The next baseline still trusts the resolved null (known no-record),
+    // not a poisoned unknown.
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(captureBestBaselineMock).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ data: { bestScore: null } })
+    )
+  })
+
   // Fast GET / slow POST (re-review finding): the reset refresh lands
   // BEFORE the POST commits and returns the old, lower score — the
   // reference-free stale mark must survive it and only clear once a

@@ -545,9 +545,14 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         // refresh is still in flight (loading), and the response event
         // fires on headers before React applies the result — so the
         // gate additionally waits for the entry refresh's body to
-        // finish and the network to idle, by which point the applied
-        // best is non-loading and error-free. Test-only synchronization;
-        // production Start never waits.
+        // finish and the network to idle (React applies the result in a
+        // microtask once the body lands — long before the 500ms idle
+        // window elapses), and asserts the applied best is ERROR-FREE:
+        // a failed refresh keeps the cached 'No score yet' cell but
+        // renders the best-score error row (and captureBestBaseline
+        // then sees an error -> 'unknown'), so it must fail loudly
+        // here instead of silently capturing an unknown baseline.
+        // Test-only synchronization; production Start never waits.
         const bestResponse = page.waitForResponse(
             response =>
                 response.url().includes('/api/scores/best') && response.ok()
@@ -558,6 +563,9 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         })
         await (await bestResponse).finished()
         await page.waitForLoadState('networkidle')
+        await expect(
+            shell.sheet.getByText('Could not load your best score.')
+        ).toHaveCount(0)
         await shell.recordsBack()
         await shell.expectStartSheet()
 
