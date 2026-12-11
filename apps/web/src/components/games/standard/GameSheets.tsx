@@ -45,6 +45,9 @@ export interface StartSheetProps {
   error?: ReactNode
   onHelp?(): void
   onRecords?(): void
+  /** Catalog escape from the mandatory Start sheet (the modal GameBar
+   * is inert underneath), mirroring ResultsSheet. */
+  allGamesHref?: string
 }
 
 export function StartSheet(props: StartSheetProps): JSX.Element {
@@ -60,6 +63,7 @@ export function StartSheet(props: StartSheetProps): JSX.Element {
     error,
     onHelp,
     onRecords,
+    allGamesHref = '/#catalog',
   } = props
   const disabled = startDisabled === true || startPending === true
 
@@ -97,32 +101,40 @@ export function StartSheet(props: StartSheetProps): JSX.Element {
         >
           {startLabel}
         </Button>
-        {(onHelp !== undefined || onRecords !== undefined) && (
-          <div className="std-pair">
-            {onHelp !== undefined && (
-              <Button
-                type="button"
-                variant="outline"
-                size="lg"
-                className="flex-1"
-                onClick={onHelp}
-              >
-                How to play
-              </Button>
-            )}
-            {onRecords !== undefined && (
-              <Button
-                type="button"
-                variant="outline"
-                size="lg"
-                className="flex-1"
-                onClick={onRecords}
-              >
-                Records
-              </Button>
-            )}
-          </div>
-        )}
+        <div className="std-pair">
+          {onHelp !== undefined && (
+            <Button
+              type="button"
+              variant="outline"
+              size="lg"
+              className="flex-1"
+              onClick={onHelp}
+            >
+              How to play
+            </Button>
+          )}
+          {onRecords !== undefined && (
+            <Button
+              type="button"
+              variant="outline"
+              size="lg"
+              className="flex-1"
+              onClick={onRecords}
+            >
+              Records
+            </Button>
+          )}
+          {/* A real anchor keeps middle-click / open-in-new-tab (same
+              treatment as ResultsSheet's All games link). */}
+          <a
+            href={allGamesHref}
+            className={buttonClassName('outline', 'lg', 'flex-1')}
+          >
+            <span className="relative z-10 flex items-center gap-2">
+              All games
+            </span>
+          </a>
+        </div>
       </div>
     </div>
   )
@@ -519,8 +531,32 @@ export function RecordsSheet(props: RecordsSheetProps): JSX.Element {
   const { signedIn, best, leaderboard, onBack, signInHref = '/login' } = props
   const entries = leaderboard.data?.leaderboard ?? []
 
+  // Persistent polite live region for loading/completion: focus stays
+  // on the sheet heading and routine refreshes announce only this
+  // concise status (never the full leaderboard). Error text is omitted
+  // here — the retryable error rows below are role="status" regions of
+  // their own and announce themselves politely.
+  const statusParts: string[] = []
+  if (signedIn && best !== null) {
+    if (best.loading && best.data === undefined) {
+      statusParts.push('Loading your best score…')
+    } else if (best.data !== undefined && best.error === null) {
+      statusParts.push(`Personal best: ${bestLabel(best)}`)
+    }
+  }
+  if (leaderboard.loading && leaderboard.data === undefined) {
+    statusParts.push('Loading leaderboard…')
+  } else if (leaderboard.data !== undefined && leaderboard.error === null) {
+    statusParts.push(
+      entries.length === 0 ? 'No scores yet' : 'Leaderboard loaded'
+    )
+  }
+
   return (
     <div className="std-sheet-body">
+      <div className="sr-only" role="status" aria-live="polite">
+        {statusParts.join(' ')}
+      </div>
       {signedIn && best !== null ? (
         <>
           <div className="std-sheet-top">
@@ -528,7 +564,7 @@ export function RecordsSheet(props: RecordsSheetProps): JSX.Element {
             <span className="std-label">{bestLabel(best)}</span>
           </div>
           {best.error !== null && (
-            <div className="std-sheet-error" role="alert">
+            <div className="std-sheet-error" role="status">
               Could not load your best score.{' '}
               <button type="button" onClick={best.refresh}>
                 Retry
@@ -551,7 +587,7 @@ export function RecordsSheet(props: RecordsSheetProps): JSX.Element {
         <span className="std-kicker">Leaderboard</span>
       </div>
       {leaderboard.error !== null && (
-        <div className="std-sheet-error" role="alert">
+        <div className="std-sheet-error" role="status">
           Could not load the leaderboard.{' '}
           <button type="button" onClick={leaderboard.refresh}>
             Retry

@@ -72,6 +72,49 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
     })
   }, [])
 
+  // A reward is presentable unless a standard-shell game is ACTIVELY
+  // RUNNING: on shell routes the persistent game-sheet dialog is open
+  // in every non-running phase (Start / Pause / Help / Records /
+  // Results) and closed only during live play, so a closed sheet means
+  // gameplay owns the keyboard and the board. Opening the modal reward
+  // then would block steering (any open dialog owns game keys) while
+  // the run keeps moving — the previous run's late reward could kill
+  // the current one. Queue until the sheet opens (run stopped: death,
+  // pause, …) or the route has no game sheet at all. Observed via
+  // MutationObserver so no timer drives the wait.
+  const rewardPresentable = (): boolean => {
+    const sheet = document.querySelector<HTMLDialogElement>(
+      'dialog[data-game-sheet]'
+    )
+    return !sheet || sheet.open
+  }
+
+  const waitForRewardPresentable = useCallback(
+    (generation: number) =>
+      new Promise<void>(resolve => {
+        if (rewardPresentable()) {
+          resolve()
+          return
+        }
+        const observer = new MutationObserver(() => {
+          if (
+            generation !== rewardGenerationRef.current ||
+            rewardPresentable()
+          ) {
+            observer.disconnect()
+            resolve()
+          }
+        })
+        observer.observe(document.documentElement, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['open'],
+        })
+      }),
+    []
+  )
+
   const processRewardQueue = useCallback(async () => {
     // A card is awaiting (or finishing) its presentation — never dequeue
     // a second reward behind it. After a Strict Mode replay this wait
@@ -93,6 +136,17 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
       (achievementQueueRef.current.length > 0 ||
         challengeQueueRef.current.length > 0)
     ) {
+      // Park BEFORE dequeuing while a run is live: the card stays in
+      // its queue (resumable after a Strict Mode replay, never burned
+      // by auto-dismiss timers), and steering stays with the player.
+      // The presentable fast path stays synchronous (no await) so
+      // ordinary stacked presentation is unchanged.
+      if (!rewardPresentable()) {
+        await waitForRewardPresentable(generation)
+        if (generation !== rewardGenerationRef.current) {
+          break
+        }
+      }
       const nextAchievement = achievementQueueRef.current.shift()
       if (nextAchievement) {
         await showReward({
@@ -147,7 +201,7 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
     if (generation === rewardGenerationRef.current) {
       rewardBusyRef.current = false
     }
-  }, [showReward])
+  }, [showReward, waitForRewardPresentable])
 
   // Per-lifetime drain ownership. Cleanup invalidates the CURRENT
   // generation and releases the queue wait as cancelled, so an in-flight
@@ -222,31 +276,40 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
     })
 
     const run = async () => {
-      await new Promise<void>(resolve => {
-        resolveEntrance = resolve
-        entranceFrame = requestAnimationFrame(() => {
-          if (cancelled) {
-            return
-          }
-          if (container) {
-            container.style.transform = 'scale(1)'
-            container.style.opacity = '1'
-          }
-          entranceTimer = window.setTimeout(resolve, 700)
+      // Challenge cards run no entrance/exit animation (their container
+      // carries no ref or transition styles — legacy dismissal cleared
+      // the card immediately on Continue), so skip both waits for them
+      // instead of holding the dialog open for ramps that never play.
+      const isChallenge = modalReward.kind === 'challenge'
+      if (!isChallenge) {
+        await new Promise<void>(resolve => {
+          resolveEntrance = resolve
+          entranceFrame = requestAnimationFrame(() => {
+            if (cancelled) {
+              return
+            }
+            if (container) {
+              container.style.transform = 'scale(1)'
+              container.style.opacity = '1'
+            }
+            entranceTimer = window.setTimeout(resolve, 700)
+          })
         })
-      })
+      }
       await dismissed
       if (cancelled) {
         return
       }
-      if (container) {
-        container.style.transform = 'scale(0.9)'
-        container.style.opacity = '0'
+      if (!isChallenge) {
+        if (container) {
+          container.style.transform = 'scale(0.9)'
+          container.style.opacity = '0'
+        }
+        await new Promise<void>(resolve => {
+          resolveExit = resolve
+          exitTimer = window.setTimeout(resolve, 500)
+        })
       }
-      await new Promise<void>(resolve => {
-        resolveExit = resolve
-        exitTimer = window.setTimeout(resolve, 500)
-      })
       if (cancelled) {
         return
       }
