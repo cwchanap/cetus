@@ -293,6 +293,29 @@ describe('CircuitHackerScreen (standard game shell)', () => {
     })
   })
 
+  it('caps the board by the tier NATURAL size — cols × 48 (F9)', async () => {
+    const { container } = await renderReady()
+    const board = () =>
+      container.querySelector<HTMLElement>('#game-board') as HTMLElement
+    const maxPx = () => board().style.getPropertyValue('--std-board-max')
+
+    // Default Medium: 7 cols × 48 = 336px.
+    expect(maxPx()).toBe('336px')
+
+    // Easy: 5 × 48 = 240px — the logical board is never upscaled beyond
+    // its natural size.
+    fireEvent.click(screen.getByRole('radio', { name: '5 × 5' }))
+    await waitFor(() => {
+      expect(maxPx()).toBe('240px')
+    })
+
+    // Expert: 11 × 48 = 528px (the previous fixed cap).
+    fireEvent.click(screen.getByRole('radio', { name: '11 × 11' }))
+    await waitFor(() => {
+      expect(maxPx()).toBe('528px')
+    })
+  })
+
   it('starts through the handle with a pending guard: double click starts once, dialog closes, board focused', async () => {
     let resolveStart: () => void = () => {}
     // Mimic the initializer's in-flight guard: a second overlapping
@@ -480,6 +503,66 @@ describe('CircuitHackerScreen (standard game shell)', () => {
     )
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    })
+    expect(
+      screen.queryByText('Time keeps running while this sheet is open.')
+    ).not.toBeInTheDocument()
+  })
+
+  it('the Help time note appears only while a run is live (absent from Start and Results)', async () => {
+    const { callbacks } = await renderReady()
+
+    // From Start: no run is active — no time warning. Two Help entries
+    // exist (title-row tool + Start sheet action); take the sheet's.
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'How to play' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    expect(
+      screen.queryByText('Time keeps running while this sheet is open.')
+    ).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+
+    // From the board while running: the clock keeps going — warn.
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    act(() => {
+      callbacks.onStart()
+    })
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+      expect(sheetDialog().open).toBe(true)
+    })
+    expect(
+      screen.getByText('Time keeps running while this sheet is open.')
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    // From Results: the run is over — no time warning either.
+    act(() => {
+      callbacks.onEnd(manualStats, {
+        title: 'GAME OVER',
+        reason: 'manual',
+        runToken: 1,
+      })
+    })
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
     })
     expect(
       screen.queryByText('Time keeps running while this sheet is open.')
@@ -715,6 +798,46 @@ describe('CircuitHackerScreen (standard game shell)', () => {
       expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
     })
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('a REJECTED CHUNK LOAD (dynamic import outside the module) still surfaces the Retry', async () => {
+    // The import itself rejects — the mount must catch it (F3) instead of
+    // leaving Start permanently disabled with no recovery.
+    vi.resetModules()
+    vi.doMock('@/lib/games/circuit-hacker/init', () => {
+      throw new TypeError('Failed to fetch dynamically imported module')
+    })
+    try {
+      render(<CircuitHackerScreen signedIn={false} />)
+      await waitFor(
+        () => {
+          expect(screen.getByRole('alert')).toBeInTheDocument()
+        },
+        { timeout: 5000 }
+      )
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Could not load the game.'
+      )
+      expect(screen.getByRole('button', { name: 'Start' })).toBeDisabled()
+
+      // Restore the module so the Retry re-runs initialization cleanly.
+      vi.doMock('@/lib/games/circuit-hacker/init', () => ({
+        initializeCircuitHackerGame: initializeCircuitHackerGameMock,
+      }))
+      initializeCircuitHackerGameMock.mockResolvedValue(fakeHandle)
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+
+      await waitFor(() => {
+        expect(initializeCircuitHackerGameMock).toHaveBeenCalledTimes(1)
+        expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+      })
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    } finally {
+      vi.doMock('@/lib/games/circuit-hacker/init', () => ({
+        initializeCircuitHackerGame: initializeCircuitHackerGameMock,
+      }))
+      vi.resetModules()
+    }
   })
 
   it('a rejected start keeps the Start sheet with a Retry that restarts cleanly', async () => {

@@ -695,31 +695,52 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
         <dialog
           ref={rewardDialogRef}
           data-cetus-reward-dialog=""
+          /* The spec's overlay ids stay present in the modal presentation
+             (final review F7): the dialog carries the ACTIVE overlay's id
+             and an inert element carries achievement-award-backdrop. The
+             legacy div presentation is unchanged and this remains the one
+             notification owner. */
+          id={
+            modalReward?.kind === 'achievement'
+              ? 'achievement-award-overlay'
+              : modalReward?.kind === 'challenge'
+                ? 'challenge-complete-overlay'
+                : undefined
+          }
           aria-label={rewardDialogLabel}
           onClick={handleRewardDialogClick}
           className="m-auto bg-transparent backdrop:bg-black/70 backdrop:backdrop-blur-sm"
         >
           {modalReward?.kind === 'achievement' && (
-            <div
-              ref={rewardContainerRef}
-              id="achievement-award-container"
-              className="relative mx-4 transform scale-75 opacity-0 transition-all duration-700 ease-out pointer-events-auto flex flex-col items-center justify-center"
-            >
-              <AchievementAwardCard
-                achievement={modalReward.achievement}
-                onDismiss={dismissReward}
+            <>
+              {/* Visual dimming stays on the dialog's ::backdrop; this
+                  element only carries the legacy backdrop id. */}
+              <div
+                id="achievement-award-backdrop"
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0"
               />
-              {/* Modal presentation always exposes a visible Continue
-                  button (parity with the challenge card); the card itself
-                  stays a click/Enter dismiss target. */}
-              <button
-                type="button"
-                className="mt-4 px-5 py-2 rounded-full bg-cetus-accent text-white font-semibold shadow-lg shadow-cetus-accent/40 hover:opacity-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-cetus-accent/60 focus-visible:ring-offset-2 focus-visible:ring-offset-transparent transition"
-                onClick={dismissReward}
+              <div
+                ref={rewardContainerRef}
+                id="achievement-award-container"
+                className="relative mx-4 transform scale-75 opacity-0 transition-all duration-700 ease-out pointer-events-auto flex flex-col items-center justify-center"
               >
-                Continue
-              </button>
-            </div>
+                <AchievementAwardCard
+                  achievement={modalReward.achievement}
+                  onDismiss={dismissReward}
+                />
+                {/* Modal presentation always exposes a visible Continue
+                    button (parity with the challenge card); the card itself
+                    stays a click/Enter dismiss target. */}
+                <button
+                  type="button"
+                  className="mt-4 px-5 py-2 rounded-full bg-cetus-accent text-white font-semibold shadow-lg shadow-cetus-accent/40 hover:opacity-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-cetus-accent/60 focus-visible:ring-offset-2 focus-visible:ring-offset-transparent transition"
+                  onClick={dismissReward}
+                >
+                  Continue
+                </button>
+              </div>
+            </>
           )}
           {modalReward?.kind === 'challenge' && (
             // The dialog itself is the only modal — no nested dialog role.

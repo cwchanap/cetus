@@ -16,6 +16,7 @@ import { handleGameError } from '@cetus/games/core/errors'
 
 import { forwardBaseGameResults } from '@/lib/games/core/notificationForwarder'
 import { submitScore } from '@/lib/services/scoreService'
+import { notifyScoreSettled } from '@/lib/services/scoreSettled'
 
 export interface MineGridInitResult {
     game: MineGridGame
@@ -100,7 +101,12 @@ export async function initMineGridGameFramework(
     }
 
     const game = new MineGridGame(
-        { ...createMineGridConfig('medium'), submitScore },
+        {
+            ...createMineGridConfig('medium'),
+            // R40: report every submit settlement (success OR failure) to
+            // the shell's useRunRecords — even a superseded run's late save.
+            submitScore: notifyScoreSettled(submitScore),
+        },
         enhancedCallbacks
     )
 
@@ -155,8 +161,9 @@ export async function initMineGridGameFramework(
         setActionMode,
         selectDifficulty,
         // Frozen debug-handle contract (window.mineGridGame): reset()
-        // re-renders and re-derives the controls through the onGameReset
-        // state-change — no separate presentation sync needed.
+        // re-renders the fresh board and restores the Reveal action mode
+        // through the onStateChange callback — no separate presentation
+        // sync needed (React owns the control DOM, HPA-1293).
         restart: () => game.reset(),
         cleanup,
     }

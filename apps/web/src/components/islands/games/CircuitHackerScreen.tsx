@@ -245,12 +245,15 @@ export default function CircuitHackerScreen({
       if (!container) {
         return
       }
-      const { initializeCircuitHackerGame } =
-        await import('@/lib/games/circuit-hacker/init')
-      if (disposed) {
-        return
-      }
       try {
+        // INSIDE the try: a rejected chunk load must surface the retryable
+        // init error, never leave Start permanently disabled (final review
+        // F3).
+        const { initializeCircuitHackerGame } =
+          await import('@/lib/games/circuit-hacker/init')
+        if (disposed) {
+          return
+        }
         handle = await initializeCircuitHackerGame(container, {
           onTimeUpdate: t => {
             bundle.handlers.onTime?.(t)
@@ -479,8 +482,14 @@ export default function CircuitHackerScreen({
         sheetTitle = HELP_SHEET_DEFAULT_TITLE
         sheetContent = (
           <HelpSheet
-            // Nonpausable: time keeps running while the sheet is open.
-            note="Time keeps running while this sheet is open."
+            // Nonpausable: the clock keeps going behind the sheet — warn
+            // only while a run is actually live (Help also opens from
+            // Start/Results where it is not).
+            note={
+              running
+                ? 'Time keeps running while this sheet is open.'
+                : undefined
+            }
             sections={CIRCUIT_HELP_SECTIONS}
             onBack={() => send({ type: 'back' })}
           />
@@ -644,7 +653,10 @@ export default function CircuitHackerScreen({
         />
       }
       hint="Click a tile to rotate · Power every core before time runs out"
-      boardMaxPx={528}
+      // Clamp by NATURAL board size (final review F9): the tier's logical
+      // grid is cols × 48px — Easy (240px) must never upscale past its
+      // natural size (240/336/432/528 per tier).
+      boardMaxPx={tierConfig.cols * 48}
     >
       {/* One persistent sheet dialog: content/title swap in place, the
           board is never unmounted. Start/Results are mandatory. */}

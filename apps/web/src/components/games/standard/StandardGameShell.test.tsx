@@ -166,6 +166,18 @@ describe('StandardGameShell', () => {
     expect(containerQuery).toContain('flex: 1 1 0')
   })
 
+  it('lets a long unbroken leaderboard name shrink and wrap (F8)', () => {
+    // The name cell is a flex item in .std-rows > div: without min-width:0
+    // it cannot shrink and pushes the score off-screen; without
+    // overflow-wrap:anywhere it cannot wrap either.
+    const nameCell = shellCss.match(/\.std-rows dt\s*\{[^}]*\}/)?.[0]
+    if (!nameCell) {
+      throw new Error('.std-rows dt rule missing')
+    }
+    expect(nameCell).toContain('min-width: 0')
+    expect(nameCell).toContain('overflow-wrap: anywhere')
+  })
+
   it('supports a custom board id and hands the host to boardHostRef', () => {
     const objectRef = { current: null } as RefObject<HTMLElement | null>
     const callbackRef = vi.fn()

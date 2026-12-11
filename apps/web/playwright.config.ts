@@ -73,12 +73,15 @@ export default defineConfig({
     /* Run your local dev server before starting the tests */
     webServer: {
         // CI and local runs both use the Astro-only dev server — no turso
-        // process. The DB connects via the file-based fallback under
-        // apps/web/db: src/lib/server/db/client.ts activates it when CI is
-        // set, and E2E_FILE_DB=1 opts local runs into the same path.
+        // process. The DB is the DEDICATED E2E file db/e2e.sqlite (R39):
+        // src/lib/server/db/client.ts activates the file fallback when CI is
+        // set or E2E_FILE_DB=1, and both the init script and the dev server
+        // run under E2E_FILE_DB=1 so they agree on the path. The init script
+        // deletes the file first — every E2E run starts from a fresh DB.
         // better-auth stopped auto-creating its tables in 1.7, so initialize
         // the schema (auth + game tables) before the server starts.
-        command: 'bun run e2e:db:init && E2E_FILE_DB=1 bun run web:dev',
+        command:
+            'E2E_FILE_DB=1 bun run e2e:db:init && E2E_FILE_DB=1 bun run web:dev',
         url: 'http://localhost:4325',
         // Never reuse a server already on :4325 — that would skip the command
         // above (no schema init, no E2E_FILE_DB) and run the suite against a

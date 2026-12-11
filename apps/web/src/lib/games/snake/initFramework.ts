@@ -9,6 +9,7 @@ import { handleGameError } from '@cetus/games/core/errors'
 import { forwardBaseGameResults } from '@/lib/games/core/notificationForwarder'
 import { isGameKeyBlocked } from '@/lib/keyboard'
 import { submitScore } from '@/lib/services/scoreService'
+import { notifyScoreSettled } from '@/lib/services/scoreSettled'
 
 export interface SnakeInitResult {
     game: SnakeGame
@@ -37,7 +38,11 @@ export async function initSnakeGameFramework(
     const config: SnakeConfig = {
         ...DEFAULT_SNAKE_CONFIG,
         ...customConfig,
-        submitScore: customConfig?.submitScore ?? submitScore,
+        // R40: report every submit settlement (success OR failure) to the
+        // shell's useRunRecords — even a superseded run's late save.
+        submitScore: notifyScoreSettled(
+            customConfig?.submitScore ?? submitScore
+        ),
     }
     // The renderer mounts via a selector; derive it from the ref'd host
     // element (which keeps the frozen `#snake-container` e2e id).

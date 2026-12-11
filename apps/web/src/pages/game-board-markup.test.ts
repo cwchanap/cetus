@@ -401,14 +401,18 @@ describe('Path Navigator island markup', () => {
 })
 
 describe('Mine Grid island markup', () => {
-    it('keeps the two-container board in the island and the route thin', () => {
+    it('keeps the shell board host in the island and the route thin', () => {
         expect(mineGridRouteMarkup).toContain(
             "import MineGridScreen from '@/components/islands/games/MineGridScreen'"
         )
         expect(mineGridRouteMarkup).toContain('client:load')
         expect(mineGridRouteMarkup).not.toMatch(/<script[^>]*>/)
-        expect(mineGridIslandMarkup).toContain('id="mine-grid-container"')
+        // The island renders the standard shell (HPA-1293): the outer
+        // mine-grid-container wrapper is gone by design; the renderer's
+        // stable grid host id survives inside the shell's board slot.
+        expect(mineGridIslandMarkup).toContain('StandardGameShell')
         expect(mineGridIslandMarkup).toContain('id="mine-grid-board"')
+        expect(mineGridIslandMarkup).not.toContain('id="mine-grid-container"')
     })
 })
 
@@ -421,34 +425,45 @@ describe('Circuit Hacker island markup', () => {
         expect(circuitHackerRouteMarkup).not.toMatch(/<script[^>]*>/)
     })
 
-    it('keeps the canvas container, difficulty select, HUD, and final-stat ids in the island', () => {
-        // Board, bespoke difficulty select + start/stop pair, error surface
-        // and final-stat ids moved into the island (HPA-393) with the class
-        // attribute spelled className in TSX.
+    it('keeps the shell canvas host, Start difficulty segments, HUD ids, and the End run tool in the island', () => {
+        // The island renders the standard shell (HPA-1293): the canvas
+        // host keeps its frozen id inside the shell's board slot; the
+        // legacy overlays, difficulty select and stop button are gone by
+        // design.
+        expect(circuitHackerIslandMarkup).toContain('StandardGameShell')
+        expect(circuitHackerIslandMarkup).toContain(
+            'id="game-canvas-container"'
+        )
+        // Difficulty is the Start sheet's SegmentedOption fed from the
+        // four tier values (rendered via value: difficulty).
+        expect(circuitHackerIslandMarkup).toContain(
+            "(['easy', 'medium', 'hard', 'expert'] as const)"
+        )
+        expect(circuitHackerIslandMarkup).toContain(
+            'options={DIFFICULTY_OPTIONS}'
+        )
+        // HUD ids are supplied through ShellHudItem.id; the Results stats
+        // carry no ids (label/value rows rendered by ResultsSheet).
         for (const id of [
-            'game-canvas-container',
+            'circuit-hacker-score',
+            'circuit-hacker-time',
+            'circuit-hacker-rotations',
+        ]) {
+            expect(circuitHackerIslandMarkup).toContain(`id: '${id}'`)
+        }
+        // The manual stop survives as the running-only "End run" title-row
+        // tool (accessible name string).
+        expect(circuitHackerIslandMarkup).toContain('aria-label="End run"')
+        // Removed legacy chrome stays removed.
+        for (const id of [
             'game-status',
             'game-error',
-            'game-error-title',
-            'game-error-message',
             'difficulty-select',
-            'rotation-count',
-            'start-btn',
             'stop-btn',
-            'final-score',
-            'final-time',
-            'final-rotations',
         ]) {
-            expect(circuitHackerIslandMarkup).toContain(`id="${id}"`)
+            expect(circuitHackerIslandMarkup).not.toContain(id)
         }
-        // The frozen option values survive verbatim.
-        for (const value of ['easy', 'medium', 'hard', 'expert']) {
-            expect(circuitHackerIslandMarkup).toContain(`value="${value}"`)
-        }
-        // Legacy GamePage props preserved: no built-in score readout and
-        // no shared end button — Circuit Hacker keeps its custom #stop-btn.
-        expect(circuitHackerIslandMarkup).toContain('showScore: false')
-        expect(circuitHackerIslandMarkup).not.toContain('id="end-btn"')
+        expect(circuitHackerIslandMarkup).not.toContain('showScore: false')
     })
 })
 

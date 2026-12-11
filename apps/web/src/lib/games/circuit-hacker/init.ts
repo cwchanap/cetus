@@ -14,6 +14,7 @@ import type {
     RunEndReason,
 } from '@cetus/games/circuit-hacker/types'
 import { saveGameScore } from '@/lib/services/scoreService'
+import { dispatchScoreSettled } from '@/lib/services/scoreSettled'
 import type { ScoreSubmissionResult } from '@cetus/shared/scores'
 import { GameID } from '@cetus/shared/games'
 import { createRunGuard } from '@cetus/games'
@@ -71,6 +72,10 @@ export async function initializeCircuitHackerGame(
     // True between a start() call and its setup settling; a second start()
     // in that window is rejected instead of interleaving two renderers.
     let startInFlight = false
+    // Set by cleanup(): a pending setup's continuation must observe it —
+    // the guard advance alone is not enough because cleanup runs while
+    // the await is still parked (final review F4).
+    let cleanedUp = false
     runGuard.next()
 
     const teardownRenderer = () => {
@@ -103,6 +108,10 @@ export async function initializeCircuitHackerGame(
         startInFlight = true
         try {
             runGuard.next()
+            // Captured AT START (final review F4): the callbacks report
+            // THIS run's token, never whatever the shared guard points to
+            // when a late callback fires.
+            const runToken = runGuard.current()
             if (game) {
                 game.cleanup()
             }
@@ -115,12 +124,24 @@ export async function initializeCircuitHackerGame(
                 tier.cols,
                 CELL_SIZE
             )
+            // The setup was superseded while pending (cleanup / a newer
+            // start): destroy the just-created renderer and return WITHOUT
+            // starting the model, attaching listeners or publishing
+            // `started`.
+            if (cleanedUp || runGuard.isStale(runToken)) {
+                rendererCleanup(renderer)
+                renderer = null
+                return
+            }
 
             game = new CircuitHackerGame(
                 { difficulty, cellSize: CELL_SIZE },
                 {
                     onGameStart: () => {
-                        callbacks.onStart()
+                        // First render BEFORE `started` is published below
+                        // (C2): a throwing render propagates out of
+                        // startGame() → start() rejects → the island keeps
+                        // the Start sheet with its Retry.
                         render()
                     },
                     onTimeUpdate: (t: number) => callbacks.onTimeUpdate(t),
@@ -130,7 +151,6 @@ export async function initializeCircuitHackerGame(
                     },
                     onSolved: async (finalScore, stats) => {
                         render()
-                        const runToken = runGuard.current()
                         // Non-qualifying solve (zero score): the display
                         // result carries no save status and nothing is
                         // submitted (saveGameScore would no-op anyway).
@@ -207,6 +227,16 @@ export async function initializeCircuitHackerGame(
                                 runToken,
                             })
                         }
+                        // C1b: the settlement is observable even for a
+                        // SUPERSEDED run — stale suppression skips the
+                        // callbacks above, but the promise has settled
+                        // either way. Display-only: the shell's
+                        // useRunRecords clears its pending mark; reward
+                        // toasts stay owned (suppressed) by the callbacks.
+                        dispatchScoreSettled({
+                            gameId: GameID.CIRCUIT_HACKER,
+                            score: finalScore,
+                        })
                     },
                     onFail: (stats, reason) => {
                         render()
@@ -216,7 +246,7 @@ export async function initializeCircuitHackerGame(
                                     ? 'GAME OVER'
                                     : "TIME'S UP!",
                             reason,
-                            runToken: runGuard.current(),
+                            runToken,
                         })
                     },
                 }
@@ -279,6 +309,12 @@ export async function initializeCircuitHackerGame(
 
             game.startGame()
             render()
+            // C2: `started` only after the model has ACTUALLY started —
+            // startGame() (with its first render) already ran, so every
+            // throwing step above rejects start() and keeps the Start
+            // sheet with its actionable Retry; `started` is only ever
+            // sent for a run whose board painted.
+            callbacks.onStart()
         } finally {
             startInFlight = false
         }
@@ -290,7 +326,11 @@ export async function initializeCircuitHackerGame(
 
     const cleanup = () => {
         // Advance the guard: a disposed instance's late save callbacks are
-        // stale, so they deliver neither rewards nor result updates.
+        // stale, so they deliver neither rewards nor result updates. Also
+        // flag it: a start() parked on a pending setup must abandon its
+        // continuation instead of attaching a canvas/listener/timer after
+        // cleanup already ran (final review F4).
+        cleanedUp = true
         runGuard.next()
         game?.cleanup()
         game = null

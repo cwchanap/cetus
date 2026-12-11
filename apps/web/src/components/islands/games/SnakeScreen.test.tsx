@@ -24,6 +24,7 @@ import {
 } from '@cetus/games'
 import { GameID } from '@cetus/shared/games'
 import { installDialogStubs } from '@/test/dialog-stubs'
+import { SCORE_SETTLED_EVENT } from '@/lib/services/scoreSettled'
 
 const { initSnakeGameFrameworkMock, recordsClient, captureBestBaselineMock } =
   vi.hoisted(() => ({
@@ -135,6 +136,22 @@ function boardHost(): HTMLElement {
     throw new Error('board host missing')
   }
   return host
+}
+
+/**
+ * R40 settle intake: the REAL initializer wraps the config's submitScore
+ * so its settlement dispatches `cetus:score-settled`. The stub initializer
+ * bypasses that wrapper, so tests dispatch the same event the wrapper
+ * would fire once the stub's submit promise resolved.
+ */
+function dispatchSnakeSettled(score: number) {
+  return act(async () => {
+    window.dispatchEvent(
+      new CustomEvent(SCORE_SETTLED_EVENT, {
+        detail: { gameId: GameID.SNAKE, score },
+      })
+    )
+  })
 }
 
 async function renderStarted(signedIn = false) {
@@ -379,7 +396,7 @@ describe('SnakeScreen', () => {
     ).not.toBeInTheDocument()
   })
 
-  it('a rapid double click on Start starts exactly one run', async () => {
+  it('a rapid double click on Start leaves exactly one live run (C2: every attempt resets first)', async () => {
     render(<SnakeScreen signedIn={false} />)
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
@@ -391,9 +408,7 @@ describe('SnakeScreen', () => {
     // (now detached) node and never reach React. Dispatching both inside
     // one act() keeps the started transition uncommitted until the batch
     // ends — a controlled pending window in which the second click lands
-    // on the still-mounted button and exercises the screen's reentry plus
-    // the game's active guard (onGameStart fires only for an effective
-    // start, past the guard).
+    // on the still-mounted button.
     const start = screen.getByRole('button', { name: 'Start' })
     const clickOnce = () =>
       start.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -404,7 +419,10 @@ describe('SnakeScreen', () => {
     await waitFor(() => {
       expect(sheetDialog().open).toBe(false)
     })
-    expect(stubGame.onGameStartCount).toBe(1)
+    // C2: EVERY start attempt resets first (not only recovery attempts),
+    // so the second attempt restarts the just-started run — onGameStart
+    // fires twice and exactly ONE run is live afterwards.
+    expect(stubGame.onGameStartCount).toBe(2)
     expect(stubGame.getState().isActive).toBe(true)
   })
 
@@ -902,7 +920,9 @@ describe('SnakeScreen', () => {
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
-    // The save settles ('saved'): exactly one refresh.
+    // The save settles: the wrapped submitter's settle event fires the
+    // ONE authoritative refresh.
+    await dispatchSnakeSettled(5)
     await waitFor(() => {
       expect(recordsClient.getBestScore).toHaveBeenCalledTimes(2)
     })
@@ -942,7 +962,9 @@ describe('SnakeScreen', () => {
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
-    // The save settle ('pending' → 'saved') fires exactly one refresh...
+    // The settle report (cetus:score-settled from the wrapped submitter)
+    // fires exactly one refresh...
+    await dispatchSnakeSettled(5)
     await waitFor(() => {
       expect(recordsClient.getBestScore).toHaveBeenCalledTimes(2)
     })
@@ -992,6 +1014,7 @@ describe('SnakeScreen', () => {
     // Settle refresh + Records entry refresh the data but never re-capture.
     stubGame.addScore(5, 'test')
     await stubGame.end()
+    await dispatchSnakeSettled(5)
     await waitFor(() => {
       expect(recordsClient.getBestScore).toHaveBeenCalledTimes(2)
     })
@@ -1004,7 +1027,85 @@ describe('SnakeScreen', () => {
     expect(captureBestBaselineMock).toHaveBeenCalledTimes(1)
   })
 
-  it('signed-in first qualifying saved run: First recorded run + New best + Score saved', async () => {
+  it('a thrown start keeps the Start sheet with a Retry that restarts cleanly', async () => {
+    recordsClient.getBestScore.mockResolvedValue({ bestScore: 5 })
+    render(<SnakeScreen signedIn />)
+    const startButton = await screen.findByRole('button', { name: 'Start' })
+    await waitFor(() => {
+      expect(screen.getByText('Best · 5')).toBeInTheDocument()
+    })
+
+    vi.spyOn(stubGame, 'start').mockImplementationOnce(() => {
+      throw new Error('start failed')
+    })
+
+    fireEvent.click(startButton)
+
+    // No `started` send: the Start sheet stays open with the recovery.
+    expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    expect(sheetDialog().open).toBe(true)
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Could not start the run.'
+    )
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
+
+    // Retry (the once-mock is consumed → the real start): running, sheet
+    // closed, board focused.
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+      expect(boardHost()).toHaveFocus()
+    })
+    expect(stubGame.getState().isActive).toBe(true)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('Retry resets a half-started run even when the failed start emitted no event', async () => {
+    recordsClient.getBestScore.mockResolvedValue({ bestScore: 5 })
+    render(<SnakeScreen signedIn />)
+    const startButton = await screen.findByRole('button', { name: 'Start' })
+    await waitFor(() => {
+      expect(screen.getByText('Best · 5')).toBeInTheDocument()
+    })
+
+    const startSpy = vi.spyOn(stubGame, 'start').mockImplementationOnce(() => {
+      // BaseGame marks the run active BEFORE the throwing step (e.g. the
+      // timer start) and this failure emits NO event — the session's
+      // cached snapshot still reports idle, so recovery cannot probe it
+      // and must reset unconditionally.
+      const gameInternals = stubGame as unknown as {
+        state: BaseGameState
+      }
+      gameInternals.state.isActive = true
+      gameInternals.state.gameStarted = true
+      throw new Error('timer start failed')
+    })
+    const resetSpy = vi.spyOn(stubGame, 'reset')
+
+    fireEvent.click(startButton)
+
+    expect(startSpy.mock.calls).toHaveLength(1)
+    expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Could not start the run.'
+    )
+    // C2: EVERY attempt resets first (not only after a failed one) — the
+    // first attempt's reset ran before the throwing start.
+    expect(resetSpy.mock.calls).toHaveLength(1)
+
+    // Retry: reset again, then a clean start — running, sheet closed,
+    // board focused.
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(resetSpy.mock.calls).toHaveLength(2)
+    expect(stubGame.getState().isActive).toBe(true)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(boardHost()).toHaveFocus()
+  })
+
+  it('signed-in first qualifying saved run: No previous best + New best + Score saved', async () => {
     recordsClient.getBestScore.mockResolvedValue({ bestScore: null })
     render(<SnakeScreen signedIn />)
     const startButton = await screen.findByRole('button', { name: 'Start' })
@@ -1025,7 +1126,7 @@ describe('SnakeScreen', () => {
     await waitFor(() => {
       expect(screen.getByText('Score saved')).toBeInTheDocument()
     })
-    expect(screen.getByText('First recorded run')).toBeInTheDocument()
+    expect(screen.getByText('No previous best')).toBeInTheDocument()
     expect(screen.getByText('New best')).toBeInTheDocument()
   })
 
@@ -1217,6 +1318,7 @@ describe('SnakeScreen', () => {
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
+    await dispatchSnakeSettled(20)
     await waitFor(() => {
       expect(screen.getByText('Score saved')).toBeInTheDocument()
       expect(recordsClient.getBestScore).toHaveBeenCalledTimes(2)

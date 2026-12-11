@@ -88,6 +88,9 @@ export function GameSheet({
   const onDismissRef = useRef(onDismiss)
   const onClosedRef = useRef(onClosed)
   const detachForeignRef = useRef<(() => void) | null>(null)
+  // C5: detach for the deferred RE-ENTRY armed by the native close below
+  // (a browser-initiated close while a reward owns the top layer).
+  const detachReentryRef = useRef<(() => void) | null>(null)
   // Registered dialog-wide keydown handler (sheetKeyDownRegistry), attached
   // at the .std-sheet wrapper below.
   const [sheetKeyDown, setSheetKeyDown] = useState<SheetKeyDownHandler | null>(
@@ -127,6 +130,9 @@ export function GameSheet({
     if (!open) {
       detachForeignRef.current?.()
       detachForeignRef.current = null
+      // A pending C5 re-entry dies with the sheet being closed.
+      detachReentryRef.current?.()
+      detachReentryRef.current = null
       if (dialog.open) {
         dialog.close()
       }
@@ -170,6 +176,53 @@ export function GameSheet({
     }
   }, [open, focusHeading])
 
+  // F5: when a FOREIGN (reward) dialog closes while OUR sheet is open,
+  // native focus restoration can land nowhere — the focused control may
+  // have been replaced by a sheet change that happened underneath the
+  // reward (e.g. Help's Back → Results). After the close dispatch
+  // settles: if our sheet is still open, no other dialog owns the top
+  // layer and focus is not inside our dialog, focus the current sheet
+  // heading. Never steals focus while a reward is still open (the check
+  // runs only when the top layer is clear).
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog || !open) {
+      return
+    }
+    const onForeignClose = (event: Event) => {
+      const foreign = event.target
+      if (!(foreign instanceof HTMLDialogElement) || foreign === dialog) {
+        return
+      }
+      // SYNCHRONOUS in the close dispatch: native restoration has already
+      // settled (the previously focused element or — when it was removed —
+      // body); the reward's React unmount afterwards only removes
+      // NON-focused nodes, so heading focus given here survives it. A
+      // replacement reward that opens within the same task re-takes the
+      // top layer (and focus) after this check.
+      if (!openRef.current || !dialog.open) {
+        return
+      }
+      // Another dialog owns the top layer — never steal focus. OUR own
+      // (still open) sheet dialog does not count.
+      const topLayer = [...document.querySelectorAll('dialog[open]')].some(
+        other => other !== dialog
+      )
+      if (topLayer) {
+        return
+      }
+      const active = document.activeElement
+      if (active instanceof Node && dialog.contains(active)) {
+        return
+      }
+      focusHeading()
+    }
+    document.addEventListener('close', onForeignClose, true)
+    return () => {
+      document.removeEventListener('close', onForeignClose, true)
+    }
+  }, [open, focusHeading])
+
   // On sheet change while open: reset scroll and focus the new heading
   // (the sheet identity changed, the dialog did not close).
   useEffect(() => {
@@ -196,11 +249,50 @@ export function GameSheet({
       }
     }
     const onClose = () => {
+      // F11: a browser-initiated close (close watcher, Android back) while
+      // the sheet is still wanted never dismisses — re-enter the top
+      // layer. An open foreign dialog (reward) still wins: no re-show
+      // beneath it, and that close IS reported so the shell's sheet state
+      // stays consistent. A re-shown close never happened from the app's
+      // view, so onClosed is not reported for it.
+      if (openRef.current && !dialog.open) {
+        const foreign = document.querySelector('dialog[open]')
+        if (!foreign) {
+          dialog.showModal()
+          return
+        }
+        // C5: DEFER the re-entry to the reward's close (chaining across a
+        // replacement reward like the open-time deferral) — Start/Results
+        // are mandatory and must not stay closed with `open` still true.
+        const reenter = () => {
+          detachReentryRef.current?.()
+          detachReentryRef.current = null
+          if (!openRef.current || dialog.open) {
+            return
+          }
+          const next = document.querySelector('dialog[open]')
+          if (next) {
+            next.addEventListener('close', reenter)
+            detachReentryRef.current = () =>
+              next.removeEventListener('close', reenter)
+            return
+          }
+          dialog.showModal()
+          focusHeading()
+        }
+        foreign.addEventListener('close', reenter)
+        detachReentryRef.current = () =>
+          foreign.removeEventListener('close', reenter)
+        onClosedRef.current?.()
+        return
+      }
       onClosedRef.current?.()
     }
     dialog.addEventListener('cancel', onCancel)
     dialog.addEventListener('close', onClose)
     return () => {
+      detachReentryRef.current?.()
+      detachReentryRef.current = null
       dialog.removeEventListener('cancel', onCancel)
       dialog.removeEventListener('close', onClose)
     }

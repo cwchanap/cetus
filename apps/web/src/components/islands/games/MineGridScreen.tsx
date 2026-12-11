@@ -386,8 +386,14 @@ export default function MineGridScreen({ signedIn }: { signedIn: boolean }) {
         sheetTitle = HELP_SHEET_DEFAULT_TITLE
         sheetContent = (
           <HelpSheet
-            // Nonpausable: time keeps running while the sheet is open.
-            note="Time keeps running while this sheet is open."
+            // Nonpausable: the clock keeps going behind the sheet — warn
+            // only while a run is actually live (Help also opens from
+            // Start/Results where it is not).
+            note={
+              running
+                ? 'Time keeps running while this sheet is open.'
+                : undefined
+            }
             sections={MINE_GRID_HELP_SECTIONS}
             onBack={() => send({ type: 'back' })}
           />

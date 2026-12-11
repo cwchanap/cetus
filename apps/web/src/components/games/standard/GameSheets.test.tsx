@@ -76,6 +76,12 @@ describe('StartSheet', () => {
     expect(screen.getByText('Difficulty')).toBeInTheDocument()
   })
 
+  it('offers the catalog escape hatch: an All games link to /#catalog', () => {
+    render(<StartSheet {...startProps()} />)
+    const allGames = screen.getByRole('link', { name: 'All games' })
+    expect(allGames).toHaveAttribute('href', '/#catalog')
+  })
+
   it('disables Start while disabled or pending', () => {
     const { rerender } = render(
       <StartSheet {...startProps({ startDisabled: true })} />
@@ -867,9 +873,9 @@ describe('RecordLine', () => {
     expect(screen.queryByText('New best')).not.toBeInTheDocument()
   })
 
-  it('none baseline: First recorded run (+ badge when qualified)', () => {
+  it('none baseline: No previous best (+ badge when qualified)', () => {
     render(<RecordLine {...recordProps({ status: 'none' }, 190, 'saved')} />)
-    expect(screen.getByText('First recorded run')).toBeInTheDocument()
+    expect(screen.getByText('No previous best')).toBeInTheDocument()
     expect(screen.getByText('New best')).toBeInTheDocument()
   })
 
@@ -881,7 +887,7 @@ describe('RecordLine', () => {
 
   it('shows no badge while the save is only pending', () => {
     render(<RecordLine {...recordProps({ status: 'none' }, 190, 'pending')} />)
-    expect(screen.getByText('First recorded run')).toBeInTheDocument()
+    expect(screen.getByText('No previous best')).toBeInTheDocument()
     expect(screen.queryByText('New best')).not.toBeInTheDocument()
   })
 })

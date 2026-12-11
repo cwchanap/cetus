@@ -486,9 +486,31 @@ describe('AppNotifications modal reward presentation', () => {
     expect(
       dialog.querySelector('#achievement-award-container')
     ).toHaveTextContent('First specimen')
-    // No duplicate legacy overlays in modal mode.
-    expect(document.getElementById('achievement-award-overlay')).toBeNull()
+    // F7: the overlay ids are preserved in the modal presentation — the
+    // dialog carries the ACTIVE overlay's id and an inert element carries
+    // achievement-award-backdrop. No duplicate legacy div overlays.
+    expect(dialog).toHaveAttribute('id', 'achievement-award-overlay')
+    expect(document.getElementById('achievement-award-backdrop')).not.toBeNull()
     expect(document.getElementById('challenge-complete-overlay')).toBeNull()
+    expect(document.querySelector('div#achievement-award-overlay')).toBeNull()
+  })
+
+  it('modal challenge presentation carries the challenge-complete-overlay id', () => {
+    render(<AppNotifications modal />)
+    const showChallenge = window.showChallengeComplete
+    if (!showChallenge) {
+      throw new Error('notification bridge is not registered')
+    }
+    act(() => {
+      showChallenge(challengeUpdate())
+    })
+
+    const dialog = rewardDialog()
+    expect(dialog).toBeInTheDocument()
+    expect(dialog).toHaveAttribute('id', 'challenge-complete-overlay')
+    // No duplicate legacy div overlays in modal mode.
+    expect(document.querySelector('div#challenge-complete-overlay')).toBeNull()
+    expect(document.getElementById('achievement-award-overlay')).toBeNull()
   })
 
   it('Strict Mode replay keeps the drain alive: a reward queued after mount displays and drains', async () => {

@@ -123,6 +123,19 @@ export function StartSheet(props: StartSheetProps): JSX.Element {
             )}
           </div>
         )}
+        {/* A real anchor keeps middle-click / open-in-new-tab; shared
+            Button look via buttonClassName (same as Results). The
+            mandatory Start sheet otherwise offers no in-page way back to
+            the catalog (final review F6): the link NAVIGATES AWAY — it
+            never dismisses onto an idle board. */}
+        <a
+          href="/#catalog"
+          className={buttonClassName('outline', 'lg', 'w-full')}
+        >
+          <span className="relative z-10 flex items-center gap-2">
+            All games
+          </span>
+        </a>
       </div>
     </div>
   )
@@ -422,7 +435,7 @@ export function RecordLine(props: RecordLineProps): JSX.Element | null {
     display.previousBestKind === 'known'
       ? `Previous best: ${display.previousBest}`
       : display.previousBestKind === 'none'
-        ? 'First recorded run'
+        ? 'No previous best'
         : 'Previous best: —'
   return (
     <>

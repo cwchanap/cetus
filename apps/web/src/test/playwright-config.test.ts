@@ -15,9 +15,14 @@ describe('playwright webServer config', () => {
         expect(webServer?.reuseExistingServer).toBe(false)
     })
 
-    it('initializes the schema and boots with the file-backed E2E database', () => {
-        expect(webServer?.command).toContain('bun run e2e:db:init')
-        expect(webServer?.command).toContain('E2E_FILE_DB=1')
+    it('initializes the schema and boots with the dedicated E2E database', () => {
+        // R39: the init script and the dev server MUST agree on the
+        // dedicated E2E file db/e2e.sqlite — both run under E2E_FILE_DB=1,
+        // init first (fresh-DB delete + schema) before the server boots.
+        expect(
+            webServer?.command?.startsWith('E2E_FILE_DB=1 bun run e2e:db:init')
+        ).toBe(true)
+        expect(webServer?.command).toContain('E2E_FILE_DB=1 bun run web:dev')
         expect(webServer?.url).toBe('http://localhost:4325')
         expect(config.use?.baseURL).toBe(webServer?.url)
     })

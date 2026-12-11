@@ -90,8 +90,21 @@ vi.mock('@/lib/services/scoreService', () => ({
     saveGameScore: (...args: unknown[]) => saveGameScore(...args),
 }))
 
+// Wrap setupPixiJS and renderGrid so individual tests can hold a pending
+// setup (F4) or explode the first render (C2); the rest passes through.
+vi.mock('./renderer', async importOriginal => {
+    const actual = await importOriginal<typeof import('./renderer')>()
+    return {
+        ...actual,
+        setupPixiJS: vi.fn(actual.setupPixiJS),
+        renderGrid: vi.fn(actual.renderGrid),
+    }
+})
+
 import { CELL_SIZE, initializeCircuitHackerGame } from './init'
+import { setupPixiJS, renderGrid } from './renderer'
 import { GameID } from '@cetus/shared/games'
+import { SCORE_SETTLED_EVENT } from '@/lib/services/scoreSettled'
 import { computeFinalScore } from '@cetus/games/circuit-hacker/utils'
 import { solveGameForTest } from '@cetus/games/circuit-hacker/test-utils'
 
@@ -428,6 +441,80 @@ describe('initializeCircuitHackerGame', () => {
         handle.cleanup()
     })
 
+    it('still dispatches cetus:score-settled for a SUPERSEDED run\u2019s save (C1b)', async () => {
+        const deliverSuccess = mockDeferredSave()
+        const settled = vi.fn()
+        const onSettled = (event: Event) => {
+            settled((event as CustomEvent).detail)
+        }
+        window.addEventListener(SCORE_SETTLED_EVENT, onSettled)
+        const container = setupDom()
+        const handle = await initializeCircuitHackerGame(container, {
+            onTimeUpdate: vi.fn(),
+            onRotation: vi.fn(),
+            onStart: vi.fn(),
+            onEnd: vi.fn(),
+        })
+        await handle.start('easy')
+        solveGameForTest(handle.getGame()!)
+        await vi.runAllTimersAsync()
+
+        const savedScore = saveGameScore.mock.calls[0][1]
+        const opts = saveGameScore.mock.calls[0][5] as {
+            isStale: () => boolean
+        }
+
+        // A new run starts before the save settles: the old run's result
+        // and reward callbacks are isStale-suppressed — but the SETTLE
+        // itself must stay observable (C1b): the shell's useRunRecords
+        // clears its pending mark from it (display-only; toasts stay
+        // suppressed).
+        await handle.start('easy')
+        expect(opts.isStale()).toBe(true)
+        deliverSuccess()
+        await vi.runAllTimersAsync()
+
+        expect(settled).toHaveBeenCalledTimes(1)
+        expect(settled.mock.calls[0][0]).toEqual({
+            gameId: GameID.CIRCUIT_HACKER,
+            score: savedScore,
+        })
+        window.removeEventListener(SCORE_SETTLED_EVENT, onSettled)
+        handle.cleanup()
+    })
+
+    it('dispatches cetus:score-settled when the save THROWS (C1b)', async () => {
+        saveGameScore.mockRejectedValueOnce(new Error('network down'))
+        const settled = vi.fn()
+        const onSettled = (event: Event) => {
+            settled((event as CustomEvent).detail)
+        }
+        window.addEventListener(SCORE_SETTLED_EVENT, onSettled)
+        const consoleError = vi
+            .spyOn(console, 'error')
+            .mockImplementation(() => {})
+        const container = setupDom()
+        const handle = await initializeCircuitHackerGame(container, {
+            onTimeUpdate: vi.fn(),
+            onRotation: vi.fn(),
+            onStart: vi.fn(),
+            onEnd: vi.fn(),
+        })
+        await handle.start('easy')
+        solveGameForTest(handle.getGame()!)
+        await vi.runAllTimersAsync()
+
+        const savedScore = saveGameScore.mock.calls[0][1]
+        expect(settled).toHaveBeenCalledTimes(1)
+        expect(settled.mock.calls[0][0]).toEqual({
+            gameId: GameID.CIRCUIT_HACKER,
+            score: savedScore,
+        })
+        window.removeEventListener(SCORE_SETTLED_EVENT, onSettled)
+        consoleError.mockRestore()
+        handle.cleanup()
+    })
+
     it('does not submit (and reports no save status) for a zero-score solve', async () => {
         vi.mocked(computeFinalScore).mockReturnValueOnce(0)
         const onEnd = vi.fn()
@@ -448,6 +535,101 @@ describe('initializeCircuitHackerGame', () => {
             title: 'CIRCUIT POWERED!',
             runToken: expect.any(Number),
         })
+        handle.cleanup()
+    })
+
+    it('cleanup during a pending setup cancels the continuation: no canvas, no listener, no timer afterwards', async () => {
+        const container = setupDom()
+        const started = vi.fn()
+        const ended = vi.fn()
+        const handle = await initializeCircuitHackerGame(container, {
+            onTimeUpdate: vi.fn(),
+            onRotation: vi.fn(),
+            onStart: started,
+            onEnd: ended,
+        })
+
+        // A real renderer state built on a detached scratch host, to
+        // release the held setup with. The pointerdown registration and
+        // the game's timer are spied so the obsolete continuation can be
+        // proven inert (C3).
+        const scratch = document.createElement('div')
+        const ready = await setupPixiJS(scratch, 5, 5, CELL_SIZE)
+        const pointerListenerSpy = vi.spyOn(
+            ready.app.canvas,
+            'addEventListener'
+        )
+        const intervalSpy = vi
+            .spyOn(window, 'setInterval')
+            .mockImplementation(() => 0)
+
+        let release!: (state: typeof ready) => void
+        const held = new Promise<typeof ready>(resolve => {
+            release = resolve
+        })
+        vi.mocked(setupPixiJS).mockImplementationOnce(() => held)
+
+        const startPromise = handle.start('easy')
+        // The island unmounts while the setup is still pending.
+        handle.cleanup()
+        release(ready)
+        // The obsolete continuation resolves without throwing and without
+        // starting anything.
+        await startPromise
+
+        // C3, on the ACTUAL host the island renders: NO canvas mounts,
+        // the released renderer is DESTROYED (so no pointer listener can
+        // exist on its canvas) and NO timer was created.
+        expect(
+            document
+                .getElementById('game-canvas-container')
+                ?.querySelector('canvas')
+        ).toBeNull()
+        expect(ready.app.destroy).toHaveBeenCalled()
+        expect(
+            pointerListenerSpy.mock.calls.some(
+                ([type]) => type === 'pointerdown'
+            )
+        ).toBe(false)
+        expect(intervalSpy).not.toHaveBeenCalled()
+        expect(started).not.toHaveBeenCalled()
+        expect(ended).not.toHaveBeenCalled()
+        // The scratch renderer is untouched by the teardown path.
+        expect(scratch.querySelector('canvas')).not.toBeNull()
+        scratch.querySelector('canvas')?.remove()
+        intervalSpy.mockRestore()
+    })
+
+    it('publishes `started` only after startGame and the first render (C2)', async () => {
+        const onStart = vi.fn()
+        const container = setupDom()
+        const handle = await initializeCircuitHackerGame(container, {
+            onTimeUpdate: vi.fn(),
+            onRotation: vi.fn(),
+            onStart,
+            onEnd: vi.fn(),
+        })
+
+        // The FIRST render (inside startGame) explodes: start() rejects —
+        // the island's catch keeps the Start sheet with its Retry — and
+        // `started` is never published for a run whose board never
+        // painted.
+        vi.mocked(renderGrid).mockImplementationOnce(() => {
+            throw new Error('render exploded')
+        })
+        await expect(handle.start('easy')).rejects.toThrow('render exploded')
+        expect(onStart).not.toHaveBeenCalled()
+
+        // Recovery: a plain start publishes `started` AFTER the model
+        // actually started and the first render landed — the render call
+        // strictly precedes the onStart callback.
+        await handle.start('easy')
+        expect(onStart).toHaveBeenCalledTimes(1)
+        expect(handle.getGame()?.getState().isGameActive).toBe(true)
+        expect(container.querySelector('canvas')).not.toBeNull()
+        expect(vi.mocked(renderGrid).mock.invocationCallOrder[0]).toBeLessThan(
+            onStart.mock.invocationCallOrder[0]
+        )
         handle.cleanup()
     })
 

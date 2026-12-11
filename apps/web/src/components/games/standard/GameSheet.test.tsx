@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { GameID } from '@cetus/shared/games'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
@@ -154,17 +154,124 @@ describe('GameSheet', () => {
     expect(onDismiss).toHaveBeenCalledTimes(1)
   })
 
-  it('reports onClosed when the dialog closes', () => {
+  it('reports onClosed for the app-owned close (open turns false first)', () => {
     const onClosed = vi.fn()
     const { rerender } = render(<SheetHarness open onClosed={onClosed} />)
+    rerender(<SheetHarness open={false} onClosed={onClosed} />)
+    expect(onClosed).toHaveBeenCalledTimes(1)
+  })
+
+  it('re-enters the modal layer when the browser closes the dialog while the sheet is still open', () => {
+    const onClosed = vi.fn()
+    render(<SheetHarness open onClosed={onClosed} />)
+    const dialog = sheetDialog()
+    // F11: a browser-initiated close (close watcher, Android back) is
+    // vetoed — showModal() again, and the close is never reported because
+    // from the app's view the sheet never dismissed.
+    act(() => {
+      dialog.close()
+    })
+    expect(dialog.open).toBe(true)
+    expect(onClosed).not.toHaveBeenCalled()
+  })
+
+  it('an open foreign dialog wins over the re-entry: no re-show, close reported', () => {
+    const onClosed = vi.fn()
+    render(<SheetHarness open onClosed={onClosed} />)
+    // The sheet is shown; then a reward dialog opens above it before the
+    // browser closes the sheet dialog (the race the guard protects).
+    const foreign = document.createElement('dialog')
+    foreign.setAttribute('open', '')
+    document.body.append(foreign)
     act(() => {
       sheetDialog().close()
     })
+    // No re-show while the reward owns the top layer; the close is
+    // reported so the shell's sheet state stays consistent.
+    expect(sheetDialog().open).toBe(false)
     expect(onClosed).toHaveBeenCalledTimes(1)
-    // The dialog is already closed, so syncing open={false} is a no-op and
-    // must not report a second close.
-    rerender(<SheetHarness open={false} onClosed={onClosed} />)
+
+    foreign.remove()
+  })
+
+  it('re-opens the mandatory sheet when a browser-initiated close deferred behind a reward and the reward closes (C5)', () => {
+    const onClosed = vi.fn()
+    render(<SheetHarness open onClosed={onClosed} />)
+    const foreign = document.createElement('dialog')
+    foreign.setAttribute('open', '')
+    document.body.append(foreign)
+
+    // The browser force-closes the sheet while the reward owns the top
+    // layer: no re-show beneath it, close reported, re-entry deferred.
+    act(() => {
+      sheetDialog().close()
+    })
+    expect(sheetDialog().open).toBe(false)
     expect(onClosed).toHaveBeenCalledTimes(1)
+
+    // The reward closes: the deferred re-entry puts the mandatory sheet
+    // back (it cannot stay closed with `open` still true) and focuses
+    // its heading.
+    act(() => {
+      foreign.close()
+    })
+    expect(sheetDialog().open).toBe(true)
+    expect(onClosed).toHaveBeenCalledTimes(1)
+    expect(sheetDialog().querySelector('.std-sheet-title')).toHaveFocus()
+
+    foreign.remove()
+  })
+
+  it('abandons the deferred re-entry when open turns false before the reward closes (C5)', () => {
+    const { rerender } = render(<SheetHarness open />)
+    const foreign = document.createElement('dialog')
+    foreign.setAttribute('open', '')
+    document.body.append(foreign)
+
+    act(() => {
+      sheetDialog().close()
+    })
+    expect(sheetDialog().open).toBe(false)
+
+    // The island decided the sheet is no longer wanted before the reward
+    // dismissed: the pending re-entry must die with it.
+    rerender(<SheetHarness open={false} />)
+    act(() => {
+      foreign.close()
+    })
+    expect(sheetDialog().open).toBe(false)
+
+    foreign.remove()
+  })
+
+  it('chains the C5 re-entry across a replacement reward that opens in the same task', () => {
+    render(<SheetHarness open />)
+    const rewardA = document.createElement('dialog')
+    rewardA.setAttribute('open', '')
+    document.body.append(rewardA)
+    act(() => {
+      sheetDialog().close()
+    })
+    expect(sheetDialog().open).toBe(false)
+
+    // A replacement reward is ALREADY open within A's close dispatch (the
+    // re-entry check runs synchronously); B's close then triggers the
+    // re-entry.
+    const rewardB = document.createElement('dialog')
+    rewardB.setAttribute('open', '')
+    act(() => {
+      document.body.append(rewardB)
+      rewardA.close()
+    })
+    expect(sheetDialog().open).toBe(false)
+
+    act(() => {
+      rewardB.close()
+    })
+    expect(sheetDialog().open).toBe(true)
+
+    rewardA.remove()
+    rewardB.remove()
   })
 
   it('defers showModal while a foreign dialog is open, then opens on its close', () => {
@@ -290,6 +397,128 @@ describe('GameSheet', () => {
       foreign.remove()
     })
 
+    it('restores heading focus when a foreign dialog closes after a sheet swap removed the focused control', async () => {
+      // F5: Help's Back focused → a reward opens on top → the run times
+      // out and the sheet swaps to Results beneath the reward (Back is
+      // removed) → the reward closes and native restoration cannot find
+      // Back: the current sheet heading takes focus again.
+      const { rerender } = render(
+        <StandardGameShell
+          gameId={GameID.SNAKE}
+          title="Snake"
+          phase="running"
+          hud={[{ label: 'Score', value: 0 }]}
+          board={<p>the board</p>}
+        >
+          <GameSheet open sheet="help" title="How to play">
+            <button type="button" data-testid="help-back">
+              Back
+            </button>
+          </GameSheet>
+        </StandardGameShell>
+      )
+      const back = screen.getByTestId('help-back')
+      back.focus()
+      expect(back).toHaveFocus()
+
+      const reward = document.createElement('dialog')
+      reward.tabIndex = -1
+      reward.setAttribute('open', '')
+      document.body.append(reward)
+      reward.focus()
+      expect(reward).toHaveFocus()
+
+      // Timeout beneath the reward: Results replaces Help; Back unmounts.
+      rerender(
+        <StandardGameShell
+          gameId={GameID.SNAKE}
+          title="Snake"
+          phase="finished"
+          hud={[{ label: 'Score', value: 10 }]}
+          board={<p>the board</p>}
+        >
+          <GameSheet open sheet="results" title="Run complete">
+            <button type="button" data-testid="results-play">
+              Play again
+            </button>
+          </GameSheet>
+        </StandardGameShell>
+      )
+      expect(screen.getByTestId('results-play')).toBeInTheDocument()
+
+      act(() => {
+        reward.close()
+      })
+      await waitFor(() => {
+        expect(
+          screen.getByRole('heading', { name: 'Run complete' })
+        ).toHaveFocus()
+      })
+      reward.remove()
+    })
+
+    it('never steals focus from a replacement reward that opens within the close task', async () => {
+      const { rerender } = render(
+        <StandardGameShell
+          gameId={GameID.SNAKE}
+          title="Snake"
+          phase="running"
+          hud={[{ label: 'Score', value: 0 }]}
+          board={<p>the board</p>}
+        >
+          <GameSheet open sheet="help" title="How to play">
+            <button type="button" data-testid="help-back">
+              Back
+            </button>
+          </GameSheet>
+        </StandardGameShell>
+      )
+      screen.getByTestId('help-back').focus()
+
+      const rewardA = document.createElement('dialog')
+      rewardA.tabIndex = -1
+      rewardA.setAttribute('open', '')
+      document.body.append(rewardA)
+      rewardA.focus()
+
+      rerender(
+        <StandardGameShell
+          gameId={GameID.SNAKE}
+          title="Snake"
+          phase="finished"
+          hud={[{ label: 'Score', value: 10 }]}
+          board={<p>the board</p>}
+        >
+          <GameSheet open sheet="results" title="Run complete">
+            <button type="button" data-testid="results-play">
+              Play again
+            </button>
+          </GameSheet>
+        </StandardGameShell>
+      )
+
+      // A queued reward opens within the same task as A's close — the
+      // deferred check must see it on top and leave focus in reward B.
+      const rewardB = document.createElement('dialog')
+      rewardB.tabIndex = -1
+      act(() => {
+        rewardA.close()
+        rewardB.setAttribute('open', '')
+        document.body.append(rewardB)
+        rewardB.focus()
+      })
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 10))
+      })
+      expect(rewardB).toHaveFocus()
+      expect(
+        screen.getByRole('heading', { name: 'Run complete' })
+      ).not.toHaveFocus()
+
+      rewardA.remove()
+      rewardB.remove()
+    })
+
     it('focuses the first tool button for non-active-play closes', () => {
       const tools = (
         <>
@@ -302,6 +531,87 @@ describe('GameSheet', () => {
       )
       rerender(<SheetHarness open={false} phase="idle" tools={tools} />)
       expect(screen.getByRole('button', { name: 'Help' })).toHaveFocus()
+    })
+
+    it('a reward closing with NO sheet open restores board focus when focus left the board (C4)', () => {
+      render(<SheetHarness />)
+      const reward = document.createElement('dialog')
+      reward.tabIndex = -1
+      reward.setAttribute('open', '')
+      document.body.append(reward)
+      reward.focus()
+
+      // The reward closes; the browser restores focus nowhere useful and
+      // no sheet is open — the board host takes focus again.
+      act(() => {
+        reward.close()
+      })
+      expect(document.getElementById('game-board')).toHaveFocus()
+
+      reward.remove()
+    })
+
+    it('a reward closing with NO sheet open never steals focus from inside the board (C4)', () => {
+      render(<SheetHarness />)
+      const boardHost = document.getElementById('game-board')
+      boardHost?.focus()
+      const reward = document.createElement('dialog')
+      reward.setAttribute('open', '')
+      document.body.append(reward)
+      reward.focus()
+
+      act(() => {
+        reward.close()
+      })
+      expect(boardHost).toHaveFocus()
+
+      reward.remove()
+    })
+
+    it('a replacement reward opening in the close task prevents the board-focus restore (C4)', () => {
+      render(<SheetHarness />)
+      const rewardA = document.createElement('dialog')
+      rewardA.tabIndex = -1
+      rewardA.setAttribute('open', '')
+      document.body.append(rewardA)
+      rewardA.focus()
+
+      const rewardB = document.createElement('dialog')
+      rewardB.tabIndex = -1
+      act(() => {
+        rewardA.close()
+        rewardB.setAttribute('open', '')
+        document.body.append(rewardB)
+        rewardB.focus()
+      })
+
+      // A reward still owns the top layer — the board never steals focus.
+      expect(rewardB).toHaveFocus()
+      expect(document.getElementById('game-board')).not.toHaveFocus()
+
+      rewardA.remove()
+      rewardB.remove()
+    })
+
+    it('a reward closing while a game sheet is open does NOT move focus to the board (C4: the sheet owns focus)', async () => {
+      const { rerender } = render(<SheetHarness open phase="running" />)
+      const reward = document.createElement('dialog')
+      reward.tabIndex = -1
+      reward.setAttribute('open', '')
+      document.body.append(reward)
+      reward.focus()
+
+      act(() => {
+        reward.close()
+      })
+      // GameSheet's F5 restore owns this state: the sheet heading takes
+      // focus, never the board underneath.
+      await waitFor(() => {
+        expect(sheetDialog().querySelector('.std-sheet-title')).toHaveFocus()
+      })
+      expect(document.getElementById('game-board')).not.toHaveFocus()
+
+      reward.remove()
     })
   })
 

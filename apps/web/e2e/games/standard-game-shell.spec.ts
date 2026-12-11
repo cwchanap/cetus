@@ -9,6 +9,7 @@ import {
     solveCircuitPuzzle,
     type CircuitBoardState,
 } from '../helpers/circuit-puzzle'
+import { advanceGameTimeQueueingRAF } from '../helpers/clock-advance'
 import { GameShellPage, requireBox } from '../pages/GameShellPage'
 
 /**
@@ -571,9 +572,9 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         // with the sheet again.
         await shell.dismissAllRewards()
 
-        // Baseline none + confirmed positive save: First recorded run,
+        // Baseline none + confirmed positive save: No previous best,
         // the New best badge, and the saved confirmation — never an error.
-        await expect(shell.resultsRecord()).toContainText('First recorded run')
+        await expect(shell.resultsRecord()).toContainText('No previous best')
         await expect(shell.resultsRecord()).toContainText('New best')
         await expect(shell.resultsSaveStatus()).toHaveText('Score saved')
 
@@ -916,9 +917,12 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
             reward.locator('#achievement-award-container')
         ).toBeVisible()
         await expect(reward.getByText('Signal in the Deep')).toBeVisible()
-        // Legacy div overlays are unmounted on this modal-presentation
-        // route.
-        await expect(page.locator('#achievement-award-overlay')).toHaveCount(0)
+        // Legacy DIV overlays are unmounted on this modal-presentation
+        // route (F7: the reward dialog itself carries the active overlay
+        // id — only the legacy div form must be absent).
+        await expect(page.locator('div#achievement-award-overlay')).toHaveCount(
+            0
+        )
 
         // The reward is the top-layer modal: the Start sheet stays open
         // underneath but its controls are inert.
@@ -2745,6 +2749,57 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         ).toHaveText('00:00')
     })
 
+    test('help under a reward: a timeout swaps the sheet beneath it; the reward close restores focus (F5)', async ({
+        page,
+    }) => {
+        test.setTimeout(60_000)
+        await page.clock.install({ time: T0 })
+        await shell.goto()
+        await shell.waitForNotificationBridge()
+        await page.clock.pauseAt(PAUSE_AT)
+        await selectDifficulty(shell, MG_DIFFICULTIES.easy.label)
+        await shell.start()
+        await shell.expectNoSheet()
+        await shell.expectBoardFocused()
+
+        // Help from the live board (nonpausable — the preset keeps
+        // running) and put focus on its Back button.
+        await shell.openHelpFromTools()
+        await shell.expectHeadingFocused()
+        await shell.sheet.getByRole('button', { name: 'Back' }).focus()
+
+        // Burn the preset down to its final seconds BEFORE the reward
+        // opens: the reward must still be within its 5 s auto-dismiss
+        // window when the timeout lands beneath it.
+        await page.clock.runFor(177_000)
+
+        await bridgeWindow(page).showAchievement(REWARD_ACHIEVEMENT)
+        const reward = shell.rewardDialog()
+        await expect(reward).toBeVisible()
+        await page.clock.runFor(800)
+        await expect(
+            reward.locator('#achievement-award-container')
+        ).toBeVisible()
+        await shell.expectRewardTopLayer()
+
+        // The final tick fires beneath the reward: Results REPLACES Help
+        // in the open game-sheet dialog — the focused Back button is gone.
+        await page.clock.runFor(2400)
+        await shell.expectSheet('Timeout')
+        await expect(shell.sheet).toHaveAttribute('data-sheet', 'results')
+        await expect(reward).toBeVisible()
+
+        // Continue dismisses the reward; native restoration cannot find
+        // the removed Back button, so the Results heading takes focus.
+        await reward
+            .getByRole('button', { name: 'Continue', exact: true })
+            .click()
+        await page.clock.runFor(1300)
+        await expect(reward).not.toBeVisible({ timeout: 15000 })
+        await shell.expectSheet('Timeout')
+        await shell.expectHeadingFocused()
+    })
+
     test('results record + save lines (signed-in): first run New best, loss rerun shows the previous best value', async ({
         page,
     }) => {
@@ -2804,9 +2859,9 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         // reward dialogs before interacting with the sheet again.
         await shell.dismissAllRewards()
 
-        // Baseline none + confirmed positive save: First recorded run with
+        // Baseline none + confirmed positive save: No previous best with
         // the VISIBLE New best badge and the saved confirmation.
-        await expect(shell.resultsRecord()).toContainText('First recorded run')
+        await expect(shell.resultsRecord()).toContainText('No previous best')
         await expect(shell.resultsRecord().getByText('New best')).toBeVisible()
         await expect(shell.resultsSaveStatus()).toHaveText('Score saved')
 
@@ -2889,7 +2944,7 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         // for the settled run: a saved 0 is the first recorded run but
         // NEVER a New best badge, and the save line reads the saved
         // confirmation.
-        await expect(shell.resultsRecord()).toContainText('First recorded run')
+        await expect(shell.resultsRecord()).toContainText('No previous best')
         await expect(shell.resultsRecord().getByText('New best')).toHaveCount(0)
         await expect(shell.resultsSaveStatus()).toHaveText('Score saved')
 
@@ -3024,6 +3079,63 @@ test.describe('Standard game shell — Mine Grid (phone 390×844 touch)', () => 
             boardId: 'game-board',
             debugHandle: 'mineGridGame',
         })
+    })
+
+    // F8 (UI-only, non-persisted): a long unbroken leaderboard name must
+    // never push the score off-screen — the Records sheet itself must not
+    // scroll horizontally at 390px. The leaderboard response is
+    // route-mocked (allowed for non-persisted UI tests); the guest flow
+    // keeps every real persistence path out of the test.
+    test('records sheet with a 100-char unbroken name never scrolls horizontally', async ({
+        page,
+    }) => {
+        const unbrokenName = 'Q'.repeat(100)
+        await page.route('**/api/leaderboard*', async route => {
+            await route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                body: JSON.stringify({
+                    gameId: 'mine-grid',
+                    gameName: 'Mine Grid',
+                    leaderboard: [
+                        {
+                            rank: 1,
+                            name: unbrokenName,
+                            username: null,
+                            score: 12345,
+                            created_at: '2026-01-01T00:00:00.000Z',
+                            image: null,
+                        },
+                    ],
+                }),
+            })
+        })
+
+        await shell.goto()
+        await shell.expectSheet(MG_TITLE, { timeout: 30_000 })
+        await shell.openRecordsFromSheet()
+        await shell.expectSheet('Records')
+
+        // The mocked row is rendered (the mock serves the real sheet).
+        const row = shell.sheet
+            .locator('.std-rows > div')
+            .filter({ hasText: unbrokenName })
+        await expect(row).toHaveCount(1)
+
+        // The Records sheet (the dialog itself) never scrolls sideways.
+        const sheetOverflow = await shell.sheet.evaluate(
+            (element: HTMLElement) => ({
+                scrollWidth: element.scrollWidth,
+                clientWidth: element.clientWidth,
+            })
+        )
+        expect(sheetOverflow.scrollWidth).toBeLessThanOrEqual(
+            sheetOverflow.clientWidth
+        )
+        // And the score column stays inside the viewport.
+        const scoreBox = await row.locator('dd').boundingBox()
+        requireBox(scoreBox, 'leaderboard score cell is rendered')
+        expect(scoreBox.x + scoreBox.width).toBeLessThanOrEqual(390)
     })
 
     test('playing layout holds for the Easy, Medium and Hard boards', async ({
@@ -3437,152 +3549,28 @@ async function expectSheetPinnedToBottom(shell: GameShellPage, what: string) {
 }
 
 /**
- * Advance the PAUSED fake clock across a long game-timer stretch without
- * firing thousands of faked rAF frames: Playwright's runFor delivers
- * every 16ms frame of fake time, and with the Pixi canvas mounted each
- * frame synchronously re-renders the board in REAL time — a 60s+ advance
- * took minutes on a loaded machine (the DOM-rendered pilots never hit
- * this; Circuit Hacker is the first Pixi game advanced that far). rAF is
- * suspended for the advance and restored right after: gameplay-relevant
- * renders happen synchronously on rotation/start, so only the idle
- * redraw loop is silenced. The clock must be paused (no real-time sync
- * mid-advance), and no input/rotation may happen while rAF is stubbed.
+ * Advance the PAUSED fake clock across a long game-timer stretch (see
+ * helpers/clock-advance for the QUEUED rAF stub semantics: every frame
+ * scheduled during the advance is preserved and flushed back through the
+ * restored rAF, so the advance can neither kill a render loop nor drop a
+ * frame-chained callback's work). The 96ms flush window stays < 1000 so
+ * the game's 1s countdown interval cannot add a tick inside an exact-HUD
+ * window (e.g. 04:00 / 80% HUD assertions after an advance).
  *
- * EVERY frame scheduled while the stub is engaged is QUEUED, not
- * discarded, and flushed back through the restored rAF after the
- * advance — keeping only the last frame could discard an earlier
- * loop's callback and leave that loop dead (its next-frame chain
- * broken). After the restore the rAF is wrapped so callbacks are
- * tracked by LOOP LINEAGE: a callback scheduled from OUTSIDE an
- * executing rAF callback gets a FRESH lineage id, while a callback
- * scheduled from INSIDE one INHERITS that callback's lineage id —
- * exactly what re-arming looks like. Each lineage records the ordered
- * frame timestamps its callbacks executed on (the rAF timestamp,
- * which under the fake clock is the fake tick count: frames fire
- * every 16 ticks, so consecutive frames are exactly 16 apart). The
- * probe then requires SOME lineage to have executed on ≥3 DISTINCT
- * and CONSECUTIVE frame timestamps (t, t+16, t+32): one-shot
- * callbacks — however many there are, on whatever frames they land —
+ * The shell additionally REQUIRES a self-sustaining render loop to have
+ * resumed: some lineage must have executed on ≥3 DISTINCT and CONSECUTIVE
+ * frame timestamps (t, t+16, t+32 under the fake clock) — one-shot
+ * callbacks, however many there are and on whatever frames they land,
  * each form their own single-frame lineage and can never produce that
- * chain, so only a loop that keeps re-arming ITSELF across
- * consecutive frames (a self-sustaining render loop) passes.
+ * chain, so only a loop that keeps re-arming ITSELF across consecutive
+ * frames (a self-sustaining render loop) passes.
  */
 async function advanceGameTime(page: Page, ms: number) {
-    await page.evaluate(() => {
-        const w = window as unknown as {
-            requestAnimationFrame: (cb: FrameRequestCallback) => number
-            __origRAF?: (cb: FrameRequestCallback) => number
-            __e2eQueuedFrames?: FrameRequestCallback[]
-        }
-        w.__origRAF = w.requestAnimationFrame
-        w.__e2eQueuedFrames = []
-        // EVERY frame scheduled during the advance is queued — dropping
-        // one (e.g. keeping only the last) would kill that loop for good.
-        w.requestAnimationFrame = cb => {
-            w.__e2eQueuedFrames?.push(cb)
-            return 0
-        }
-    })
-    try {
-        await page.clock.runFor(ms)
-        // Restore, then flush EVERY queued frame through a wrapper that
-        // tracks LOOP LINEAGE: a callback scheduled from OUTSIDE an
-        // executing rAF callback starts a FRESH lineage; a callback
-        // scheduled from INSIDE one INHERITS that callback's lineage —
-        // exactly what re-arming looks like. Each lineage records the
-        // ORDERED frame timestamps (the rAF timestamp; under the fake
-        // clock frames fire every 16 ticks, so consecutive frames are
-        // exactly 16 apart). The probe runs 96 fake-ms — < 1000, so the
-        // game's 1 s countdown interval cannot add a tick inside the
-        // window and exact HUD assertions after an advance (e.g. 04:00 /
-        // 80%) stay intact — and then requires SOME lineage to have
-        // executed on ≥3 DISTINCT and CONSECUTIVE frames (t, t+16,
-        // t+32): a one-shot callback, however many there are and on
-        // whatever frames they land, always forms its own single-frame
-        // lineage, so only a loop that keeps re-arming ITSELF across
-        // consecutive frames — a self-sustaining render loop — passes.
-        await page.evaluate(() => {
-            const w = window as unknown as {
-                requestAnimationFrame: (cb: FrameRequestCallback) => number
-                __origRAF?: (cb: FrameRequestCallback) => number
-                __e2eQueuedFrames?: FrameRequestCallback[]
-                __e2eFrameProbe?: () => {
-                    selfSustaining: boolean
-                    lineageCount: number
-                }
-            }
-            if (!w.__origRAF) {
-                return
-            }
-            const original = w.__origRAF
-            let nextLineage = 0
-            let running: number | null = null
-            const lineageFrames = new Map<number, number[]>()
-            w.requestAnimationFrame = cb => {
-                const lineage = running ?? ++nextLineage
-                return original(timestamp => {
-                    const outer = running
-                    running = lineage
-                    const frames = lineageFrames.get(lineage) ?? []
-                    frames.push(timestamp)
-                    lineageFrames.set(lineage, frames)
-                    try {
-                        cb(timestamp)
-                    } finally {
-                        running = outer
-                    }
-                })
-            }
-            for (const queued of w.__e2eQueuedFrames ?? []) {
-                w.requestAnimationFrame(queued)
-            }
-            w.__e2eFrameProbe = () => {
-                let selfSustaining = false
-                for (const frames of lineageFrames.values()) {
-                    const unique = [...new Set(frames)]
-                    for (let i = 2; i < unique.length; i++) {
-                        if (
-                            unique[i] - unique[i - 1] === 16 &&
-                            unique[i - 1] - unique[i - 2] === 16
-                        ) {
-                            selfSustaining = true
-                        }
-                    }
-                }
-                return { selfSustaining, lineageCount: lineageFrames.size }
-            }
-        })
-        await page.clock.runFor(96)
-        const probe = await page.evaluate(() =>
-            (
-                window as unknown as {
-                    __e2eFrameProbe?: () => {
-                        selfSustaining: boolean
-                        lineageCount: number
-                    }
-                }
-            ).__e2eFrameProbe?.()
-        )
-        expect(
-            probe?.selfSustaining,
-            `render loop resumed after the clock advance: some lineage must have executed on ≥3 DISTINCT CONSECUTIVE frames (t, t+16, t+32 under the fake clock) — one-shot callbacks each form their own single-frame lineage and can never form that chain (lineages seen: ${probe?.lineageCount ?? 0})`
-        ).toBe(true)
-    } finally {
-        await page.evaluate(() => {
-            const w = window as unknown as {
-                requestAnimationFrame: (cb: FrameRequestCallback) => number
-                __origRAF?: (cb: FrameRequestCallback) => number
-                __e2eQueuedFrames?: FrameRequestCallback[]
-                __e2eFrameProbe?: () => number
-            }
-            if (w.__origRAF) {
-                w.requestAnimationFrame = w.__origRAF
-                delete w.__origRAF
-            }
-            delete w.__e2eQueuedFrames
-            delete w.__e2eFrameProbe
-        })
-    }
+    const probe = await advanceGameTimeQueueingRAF(page, ms, 96)
+    expect(
+        probe.selfSustaining,
+        `render loop resumed after the clock advance: some lineage must have executed on ≥3 DISTINCT CONSECUTIVE frames (t, t+16, t+32 under the fake clock) — one-shot callbacks each form their own single-frame lineage and can never form that chain (lineages seen: ${probe.lineageCount})`
+    ).toBe(true)
 }
 
 test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () => {
@@ -3819,7 +3807,7 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
             await saveHeld
             await route.continue()
         })
-        // Fresh user: the pre-run baseline is none → First recorded run.
+        // Fresh user: the pre-run baseline is none → No previous best.
         await signInTestUser(page)
         await page.clock.install({ time: T0 })
         // Identical constant-draw PRNG in page and Node
@@ -3914,7 +3902,7 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
         // achievement; drain its modal before the sheet assertions (the
         // paused fake clock never auto-dismisses it).
         await shell.dismissAllRewards()
-        await expect(shell.resultsRecord()).toContainText('First recorded run')
+        await expect(shell.resultsRecord()).toContainText('No previous best')
         await expect(shell.resultsRecord()).toContainText('New best')
         await expect(shell.resultsSaveStatus()).toHaveText('Score saved')
     })
@@ -4268,9 +4256,12 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
             reward.locator('#achievement-award-container')
         ).toBeVisible()
         await expect(reward.getByText('Signal in the Deep')).toBeVisible()
-        // Legacy div overlays are unmounted on this modal-presentation
-        // route.
-        await expect(page.locator('#achievement-award-overlay')).toHaveCount(0)
+        // Legacy DIV overlays are unmounted on this modal-presentation
+        // route (F7: the reward dialog itself carries the active overlay
+        // id — only the legacy div form must be absent).
+        await expect(page.locator('div#achievement-award-overlay')).toHaveCount(
+            0
+        )
 
         // The reward is the top-layer modal: the Start sheet stays open
         // underneath but its controls are inert.

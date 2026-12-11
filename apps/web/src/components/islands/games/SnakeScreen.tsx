@@ -132,6 +132,8 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
     null
   )
   const [initError, setInitError] = useState(false)
+  // Start-sheet error for a thrown actions.start() (retryable in place).
+  const [startError, setStartError] = useState(false)
   // Re-running the mount effect re-runs initialization (Retry).
   const [initAttempt, setInitAttempt] = useState(0)
   const { snapshot, actions, capabilities } = useGameSession(
@@ -222,11 +224,29 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
       phase: snapshot.status,
     })
 
+  // Start and Retry share one sequence — captureBaseline → reset → start
+  // → `started` (C2). The reset is UNCONDITIONAL before EVERY start
+  // attempt, not only after a failed one: a thrown start can leave a
+  // half-started run (BaseGame marks it active before the step that
+  // throws — e.g. the timer start — and the failure may emit no event, so
+  // the session's cached snapshot still reports idle and cannot be
+  // probed); reset() on an already-idle game is a harmless no-op (it
+  // recreates the initial state and re-emits idle). Retry and the initial
+  // start share one catch, so a throwing reset cannot escape before the
+  // error is set — the sheet keeps its actionable Retry. `started` is
+  // sent only once the run is actually running.
   const handleStart = () => {
     // The hook snapshots the pre-run best from its freshness verdict;
     // the value is computed here, BEFORE the run begins.
     captureBaseline()
-    actions.start()
+    try {
+      actions.reset()
+      actions.start()
+    } catch {
+      setStartError(true)
+      return
+    }
+    setStartError(false)
     send({ type: 'started' })
   }
   const openRecords = () => {
@@ -341,6 +361,13 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
                 <>
                   Could not load the game.{' '}
                   <button type="button" onClick={retryInit}>
+                    Retry
+                  </button>
+                </>
+              ) : startError ? (
+                <>
+                  Could not start the run.{' '}
+                  <button type="button" onClick={handleStart}>
                     Retry
                   </button>
                 </>
