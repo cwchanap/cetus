@@ -153,6 +153,7 @@ export function PauseSheet(props: PauseSheetProps): JSX.Element {
     }
     if (
       event.defaultPrevented ||
+      event.repeat ||
       event.ctrlKey ||
       event.metaKey ||
       event.altKey
@@ -169,6 +170,7 @@ export function PauseSheet(props: PauseSheetProps): JSX.Element {
     if (!dialog?.open) {
       return
     }
+    event.preventDefault()
     event.stopPropagation()
     onResume()
   }

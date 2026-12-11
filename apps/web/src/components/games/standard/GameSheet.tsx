@@ -35,6 +35,14 @@ export interface GameSheetProps {
   footer?: ReactNode
 }
 
+/**
+ * Bubbling event GameSheet emits on the dialog ONLY for a confirmed close
+ * (open is false — never for a slipped-Escape reopen). The shell listens for
+ * this to return focus, instead of the capture-phase native `close`, which
+ * runs before the reopen below and would move focus for nothing.
+ */
+export const SHEET_CONFIRMED_CLOSE_EVENT = 'std-sheet-confirmed-close'
+
 /** Handler that sees keys from the whole open dialog. */
 type SheetKeyDownHandler = (event: ReactKeyboardEvent<HTMLElement>) => void
 
@@ -225,6 +233,9 @@ export function GameSheet({
         return
       }
       onClosedRef.current?.()
+      dialog.dispatchEvent(
+        new CustomEvent(SHEET_CONFIRMED_CLOSE_EVENT, { bubbles: true })
+      )
     }
     dialog.addEventListener('cancel', onCancel)
     dialog.addEventListener('close', onClose)

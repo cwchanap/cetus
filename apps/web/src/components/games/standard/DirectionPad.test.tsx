@@ -310,6 +310,37 @@ describe('DirectionPad', () => {
     expect(pad.onRelease).toHaveBeenCalledWith('n')
   })
 
+  it('ignores non-primary pointer buttons (right/middle click)', () => {
+    const pad = props()
+    render(<DirectionPad {...pad} />)
+    const up = screen.getByRole('button', { name: 'Up' })
+    fireEvent.pointerDown(up, { pointerId: 1, button: 2 })
+    fireEvent.pointerDown(up, { pointerId: 1, button: 1 })
+    expect(pad.onPress).not.toHaveBeenCalled()
+    expect(up.hasPointerCapture(1)).toBe(false)
+    // The primary button still presses afterwards.
+    press(up, 1)
+    expect(pad.onPress).toHaveBeenCalledTimes(1)
+    release(up, 1)
+    expect(pad.onRelease).toHaveBeenCalledTimes(1)
+  })
+
+  it('prevents the Space keyup default so no synthetic click can double-fire', () => {
+    const pad = props()
+    render(<DirectionPad {...pad} />)
+    const up = screen.getByRole('button', { name: 'Up' })
+    fireEvent.keyDown(up, { key: ' ' })
+    expect(pad.onPress).toHaveBeenCalledTimes(1)
+    const keyup = new KeyboardEvent('keyup', {
+      key: ' ',
+      bubbles: true,
+      cancelable: true,
+    })
+    up.dispatchEvent(keyup)
+    expect(keyup.defaultPrevented).toBe(true)
+    expect(pad.onRelease).toHaveBeenCalledTimes(1)
+  })
+
   it('does not double-fire the browser pointer sequence (pointerdown → pointerup → click)', () => {
     const pad = props()
     render(<DirectionPad {...pad} />)

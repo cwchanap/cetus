@@ -233,6 +233,28 @@ describe('PauseSheet', () => {
     expect(props.onResume).not.toHaveBeenCalled()
   })
 
+  it('ignores a held-P repeat (auto-repeat after pausing must not bounce out)', () => {
+    const props = pauseProps({ resumeOnKeyP: true })
+    pauseInDialog({ openDialog: true, sheet: props })
+    fireEvent.keyDown(sheetBody(), { key: 'p', repeat: true })
+    expect(props.onResume).not.toHaveBeenCalled()
+  })
+
+  it('prevents the default on a handled P', () => {
+    const props = pauseProps({ resumeOnKeyP: true })
+    pauseInDialog({ openDialog: true, sheet: props })
+    const event = new KeyboardEvent('keydown', {
+      key: 'p',
+      bubbles: true,
+      cancelable: true,
+    })
+    act(() => {
+      sheetBody().dispatchEvent(event)
+    })
+    expect(props.onResume).toHaveBeenCalledTimes(1)
+    expect(event.defaultPrevented).toBe(true)
+  })
+
   it('ignores P from editable and control targets', () => {
     const props = pauseProps({
       resumeOnKeyP: true,
