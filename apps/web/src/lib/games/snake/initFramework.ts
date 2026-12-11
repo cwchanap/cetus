@@ -182,8 +182,10 @@ function setupKeyboardControls(game: SnakeGame): () => void {
             return
         }
 
-        // Pause toggle (the controlled pause button label is React-owned)
-        if (e.key === 'p' || e.key === 'P') {
+        // Pause toggle (the controlled pause button label is React-owned).
+        // Ignore auto-repeat: after PauseSheet resumes on P, the held key's
+        // repeats reach this board-level handler once the dialog closes.
+        if ((e.key === 'p' || e.key === 'P') && !e.repeat) {
             e.preventDefault()
             if (state.isPaused) {
                 game.resume()
