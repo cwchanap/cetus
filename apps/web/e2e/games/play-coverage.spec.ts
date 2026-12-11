@@ -967,9 +967,18 @@ test.describe('Snake', () => {
     test('starts, accepts arrow input, and restarts via the Pause sheet', async ({
         page,
     }) => {
+        // Fake clock installed BEFORE navigation and paused before
+        // Start: the run stays live-but-motionless until the Pause
+        // click, so a stalled worker cannot let the snake reach a wall
+        // between the direction assertion and the Pause click (which
+        // would remove the running-only Pause button).
+        await page.clock.install()
         await page.goto('/snake')
         await expectVisibleGameSurface(page, '#snake-container canvas')
         await expect(page.locator('#snake-score')).toHaveText('0')
+        await page.clock.pauseAt(
+            await page.evaluate(() => Date.now() + 600_000)
+        )
 
         // The standard shell gates the run behind the mandatory Start
         // sheet (HPA-1293); Start closes the sheet and returns focus to the
@@ -983,31 +992,37 @@ test.describe('Snake', () => {
         ).not.toHaveJSProperty('open', true)
         // Focus returns to the board host after the sheet closes; keys
         // pressed earlier still sit on the (focused) Start button and are
-        // correctly bounced by the keyboard guard.
-        await expect
-            .poll(() => page.evaluate(() => document.activeElement?.id))
-            .toBe('snake-container')
+        // correctly bounced by the keyboard guard. Interval polling:
+        // rAF-based polls stall under the paused fake clock.
+        await page.waitForFunction(
+            () => document.activeElement?.id === 'snake-container',
+            undefined,
+            { polling: 250 }
+        )
 
         // With focus on the board host, arrows steer immediately (the
         // guard only skips button/anchor and dialog targets). Right is the
         // initial heading — a reverse press is ignored by the model, Down
-        // is a legal turn.
+        // is a legal turn. Advance exactly one controlled movement
+        // window (the snake moves every 150ms of fake time), then check
+        // the direction and click Pause WITHOUT advancing again.
         await page.keyboard.press('ArrowRight')
         await page.keyboard.press('ArrowDown')
-        await expect
-            .poll(() =>
-                page.evaluate(() => {
-                    const state = (
-                        window as {
-                            snakeGame?: {
-                                getState: () => { direction: string }
-                            }
+        await page.clock.runFor(200)
+        await page.waitForFunction(
+            () => {
+                const state = (
+                    window as {
+                        snakeGame?: {
+                            getState: () => { direction: string }
                         }
-                    ).snakeGame?.getState()
-                    return state?.direction
-                })
-            )
-            .toBe('down')
+                    }
+                ).snakeGame?.getState()
+                return state?.direction === 'down'
+            },
+            undefined,
+            { polling: 250 }
+        )
 
         // Restart lives in the Pause sheet and returns to the Start sheet
         // with the run idle (never auto-started).
@@ -1015,6 +1030,8 @@ test.describe('Snake', () => {
         await expect(page.locator('dialog[data-sheet="pause"]')).toBeVisible()
         await page.getByRole('button', { name: 'Restart' }).click()
         await expect(page.locator('dialog[data-sheet="start"]')).toBeVisible()
+        // Run is idle again — unfreeze for the remaining assertions.
+        await page.clock.resume()
         await expect
             .poll(() =>
                 page.evaluate(() => {

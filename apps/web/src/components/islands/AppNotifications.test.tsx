@@ -491,6 +491,44 @@ describe('AppNotifications modal reward presentation', () => {
     expect(document.getElementById('challenge-complete-overlay')).toBeNull()
   })
 
+  it('queues a reward while the game sheet is closed (run live) and presents it when the sheet opens', async () => {
+    render(<AppNotifications modal />)
+    // A standard-shell game sheet that exists but is CLOSED is the
+    // live-play state: the reward must park in its queue instead of
+    // opening a modal that blocks steering under a moving snake.
+    const sheet = document.createElement('dialog')
+    sheet.setAttribute('data-game-sheet', '')
+    document.body.appendChild(sheet)
+    try {
+      act(() => {
+        bridge()([achievement()])
+      })
+      expect(rewardDialog().open).toBe(false)
+      await advance(1000)
+      expect(rewardDialog().open).toBe(false)
+
+      // Gameplay stops (sheet opens): the queued reward presents.
+      await act(async () => {
+        sheet.showModal()
+      })
+      expect(rewardDialog().open).toBe(true)
+      expect(
+        rewardDialog().querySelector('#achievement-award-container')
+      ).toHaveTextContent('First specimen')
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+      })
+      await advance(16)
+      await advance(700)
+      await advance(500)
+      expect(rewardDialog().open).toBe(false)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      sheet.remove()
+    }
+  })
+
   it('Strict Mode replay keeps the drain alive: a reward queued after mount displays and drains', async () => {
     // Strict Mode replays mount effects (setup -> cleanup -> setup) without
     // unmounting; the replayed cleanup must not leave the new lifetime
