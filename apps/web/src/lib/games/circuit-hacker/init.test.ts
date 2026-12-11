@@ -36,12 +36,49 @@ vi.mock('pixi.js', () => {
             destroy: vi.fn(),
         }
     }
+    // Constructable mocks: vitest 5.1.2 cannot `new` an arrow-based vi.fn,
+    // so the exported classes are wrapped regular functions.
     return {
         Application: vi.fn(makeApp),
         Container: vi.fn(function () {
             return { addChild: vi.fn(), destroy: vi.fn() }
         }),
         Graphics: vi.fn(makeGraphics),
+    }
+})
+
+// Wrap computeFinalScore so individual tests can force a non-qualifying
+// (zero) solved score without touching the rest of the utils module.
+vi.mock('@cetus/games/circuit-hacker/utils', async importOriginal => {
+    const actual =
+        await importOriginal<
+            typeof import('@cetus/games/circuit-hacker/utils')
+        >()
+    return {
+        ...actual,
+        computeFinalScore: vi.fn(actual.computeFinalScore),
+    }
+})
+
+// Seed the puzzle generator: every start() rebuilds the SAME board per
+// difficulty, so board-dependent tests (the boundary tap scan) are
+// deterministic and cannot flake on a random board that happens to
+// complete mid-scan.
+vi.mock('@cetus/games/circuit-hacker/generator', async importOriginal => {
+    const actual =
+        await importOriginal<
+            typeof import('@cetus/games/circuit-hacker/generator')
+        >()
+    return {
+        ...actual,
+        generatePuzzle: (
+            config: Parameters<typeof actual.generatePuzzle>[0]
+        ) => {
+            let s = 20261204 >>> 0
+            const rng = () =>
+                (s = (s * 1664525 + 1013904223) >>> 0) / 0xffffffff
+            return actual.generatePuzzle(config, rng)
+        },
     }
 })
 
@@ -53,8 +90,9 @@ vi.mock('@/lib/services/scoreService', () => ({
     saveGameScore: (...args: unknown[]) => saveGameScore(...args),
 }))
 
-import { initializeCircuitHackerGame } from './init'
+import { CELL_SIZE, initializeCircuitHackerGame } from './init'
 import { GameID } from '@cetus/shared/games'
+import { computeFinalScore } from '@cetus/games/circuit-hacker/utils'
 import { solveGameForTest } from '@cetus/games/circuit-hacker/test-utils'
 
 function setupDom(): HTMLElement {
@@ -65,10 +103,32 @@ function setupDom(): HTMLElement {
     return document.getElementById('game-canvas-container') as HTMLElement
 }
 
+/** Save mock that withholds the transport result until the test fires it. */
+function mockDeferredSave(): () => void {
+    // Gate object: the deferred promise assigns the real deliverer before
+    // the test can fire it (no non-null assertion needed at the call site).
+    const gate: { deliver: () => void } = { deliver: () => {} }
+    saveGameScore.mockImplementationOnce(
+        (
+            _gameId: unknown,
+            _score: unknown,
+            onSuccess: (result: { success: boolean }) => void
+        ) =>
+            new Promise<void>(resolve => {
+                gate.deliver = () => {
+                    onSuccess({ success: true })
+                    resolve()
+                }
+            })
+    )
+    return () => gate.deliver()
+}
+
 describe('initializeCircuitHackerGame', () => {
     beforeEach(() => {
         vi.useFakeTimers()
         saveGameScore.mockClear()
+        vi.mocked(computeFinalScore).mockClear()
     })
     afterEach(() => {
         vi.useRealTimers()
@@ -128,10 +188,10 @@ describe('initializeCircuitHackerGame', () => {
         const opts = saveGameScore.mock.calls[0][5] as
             { isStale: () => boolean } | undefined
         expect(opts?.isStale).toBeTypeOf('function')
-        expect(opts!.isStale()).toBe(false)
+        expect(opts?.isStale()).toBe(false)
 
         await handle.start('easy')
-        expect(opts!.isStale()).toBe(true)
+        expect(opts?.isStale()).toBe(true)
         handle.cleanup()
     })
 
@@ -150,7 +210,7 @@ describe('initializeCircuitHackerGame', () => {
         handle.cleanup()
     })
 
-    it('reports the manual-stop end via the onEnd callback and does not submit', async () => {
+    it('reports the manual-stop end via the onEnd callback without a save status', async () => {
         const onEnd = vi.fn()
         const container = setupDom()
         const handle = await initializeCircuitHackerGame(container, {
@@ -167,11 +227,12 @@ describe('initializeCircuitHackerGame', () => {
         expect(onEnd.mock.calls[0][1]).toEqual({
             title: 'GAME OVER',
             reason: 'manual',
+            runToken: expect.any(Number),
         })
         handle.cleanup()
     })
 
-    it('reports the timeout end as "TIME\'S UP!" via the onEnd callback', async () => {
+    it('reports the timeout end as "TIME\'S UP!" without a save status', async () => {
         const onEnd = vi.fn()
         const container = setupDom()
         const handle = await initializeCircuitHackerGame(container, {
@@ -183,15 +244,18 @@ describe('initializeCircuitHackerGame', () => {
         await handle.start('easy')
         vi.advanceTimersByTime(121_000)
         await vi.runAllTimersAsync()
+        expect(saveGameScore).not.toHaveBeenCalled()
         expect(onEnd).toHaveBeenCalledTimes(1)
         expect(onEnd.mock.calls[0][1]).toEqual({
             title: "TIME'S UP!",
             reason: 'timeout',
+            runToken: expect.any(Number),
         })
         handle.cleanup()
     })
 
-    it('reports a solve as "CIRCUIT POWERED!" with the stats payload', async () => {
+    it('reports a solved run as pending immediately, before the save resolves', async () => {
+        const deliverSuccess = mockDeferredSave()
         const onEnd = vi.fn()
         const container = setupDom()
         const handle = await initializeCircuitHackerGame(container, {
@@ -203,51 +267,53 @@ describe('initializeCircuitHackerGame', () => {
         await handle.start('easy')
         solveGameForTest(handle.getGame()!)
         await vi.runAllTimersAsync()
+
+        // The pending result is published before the save promise settles
+        // (the deferred save has not been told to succeed yet).
+        expect(saveGameScore).toHaveBeenCalledTimes(1)
         expect(onEnd).toHaveBeenCalledTimes(1)
-        const [stats, outcome] = onEnd.mock.calls[0]
-        expect(outcome).toEqual({ title: 'CIRCUIT POWERED!' })
+        const [stats, pendingOutcome] = onEnd.mock.calls[0]
+        expect(pendingOutcome).toEqual({
+            title: 'CIRCUIT POWERED!',
+            saveStatus: 'pending',
+            runToken: expect.any(Number),
+        })
         expect(stats).toMatchObject({
             difficulty: 'easy',
             solved: true,
             finalScore: expect.any(Number),
         })
+
+        // The success callback replaces the SAME result: same stats/title
+        // and run token, now 'saved'.
+        deliverSuccess()
+        expect(onEnd).toHaveBeenCalledTimes(2)
+        const [savedStats, savedOutcome] = onEnd.mock.calls[1]
+        expect(savedOutcome).toEqual({
+            title: 'CIRCUIT POWERED!',
+            saveStatus: 'saved',
+            runToken: (pendingOutcome as { runToken: number }).runToken,
+        })
+        expect(savedStats).toBe(stats)
         handle.cleanup()
     })
 
-    it('fires reward toasts once per successful save and never from the display result', async () => {
-        // Toast spies on the exact window functions the real scoreService
-        // invokes. The mocked saveGameScore mirrors the real contract:
-        // success fires the window toasts from inside the save path, then
-        // reports back.
-        const achievementToast = vi.fn()
-        const challengeToast = vi.fn()
-        window.showAchievementAward = achievementToast
-        window.showChallengeComplete = challengeToast
-        saveGameScore.mockImplementationOnce(async () => {
-            window.showAchievementAward?.([
-                {
-                    id: 'ach-1',
-                    name: 'Test',
-                    description: 'Test achievement',
-                    icon: '🏆',
-                    rarity: AchievementRarity.COMMON,
-                },
-            ])
-            window.showChallengeComplete?.({
-                completedChallenges: [
-                    {
-                        id: 'c1',
-                        name: 'Challenge',
-                        description: 'Test challenge',
-                        icon: '🎯',
-                        xpReward: 10,
-                    },
-                ],
-                xpEarned: 10,
-                levelUp: false,
-            })
-            return undefined
-        })
+    it('marks the result unconfirmed with the transport code when the save errors', async () => {
+        // saveGameScore resolves but invokes its error callback with a
+        // transport result carrying the public failure code (e.g. 401).
+        saveGameScore.mockImplementationOnce(
+            (
+                _gameId: unknown,
+                _score: unknown,
+                _onSuccess: unknown,
+                onErrorCb: (error: string, result?: { code?: string }) => void
+            ) => {
+                onErrorCb('not logged in', {
+                    code: 'UNAUTHENTICATED',
+                })
+                return Promise.resolve()
+            }
+        )
         const onEnd = vi.fn()
         const container = setupDom()
         const handle = await initializeCircuitHackerGame(container, {
@@ -260,68 +326,173 @@ describe('initializeCircuitHackerGame', () => {
         solveGameForTest(handle.getGame()!)
         await vi.runAllTimersAsync()
 
-        // The end flow delivered the display result exactly once, and the
-        // saveGameScore path fired each toast exactly once — the display
-        // result is not a second toast path.
-        expect(saveGameScore).toHaveBeenCalledTimes(1)
-        expect(onEnd).toHaveBeenCalledTimes(1)
-        expect(achievementToast).toHaveBeenCalledTimes(1)
-        expect(challengeToast).toHaveBeenCalledTimes(1)
-
-        handle.cleanup()
-    })
-
-    it('surfaces score-save failure via onError instead of console.error', async () => {
-        const container = setupDom()
-        const onError = vi.fn()
-        saveGameScore.mockRejectedValueOnce(new Error('network down'))
-        const handle = await initializeCircuitHackerGame(container, {
-            onTimeUpdate: vi.fn(),
-            onRotation: vi.fn(),
-            onStart: vi.fn(),
-            onEnd: vi.fn(),
-            onError,
+        expect(onEnd).toHaveBeenCalledTimes(2)
+        expect(onEnd.mock.calls[1][1]).toEqual({
+            title: 'CIRCUIT POWERED!',
+            saveStatus: 'unconfirmed',
+            saveCode: 'UNAUTHENTICATED',
+            runToken: (onEnd.mock.calls[0][1] as { runToken: number }).runToken,
         })
-        await handle.start('easy')
-        solveGameForTest(handle.getGame()!)
-        await vi.runAllTimersAsync()
-        expect(onError).toHaveBeenCalledTimes(1)
-        const [title, message] = onError.mock.calls[0]
-        expect(title).toBe('Score Not Saved')
-        expect(message).toContain('network down')
         handle.cleanup()
     })
 
-    it('surfaces score-save error-callback via onError', async () => {
-        const container = setupDom()
-        const onError = vi.fn()
-        // saveGameScore resolves but invokes its error callback (e.g. 401).
-        // The real onError callback receives a string, not an Error.
+    it('marks the result unconfirmed without a code when the error has none', async () => {
         saveGameScore.mockImplementationOnce(
-            async (
+            (
                 _gameId: unknown,
                 _score: unknown,
-                _onResult: unknown,
-                onErrorCb: (e: string) => void
+                _onSuccess: unknown,
+                onErrorCb: (error: string) => void
             ) => {
-                onErrorCb('not logged in')
-                return undefined
+                onErrorCb('network down')
+                return Promise.resolve()
             }
         )
+        const onEnd = vi.fn()
+        const container = setupDom()
+        const handle = await initializeCircuitHackerGame(container, {
+            onTimeUpdate: vi.fn(),
+            onRotation: vi.fn(),
+            onStart: vi.fn(),
+            onEnd,
+        })
+        await handle.start('easy')
+        solveGameForTest(handle.getGame()!)
+        await vi.runAllTimersAsync()
+
+        expect(onEnd).toHaveBeenCalledTimes(2)
+        // Exact match proves saveCode is absent, not merely undefined.
+        expect(onEnd.mock.calls[1][1]).toEqual({
+            title: 'CIRCUIT POWERED!',
+            saveStatus: 'unconfirmed',
+            runToken: expect.any(Number),
+        })
+        handle.cleanup()
+    })
+
+    it('marks the result unconfirmed without a code when the save throws', async () => {
+        saveGameScore.mockRejectedValueOnce(new Error('network down'))
+        const onEnd = vi.fn()
+        const container = setupDom()
+        const handle = await initializeCircuitHackerGame(container, {
+            onTimeUpdate: vi.fn(),
+            onRotation: vi.fn(),
+            onStart: vi.fn(),
+            onEnd,
+        })
+        await handle.start('easy')
+        solveGameForTest(handle.getGame()!)
+        await vi.runAllTimersAsync()
+
+        expect(onEnd).toHaveBeenCalledTimes(2)
+        expect(onEnd.mock.calls[1][1]).toEqual({
+            title: 'CIRCUIT POWERED!',
+            saveStatus: 'unconfirmed',
+            runToken: expect.any(Number),
+        })
+        handle.cleanup()
+    })
+
+    it('keeps the late save-status update delivered (old run token) after a new run starts', async () => {
+        const deliverSuccess = mockDeferredSave()
+        const onEnd = vi.fn()
+        const container = setupDom()
+        const handle = await initializeCircuitHackerGame(container, {
+            onTimeUpdate: vi.fn(),
+            onRotation: vi.fn(),
+            onStart: vi.fn(),
+            onEnd,
+        })
+        await handle.start('easy')
+        solveGameForTest(handle.getGame()!)
+        await vi.runAllTimersAsync()
+
+        const pendingOutcome = onEnd.mock.calls[0][1] as { runToken: number }
+        const opts = saveGameScore.mock.calls[0][5] as {
+            isStale: () => boolean
+        }
+
+        // A new run starts before the save settles: the old run's rewards
+        // are isStale-suppressed, and the late status update is still
+        // delivered — carrying the OLD run token for the page to filter.
+        await handle.start('easy')
+        expect(opts.isStale()).toBe(true)
+        deliverSuccess()
+
+        const lastCall = onEnd.mock.calls[onEnd.mock.calls.length - 1]
+        expect(lastCall[1]).toEqual({
+            title: 'CIRCUIT POWERED!',
+            saveStatus: 'saved',
+            runToken: pendingOutcome.runToken,
+        })
+        handle.cleanup()
+    })
+
+    it('does not submit (and reports no save status) for a zero-score solve', async () => {
+        vi.mocked(computeFinalScore).mockReturnValueOnce(0)
+        const onEnd = vi.fn()
+        const container = setupDom()
+        const handle = await initializeCircuitHackerGame(container, {
+            onTimeUpdate: vi.fn(),
+            onRotation: vi.fn(),
+            onStart: vi.fn(),
+            onEnd,
+        })
+        await handle.start('easy')
+        solveGameForTest(handle.getGame()!)
+        await vi.runAllTimersAsync()
+
+        expect(saveGameScore).not.toHaveBeenCalled()
+        expect(onEnd).toHaveBeenCalledTimes(1)
+        expect(onEnd.mock.calls[0][1]).toEqual({
+            title: 'CIRCUIT POWERED!',
+            runToken: expect.any(Number),
+        })
+        handle.cleanup()
+    })
+
+    it('rejects a second start while a start is still pending', async () => {
+        const container = setupDom()
         const handle = await initializeCircuitHackerGame(container, {
             onTimeUpdate: vi.fn(),
             onRotation: vi.fn(),
             onStart: vi.fn(),
             onEnd: vi.fn(),
-            onError,
+        })
+        const first = handle.start('easy')
+        await expect(handle.start('medium')).rejects.toThrow(
+            /already in progress/
+        )
+        await first
+        // Only the first run's game exists.
+        expect(handle.getGame()?.getState().rows).toBe(5)
+        // After the setup settles, starting again works.
+        await handle.start('medium')
+        expect(handle.getGame()?.getState().rows).toBe(7)
+        handle.cleanup()
+    })
+
+    it('advances the run guard on cleanup so a disposed run\u2019s late save is stale', async () => {
+        mockDeferredSave()
+        const container = setupDom()
+        const handle = await initializeCircuitHackerGame(container, {
+            onTimeUpdate: vi.fn(),
+            onRotation: vi.fn(),
+            onStart: vi.fn(),
+            onEnd: vi.fn(),
         })
         await handle.start('easy')
         solveGameForTest(handle.getGame()!)
         await vi.runAllTimersAsync()
-        expect(onError).toHaveBeenCalledTimes(1)
-        expect(onError.mock.calls[0][0]).toBe('Score Not Saved')
-        expect(onError.mock.calls[0][1]).toContain('not logged in')
+
+        const opts = saveGameScore.mock.calls[0][5] as {
+            isStale: () => boolean
+        }
+        expect(opts.isStale()).toBe(false)
+
+        // Disposal invalidates the pending save: no rewards, no updates.
         handle.cleanup()
+        expect(opts.isStale()).toBe(true)
     })
 
     it('cleans up the previous game when start is called again', async () => {
@@ -384,6 +555,247 @@ describe('initializeCircuitHackerGame', () => {
         handle.cleanup()
     })
 
+    it.each([
+        ['easy', 5],
+        ['medium', 7],
+        ['hard', 9],
+        ['expert', 11],
+    ] as const)(
+        'maps taps on a scaled canvas to the intended cell (%sx%s fits a 360px phone wrapper)',
+        async (difficulty, cells) => {
+            const container = setupDom()
+            const handle = await initializeCircuitHackerGame(container, {
+                onTimeUpdate: vi.fn(),
+                onRotation: vi.fn(),
+                onStart: vi.fn(),
+                onEnd: vi.fn(),
+            })
+            await handle.start(difficulty)
+            const game = handle.getGame()
+            if (!game) {
+                throw new Error('game did not start')
+            }
+            const state = game.getState()
+            // Phone-sized wrapper: the canvas is displayed at 360x360 while
+            // its logical size is cells*48 — CSS downscaling the pointer
+            // math must invert via getBoundingClientRect.
+            const DISPLAY = 360
+            const canvas = container.querySelector(
+                'canvas'
+            ) as HTMLCanvasElement
+            canvas.getBoundingClientRect = () =>
+                ({
+                    left: 0,
+                    top: 0,
+                    width: DISPLAY,
+                    height: DISPLAY,
+                }) as DOMRect
+            const scale = DISPLAY / (cells * 48)
+
+            let target: { row: number; col: number } | null = null
+            outer: for (let r = 0; r < state.rows; r++) {
+                for (let c = 0; c < state.cols; c++) {
+                    if (!state.grid[r][c].locked) {
+                        target = { row: r, col: c }
+                        break outer
+                    }
+                }
+            }
+            expect(target).not.toBeNull()
+            if (!target) {
+                throw new Error('no unlocked tile')
+            }
+            const before = state.grid[target.row][target.col].orientation
+            // Visible tap at the target cell's centre in DISPLAY pixels.
+            const x = (target.col * 48 + 24) * scale
+            const y = (target.row * 48 + 24) * scale
+            canvas.dispatchEvent(
+                new MouseEvent('pointerdown', { clientX: x, clientY: y })
+            )
+            // The INTENDED cell rotated — not a neighbour the scaled
+            // coordinates could have bled into.
+            expect(
+                game.getState().grid[target.row][target.col].orientation
+            ).toBe((before + 1) % 4)
+            handle.cleanup()
+        }
+    )
+
+    it.each([
+        ['easy', 5],
+        ['medium', 7],
+        ['hard', 9],
+        ['expert', 11],
+    ] as const)(
+        'maps 1px-inside-the-edge taps (all four edges) through a bordered, scaled canvas to the tapped cell (%s, 360px wrapper)',
+        async (difficulty, cells) => {
+            const container = setupDom()
+            const onRotation = vi.fn()
+            const handle = await initializeCircuitHackerGame(container, {
+                onTimeUpdate: vi.fn(),
+                onRotation,
+                onStart: vi.fn(),
+                onEnd: vi.fn(),
+            })
+            await handle.start(difficulty)
+
+            // Bordered, scaled canvas: setupPixiJS paints a 2px border and
+            // CSS shrinks the board into a 360px wrapper, so the bounding
+            // rect (border box) is 4px wider than the drawable content box
+            // the taps actually land in.
+            const DISPLAY = 360
+            const BORDER = 2
+            const BOARD_X = 12
+            const BOARD_Y = 30
+            const scale = DISPLAY / (cells * CELL_SIZE)
+
+            const applyGeometryMocks = (): HTMLCanvasElement => {
+                const currentCanvas = container.querySelector(
+                    'canvas'
+                ) as HTMLCanvasElement
+                currentCanvas.getBoundingClientRect = () =>
+                    ({
+                        left: BOARD_X,
+                        top: BOARD_Y,
+                        width: DISPLAY + 2 * BORDER,
+                        height: DISPLAY + 2 * BORDER,
+                    }) as DOMRect
+                // setupPixiJS sets the border inline; a browser expands the
+                // shorthand into these longhands, so mirror that here.
+                currentCanvas.style.borderLeftWidth = `${BORDER}px`
+                currentCanvas.style.borderTopWidth = `${BORDER}px`
+                currentCanvas.style.borderRightWidth = `${BORDER}px`
+                currentCanvas.style.borderBottomWidth = `${BORDER}px`
+                return currentCanvas
+            }
+
+            const currentGame = handle.getGame()
+            if (!currentGame) {
+                throw new Error('game did not start')
+            }
+            const state = currentGame.getState()
+            const boardCanvas = applyGeometryMocks()
+
+            // Every unlocked cell, ALL FOUR edges: a tap 1px inside any edge
+            // must hit THAT cell, never a neighbour — high columns bleed
+            // westwards and low rows bleed southwards under border-blind or
+            // scale-blind math, including on the scaled 11×11 board. Boards
+            // are seeded (fixed per difficulty), so the scan is
+            // deterministic — it cannot flake on a board that would
+            // accidentally complete mid-scan.
+            const rotationsBefore = onRotation.mock.calls.length
+            let taps = 0
+            for (let r = 0; r < state.rows; r++) {
+                for (let c = 0; c < state.cols; c++) {
+                    if (state.grid[r][c].locked) {
+                        continue
+                    }
+                    const centerX =
+                        BOARD_X +
+                        BORDER +
+                        (c * CELL_SIZE + CELL_SIZE / 2) * scale
+                    const centerY =
+                        BOARD_Y +
+                        BORDER +
+                        (r * CELL_SIZE + CELL_SIZE / 2) * scale
+                    const edgePoints: Array<[number, number]> = [
+                        // Left and right edges of the cell.
+                        [BOARD_X + BORDER + c * CELL_SIZE * scale + 1, centerY],
+                        [
+                            BOARD_X + BORDER + (c + 1) * CELL_SIZE * scale - 1,
+                            centerY,
+                        ],
+                        // Top and bottom edges of the cell.
+                        [centerX, BOARD_Y + BORDER + r * CELL_SIZE * scale + 1],
+                        [
+                            centerX,
+                            BOARD_Y + BORDER + (r + 1) * CELL_SIZE * scale - 1,
+                        ],
+                    ]
+                    for (const [clientX, clientY] of edgePoints) {
+                        const before = state.grid[r][c].orientation
+                        boardCanvas.dispatchEvent(
+                            new MouseEvent('pointerdown', {
+                                clientX,
+                                clientY,
+                            })
+                        )
+                        expect(
+                            currentGame.getState().grid[r][c].orientation
+                        ).toBe((before + 1) % 4)
+                        taps += 1
+                    }
+                }
+            }
+            // Exactly one rotation per tap: no tap bled into a neighbour,
+            // and the seeded board never completed mid-scan.
+            expect(onRotation.mock.calls.length - rotationsBefore).toBe(taps)
+            expect(currentGame.getState().isGameOver).toBe(false)
+            handle.cleanup()
+        }
+    )
+
+    it('fires reward toasts once per successful save and never from the display result', async () => {
+        // Toast spies on the exact window functions the real scoreService
+        // invokes. The mocked saveGameScore mirrors the real contract:
+        // success fires the window toasts from inside the save path, then
+        // reports back.
+        const achievementToast = vi.fn()
+        const challengeToast = vi.fn()
+        window.showAchievementAward = achievementToast
+        window.showChallengeComplete = challengeToast
+        saveGameScore.mockImplementationOnce(async () => {
+            window.showAchievementAward?.([
+                {
+                    id: 'ach-1',
+                    name: 'Test',
+                    description: 'Test achievement',
+                    icon: '🏆',
+                    rarity: AchievementRarity.COMMON,
+                },
+            ])
+            window.showChallengeComplete?.({
+                completedChallenges: [
+                    {
+                        id: 'c1',
+                        name: 'Challenge',
+                        description: 'Test challenge',
+                        icon: '🎯',
+                        xpReward: 10,
+                    },
+                ],
+                xpEarned: 10,
+                levelUp: false,
+            })
+            return undefined
+        })
+        const onEnd = vi.fn()
+        const container = setupDom()
+        const handle = await initializeCircuitHackerGame(container, {
+            onTimeUpdate: vi.fn(),
+            onRotation: vi.fn(),
+            onStart: vi.fn(),
+            onEnd,
+        })
+        await handle.start('easy')
+        solveGameForTest(handle.getGame()!)
+        await vi.runAllTimersAsync()
+
+        // The saveGameScore path fired each toast exactly once, and the
+        // display result is not a second toast path. (The mocked save
+        // resolves without its success callback, so only the pending
+        // status exists here.)
+        expect(saveGameScore).toHaveBeenCalledTimes(1)
+        expect(onEnd).toHaveBeenCalledTimes(1)
+        expect(onEnd.mock.calls[0][1]).toMatchObject({
+            saveStatus: 'pending',
+        })
+        expect(achievementToast).toHaveBeenCalledTimes(1)
+        expect(challengeToast).toHaveBeenCalledTimes(1)
+
+        handle.cleanup()
+    })
+
     it('dispatches achievementsEarned event when saveGameScore returns new achievements', async () => {
         const container = setupDom()
         const achievementSpy = vi.fn()
@@ -411,45 +823,6 @@ describe('initializeCircuitHackerGame', () => {
         const event = achievementSpy.mock.calls[0][0] as CustomEvent
         expect(event.detail.achievementIds).toEqual(['ach-1', 'ach-2'])
         window.removeEventListener('achievementsEarned', achievementSpy)
-        handle.cleanup()
-    })
-
-    it('surfaces string errors from saveGameScore rejection via onError', async () => {
-        const container = setupDom()
-        const onError = vi.fn()
-        saveGameScore.mockRejectedValueOnce('string error')
-        const handle = await initializeCircuitHackerGame(container, {
-            onTimeUpdate: vi.fn(),
-            onRotation: vi.fn(),
-            onStart: vi.fn(),
-            onEnd: vi.fn(),
-            onError,
-        })
-        await handle.start('easy')
-        solveGameForTest(handle.getGame()!)
-        await vi.runAllTimersAsync()
-        expect(onError).toHaveBeenCalledTimes(1)
-        expect(onError.mock.calls[0][1]).toContain('string error')
-        handle.cleanup()
-    })
-
-    it('surfaces unknown error type from saveGameScore rejection via onError', async () => {
-        const container = setupDom()
-        const onError = vi.fn()
-        // Neither Error nor string — triggers the "Unknown error" fallback
-        saveGameScore.mockRejectedValueOnce(42)
-        const handle = await initializeCircuitHackerGame(container, {
-            onTimeUpdate: vi.fn(),
-            onRotation: vi.fn(),
-            onStart: vi.fn(),
-            onEnd: vi.fn(),
-            onError,
-        })
-        await handle.start('easy')
-        solveGameForTest(handle.getGame()!)
-        await vi.runAllTimersAsync()
-        expect(onError).toHaveBeenCalledTimes(1)
-        expect(onError.mock.calls[0][1]).toContain('Unknown error')
         handle.cleanup()
     })
 })
