@@ -57,6 +57,9 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
   const rewardGenerationRef = useRef(0)
   const dismissRewardRef = useRef<(() => void) | null>(null)
   const rewardCardDoneRef = useRef<(() => void) | null>(null)
+  // Disconnects the parked presentable-wait's MutationObserver and
+  // releases its promise; set only while a wait is parked.
+  const rewardWaitCleanupRef = useRef<(() => void) | null>(null)
 
   const dismissReward = useCallback(() => {
     dismissRewardRef.current?.()
@@ -96,15 +99,23 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
           resolve()
           return
         }
+        let cleanup: (() => void) | null = null
         const observer = new MutationObserver(() => {
           if (
             generation !== rewardGenerationRef.current ||
             rewardPresentable()
           ) {
-            observer.disconnect()
-            resolve()
+            cleanup?.()
           }
         })
+        cleanup = () => {
+          observer.disconnect()
+          if (rewardWaitCleanupRef.current === cleanup) {
+            rewardWaitCleanupRef.current = null
+          }
+          resolve()
+        }
+        rewardWaitCleanupRef.current = cleanup
         observer.observe(document.documentElement, {
           childList: true,
           subtree: true,
@@ -224,6 +235,12 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
     }
     return () => {
       rewardGenerationRef.current += 1
+      // Parked mid-run with no further mutation coming, the wait's
+      // observer would otherwise stay attached to documentElement for
+      // the page's life; disconnect it and release the drain (the
+      // generation bump above makes it exit without dequeuing).
+      rewardWaitCleanupRef.current?.()
+      rewardWaitCleanupRef.current = null
       rewardCardDoneRef.current?.()
       rewardBusyRef.current = false
     }

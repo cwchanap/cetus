@@ -299,7 +299,11 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
   // dropped), so mark the best stale and refresh best-effort.
   const handleRestart = () => {
     const finished = snapshot.result
-    if (finished?.saveStatus === 'pending') {
+    // Track only positive signed-in saves: guests never fetch a best, and
+    // a 0-point save can never clear the mark against a null best (the
+    // judgment requires bestScore >= pendingScore with bestScore !== null),
+    // so tracking either would poison every later baseline.
+    if (finished?.saveStatus === 'pending' && signedIn && finished.score > 0) {
       // Re-baseline the judgment at the data object present now and
       // track this run's pending score by runId (still current here —
       // reset has not run yet).

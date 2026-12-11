@@ -110,7 +110,7 @@ describe('StartSheet', () => {
   })
 
   it('shows How to play / Records only when their callbacks are supplied', () => {
-    const { rerender } = render(<StartSheet {...startProps()} />)
+    const { rerender, container } = render(<StartSheet {...startProps()} />)
     expect(
       screen.queryByRole('button', { name: 'How to play' })
     ).not.toBeInTheDocument()
@@ -131,6 +131,14 @@ describe('StartSheet', () => {
       screen.getByRole('button', { name: 'How to play' })
     ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Records' })).toBeInTheDocument()
+    // The pair holds exactly the two optional actions; All games is its
+    // own full-width row (three lg flex-1 controls wrap on phones).
+    const pair = container.querySelector('.std-pair')
+    expect(pair).not.toBeNull()
+    expect(pair?.children).toHaveLength(2)
+    const allGames = screen.getByRole('link', { name: 'All games' })
+    expect(pair?.contains(allGames)).toBe(false)
+    expect(allGames.className).toContain('w-full')
   })
 
   it('wires the supplied help/records callbacks', () => {
