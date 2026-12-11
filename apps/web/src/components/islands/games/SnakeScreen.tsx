@@ -237,22 +237,26 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
   // a save with one refreshAll. A reset while the save is still pending
   // never sees that settle through the snapshot (the adapter drops the
   // superseded run's late result), so the reset sets a DETERMINISTIC
-  // stale mark — the MAX pending score over all pending replays since
-  // the mark was set — and refreshes best-effort: while the mark is
-  // set the Start best shows '—' and the next baseline is 'unknown' —
-  // never a possibly outdated number. The mark clears ONLY when a
-  // resolved error-free best refresh arrives with NEW data (see
-  // lastJudgedRef) reaching at least the pending score (the POST
-  // committed, or a better record exists), or when the superseded
-  // run's structured end reports its save FAILED (see the settle
-  // listener below). A Records fetch that resolves below the pending
-  // score NEVER clears the mark: it may have read server state from
-  // before the still-pending POST committed. A smaller best keeps the
-  // mark; a failed refresh keeps the old data object and never clears
-  // it.
-  const [staleBest, setStaleBest] = useState<{ pendingScore: number } | null>(
-    null
+  // stale mark over the pending saves tracked per runId below — the
+  // threshold is the MAX pending score — and refreshes best-effort:
+  // while the mark is set the Start best shows '—' and the next
+  // baseline is 'unknown' — never a possibly outdated number. The mark
+  // clears ONLY when a resolved error-free best refresh arrives with
+  // NEW data (see lastJudgedRef) reaching at least the MAX pending
+  // score (the POST committed, or a better record exists), or when
+  // every tracked pending save has settled FAILED (the settle listener
+  // drops failed runIds and recomputes the MAX — failing the maximum
+  // must not clear the mark while a lower save is still pending, or
+  // the next baseline could trust a best that save is about to beat).
+  // A Records fetch that resolves below the pending score NEVER clears
+  // the mark: it may have read server state from before the
+  // still-pending POST committed. A smaller best keeps the mark; a
+  // failed refresh keeps the old data object and never clears it.
+  const [pendingSaves, setPendingSaves] = useState<ReadonlyMap<number, number>>(
+    () => new Map()
   )
+  const pendingScore =
+    pendingSaves.size === 0 ? null : Math.max(...pendingSaves.values())
   // The resolved best.data object last judged against the mark,
   // initialized to the object present when the mark is set: only a
   // DIFFERENT data object is fresh evidence and gets judged. Object
@@ -265,7 +269,7 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
   // otherwise-resolved best — the capture sees null ('unknown') and the
   // display shows '—'.
   const resolvedBest = signedIn ? best : null
-  const currentBest = staleBest === null ? resolvedBest : null
+  const currentBest = pendingScore === null ? resolvedBest : null
 
   const handleStart = () => {
     baselineRef.current = captureBestBaseline(currentBest)
@@ -297,14 +301,18 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
     const finished = snapshot.result
     if (finished?.saveStatus === 'pending') {
       // Re-baseline the judgment at the data object present now and
-      // raise the threshold to the MAX pending score — a smaller later
-      // pending must not lower it.
+      // track this run's pending score by runId (still current here —
+      // reset has not run yet).
       lastJudgedRef.current = best.data
-      setStaleBest(prev =>
-        prev === null
-          ? { pendingScore: finished.score }
-          : { pendingScore: Math.max(prev.pendingScore, finished.score) }
-      )
+      const runId = initRef.current?.game.getRunId()
+      setPendingSaves(prev => {
+        if (typeof runId !== 'number' || prev.get(runId) === finished.score) {
+          return prev
+        }
+        const next = new Map(prev)
+        next.set(runId, finished.score)
+        return next
+      })
       refreshAll()
     }
     actions.reset()
@@ -352,27 +360,26 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
   // Stale-mark judgment: whenever the mark is set and a resolved
   // error-free best data object arrives that differs from the last
   // judged one (fresh evidence, independent of any committed loading
-  // render), clear the mark iff the value reaches the pending score —
-  // the POST committed or a better record exists. A below-threshold
-  // value keeps the mark even when it was fetched for the Records
-  // sheet: that fetch may have read state from before the pending POST
-  // committed, so it is not trusted evidence. A failed refresh keeps
-  // the old data object, so it is never judged.
+  // render), clear the mark iff the value reaches the MAX pending
+  // score — the POST committed or a better record exists. A
+  // below-threshold value keeps the mark even when it was fetched for
+  // the Records sheet: that fetch may have read state from before the
+  // pending POST committed, so it is not trusted evidence. A failed
+  // refresh keeps the old data object, so it is never judged.
   useEffect(() => {
-    if (staleBest === null || !hasResolvedBest(best)) {
+    if (pendingScore === null || !hasResolvedBest(best)) {
       return
     }
     if (best.data === lastJudgedRef.current) {
       return
     }
     lastJudgedRef.current = best.data
-    if (
-      best.data.bestScore !== null &&
-      best.data.bestScore >= staleBest.pendingScore
-    ) {
-      setStaleBest(null)
+    if (best.data.bestScore !== null && best.data.bestScore >= pendingScore) {
+      // The committed/better best covers every tracked pending save
+      // (each at most the MAX), so the whole mark clears.
+      setPendingSaves(new Map())
     }
-  }, [best, staleBest])
+  }, [best, pendingScore])
 
   // Superseded-run settlement: the session adapter drops a stale run's
   // structured end wholesale, so the snapshot settle effect above never
@@ -380,14 +387,16 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
   // listener catches exactly those ends (runId no longer current):
   // refresh records now that the save has outcome-known settled — the
   // judgment above then clears the mark when the fresh best reaches
-  // the pending score. A FAILED superseded save will never land its
-  // score, so clear the mark directly when the failed run is the one
-  // holding the threshold (its score >= the MAX pending), then refresh
-  // to surface the authoritative best. Live-run ends are ignored here:
-  // the snapshot effect owns their settle refresh.
+  // the MAX pending score. A FAILED superseded save will never land
+  // its score, so its runId is dropped from the tracked pending saves
+  // and the MAX recomputes: if it was the maximum but a lower save is
+  // still pending, the mark (and this listener) survives at the lower
+  // threshold until that save settles; it clears outright only when
+  // no tracked save remains. Live-run ends are ignored here: the
+  // snapshot effect owns their settle refresh.
   useEffect(() => {
     const game = initRef.current?.game
-    if (!session || !game || staleBest === null) {
+    if (!session || !game || pendingScore === null) {
       return
     }
     const onGameEnd = (event: GameEvent) => {
@@ -411,11 +420,16 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
       ) {
         return
       }
-      if (
-        payload.save?.success !== true &&
-        payload.score >= staleBest.pendingScore
-      ) {
-        setStaleBest(null)
+      if (payload.save?.success !== true) {
+        const failedRunId = payload.runId
+        setPendingSaves(prev => {
+          if (!prev.has(failedRunId)) {
+            return prev
+          }
+          const next = new Map(prev)
+          next.delete(failedRunId)
+          return next
+        })
       }
       refreshAll()
     }
@@ -423,7 +437,7 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
     return () => {
       game.off('end', onGameEnd)
     }
-  }, [session, staleBest, refreshAll])
+  }, [session, pendingScore, refreshAll])
   // With no active sheet the dialog stays mounted (open={false}) for close
   // and focus handling, but renders no sheet content and no title.
   let sheetTitle: ReactNode = null

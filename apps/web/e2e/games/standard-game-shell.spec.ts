@@ -540,10 +540,14 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         // (Results would then correctly omit First recorded run / New
         // best). Viewing Records proves the resolution: its entry
         // refresh re-runs the best fetch, and the personal-best cell
-        // only reads 'No score yet' from resolved data. The response
-        // wait covers the in-flight edge where the cell shows resolved
-        // data while the entry refresh is still loading (a loading
-        // best captures 'unknown' even with data present).
+        // only reads 'No score yet' from resolved data. But the cell
+        // also renders that text from CACHED data while the entry
+        // refresh is still in flight (loading), and the response event
+        // fires on headers before React applies the result — so the
+        // gate additionally waits for the entry refresh's body to
+        // finish and the network to idle, by which point the applied
+        // best is non-loading and error-free. Test-only synchronization;
+        // production Start never waits.
         const bestResponse = page.waitForResponse(
             response =>
                 response.url().includes('/api/scores/best') && response.ok()
@@ -552,7 +556,8 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         await expect(shell.recordsBestValue()).toHaveText('No score yet', {
             timeout: 15000,
         })
-        await bestResponse
+        await (await bestResponse).finished()
+        await page.waitForLoadState('networkidle')
         await shell.recordsBack()
         await shell.expectStartSheet()
 
@@ -782,11 +787,13 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         // itself: a real signed-in run whose save is proven persisted
         // (Records shows the run's best), then the guest identity for the
         // assertions — real API, no route mocks, no error-branch pass.
-        const GUEST_RECORDS_NAME = 'Guest Records E2E'
-        await signInTestUser(page)
-        // Deterministic display name so the guest assertion below can
-        // pin the seeded run's OWN leaderboard row (any-row-visible
-        // would pass on another user's score).
+        // Per-attempt unique display name, derived from the seeded
+        // user's unique email, so the guest assertion below pins THIS
+        // attempt's leaderboard row: a constant name would let an
+        // earlier CI retry's row (same shared E2E DB, same score)
+        // satisfy it without this attempt's row ever appearing.
+        const seededEmail = await signInTestUser(page)
+        const GUEST_RECORDS_NAME = `Guest Records ${seededEmail.split('@')[0]}`
         const guestProfile = await page.request.post('/api/user/profile', {
             data: { name: GUEST_RECORDS_NAME },
         })
@@ -875,10 +882,11 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         // stall the real-time game loop, so keep explicit timeout headroom
         // (same as the guest records scenario).
         test.setTimeout(90_000)
-        const RECORDS_NAME = 'Records Pilot E2E'
-        await signInTestUser(page)
-        // Deterministic display name for the leaderboard-row assertion
-        // (GameBar and the leaderboard render SSR/query-side).
+        // Per-attempt unique display name (from the seeded user's
+        // unique email) for the leaderboard-row assertion — a constant
+        // name would let an earlier CI retry's row pass for this run.
+        const seededEmail = await signInTestUser(page)
+        const RECORDS_NAME = `Records Pilot ${seededEmail.split('@')[0]}`
         const response = await page.request.post('/api/user/profile', {
             data: { name: RECORDS_NAME },
         })
