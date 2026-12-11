@@ -406,14 +406,39 @@ export class GameShellPage {
     }
 
     /** The reward dialog is the top-layer modal: a forced focus attempt on
-     * a control outside it fails — focus stays inside the reward. */
+     * a KNOWN visible, enabled control outside it fails — focus stays
+     * inside the reward. The outside target is the open sheet's own
+     * button when a sheet is stacked underneath, else the shell Help
+     * tool during live play (the dock is hidden under fine pointers and
+     * a closed sheet's buttons are unfocusable, so neither can serve).
+     * The helper FAILS LOUDLY when no such control exists instead of
+     * passing vacuously on a no-op focus attempt. */
     async expectRewardTopLayer() {
-        await this.page.evaluate(() => {
-            const outside = document.querySelector<HTMLElement>(
-                'dialog[data-game-sheet] button, .std-dock button'
+        const targeted = await this.page.evaluate(() => {
+            const openSheet = document.querySelector<HTMLDialogElement>(
+                'dialog[data-game-sheet][open]'
             )
+            const sheetButtons = openSheet
+                ? [...openSheet.querySelectorAll<HTMLElement>('button')]
+                : []
+            const helpTool = document.querySelector<HTMLElement>(
+                '.std-tools button[aria-label="How to play"]'
+            )
+            const visible = (el: HTMLElement | null | undefined) =>
+                el !== null &&
+                el !== undefined &&
+                !el.hasAttribute('disabled') &&
+                el.getClientRects().length > 0
+            const outside =
+                sheetButtons.find(visible) ??
+                (visible(helpTool) ? helpTool : undefined)
             outside?.focus()
+            return outside !== undefined
         })
+        expect(
+            targeted,
+            'reward top-layer probe needs a visible enabled control outside the reward'
+        ).toBe(true)
         await expect
             .poll(() =>
                 this.page.evaluate(

@@ -533,6 +533,29 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         await shell.goto()
         await page.clock.pauseAt(PAUSE_AT)
 
+        // Precondition gate: the fresh user's first best-score lookup
+        // must RESOLVE before the first Start captures its baseline —
+        // creating the user does not guarantee the browser finished the
+        // request, and a still-loading Start would capture 'unknown'
+        // (Results would then correctly omit First recorded run / New
+        // best). Viewing Records proves the resolution: its entry
+        // refresh re-runs the best fetch, and the personal-best cell
+        // only reads 'No score yet' from resolved data. The response
+        // wait covers the in-flight edge where the cell shows resolved
+        // data while the entry refresh is still loading (a loading
+        // best captures 'unknown' even with data present).
+        const bestResponse = page.waitForResponse(
+            response =>
+                response.url().includes('/api/scores/best') && response.ok()
+        )
+        await shell.openRecordsFromSheet()
+        await expect(shell.recordsBestValue()).toHaveText('No score yet', {
+            timeout: 15000,
+        })
+        await bestResponse
+        await shell.recordsBack()
+        await shell.expectStartSheet()
+
         /** One seeded run: eat the (1,1) food, die heading down, score 10. */
         const runSeededDeath = async () => {
             await shell.start()
@@ -759,7 +782,15 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         // itself: a real signed-in run whose save is proven persisted
         // (Records shows the run's best), then the guest identity for the
         // assertions — real API, no route mocks, no error-branch pass.
+        const GUEST_RECORDS_NAME = 'Guest Records E2E'
         await signInTestUser(page)
+        // Deterministic display name so the guest assertion below can
+        // pin the seeded run's OWN leaderboard row (any-row-visible
+        // would pass on another user's score).
+        const guestProfile = await page.request.post('/api/user/profile', {
+            data: { name: GUEST_RECORDS_NAME },
+        })
+        expect(guestProfile.status()).toBe(200)
         await page.clock.install({ time: T0 })
         await shell.goto()
         await page.clock.pauseAt(PAUSE_AT)
@@ -808,9 +839,15 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         await expect(
             shell.sheet.getByText('Personal best', { exact: true })
         ).toHaveCount(0)
-        await expect(
-            shell.sheet.locator('.std-rows > div').first()
-        ).toBeVisible()
+        // The seeded run's own row: the named user's score cell carries
+        // the saved score (a different user's row must not pass).
+        const guestRow = shell.sheet
+            .locator('.std-rows > div')
+            .filter({ hasText: GUEST_RECORDS_NAME })
+            .first()
+        await expect(guestRow.locator('dd')).toHaveText(String(final?.score), {
+            timeout: 15000,
+        })
         await shell.recordsBack()
         await shell.expectStartSheet()
 
@@ -957,7 +994,7 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         await shell.expectHeadingFocused()
     })
 
-    test('reward-first then Results: the run finishes under the reward; Results stays closed until dismissal', async ({
+    test('reward during a live run queues until the run ends, then opens above Results', async ({
         page,
     }) => {
         test.setTimeout(60_000)
@@ -969,38 +1006,35 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         await shell.expectNoSheet()
         await shell.expectBoardFocused()
 
-        // Set the death path BEFORE the reward opens: with the reward
-        // modal up, game keys are blocked (any open dialog owns the
-        // keyboard), so steering must happen while the board has focus.
+        // A reward arriving mid-run must NOT open a modal over live
+        // play: any open dialog blocks game keys while the snake keeps
+        // moving. It parks in the queue (no auto-dismiss burns) and
+        // steering stays with the player.
         await page.keyboard.press('ArrowUp')
         await bridgeWindow(page).showAchievement(REWARD_ACHIEVEMENT)
         const reward = shell.rewardDialog()
+        await page.clock.runFor(800)
+        await expect(reward).not.toBeVisible()
+        await shell.expectNoSheet()
+
+        // The run dies under the QUEUED reward: Results opens first
+        // (gameplay stopped), and the reward then presents above it.
+        await page.clock.runFor(3000)
+        await shell.expectSheet('Run complete', { timeout: DEATH_TIMEOUT })
+        expect((await snakeState(page))?.isGameOver).toBe(true)
         await expect(reward).toBeVisible()
-        // Entrance ramp under the paused clock.
         await page.clock.runFor(800)
         await expect(
             reward.locator('#achievement-award-container')
         ).toBeVisible()
         await shell.expectRewardTopLayer()
-
-        // Advance the clock so the run dies while the reward is open
-        // (kept under the 5s auto-dismiss: 800 + 3000 fake ms since show).
-        await page.clock.runFor(3000)
-        await expect(reward).toBeVisible()
-        await shell.expectRewardTopLayer()
-        // Results is deferred: NO game sheet dialog while the reward is
-        // open.
-        await shell.expectNoSheet()
-        // The run has ALREADY ended under the reward — the Results sheet
-        // below must be released by the reward's close, not by the death
-        // itself.
-        expect((await snakeState(page))?.isGameOver).toBe(true)
+        await shell.expectSheet('Run complete')
 
         await reward
             .getByRole('button', { name: 'Continue', exact: true })
             .click()
-        // Exit ramp + close under fake time; the close event releases the
-        // deferred Results sheet, which focuses its heading.
+        // Exit ramp + close under fake time; Results stays open with
+        // its heading focused.
         await page.clock.runFor(1300)
         await shell.expectSheet('Run complete', { timeout: DEATH_TIMEOUT })
         await shell.expectHeadingFocused()
@@ -1098,7 +1132,7 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         await expect.poll(() => reward.getAttribute('data-seq')).toBe('2')
     })
 
-    test('delayed save after replay: the reward arrives above the open Start sheet, Results never reopens', async ({
+    test('delayed save released during the next run: steering unaffected, reward queues until Results, Results never reopens from the stale end', async ({
         page,
     }) => {
         test.setTimeout(120_000)
@@ -1135,11 +1169,33 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         await shell.playAgain()
         await shell.expectStartSheet()
 
-        // Release the save: the structured end carries the fresh user's
-        // real First Bite achievement — its reward must open ABOVE the
-        // Start sheet.
+        // Start the NEXT run, then release run 1's held save: its
+        // reward (the fresh user's real First Bite) arrives while run 2
+        // is LIVE. It must queue — not open a modal that blocks game
+        // keys under a moving snake — and run 2's steering must work.
+        await shell.start()
+        await shell.expectNoSheet()
         releaseSave()
         const reward = shell.rewardDialog()
+        // Give the real POST round-trip its window (the fake clock does
+        // not gate network), then prove both halves: the reward stays
+        // queued AND the turn lands (a wrongly-opened modal reward
+        // would swallow ArrowDown in the keyboard guard).
+        await page.clock.runFor(1000)
+        await page.keyboard.press('ArrowDown')
+        await page.clock.runFor(TICK)
+        await expect
+            .poll(async () => (await snakeState(page))?.direction)
+            .toBe('down')
+        await expect(reward).not.toBeVisible()
+        await shell.expectNoSheet()
+
+        // Run 2 dies heading down: Results opens (gameplay stopped) and
+        // the queued reward now presents above it — the stale run-1 end
+        // never reopens Results by itself, and dismissal leaves the
+        // CURRENT run's Results open.
+        await page.clock.runFor(4000)
+        await shell.expectSheet('Run complete', { timeout: DEATH_TIMEOUT })
         await expect(reward).toBeVisible({ timeout: 15000 })
         await page.clock.runFor(1000)
         await expect(
@@ -1147,24 +1203,21 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         ).toBeVisible()
         await expect(reward.getByText('First Bite')).toBeVisible()
         await shell.expectRewardTopLayer()
-        await shell.expectSheet(TITLE)
+        await shell.expectSheet('Run complete')
 
-        // Dismiss via Continue: the Start sheet REMAINS open with its
-        // heading focused — the late structured end (a superseded run for
-        // the adapter) must never reopen Results.
         await reward
             .getByRole('button', { name: 'Continue', exact: true })
             .click()
         await page.clock.runFor(1300)
         await expect(reward).not.toBeVisible()
-        await shell.expectSheet(TITLE)
+        await shell.expectSheet('Run complete')
         await shell.expectHeadingFocused()
         // Any follow-on card from the same save (e.g. a challenge) drains
-        // through the same path; the Start sheet is still the open sheet.
+        // through the same path; Results is still the open sheet.
         await shell.dismissAllRewards()
-        await shell.expectSheet(TITLE)
+        await shell.expectSheet('Run complete')
         await shell.expectHeadingFocused()
-        await expect(shell.sheet).toHaveAttribute('data-sheet', 'start')
+        await expect(shell.sheet).toHaveAttribute('data-sheet', 'results')
     })
 
     test('auto-dismiss: dismissal starts at the 5s deadline, completes after the exit animation, restores focus', async ({

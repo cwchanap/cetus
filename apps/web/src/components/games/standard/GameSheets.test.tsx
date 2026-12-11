@@ -117,6 +117,12 @@ describe('StartSheet', () => {
     expect(
       screen.queryByRole('button', { name: 'Records' })
     ).not.toBeInTheDocument()
+    // The catalog escape is always present: the mandatory Start sheet
+    // must not trap the player (GameBar is inert beneath the modal).
+    expect(screen.getByRole('link', { name: 'All games' })).toHaveAttribute(
+      'href',
+      '/#catalog'
+    )
 
     rerender(
       <StartSheet {...startProps({ onHelp: vi.fn(), onRecords: vi.fn() })} />
@@ -658,11 +664,14 @@ describe('RecordsSheet', () => {
       error: new Error('offline'),
     })
     render(<RecordsSheet {...recordsProps({ best })} />)
-    // Stale value + error side by side.
+    // Stale value + error side by side. The retryable error announces
+    // POLITELY (role="status"), never assertively.
     expect(screen.getByText('120')).toBeInTheDocument()
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      'Could not load your best score.'
-    )
+    expect(
+      screen
+        .getAllByRole('status')
+        .find(el => el.textContent?.includes('Could not load your best score.'))
+    ).toBeDefined()
 
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(best.refresh).toHaveBeenCalledTimes(1)
@@ -675,9 +684,11 @@ describe('RecordsSheet', () => {
     })
     render(<RecordsSheet {...recordsProps({ leaderboard })} />)
     expect(screen.getAllByRole('term')).toHaveLength(2)
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      'Could not load the leaderboard.'
-    )
+    expect(
+      screen
+        .getAllByRole('status')
+        .find(el => el.textContent?.includes('Could not load the leaderboard.'))
+    ).toBeDefined()
 
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(leaderboard.refresh).toHaveBeenCalledTimes(1)
@@ -692,6 +703,12 @@ describe('RecordsSheet', () => {
       />
     )
     expect(screen.getByText('Loading…')).toBeInTheDocument()
+    // The persistent polite region announces loading without focus moves.
+    expect(
+      screen
+        .getAllByRole('status')
+        .some(el => el.textContent?.includes('Loading leaderboard…'))
+    ).toBe(true)
 
     rerender(
       <RecordsSheet
@@ -703,6 +720,12 @@ describe('RecordsSheet', () => {
       />
     )
     expect(screen.getByText('No scores yet')).toBeInTheDocument()
+    // Completion (including the empty state) is announced politely too.
+    expect(
+      screen
+        .getAllByRole('status')
+        .some(el => el.textContent?.includes('No scores yet'))
+    ).toBe(true)
     expect(screen.queryByRole('term')).not.toBeInTheDocument()
 
     // Idle (no data, no error, not loading): neutral — never an empty
@@ -728,9 +751,11 @@ describe('RecordsSheet', () => {
         })}
       />
     )
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      'Could not load the leaderboard.'
-    )
+    expect(
+      screen
+        .getAllByRole('status')
+        .find(el => el.textContent?.includes('Could not load the leaderboard.'))
+    ).toBeDefined()
     expect(screen.queryByText('No scores yet')).not.toBeInTheDocument()
     expect(screen.queryByRole('term')).not.toBeInTheDocument()
   })

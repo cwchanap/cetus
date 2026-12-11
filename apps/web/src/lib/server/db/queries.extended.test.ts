@@ -412,14 +412,20 @@ describe('Extended Database Queries', () => {
             expect(result).toEqual({ status: 'ok', bestScore: null })
         })
 
-        it('should return ok/null on database error', async () => {
+        it('should return unavailable on database error (not ok/null)', async () => {
             vi.mocked(db.selectFrom).mockImplementation(() => {
                 throw new Error('DB error')
             })
 
             const result = await getUserBestScore('user-123', 'tetris')
 
-            expect(result).toEqual({ status: 'ok', bestScore: null })
+            // A failed lookup must stay distinct from "no score yet" so
+            // /api/scores/best surfaces a coded 503 and start baselines
+            // capture 'unknown' instead of a false first-run record.
+            expect(result).toEqual({
+                status: 'unavailable',
+                code: 'SCORE_CONTEXT_UNAVAILABLE',
+            })
         })
     })
 

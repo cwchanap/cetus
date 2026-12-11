@@ -50,6 +50,13 @@ test.describe('Game catalog navigation', () => {
         // Same 23-navigation loop as the specimen-card test above.
         test.slow()
         for (const game of NAV_TARGETS) {
+            // Snake: install the fake clock BEFORE loading the page and
+            // pause it below before Start, so the just-started run
+            // cannot reach the wall (and open the mandatory Results
+            // sheet over the CETUS link) while this test is delayed.
+            if (SHELL_GAMES.has(game.id)) {
+                await page.clock.install()
+            }
             await page.goto(game.url)
             if (FIELD_PLATE_GAMES.has(game.id)) {
                 // Field plates gate the page behind the intro sheet; start
@@ -67,7 +74,13 @@ test.describe('Game catalog navigation', () => {
                 // leaves the GameBar inert until dismissed — start the run
                 // first, then follow the CETUS wordmark home. The live run
                 // raises the game's beforeunload guard on navigation; a
-                // real user confirms it.
+                // real user confirms it. The fake clock (installed above,
+                // before goto) is paused BEFORE Start so the run stays
+                // live-but-motionless through the link click no matter
+                // how long the worker stalls between steps.
+                await page.clock.pauseAt(
+                    await page.evaluate(() => Date.now() + 600_000)
+                )
                 await expect(page.locator('#start-btn')).toBeEnabled({
                     timeout: 10000,
                 })
@@ -80,6 +93,8 @@ test.describe('Game catalog navigation', () => {
                 })
                 await page.getByRole('link', { name: 'C CETUS' }).click()
                 await expect(page).toHaveURL('/')
+                // Unfreeze before the remaining games navigate.
+                await page.clock.resume()
             } else {
                 await page.getByRole('link', { name: 'Home' }).click()
                 await expect(page).toHaveURL('/')
