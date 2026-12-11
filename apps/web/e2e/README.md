@@ -78,7 +78,7 @@ The E2E tests are configured in `playwright.config.ts`:
 
 - **Base URL**: `http://localhost:4325`
 - **Browsers**: Chrome (Firefox/Safari projects are defined but commented out)
-- **Database**: Playwright initializes `db/db.sqlite` (`bun run e2e:db:init`) and boots Astro with `E2E_FILE_DB=1`, so E2E runs against a file-backed DB — no `turso dev` process needed
+- **Database**: Playwright initializes the dedicated `db/e2e.sqlite` (`bun run e2e:db:init`, wiped fresh per run — the local development `db/db.sqlite` is never touched) and boots Astro with `E2E_FILE_DB=1`, so E2E runs against a file-backed DB — no `turso dev` process needed
 - **Existing server**: `reuseExistingServer` is `false`. If `localhost:4325` is already serving (e.g. a `bun run web:dev` session), `bun run test:e2e` fails fast on the port conflict instead of silently running against that server's real database — stop the dev server first
 - **Timeouts**: 30 seconds for actions
 - **Artifacts**: Screenshots on failure, videos on retry
