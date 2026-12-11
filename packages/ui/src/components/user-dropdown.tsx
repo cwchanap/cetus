@@ -43,6 +43,7 @@ export function UserDropdown({
   const [open, setOpen] = useState(false)
   const [pending, setPending] = useState(false)
   const containerRef = useRef<HTMLDivElement | null>(null)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
 
   const closeDropdown = () => setOpen(false)
 
@@ -71,6 +72,9 @@ export function UserDropdown({
     const onKeydown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         closeDropdown()
+        // The closing menu becomes inert and cannot hold focus; return it
+        // to the trigger (outside the menu) before that happens.
+        triggerRef.current?.focus()
       }
     }
     document.addEventListener('keydown', onKeydown)
@@ -106,6 +110,7 @@ export function UserDropdown({
       {/* Dropdown trigger button */}
       <button
         id="user-menu-button"
+        ref={triggerRef}
         className={compact ? compactTriggerClass : defaultTriggerClass}
         aria-expanded={open}
         aria-haspopup="true"

@@ -55,8 +55,9 @@ export const sheetKeyDownRegistry = createContext<
  * across sheet switches (content/title swap in place) so the board, its
  * renderer and the run are never unmounted. showModal/close are synced in
  * an effect. If another dialog is already in the top layer (the designed
- * case: a reward dialog), opening defers until that dialog closes instead
- * of stealing the top layer — the sheet content still updates immediately.
+ * case: a reward dialog), opening defers until that dialog closes or is
+ * removed instead of stealing the top layer — the sheet content still
+ * updates immediately.
  *
  * Focus: on open and on sheet change the content scroll resets to top and
  * the heading takes focus (preventScroll). Return-to-board focus after a
@@ -151,17 +152,32 @@ export function GameSheet({
       // behind it instead of stealing the top layer back.
       const next = document.querySelector('dialog[open]')
       if (next) {
-        next.addEventListener('close', onForeignClose)
-        detachForeignRef.current = () =>
-          next.removeEventListener('close', onForeignClose)
+        attachForeign(next)
         return
       }
       dialog.showModal()
       focusHeading()
     }
-    foreign.addEventListener('close', onForeignClose)
-    detachForeignRef.current = () =>
-      foreign.removeEventListener('close', onForeignClose)
+    // A parent may unmount the foreign dialog instead of closing it: the
+    // browser drops it from the top layer without a 'close' event, so also
+    // recheck when the tracked dialog leaves the document.
+    function attachForeign(target: Element) {
+      target.addEventListener('close', onForeignClose)
+      const observer = new MutationObserver(() => {
+        if (!target.isConnected) {
+          onForeignClose()
+        }
+      })
+      observer.observe(document.documentElement, {
+        childList: true,
+        subtree: true,
+      })
+      detachForeignRef.current = () => {
+        target.removeEventListener('close', onForeignClose)
+        observer.disconnect()
+      }
+    }
+    attachForeign(foreign)
     // Navigating away (unmount) or an effect re-run must detach the
     // listener so it can never showModal a detached dialog.
     return () => {

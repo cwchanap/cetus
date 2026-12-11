@@ -71,13 +71,18 @@ describe('useGameSheets', () => {
 
   it('resume from Pause on a still-paused run resumes exactly once', () => {
     const opts = options({ status: 'paused' })
-    const { result } = renderSheets(opts)
+    const { result, rerender } = renderSheets(opts)
     act(() => result.current.send({ type: 'pause' }))
     expect(result.current.state).toEqual(PAUSE_SHEET)
     act(() => result.current.send({ type: 'resume' }))
-    expect(result.current.state).toEqual(BOARD)
+    // Pause stays open until the session publishes running, so a resume()
+    // that changes nothing remains retryable from the sheet.
+    expect(result.current.state).toEqual(PAUSE_SHEET)
     expect(opts.resume).toHaveBeenCalledTimes(1)
     expect(opts.pause).not.toHaveBeenCalled()
+    rerender(options({ status: 'running' }))
+    expect(result.current.state).toEqual(BOARD)
+    expect(opts.resume).toHaveBeenCalledTimes(1)
   })
 
   it('resume with the run already running closes Pause without resuming', () => {
@@ -111,6 +116,10 @@ describe('useGameSheets', () => {
     act(() => result.current.send({ type: 'resume' }))
     expect(second.resume).toHaveBeenCalledTimes(1)
     expect(first.resume).not.toHaveBeenCalled()
+    // Pause closes once the session publishes running, without re-resuming.
+    rerender(options({ status: 'running' }))
+    expect(result.current.state).toEqual(BOARD)
+    expect(second.resume).toHaveBeenCalledTimes(1)
   })
 
   it('reconciles running→paused (keyboard P) into Pause without calling pause()', () => {
