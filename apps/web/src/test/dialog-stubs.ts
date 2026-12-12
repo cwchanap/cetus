@@ -2,8 +2,7 @@
 // HTMLDialogElement (only the `open` attribute reflector — no
 // showModal/show/close); these stubs toggle the attribute and emit 'close'
 // like the spec. Extracted from the field-plate polyfills so the standard
-// shell tests can install ONLY the dialog behavior. Returns a restore
-// function for afterEach teardown.
+// shell tests can install ONLY the dialog behavior.
 export function installDialogStubs(): () => void {
     HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
         this.open = true
@@ -19,10 +18,12 @@ export function installDialogStubs(): () => void {
         this.dispatchEvent(new Event('close'))
     }
 
-    return () => {
-        delete (HTMLDialogElement.prototype as Partial<HTMLDialogElement>)
-            .showModal
-        delete (HTMLDialogElement.prototype as Partial<HTMLDialogElement>).show
-        delete (HTMLDialogElement.prototype as Partial<HTMLDialogElement>).close
-    }
+    // No teardown: jsdom has no native dialog methods, and a React passive
+    // effect can legitimately fire after a test's afterEach has begun
+    // (testing-library's auto-cleanup unmount runs after it). Deleting the
+    // stubs there turns that benign late call into
+    // `dialog.showModal is not a function` and takes the whole tree down.
+    // The stubs are per-file (vitest isolates environments) and
+    // reinstalling is idempotent, so they simply stay for the file's life.
+    return () => {}
 }
