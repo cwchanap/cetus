@@ -594,6 +594,43 @@ describe('CircuitHackerScreen (standard game shell)', () => {
     )
   })
 
+  it('a superseded save settlement still refreshes records after Play again', async () => {
+    recordsClient.getBestScore.mockResolvedValue({ bestScore: 120 })
+    const { callbacks } = await renderStarted(true)
+    await waitFor(() => {
+      expect(recordsClient.getBestScore).toHaveBeenCalledTimes(1)
+    })
+    act(() => {
+      callbacks.onEnd(fakeStats, {
+        title: 'CIRCUIT POWERED!',
+        saveStatus: 'pending',
+        runToken: 1,
+      })
+    })
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+
+    // Play again tracks the pending save and refreshes once; the late
+    // settlement below must refresh again through the records bridge even
+    // though the session/UI drop the stale outcome.
+    fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
+    await waitFor(() => {
+      expect(recordsClient.getBestScore).toHaveBeenCalledTimes(2)
+    })
+    act(() => {
+      callbacks.onEnd(fakeStats, {
+        title: 'CIRCUIT POWERED!',
+        saveStatus: 'saved',
+        runToken: 1,
+      })
+    })
+    await waitFor(() => {
+      expect(recordsClient.getBestScore).toHaveBeenCalledTimes(3)
+    })
+    expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+  })
+
   it('rejects a superseded run\u2019s late outcome as the new run\u2019s first result', async () => {
     const { callbacks } = await renderStarted()
     act(() => {
