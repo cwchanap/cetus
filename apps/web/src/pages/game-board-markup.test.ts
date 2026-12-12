@@ -420,34 +420,26 @@ describe('Circuit Hacker island markup', () => {
         expect(circuitHackerRouteMarkup).not.toMatch(/<script[^>]*>/)
     })
 
-    it('keeps the canvas container, difficulty select, HUD, and final-stat ids in the island', () => {
-        // Board, bespoke difficulty select + start/stop pair, error surface
-        // and final-stat ids moved into the island (HPA-393) with the class
-        // attribute spelled className in TSX.
+    it('keeps the standard-shell board, difficulty option, and HUD ids in the island', () => {
+        // HPA-1293 replaced the legacy overlays/select with the shell; the
+        // island still owns the frozen board host, tier values and HUD hooks.
+        expect(circuitHackerIslandMarkup).toContain('<StandardGameShell')
+        expect(circuitHackerIslandMarkup).toContain(
+            'id="game-canvas-container"'
+        )
+        expect(circuitHackerIslandMarkup).toContain(
+            'name="circuit-hacker-difficulty"'
+        )
+        expect(circuitHackerIslandMarkup).toContain(
+            "(['easy', 'medium', 'hard', 'expert'] as const)"
+        )
         for (const id of [
-            'game-canvas-container',
-            'game-status',
-            'game-error',
-            'game-error-title',
-            'game-error-message',
-            'difficulty-select',
-            'rotation-count',
-            'start-btn',
-            'stop-btn',
-            'final-score',
-            'final-time',
-            'final-rotations',
+            'circuit-hacker-score',
+            'circuit-hacker-time',
+            'circuit-hacker-rotations',
         ]) {
-            expect(circuitHackerIslandMarkup).toContain(`id="${id}"`)
+            expect(circuitHackerIslandMarkup).toContain(`id: '${id}'`)
         }
-        // The frozen option values survive verbatim.
-        for (const value of ['easy', 'medium', 'hard', 'expert']) {
-            expect(circuitHackerIslandMarkup).toContain(`value="${value}"`)
-        }
-        // Legacy GamePage props preserved: no built-in score readout and
-        // no shared end button — Circuit Hacker keeps its custom #stop-btn.
-        expect(circuitHackerIslandMarkup).toContain('showScore: false')
-        expect(circuitHackerIslandMarkup).not.toContain('id="end-btn"')
     })
 })
 
