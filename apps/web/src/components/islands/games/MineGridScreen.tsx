@@ -289,9 +289,7 @@ export default function MineGridScreen({ signedIn }: { signedIn: boolean }) {
       // Reset best-effort; the next attempt's leading reset remains the
       // recovery path even when this reset also throws.
       try {
-        if (session !== null && session.getCachedSnapshot().status !== 'idle') {
-          actions.reset()
-        }
+        actions.reset()
       } catch {
         // Best-effort only — the next attempt leads with reset.
       }

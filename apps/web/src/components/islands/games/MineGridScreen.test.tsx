@@ -25,7 +25,6 @@ import { GameID } from '@cetus/shared/games'
 import type {
   MineGridCell,
   MineGridDifficulty,
-  MineGridStats,
 } from '@cetus/games/mine-grid/types'
 import { installDialogStubs } from '@/test/dialog-stubs'
 
@@ -374,7 +373,7 @@ describe('MineGridScreen', () => {
     expect(boardHost()).toHaveFocus()
   })
 
-  it('Retry resets a half-started run even when the failed start emitted no event', async () => {
+  it('a failed start resets a half-started run even when it emitted no event', async () => {
     await renderReady()
 
     const gameInternals = stubGame as unknown as { state: BaseGameState }
@@ -398,10 +397,12 @@ describe('MineGridScreen', () => {
       'Could not start the run.'
     )
     expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
-    // The finding's premise: the half-started run survives the throw (the
-    // session still reported idle, so it cannot be probed). Retry ALWAYS
-    // resets before starting, so it cannot outlive the retry.
-    expect(stubGame.getState().isActive).toBe(true)
+    // The recovery reset runs immediately after the throwing start: once
+    // for the attempt's leading reset, once for recovery. No half-started
+    // run is left active behind the Start sheet.
+    expect(resetSpy.mock.calls).toHaveLength(2)
+    expect(stubGame.getState().isActive).toBe(false)
+    expect(stubGame.getState().gameStarted).toBe(false)
 
     // Retry: reset first (leading reset on each attempt), then a clean
     // start — running, sheet closed, board focused.
@@ -410,7 +411,7 @@ describe('MineGridScreen', () => {
     await waitFor(() => {
       expect(sheetDialog().open).toBe(false)
     })
-    expect(resetSpy.mock.calls).toHaveLength(2)
+    expect(resetSpy.mock.calls).toHaveLength(3)
     expect(stubGame.getState().isActive).toBe(true)
     // The session actually went running (dock enabled = running + open);
     // a surviving half-started run could never produce this.
