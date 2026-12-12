@@ -401,13 +401,12 @@ describe('Path Navigator island markup', () => {
 })
 
 describe('Mine Grid island markup', () => {
-    it('keeps the two-container board in the island and the route thin', () => {
+    it('keeps the standard-shell board in the island and the route thin', () => {
         expect(mineGridRouteMarkup).toContain(
             "import MineGridScreen from '@/components/islands/games/MineGridScreen'"
         )
         expect(mineGridRouteMarkup).toContain('client:load')
         expect(mineGridRouteMarkup).not.toMatch(/<script[^>]*>/)
-        expect(mineGridIslandMarkup).toContain('id="mine-grid-container"')
         expect(mineGridIslandMarkup).toContain('id="mine-grid-board"')
     })
 })
