@@ -34,7 +34,14 @@ export async function setupPixiJS(
             height: rows * cellSize,
             backgroundColor: BACKGROUND,
             antialias: true,
-            resolution: window.devicePixelRatio || 1,
+            // The .circuit-board CSS stretches this canvas to fill its
+            // host on wide viewports; scale the backing buffer by the
+            // same factor (never below the current downscale behaviour)
+            // so the enlarged board stays sharp instead of being
+            // browser-upscaled from the logical size.
+            resolution:
+                (window.devicePixelRatio || 1) *
+                Math.max(1, container.clientWidth / (cols * cellSize)),
             autoDensity: true,
         })
 
@@ -43,8 +50,9 @@ export async function setupPixiJS(
         app.canvas.style.borderRadius = '12px'
         app.canvas.style.boxShadow = '0 0 30px rgba(6, 182, 212, 0.3)'
         app.canvas.style.touchAction = 'none'
-        // Responsive scaling: keep the PixiJS resolution at cols*cellSize but
-        // let the browser shrink the displayed canvas to fit narrow viewports.
+        // Responsive scaling: CSS fits the displayed canvas to the host
+        // (shrinking on narrow viewports, stretching on wide ones via the
+        // .circuit-board rule); the resolution above matches the stretch.
         // Pointer math in init.ts uses getBoundingClientRect(), so CSS scaling
         // stays in sync without coordinate changes.
         app.canvas.style.maxWidth = '100%'
