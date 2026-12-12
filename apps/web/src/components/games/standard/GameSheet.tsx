@@ -4,6 +4,7 @@ import {
   useEffect,
   useInsertionEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type JSX,
@@ -127,7 +128,11 @@ export function GameSheet({
 
   // showModal/close sync + top-layer deferral. While deferred the JSX keeps
   // the latest sheet content rendered, so the dialog opens showing it.
-  useEffect(() => {
+  // Layout effect: the open attribute must land in the same commit as the
+  // sheet content — a passive effect leaves a window where data-sheet says
+  // "results" but the closed dialog's subtree is display:none (jsdom UA
+  // sheet), so role queries can't see it yet.
+  useLayoutEffect(() => {
     const dialog = dialogRef.current
     if (!dialog) {
       return
