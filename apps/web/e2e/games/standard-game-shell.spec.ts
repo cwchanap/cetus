@@ -1966,6 +1966,79 @@ const MG_TIME_NOTE = 'Time keeps running while this sheet is open.'
  */
 const MG_SEED = 1
 
+/**
+ * Expected mine coordinates per (difficulty, first-reveal cell) at
+ * MG_SEED drawing from offset 0 — simulated against the real
+ * placeMines Fisher–Yates shuffle (sorted row-major). The counts
+ * alone cannot pin the layout: a one-draw offset shift (e.g. Medium
+ * (5,5)) leaves every hidden count identical while moving mines, so
+ * the strict first-reveal guard compares the exact coordinates too.
+ */
+const MG_EXPECTED_MINES: Record<string, string[]> = {
+    'easy:0,0': ['2,0', '2,6', '3,3', '3,6', '5,2', '5,4', '7,0', '7,5'],
+    'easy:5,5': ['1,7', '2,5', '3,2', '3,5', '5,1', '5,3', '7,0', '7,5'],
+    'medium:4,4': [
+        '0,7',
+        '2,0',
+        '2,3',
+        '2,7',
+        '4,2',
+        '6,5',
+        '6,9',
+        '7,4',
+        '7,5',
+        '8,0',
+        '8,2',
+        '8,6',
+        '9,6',
+        '9,8',
+        '9,9',
+    ],
+    'medium:5,5': [
+        '0,7',
+        '2,0',
+        '2,3',
+        '2,7',
+        '4,2',
+        '6,5',
+        '6,9',
+        '7,4',
+        '7,5',
+        '8,0',
+        '8,2',
+        '8,6',
+        '9,6',
+        '9,8',
+        '9,9',
+    ],
+    'hard:5,5': [
+        '0,1',
+        '0,10',
+        '1,2',
+        '1,5',
+        '2,0',
+        '3,1',
+        '3,8',
+        '3,9',
+        '4,5',
+        '4,6',
+        '5,1',
+        '6,7',
+        '8,1',
+        '8,4',
+        '8,7',
+        '9,1',
+        '9,4',
+        '9,6',
+        '9,7',
+        '10,0',
+        '10,8',
+        '10,11',
+        '11,0',
+        '11,4',
+    ],
+}
+
 interface MgCell {
     row: number
     col: number
@@ -2127,13 +2200,106 @@ async function resetMineGridSeed(page: Page) {
 }
 
 /**
+ * Hold a signed-in scenario's INITIAL best lookup until the Records
+ * entry refresh has superseded it, then prove the refreshed result
+ * was APPLIED before Start captures its baseline (parity with the
+ * Snake record-line gate): the held first response is a poisoned 999
+ * the generation guard discards once the refresh starts, and with no
+ * cached best row the 'No score yet' cell can only appear when the
+ * refresh applied as non-loading, error-free null data. Without this,
+ * a still-pending initial GET at Start captures an unknown baseline
+ * and the first-run record line renders 'Previous best: —'.
+ * Later best lookups continue to the real API.
+ */
+async function holdInitialBestLookup(page: Page) {
+    let bestLookupCount = 0
+    let releaseInitialBest!: () => void
+    const initialBestGate = new Promise<void>(resolve => {
+        releaseInitialBest = resolve
+    })
+    await page.route('**/api/scores/best?*', async route => {
+        bestLookupCount += 1
+        if (bestLookupCount === 1) {
+            await initialBestGate
+            await route.fulfill({ json: { bestScore: 999 } })
+            return
+        }
+        if (bestLookupCount === 2) {
+            await route.fulfill({ json: { bestScore: null } })
+            return
+        }
+        await route.continue()
+    })
+    return {
+        count: () => bestLookupCount,
+        release: () => releaseInitialBest(),
+    }
+}
+
+/** Drive the applied-best gate: hold → Records entry refresh → release → back to Start. */
+async function awaitAppliedInitialBest(
+    shell: GameShellPage,
+    gate: Awaited<ReturnType<typeof holdInitialBestLookup>>
+) {
+    await expect.poll(() => gate.count(), { timeout: 15000 }).toBe(1)
+    await shell.openRecordsFromSheet()
+    await expect.poll(() => gate.count(), { timeout: 15000 }).toBe(2)
+    gate.release()
+    await expect(shell.recordsBestValue()).toHaveText('No score yet', {
+        timeout: 15000,
+    })
+    await expect(
+        shell.sheet.getByText('Could not load your best score.')
+    ).toHaveCount(0)
+    await shell.recordsBack()
+    await shell.expectStartSheet()
+}
+
+/**
+ * Isolated leaderboard fixture for Mine Grid named-row assertions:
+ * the records scenarios' rows score 0, which the shared top-10 board
+ * (score-descending, limit 10) may legitimately exclude once ten
+ * positive Mine Grid scores exist in the E2E DB. The save itself and
+ * the personal-best read stay on the real API; only the leaderboard
+ * rows are isolated here so the named-row checks cannot depend on
+ * unrelated DB state.
+ */
+async function mockMineGridLeaderboard(page: Page, name: string) {
+    await page.route(
+        url =>
+            url.pathname === '/api/leaderboard' &&
+            url.searchParams.get('gameId') === 'mine_grid',
+        async route => {
+            await route.fulfill({
+                contentType: 'application/json',
+                body: JSON.stringify({
+                    gameId: 'mine_grid',
+                    gameName: 'Mine Grid',
+                    leaderboard: [
+                        {
+                            rank: 1,
+                            name,
+                            username: null,
+                            score: 0,
+                            created_at: '2026-01-01T00:00:00.000Z',
+                            image: null,
+                        },
+                    ],
+                }),
+            })
+        }
+    )
+}
+
+/**
  * Divergence guard for EVERY seeded run's FIRST reveal: the run must
  * still be playing (a first-reveal flood must never clear or end the
  * board) and the seed's verified layout must hold — exactly
- * `expectedSafe` hidden safe cells and `expectedMines` hidden mines
- * (counts simulated against the real placeMines + flood logic with
- * MG_SEED drawing from offset 0; see the task report). Failures name the
- * seed, the difficulty and the revealed cell.
+ * `expectedSafe` hidden safe cells, `expectedMines` hidden mines AND
+ * the exact mine coordinates (all simulated against the real
+ * placeMines + flood logic with MG_SEED drawing from offset 0; see
+ * the task report). Failures name the seed, the difficulty and the
+ * revealed cell.
  */
 async function expectSeededFirstReveal(
     page: Page,
@@ -2162,8 +2328,13 @@ async function expectSeededFirstReveal(
         }
         let safe = 0
         let mines = 0
-        for (const row of state.board) {
-            for (const cell of row) {
+        const mineCoords: string[] = []
+        for (let r = 0; r < state.board.length; r += 1) {
+            for (let c = 0; c < state.board[r].length; c += 1) {
+                const cell = state.board[r][c]
+                if (cell.hasMine) {
+                    mineCoords.push(`${r},${c}`)
+                }
                 if (!cell.revealed && !cell.flagged) {
                     if (cell.hasMine) {
                         mines += 1
@@ -2173,7 +2344,7 @@ async function expectSeededFirstReveal(
                 }
             }
         }
-        return { safe, mines }
+        return { safe, mines, mineCoords }
     })
     expect(
         counts,
@@ -2187,6 +2358,20 @@ async function expectSeededFirstReveal(
         counts?.mines,
         `seeded Mine Grid layout diverged (MG_SEED=${MG_SEED}, ${difficulty}, first reveal (${firstCell.row},${firstCell.col})): hidden mines`
     ).toBe(expectedMines)
+    // Exact mine coordinates: matching counts do not pin the layout (a
+    // shifted PRNG offset can move mines while keeping every count).
+    const expectedMineCoords =
+        MG_EXPECTED_MINES[
+            `${difficulty.toLowerCase()}:${firstCell.row},${firstCell.col}`
+        ]
+    expect(
+        expectedMineCoords,
+        `no expected mine fixture for ${difficulty} first reveal (${firstCell.row},${firstCell.col})`
+    ).toBeDefined()
+    expect(
+        counts?.mineCoords,
+        `seeded Mine Grid layout diverged (MG_SEED=${MG_SEED}, ${difficulty}, first reveal (${firstCell.row},${firstCell.col})): mine coordinates`
+    ).toEqual(expectedMineCoords)
 }
 
 /**
@@ -2861,8 +3046,13 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         await signInTestUser(page)
         await page.clock.install({ time: T0 })
         await seedMineGridRandom(page)
+        // Applied-best gate (see holdInitialBestLookup): a still-pending
+        // initial GET at Start would capture an unknown baseline and
+        // run 1 could not render its First recorded run line.
+        const initialBest = await holdInitialBestLookup(page)
         await shell.goto()
         await page.clock.pauseAt(PAUSE_AT)
+        await awaitAppliedInitialBest(shell, initialBest)
         // Easy: run 1 must be a WIN — a loss always scores 0, and a 0
         // could never prove the New best VALUE the rerun is compared
         // against. The frozen clock keeps the full 180 s preset: 56 safe
@@ -2959,8 +3149,12 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         // Two runs plus settle/refresh gates: explicit headroom under
         // parallel workers (same rationale as the Snake records scenarios).
         test.setTimeout(120_000)
-        const MG_RECORDS_NAME = 'Mine Grid Records E2E'
-        await signInTestUser(page)
+        // Per-attempt unique display name, derived from the seeded
+        // user's unique email (parity with the Snake records tests):
+        // a constant name would let an earlier attempt's same-score
+        // row satisfy the leaderboard assertions below.
+        const seededEmail = await signInTestUser(page)
+        const MG_RECORDS_NAME = `Mine Grid Records ${seededEmail.split('@')[0]}`
         const response = await page.request.post('/api/user/profile', {
             data: { name: MG_RECORDS_NAME },
         })
@@ -2968,8 +3162,13 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
 
         await page.clock.install({ time: T0 })
         await seedMineGridRandom(page)
+        // Applied-best gate (see holdInitialBestLookup): Start must
+        // capture the resolved "no record yet" baseline, not an
+        // unknown one from a still-pending initial GET.
+        const initialBest = await holdInitialBestLookup(page)
         await shell.goto()
         await page.clock.pauseAt(PAUSE_AT)
+        await awaitAppliedInitialBest(shell, initialBest)
 
         // A real deterministic loss run seeds the data (score 0 — the loss
         // save still settles and feeds Records). MG_SEED=1 Medium floods
@@ -2999,7 +3198,10 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         await expect(shell.resultsSaveStatus()).toHaveText('Score saved')
 
         // Results → Records: the personal best equals the saved run's 0
-        // and the leaderboard carries the user's row with the same value.
+        // (real API) and the leaderboard carries the user's row with
+        // the same value — from the isolated fixture, since a 0-score
+        // row is not guaranteed a place on the shared top-10 board.
+        await mockMineGridLeaderboard(page, MG_RECORDS_NAME)
         await shell.openRecordsFromSheet()
         await expect(shell.recordsBestValue()).toHaveText('0', {
             timeout: 15000,
@@ -3013,7 +3215,8 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         await shell.expectSheet('Mine Detonated')
 
         // Drop the seeded session cookie and reload as a guest: from the
-        // Start sheet, Records shows the public leaderboard (seeded above)
+        // Start sheet, Records shows the public leaderboard (the same
+        // isolated fixture row as the signed-in view above)
         // and a sign-in prompt instead of a personal best, with NO time
         // note (nothing is running).
         await page.context().clearCookies()
@@ -3029,9 +3232,15 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
             shell.sheet.getByText('Personal best', { exact: true })
         ).toHaveCount(0)
         await expect(shell.sheet.locator('.std-sheet-note')).toHaveCount(0)
-        await expect(
-            shell.sheet.locator('.std-rows > div').first()
-        ).toBeVisible({ timeout: 15000 })
+        // The saved row itself — this attempt's unique name and score,
+        // not any other player's visible row.
+        const guestRow = shell.sheet
+            .locator('.std-rows > div')
+            .filter({ hasText: MG_RECORDS_NAME })
+            .first()
+        await expect(guestRow.locator('dd')).toHaveText('0', {
+            timeout: 15000,
+        })
         await shell.recordsBack()
         await shell.expectStartSheet()
     })
@@ -3240,8 +3449,10 @@ test.describe('Standard game shell — Mine Grid (phone 390×844 touch)', () => 
 
     test('records bottom sheet shows the saved loss run', async ({ page }) => {
         test.setTimeout(120_000)
-        const MG_RECORDS_NAME = 'Mine Grid Records Phone E2E'
-        await signInTestUser(page)
+        // Per-attempt unique display name from the seeded user's
+        // email (parity with the desktop records scenario + Snake).
+        const seededEmail = await signInTestUser(page)
+        const MG_RECORDS_NAME = `Mine Grid Records Phone ${seededEmail.split('@')[0]}`
         const response = await page.request.post('/api/user/profile', {
             data: { name: MG_RECORDS_NAME },
         })
@@ -3270,7 +3481,10 @@ test.describe('Standard game shell — Mine Grid (phone 390×844 touch)', () => 
         await shell.dismissAllRewards()
 
         // Results → Records: the phone bottom sheet pinned to the viewport
-        // bottom edge, with the saved best and the user's row.
+        // bottom edge, with the saved best (real API) and the user's row
+        // (isolated fixture — a 0-score row may not make the shared
+        // top-10 board; see mockMineGridLeaderboard).
+        await mockMineGridLeaderboard(page, MG_RECORDS_NAME)
         await shell.openRecordsFromSheet()
         const sheetBox = await shell.sheet.boundingBox()
         requireBox(sheetBox, 'Records sheet is rendered')

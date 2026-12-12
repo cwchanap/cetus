@@ -2027,6 +2027,25 @@ test.describe('Mine Grid', () => {
                 break
             }
             await hidden.first().click()
+            // A detonating/clearing click ends the run in the model
+            // synchronously, but the Results dialog opens in a later
+            // React render — sampling visibility alone can miss that
+            // window and click again under the opening modal. Stop on
+            // the terminal state instead; the awaited visibility check
+            // below then waits for the dialog itself.
+            const isGameOver = await page.evaluate(() => {
+                const handle = (
+                    window as unknown as {
+                        mineGridGame?: {
+                            getState?: () => { isGameOver?: boolean }
+                        }
+                    }
+                ).mineGridGame
+                return handle?.getState?.().isGameOver === true
+            })
+            if (isGameOver) {
+                break
+            }
         }
         await expect(results).toBeVisible()
     })

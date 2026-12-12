@@ -124,6 +124,7 @@ interface RunProps {
   recordsOpen: boolean
   result: GameSessionResult | null
   phase: GamePhase
+  pendingSaveTimeoutMs?: number
 }
 
 function renderRunRecords(
@@ -632,6 +633,108 @@ describe('useRunRecords', () => {
     expect(h.result.current.baseline).toEqual({
       status: 'known',
       value: 30,
+    })
+  })
+
+  // A qualifying best clears the freshness mark while the superseded
+  // POST is still in flight (best 2000 already covers the pending
+  // 1500), but the settlement stays outstanding: when its late 'end'
+  // finally arrives it must still refresh Records, because the
+  // committed 1500 row can belong on the leaderboard even though it is
+  // not a personal best.
+  it('a qualifying best clears the mark while the save is outstanding; the late end still refreshes records', async () => {
+    const client = makeClient()
+    // Fresh object per call: the judgment keys on data identity.
+    client.getBestScore.mockImplementation(async () => ({ bestScore: 2000 }))
+    const h = renderRunRecords(client)
+    await waitFor(() => {
+      expect(h.result.current.best.data).toEqual({ bestScore: 2000 })
+    })
+
+    // Pending 1500 replayed past: tracked + outstanding, refresh issued.
+    h.set({ result: runResult(1500, 'pending'), phase: 'finished' })
+    h.set({ result: null, phase: 'idle' })
+    // The reset refresh returns 2000 (≥ 1500): the freshness mark
+    // clears and the best is usable immediately, POST still in flight.
+    await waitFor(() => {
+      expect(h.result.current.startBest).toBe(2000)
+    })
+    expect(client.getBestScore).toHaveBeenCalledTimes(2)
+
+    // The late superseded settlement arrives: the listener must still
+    // be attached and refresh records exactly once more.
+    act(() => {
+      h.game.emitEnd({
+        score: 1500,
+        stats: { finalScore: 1500 },
+        runId: 1,
+        save: { success: true },
+      })
+    })
+    await waitFor(() => {
+      expect(client.getBestScore).toHaveBeenCalledTimes(3)
+    })
+    expect(h.result.current.startBest).toBe(2000)
+  })
+
+  // A save that never settles must not hide later records forever:
+  // after pendingSaveTimeoutMs the freshness mark expires (without
+  // treating the timed-out save as confirmed), the authoritative best
+  // is refreshed and trusted again — and a settlement arriving after
+  // the deadline still refreshes records through the listener.
+  it('an unsettled save stops hiding the best after the deadline; a late settlement still refreshes', async () => {
+    const client = makeClient()
+    client.getBestScore
+      .mockResolvedValueOnce({ bestScore: 5 }) // initial
+      .mockResolvedValueOnce({ bestScore: 5 }) // reset refresh: old score, mark stays
+      .mockResolvedValue({ bestScore: 7 }) // deadline refresh onward
+    const h = renderRunRecords(client, {
+      signedIn: true,
+      recordsOpen: false,
+      result: null,
+      phase: 'idle',
+      pendingSaveTimeoutMs: 30,
+    })
+    await waitFor(() => {
+      expect(h.result.current.best.data).toEqual({ bestScore: 5 })
+    })
+
+    // Pending 2000 replayed past and never settling.
+    h.set({ result: runResult(2000, 'pending'), phase: 'finished' })
+    h.set({ result: null, phase: 'idle' })
+    await act(async () => {}) // let the reset refresh resolve (old 5)
+    expect(h.result.current.startBest).toBeNull()
+    expect(client.getBestScore).toHaveBeenCalledTimes(2)
+
+    // The deadline expires the mark and refreshes the authoritative
+    // best (7 — below the timed-out 2000, now trusted again).
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 60))
+    })
+    await waitFor(() => {
+      expect(h.result.current.startBest).toBe(7)
+    })
+    expect(client.getBestScore).toHaveBeenCalledTimes(3)
+    act(() => h.result.current.captureBaseline())
+    expect(h.result.current.baseline).toEqual({
+      status: 'known',
+      value: 7,
+    })
+
+    // A settlement arriving after the deadline is still processed.
+    act(() => {
+      h.game.emitEnd({
+        score: 2000,
+        stats: { finalScore: 2000 },
+        runId: 1,
+        save: { success: true },
+      })
+    })
+    await waitFor(() => {
+      expect(client.getBestScore).toHaveBeenCalledTimes(4)
+    })
+    await waitFor(() => {
+      expect(h.result.current.startBest).toBe(7)
     })
   })
 })
