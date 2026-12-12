@@ -18,9 +18,18 @@ import {
 
 type RunRecordsGame = Pick<BaseGame, 'getRunId' | 'on' | 'off'>
 
+/** Default bound for a pending save's freshness mark (see below). */
+const PENDING_SAVE_TIMEOUT_MS = 30_000
+
 export interface UseRunRecordsOptions {
     gameId: GameID
     signedIn: boolean
+    /**
+     * How long a tracked pending save may hide the best before its
+     * freshness mark expires (the save stays outstanding for its late
+     * settlement either way). Injectable for tests.
+     */
+    pendingSaveTimeoutMs?: number
     /** True only while the Records sheet is open (`sheet === 'records'`). */
     recordsOpen: boolean
     /** The current finished result; null while no run is finished. */
@@ -70,7 +79,15 @@ export interface UseRunRecordsResult {
 export function useRunRecords(
     options: UseRunRecordsOptions
 ): UseRunRecordsResult {
-    const { gameId, signedIn, recordsOpen, result, game, client } = options
+    const {
+        gameId,
+        signedIn,
+        recordsOpen,
+        result,
+        game,
+        client,
+        pendingSaveTimeoutMs = PENDING_SAVE_TIMEOUT_MS,
+    } = options
 
     // Records data: private best only while signed in, public leaderboard
     // only while the Records sheet is open.
@@ -97,17 +114,36 @@ export function useRunRecords(
     // best-effort. While any mark is set the Start best shows '—' and the
     // next baseline is 'unknown'. The mark clears ONLY when a resolved
     // error-free best refresh arrives with NEW data (see lastJudgedRef)
-    // reaching at least the MAX pending score, or when every tracked
+    // reaching at least the MAX pending score, when every tracked
     // pending save has settled FAILED (the end listener drops failed
-    // runIds and recomputes the MAX). A Records fetch below the pending
-    // score NEVER clears the mark: it may predate the pending POST's
-    // commit. A failed refresh keeps the old data object and is never
-    // judged.
+    // runIds and recomputes the MAX), or when a mark outlives
+    // pendingSaveTimeoutMs (bounded fallback below — the score POST has
+    // no deadline of its own, so an unsettled save must not hide later
+    // records forever). A Records fetch below the pending score NEVER
+    // clears the mark: it may predate the pending POST's commit. A failed
+    // refresh keeps the old data object and is never judged.
+    //
+    // Two lifecycles are tracked separately: the freshness mark above
+    // (pendingSaves: runId → score + tracking time) and the outstanding
+    // settlements (outstandingSaves: runIds whose superseded 'end' has
+    // not arrived yet). A qualifying best can clear the mark while its
+    // POST is still in flight — the best is then usable immediately —
+    // but the end listener stays attached until the settlement arrives,
+    // so the late 'end' still refreshes Records (which may not yet show
+    // the late-committed leaderboard row, even below the personal best).
     const [pendingSaves, setPendingSaves] = useState<
-        ReadonlyMap<number, number>
+        ReadonlyMap<number, { score: number; trackedAt: number }>
     >(() => new Map())
+    const [outstandingSaves, setOutstandingSaves] = useState<
+        ReadonlySet<number>
+    >(() => new Set())
     const pendingScore =
-        pendingSaves.size === 0 ? null : Math.max(...pendingSaves.values())
+        pendingSaves.size === 0
+            ? null
+            : Math.max(
+                  ...[...pendingSaves.values()].map(pending => pending.score)
+              )
+    const outstandingCount = outstandingSaves.size
     // The resolved best.data object last judged against the mark,
     // initialized to the object present when the mark is set: only a
     // DIFFERENT data object is fresh evidence and gets judged. Object
@@ -147,11 +183,19 @@ export function useRunRecords(
         const runId = game?.getRunId()
         if (typeof runId === 'number') {
             setPendingSaves(prev => {
-                if (prev.get(runId) === result.score) {
+                if (prev.get(runId)?.score === result.score) {
                     return prev
                 }
                 const next = new Map(prev)
-                next.set(runId, result.score)
+                next.set(runId, { score: result.score, trackedAt: Date.now() })
+                return next
+            })
+            setOutstandingSaves(prev => {
+                if (prev.has(runId)) {
+                    return prev
+                }
+                const next = new Set(prev)
+                next.add(runId)
                 return next
             })
         }
@@ -212,18 +256,57 @@ export function useRunRecords(
         }
     }, [best, pendingScore])
 
+    // Bounded fallback for a save that never settles: once a mark is
+    // pendingSaveTimeoutMs old it stops hiding the best (the timed-out
+    // save is NOT treated as confirmed — the mark simply expires) and
+    // the authoritative best is refreshed. The runId stays in
+    // outstandingSaves, so a settlement arriving after the deadline
+    // still refreshes Records through the listener below.
+    useEffect(() => {
+        if (pendingSaves.size === 0) {
+            return
+        }
+        let oldest = Infinity
+        for (const pending of pendingSaves.values()) {
+            oldest = Math.min(oldest, pending.trackedAt)
+        }
+        const delay = Math.max(0, oldest + pendingSaveTimeoutMs - Date.now())
+        const timer = setTimeout(() => {
+            const cutoff = Date.now() - pendingSaveTimeoutMs
+            setPendingSaves(prev => {
+                let changed = false
+                const next = new Map(prev)
+                for (const [runId, pending] of prev) {
+                    if (pending.trackedAt <= cutoff) {
+                        next.delete(runId)
+                        changed = true
+                    }
+                }
+                return changed ? next : prev
+            })
+            refreshAll()
+        }, delay)
+        return () => {
+            clearTimeout(timer)
+        }
+    }, [pendingSaves, pendingSaveTimeoutMs, refreshAll])
+
     // Superseded-run settlement: the session adapter drops a stale run's
     // structured end wholesale, so the snapshot settle effect above never
     // refreshes records for a run the player already replayed past. This
-    // listener catches exactly those ends (runId no longer current). A
-    // FAILED superseded save will never land its score, so its runId is
-    // dropped from the tracked pending saves and the MAX recomputes: if
-    // it was the maximum but a lower save is still pending, the mark
-    // survives at the lower threshold until that save settles; it clears
-    // outright only when no tracked save remains. Live-run ends are
-    // ignored here: the snapshot effect owns their settle refresh.
+    // listener catches exactly those ends (runId no longer current) and
+    // stays attached while any settlement is outstanding — independently
+    // of the freshness mark, which a qualifying best may already have
+    // cleared. Every superseded end retires its runId from the
+    // outstanding set and refreshes Records. A FAILED superseded save
+    // will never land its score, so its runId is additionally dropped
+    // from the tracked pending saves and the MAX recomputes: if it was
+    // the maximum but a lower save is still pending, the mark survives
+    // at the lower threshold until that save settles; it clears outright
+    // only when no tracked save remains. Live-run ends are ignored here:
+    // the snapshot effect owns their settle refresh.
     useEffect(() => {
-        if (!game || pendingScore === null) {
+        if (!game || (pendingScore === null && outstandingCount === 0)) {
             return
         }
         const onGameEnd = (event: GameEvent) => {
@@ -247,14 +330,22 @@ export function useRunRecords(
             ) {
                 return
             }
+            const supersededRunId = payload.runId
+            setOutstandingSaves(prev => {
+                if (!prev.has(supersededRunId)) {
+                    return prev
+                }
+                const next = new Set(prev)
+                next.delete(supersededRunId)
+                return next
+            })
             if (payload.save?.success !== true) {
-                const failedRunId = payload.runId
                 setPendingSaves(prev => {
-                    if (!prev.has(failedRunId)) {
+                    if (!prev.has(supersededRunId)) {
                         return prev
                     }
                     const next = new Map(prev)
-                    next.delete(failedRunId)
+                    next.delete(supersededRunId)
                     return next
                 })
             }
@@ -264,7 +355,7 @@ export function useRunRecords(
         return () => {
             game.off('end', onGameEnd)
         }
-    }, [game, pendingScore, refreshAll])
+    }, [game, pendingScore, outstandingCount, refreshAll])
 
     return {
         best,

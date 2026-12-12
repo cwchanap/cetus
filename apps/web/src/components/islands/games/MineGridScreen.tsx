@@ -121,9 +121,9 @@ const MINE_GRID_HELP_SECTIONS: HelpSection[] = [
     title: 'Controls',
     content: (
       <p>
-        Click a cell to reveal it · Right-click (or the Flag dock button) flags
-        a cell regardless of the selected mode · Pick the difficulty on the
-        Start sheet.
+        Cell clicks follow the selected dock mode (Reveal or Flag — the Flag
+        button only selects Flag mode) · Right-click always flags · Pick the
+        difficulty on the Start sheet.
       </p>
     ),
   },
