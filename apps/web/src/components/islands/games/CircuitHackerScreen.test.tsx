@@ -101,6 +101,11 @@ interface FakeHandle {
     score: number
     saveStatus?: string
     saveCode?: string
+    stats?: {
+      secondsRemaining?: number
+      timeElapsed?: number
+      gameCompleted?: boolean
+    }
   } | null
 }
 
@@ -864,7 +869,7 @@ describe('CircuitHackerScreen (standard game shell)', () => {
     expect(challengeToast).not.toHaveBeenCalled()
   })
 
-  it('getResult() returns null before finish and a shallow copy of the result after', async () => {
+  it('getResult() returns null before finish and a detached clone of the result after', async () => {
     const { callbacks } = await renderStarted()
     const handle = (window as WindowWithCircuitHackerGame).circuitHackerGame
     expect(typeof handle?.getResult).toBe('function')
@@ -881,11 +886,48 @@ describe('CircuitHackerScreen (standard game shell)', () => {
     expect(handle?.getResult?.()).toMatchObject({
       score: 850,
       saveStatus: 'saved',
+      // Shared BaseGameStats fields populated from the Circuit Hacker
+      // stats: easy duration 120 - 42s remaining = 78s elapsed.
+      stats: {
+        secondsRemaining: 42,
+        timeElapsed: 78,
+        gameCompleted: true,
+      },
     })
-    // Shallow copy per call: a debug caller cannot mutate the cached
-    // result the app reads.
+    // Detached clone per call: a debug caller cannot mutate the cached
+    // result the app reads, nested stats included.
     const first = handle?.getResult?.()
     expect(handle?.getResult?.()).not.toBe(first)
+    expect(handle?.getResult?.()?.stats).not.toBe(first?.stats)
+    if (first?.stats) {
+      first.stats.secondsRemaining = 999
+    }
+    expect(handle?.getResult?.()?.stats).toMatchObject({
+      secondsRemaining: 42,
+      timeElapsed: 78,
+      gameCompleted: true,
+    })
+  })
+
+  it('getResult() populates the shared stats fields for a failed run', async () => {
+    const { callbacks } = await renderStarted()
+    const handle = (window as WindowWithCircuitHackerGame).circuitHackerGame
+    act(() => {
+      callbacks.onEnd(manualStats, {
+        title: 'GAME OVER',
+        reason: 'manual',
+        runToken: 1,
+      })
+    })
+    // Medium duration 180 - 0s remaining = 180s elapsed, not completed.
+    expect(handle?.getResult?.()).toMatchObject({
+      score: 0,
+      stats: {
+        secondsRemaining: 0,
+        timeElapsed: 180,
+        gameCompleted: false,
+      },
+    })
   })
 
   it('ignores late save-status outcomes after disposal (gate refs cleared in cleanup)', async () => {

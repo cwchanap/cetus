@@ -8,7 +8,7 @@ import {
   type HandleSessionHandlers,
 } from '@cetus/app-core'
 import { GameID } from '@cetus/shared/games'
-import { GameEventEmitter, type BaseGameStats } from '@cetus/games'
+import { GameEventEmitter } from '@cetus/games'
 import { DIFFICULTY_CONFIGS } from '@cetus/games/circuit-hacker/utils'
 import type {
   CircuitHackerStats,
@@ -334,8 +334,17 @@ export default function CircuitHackerScreen({
             bundle.handlers.onEnd({
               score: stats.finalScore,
               // Display-only projection into the session result shape;
-              // never re-submitted, never a toast source.
-              stats: stats as unknown as BaseGameStats,
+              // never re-submitted, never a toast source. The shared
+              // BaseGameStats fields are populated explicitly (same
+              // mapping as the native Circuit Hacker controller):
+              // CircuitHackerStats itself carries neither.
+              stats: {
+                ...stats,
+                timeElapsed:
+                  DIFFICULTY_CONFIGS[stats.difficulty].duration -
+                  stats.secondsRemaining,
+                gameCompleted: stats.solved,
+              },
               saveStatus: outcome.saveStatus,
               saveCode: outcome.saveCode,
             })
@@ -358,11 +367,12 @@ export default function CircuitHackerScreen({
       recordsGameRef.current = recordsGame
       // E2E accessor (documented on the shell handle type): the session
       // owns the finished result, so the read-only getter is attached
-      // here, from the session this island created. Shallow copy: a debug
-      // caller must not mutate what the app reads.
+      // here, from the session this island created. Detached clone per
+      // call (nested stats included): a debug caller must not mutate
+      // what the app reads.
       handle.getResult = () => {
         const finished = bundle.session.getCachedSnapshot().result
-        return finished ? { ...finished } : null
+        return finished ? structuredClone(finished) : null
       }
       ;(window as WindowWithCircuitHackerGame).circuitHackerGame = handle
       setSession(bundle.session)
