@@ -90,6 +90,7 @@ interface FakeRunGame {
   off(eventType: GameEventType, listener: GameEventListener): void
   emitEnd(data: Record<string, unknown>): void
   advanceRun(): void
+  listenerCount(eventType: GameEventType): number
 }
 
 function makeGame(): FakeRunGame {
@@ -116,6 +117,9 @@ function makeGame(): FakeRunGame {
     advanceRun() {
       runId += 1
     },
+    listenerCount(eventType) {
+      return eventType === 'end' ? endListeners.size : 0
+    },
   }
 }
 
@@ -138,8 +142,12 @@ function renderRunRecords(
 ) {
   const game = makeGame()
   const view = renderHook(
-    (next: RunProps) =>
-      useRunRecords({ gameId: GameID.SNAKE, client, game, ...next }),
+    (next: RunProps) => {
+      // `phase` is harness-only bookkeeping (it drives the reset
+      // emulation below); the hook itself no longer accepts it.
+      const { phase: _phase, ...hookProps } = next
+      return useRunRecords({ gameId: GameID.SNAKE, client, game, ...hookProps })
+    },
     { initialProps: props }
   )
   // set() rerenders with the tracked current props plus a patch, so the
@@ -813,5 +821,67 @@ describe('useRunRecords', () => {
       },
       { timeout: 5000 }
     )
+  })
+
+  // The superseded-end listener must attach as soon as the current
+  // result is pending — before any replay/reset can bump the live
+  // runId — not only after the queued outstanding state commits.
+  // At idle (no result) it stays detached.
+  it('attaches the superseded-end listener while the result is pending, detaches at idle', async () => {
+    const client = makeClient()
+    client.getBestScore.mockResolvedValue({ bestScore: 5 })
+    const h = renderRunRecords(client)
+    await waitFor(() => {
+      expect(h.result.current.best.data).toEqual({ bestScore: 5 })
+    })
+    expect(h.game.listenerCount('end')).toBe(0)
+
+    h.set({ result: runResult(20, 'pending'), phase: 'finished' })
+    expect(h.game.listenerCount('end')).toBe(1)
+
+    // Settled live run: no outstanding settlement, listener detaches.
+    h.set({ result: runResult(20, 'saved'), phase: 'finished' })
+    expect(h.game.listenerCount('end')).toBe(0)
+  })
+
+  // A 0-point pending save replayed past must still refresh on its
+  // late settlement: the committed { bestScore: 0 } clears the mark
+  // (0 >= 0) and resolves Start best / baseline to known 0.
+  it('a 0-point pending replay refreshes to known best 0 on late settlement', async () => {
+    const client = makeClient()
+    client.getBestScore
+      .mockResolvedValueOnce({ bestScore: null }) // initial: no record
+      .mockResolvedValueOnce({ bestScore: null }) // reset refresh: POST uncommitted
+      .mockResolvedValue({ bestScore: 0 }) // late-end refresh: committed 0
+    const h = renderRunRecords(client)
+    await waitFor(() => {
+      expect(h.result.current.best.data).toEqual({ bestScore: null })
+    })
+    expect(h.result.current.startBest).toBeNull()
+
+    h.set({ result: runResult(0, 'pending'), phase: 'finished' })
+    h.set({ result: null, phase: 'idle' })
+    await act(async () => {}) // reset refresh resolves (still null)
+    expect(client.getBestScore).toHaveBeenCalledTimes(2)
+    // The mark hides the verdict and forces an unknown baseline while
+    // the 0-save is outstanding — never a false 'none'.
+    expect(h.result.current.startBest).toBeNull()
+    act(() => h.result.current.captureBaseline())
+    expect(h.result.current.baseline).toEqual({ status: 'unknown' })
+
+    act(() => {
+      h.game.emitEnd({
+        score: 0,
+        stats: { finalScore: 0 },
+        runId: 1,
+        save: { success: true },
+      })
+    })
+    await waitFor(() => {
+      expect(h.result.current.startBest).toBe(0)
+    })
+    expect(client.getBestScore).toHaveBeenCalledTimes(3)
+    act(() => h.result.current.captureBaseline())
+    expect(h.result.current.baseline).toEqual({ status: 'known', value: 0 })
   })
 })

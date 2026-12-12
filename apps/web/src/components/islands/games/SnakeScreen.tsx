@@ -226,7 +226,6 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
     signedIn,
     recordsOpen: sheetState.sheet === 'records',
     result: snapshot.result,
-    phase: snapshot.status,
     game: initRef.current?.game ?? null,
   })
 
