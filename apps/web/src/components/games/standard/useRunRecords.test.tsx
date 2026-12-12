@@ -674,7 +674,15 @@ describe('useRunRecords', () => {
     await waitFor(() => {
       expect(client.getBestScore).toHaveBeenCalledTimes(3)
     })
-    expect(h.result.current.startBest).toBe(2000)
+    // The refresh it triggered must APPLY (loading → resolved) before
+    // the verdict is readable again — count alone only proves the
+    // fetch was initiated.
+    await waitFor(
+      () => {
+        expect(h.result.current.startBest).toBe(2000)
+      },
+      { timeout: 5000 }
+    )
   })
 
   // A save that never settles must not hide later records forever:
@@ -707,13 +715,17 @@ describe('useRunRecords', () => {
     expect(client.getBestScore).toHaveBeenCalledTimes(2)
 
     // The deadline expires the mark and refreshes the authoritative
-    // best (7 — below the timed-out 2000, now trusted again).
-    await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 60))
-    })
-    await waitFor(() => {
-      expect(h.result.current.startBest).toBe(7)
-    })
+    // best (7 — below the timed-out 2000, now trusted again). Wait on
+    // the applied outcome itself (real 30ms timer + refresh), not on
+    // a fixed sleep margin: under full-suite load the timer can fire
+    // arbitrarily late in wall-clock terms, so only the applied
+    // state is a stable synchronization point.
+    await waitFor(
+      () => {
+        expect(h.result.current.startBest).toBe(7)
+      },
+      { timeout: 5000 }
+    )
     expect(client.getBestScore).toHaveBeenCalledTimes(3)
     act(() => h.result.current.captureBaseline())
     expect(h.result.current.baseline).toEqual({
@@ -733,8 +745,11 @@ describe('useRunRecords', () => {
     await waitFor(() => {
       expect(client.getBestScore).toHaveBeenCalledTimes(4)
     })
-    await waitFor(() => {
-      expect(h.result.current.startBest).toBe(7)
-    })
+    await waitFor(
+      () => {
+        expect(h.result.current.startBest).toBe(7)
+      },
+      { timeout: 5000 }
+    )
   })
 })
