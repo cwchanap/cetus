@@ -272,12 +272,11 @@ export function useRunRecords(
         }
         const delay = Math.max(0, oldest + pendingSaveTimeoutMs - Date.now())
         const timer = setTimeout(() => {
-            const cutoff = Date.now() - pendingSaveTimeoutMs
             setPendingSaves(prev => {
                 let changed = false
                 const next = new Map(prev)
                 for (const [runId, pending] of prev) {
-                    if (pending.trackedAt <= cutoff) {
+                    if (pending.trackedAt <= oldest) {
                         next.delete(runId)
                         changed = true
                     }
