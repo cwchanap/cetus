@@ -67,6 +67,8 @@ const TICK = 200
 const SEEDED_RANDOM_VALUE = 0.09
 /** Exact score of a record-line run under the seeded layout. */
 const SEEDED_RUN_SCORE = 10
+/** Two seeded foods: outranks the 10-point record-line runs on the shared top-10 board. */
+const LEADERBOARD_RUN_SCORE = SEEDED_RUN_SCORE * 2
 
 /** A display name long enough to stress the compact trigger + menu clamp. */
 const LONG_DISPLAY_NAME =
@@ -120,30 +122,37 @@ const KEY_FOR_DIRECTION: Record<string, string> = {
 }
 
 /**
- * Steer the live snake onto the seeded food cell with real arrow keys,
+ * Steer the live snake onto seeded food cells with real arrow keys,
  * reading the head/food cells from the debug handle to decide each turn
- * (greedy, never reversing): the loop exits once the run's score has
- * reached SEEDED_RUN_SCORE (exactly one food under the seeded layout —
- * the New-best precondition). The score is checked BEFORE the game-over
- * state: the food and a wall can be reached within one control window,
- * and an already-eaten score is the intended outcome even then. A death
- * WITHOUT the score means the deterministic layout diverged.
+ * (greedy, never reversing): the loop exits once the run's score reaches
+ * the target (one food by default). The score is checked BEFORE the
+ * game-over state: the food and a wall can be reached within one control
+ * window, and an already-eaten score is the intended outcome even then.
+ * A death WITHOUT the score means the deterministic layout diverged.
  */
-async function eatOneFood(page: Page) {
-    for (let step = 0; step < 60; step += 1) {
+async function eatSeededFoodToScore(
+    page: Page,
+    targetScore = SEEDED_RUN_SCORE
+) {
+    for (let step = 0; step < 120; step += 1) {
         const state = await snakeState(page)
         // Score FIRST (see the doc comment): eating and a wall hit can
         // land inside one 200ms control window.
-        if (state && state.score >= SEEDED_RUN_SCORE) {
+        if (state && state.score >= targetScore) {
             return
         }
         if (!state || state.isGameOver) {
             throw new Error(
-                `run ended with score ${state?.score ?? 'unknown'} (< ${SEEDED_RUN_SCORE}): the deterministic seeded food layout diverged — re-verify the fixture`
+                `run ended with score ${state?.score ?? 'unknown'} (< ${targetScore}): the deterministic seeded food layout diverged — re-verify the fixture`
             )
         }
-        if (!state.head || !state.food) {
-            throw new Error('snake head/food state unavailable')
+        if (!state.head) {
+            throw new Error('snake head state unavailable')
+        }
+        // A just-eaten food respawns after a controlled fake-clock beat.
+        if (!state.food) {
+            await page.clock.runFor(TICK)
+            continue
         }
         const dx = state.food.x - state.head.x
         const dy = state.food.y - state.head.y
@@ -160,16 +169,16 @@ async function eatOneFood(page: Page) {
         }
         await page.clock.runFor(TICK)
     }
-    throw new Error('steering did not reach the food within 60 ticks')
+    throw new Error(
+        `steering did not reach score ${targetScore} within 120 ticks`
+    )
 }
 
 /**
  * Kill the finished-eating run deterministically: steer DOWN into the
- * bottom wall. Under the seeded layout the head sits at (1,1) (or (0,1)
- * after an in-window overshoot) heading left, and the only live food
- * (respawned at the (0,0) fallback) is never on the descending path —
- * so the run dies with EXACTLY SEEDED_RUN_SCORE. The caller asserts the
- * Run complete sheet.
+ * bottom wall. Under the seeded fallback layout the respawned food is
+ * never on the descending path, so the run dies at the score it already
+ * reached. The caller asserts the Run complete sheet.
  */
 async function steerToWallDeath(page: Page) {
     await page.keyboard.press('ArrowDown')
@@ -589,7 +598,7 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         const runSeededDeath = async () => {
             await shell.start()
             await shell.expectNoSheet()
-            await eatOneFood(page)
+            await eatSeededFoodToScore(page)
             await steerToWallDeath(page)
             await shell.expectSheet('Run complete', { timeout: DEATH_TIMEOUT })
             const state = await snakeState(page)
@@ -823,15 +832,21 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         })
         expect(guestProfile.status()).toBe(200)
         await page.clock.install({ time: T0 })
+        // Two seeded foods keep this row inside the shared top-10 board
+        // even after earlier Snake tests and retries add low-score rows.
+        await page.addInitScript(value => {
+            Math.random = () => value
+        }, SEEDED_RANDOM_VALUE)
         await shell.goto()
         await page.clock.pauseAt(PAUSE_AT)
         await shell.start()
         await shell.expectNoSheet()
-        await page.keyboard.press('ArrowUp')
-        await page.clock.runFor(4000)
+        await eatSeededFoodToScore(page, LEADERBOARD_RUN_SCORE)
+        await steerToWallDeath(page)
         await shell.expectSheet('Run complete', { timeout: DEATH_TIMEOUT })
         const final = await snakeState(page)
         expect(final?.isGameOver).toBe(true)
+        expect(final?.score).toBe(LEADERBOARD_RUN_SCORE)
 
         // T11 stability gate: the fresh user's real First Bite reward pops
         // the moment its save settles — settle + dismiss BEFORE any sheet
@@ -917,17 +932,23 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         expect(response.status()).toBe(200)
 
         await page.clock.install({ time: T0 })
+        // Same two-food seed as the guest records scenario: the row must
+        // remain inside the shared top-10 board after earlier low-score saves.
+        await page.addInitScript(value => {
+            Math.random = () => value
+        }, SEEDED_RANDOM_VALUE)
         await shell.goto()
         await page.clock.pauseAt(PAUSE_AT)
 
         // Deterministic terminal run (same shape as the results scenario).
         await shell.start()
         await shell.expectNoSheet()
-        await page.keyboard.press('ArrowUp')
-        await page.clock.runFor(4000)
+        await eatSeededFoodToScore(page, LEADERBOARD_RUN_SCORE)
+        await steerToWallDeath(page)
         await shell.expectSheet('Run complete', { timeout: DEATH_TIMEOUT })
         const final = await snakeState(page)
         expect(final?.isGameOver).toBe(true)
+        expect(final?.score).toBe(LEADERBOARD_RUN_SCORE)
 
         // The fresh user's first save earns the real First Bite achievement
         // and its reward dialog opens above Results; under the paused fake
@@ -1191,7 +1212,7 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
 
         await shell.start()
         await shell.expectNoSheet()
-        await eatOneFood(page)
+        await eatSeededFoodToScore(page)
         await steerToWallDeath(page)
         await shell.expectSheet('Run complete', { timeout: DEATH_TIMEOUT })
         expect((await snakeState(page))?.score).toBe(SEEDED_RUN_SCORE)
@@ -1241,12 +1262,12 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
             .getByRole('button', { name: 'Continue', exact: true })
             .click()
         await page.clock.runFor(1300)
-        await expect(reward).not.toBeVisible()
-        await shell.expectSheet('Run complete')
-        await shell.expectHeadingFocused()
-        // Any follow-on card from the same save (e.g. a challenge) drains
-        // through the same path; Results is still the open sheet.
+        // The same save can carry a follow-on challenge card (which one
+        // depends on the day's challenge rotation and the two score POSTs'
+        // commit order), so drain the serialized queue instead of requiring
+        // the first Continue to close the dialog.
         await shell.dismissAllRewards()
+        await expect(reward).not.toBeVisible()
         await shell.expectSheet('Run complete')
         await shell.expectHeadingFocused()
         await expect(shell.sheet).toHaveAttribute('data-sheet', 'results')
@@ -1693,8 +1714,11 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
     }) => {
         // Same headroom as the desktop records scenarios.
         test.setTimeout(90_000)
-        const RECORDS_NAME = 'Records Phone E2E'
-        await signInTestUser(page)
+        // Per-attempt unique display name (parity with the desktop records
+        // scenarios): a constant name could let an earlier retry's row pass
+        // for this run on the shared E2E database.
+        const seededEmail = await signInTestUser(page)
+        const RECORDS_NAME = `Records Phone ${seededEmail.split('@')[0]}`
         // Deterministic display name for the leaderboard-row assertion
         // (GameBar and the leaderboard render SSR/query-side).
         const response = await page.request.post('/api/user/profile', {
@@ -1703,6 +1727,12 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
         expect(response.status()).toBe(200)
 
         await page.clock.install({ time: T0 })
+        // Two seeded foods keep this row inside the shared top-10 board:
+        // the suite's earlier Snake runs save 0 or 10, and a zero-score row
+        // is legitimately crowded out before this late phone scenario.
+        await page.addInitScript(value => {
+            Math.random = () => value
+        }, SEEDED_RANDOM_VALUE)
         await shell.goto()
         await page.clock.pauseAt(PAUSE_AT)
 
@@ -1711,7 +1741,7 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
         // any signed-in content.
         await shell.start()
         await shell.expectNoSheet()
-        await page.keyboard.press('ArrowUp')
+        await eatSeededFoodToScore(page, LEADERBOARD_RUN_SCORE)
         // The finished run's save POST — awaited below BEFORE Play again:
         // the Records GET proves persistence, but only the POST response
         // (handled by the browser) proves the session is no longer
@@ -1723,10 +1753,11 @@ test.describe('Standard game shell — Snake (phone 390×844 touch)', () => {
                 response.status() >= 200 &&
                 response.status() < 300
         )
-        await page.clock.runFor(4000)
+        await steerToWallDeath(page)
         await shell.expectSheet('Run complete', { timeout: DEATH_TIMEOUT })
         const final = await snakeState(page)
         expect(final?.isGameOver).toBe(true)
+        expect(final?.score).toBe(LEADERBOARD_RUN_SCORE)
 
         // T11 stability gate (parity with the desktop records scenarios):
         // settle the fresh user's save and dismiss its real First Bite
