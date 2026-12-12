@@ -685,6 +685,68 @@ describe('useRunRecords', () => {
     )
   })
 
+  it('the deadline clears its tracked save even when the clock moves backwards', async () => {
+    const client = makeClient()
+    client.getBestScore
+      .mockResolvedValueOnce({ bestScore: 5 }) // initial
+      .mockResolvedValueOnce({ bestScore: 5 }) // reset refresh: old score, mark stays
+      .mockResolvedValue({ bestScore: 7 }) // deadline refresh onward
+    const timeoutMs = 10_000
+    const h = renderRunRecords(client, {
+      signedIn: true,
+      recordsOpen: false,
+      result: null,
+      phase: 'idle',
+      pendingSaveTimeoutMs: timeoutMs,
+    })
+    await waitFor(() => {
+      expect(h.result.current.best.data).toEqual({ bestScore: 5 })
+    })
+
+    // Capture the deadline timer while it is scheduled. The callback is
+    // then fired with Date.now() moved backwards — the browser timer uses
+    // a monotonic clock, but the hook's expiry check reads the wall clock.
+    const timeoutSpy = vi.spyOn(globalThis, 'setTimeout')
+    let deadlineCallback: (() => void) | undefined
+    try {
+      h.set({ result: runResult(2000, 'pending'), phase: 'finished' })
+      h.set({ result: null, phase: 'idle' })
+      for (const call of timeoutSpy.mock.calls) {
+        const [callback, delay] = call
+        if (
+          typeof callback === 'function' &&
+          typeof delay === 'number' &&
+          delay <= timeoutMs &&
+          delay > timeoutMs - 100
+        ) {
+          deadlineCallback = callback as () => void
+        }
+      }
+    } finally {
+      timeoutSpy.mockRestore()
+    }
+    if (!deadlineCallback) {
+      throw new Error('deadline timer missing')
+    }
+    const fireDeadline = deadlineCallback
+    await act(async () => {}) // let the reset refresh resolve (old 5)
+    expect(h.result.current.startBest).toBeNull()
+
+    const backwardsNow = Date.now() - timeoutMs * 2
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(backwardsNow)
+    try {
+      act(() => {
+        fireDeadline()
+      })
+    } finally {
+      nowSpy.mockRestore()
+    }
+
+    await waitFor(() => {
+      expect(h.result.current.startBest).toBe(7)
+    })
+  })
+
   // A save that never settles must not hide later records forever:
   // after pendingSaveTimeoutMs the freshness mark expires (without
   // treating the timed-out save as confirmed), the authoritative best
