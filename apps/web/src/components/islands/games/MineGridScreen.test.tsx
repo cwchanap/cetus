@@ -834,6 +834,11 @@ describe('MineGridScreen', () => {
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
     })
+    // From Start no timer runs — no time-keeps-running note (the live-run
+    // note is covered by the Help-from-the-board test above).
+    expect(
+      screen.queryByText('Time keeps running while this sheet is open.')
+    ).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Back' })).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Back' }))

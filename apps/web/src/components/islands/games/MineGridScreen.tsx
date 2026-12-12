@@ -263,7 +263,6 @@ export default function MineGridScreen({ signedIn }: { signedIn: boolean }) {
     signedIn,
     recordsOpen: sheetState.sheet === 'records',
     result: snapshot.result,
-    phase: snapshot.status,
     game: initRef.current?.game ?? null,
   })
 
@@ -403,8 +402,13 @@ export default function MineGridScreen({ signedIn }: { signedIn: boolean }) {
         sheetTitle = HELP_SHEET_DEFAULT_TITLE
         sheetContent = (
           <HelpSheet
-            // Nonpausable: time keeps running while the sheet is open.
-            note="Time keeps running while this sheet is open."
+            // Nonpausable: warn only while a run is live (Help also opens
+            // from Start where no timer runs), matching RecordsSheet.
+            note={
+              running
+                ? 'Time keeps running while this sheet is open.'
+                : undefined
+            }
             sections={MINE_GRID_HELP_SECTIONS}
             onBack={() => send({ type: 'back' })}
           />

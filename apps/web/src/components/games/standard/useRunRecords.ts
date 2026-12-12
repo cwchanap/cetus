@@ -8,7 +8,6 @@ import type {
 } from '@cetus/shared/api-dto'
 import type { GameID } from '@cetus/shared/games'
 import { resolveRecordDisplay, type RecordDisplay } from './recordDisplay'
-import type { GamePhase } from './sheetState'
 import {
     captureBestBaseline,
     hasResolvedBest,
@@ -34,8 +33,6 @@ export interface UseRunRecordsOptions {
     recordsOpen: boolean
     /** The current finished result; null while no run is finished. */
     result: GameSessionResult | null
-    /** The session phase the result belongs to. */
-    phase: GamePhase
     /** Live BaseGame whose runId/end events identify superseded saves. */
     game: RunRecordsGame | null
     /** Injectable for tests; default is the same-origin client. */
@@ -166,17 +163,14 @@ export function useRunRecords(
     const recordDisplay = (finished: GameSessionResult | null) =>
         resolveRecordDisplay(baseline, finished)
 
-    // Track a positive signed-in pending save before the island resets the
-    // run. Guests never fetch a best, and a 0-point save can never clear
-    // the mark against a null best (the judgment requires bestScore >=
-    // pendingScore with bestScore !== null), so tracking either would
-    // poison every later baseline.
+    // Track a signed-in pending save before the island resets the run.
+    // Guests never fetch a best. A 0-point save IS tracked: it commits as
+    // { bestScore: 0 } (0 >= 0 with bestScore !== null clears the mark),
+    // and skipping it would lose the late-settlement refresh — the next
+    // baseline would capture 'none' instead of known 0. Negative scores
+    // can never become a best, so they stay untracked.
     const trackPendingSave = useCallback(() => {
-        if (
-            result?.saveStatus !== 'pending' ||
-            !signedIn ||
-            result.score <= 0
-        ) {
+        if (result?.saveStatus !== 'pending' || !signedIn || result.score < 0) {
             return
         }
         lastJudgedRef.current = best.data
@@ -208,6 +202,7 @@ export function useRunRecords(
     // send path, so an effect is the honest place for this observation —
     // batched arrivals ('saved' as the first observed status) settle too.
     const saveStatus = result?.saveStatus
+    const resultPending = saveStatus === 'pending'
     const prevSaveStatusRef = useRef(saveStatus)
     useEffect(() => {
         const prev = prevSaveStatusRef.current
@@ -296,7 +291,11 @@ export function useRunRecords(
     // listener catches exactly those ends (runId no longer current) and
     // stays attached while any settlement is outstanding — independently
     // of the freshness mark, which a qualifying best may already have
-    // cleared. Every superseded end retires its runId from the
+    // cleared — and already while the current result is still pending,
+    // so it is registered BEFORE a replay click can reset (bumping the
+    // live runId) ahead of the passive effect that the queued
+    // outstanding-state update would otherwise attach it in. Every
+    // superseded end retires its runId from the
     // outstanding set and refreshes Records. A FAILED superseded save
     // will never land its score, so its runId is additionally dropped
     // from the tracked pending saves and the MAX recomputes: if it was
@@ -305,7 +304,10 @@ export function useRunRecords(
     // only when no tracked save remains. Live-run ends are ignored here:
     // the snapshot effect owns their settle refresh.
     useEffect(() => {
-        if (!game || (pendingScore === null && outstandingCount === 0)) {
+        if (
+            !game ||
+            (pendingScore === null && outstandingCount === 0 && !resultPending)
+        ) {
             return
         }
         const onGameEnd = (event: GameEvent) => {
@@ -354,7 +356,7 @@ export function useRunRecords(
         return () => {
             game.off('end', onGameEnd)
         }
-    }, [game, pendingScore, outstandingCount, refreshAll])
+    }, [game, pendingScore, outstandingCount, resultPending, refreshAll])
 
     return {
         best,
