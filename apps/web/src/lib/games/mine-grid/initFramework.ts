@@ -30,8 +30,9 @@ export interface MineGridInitResult {
     cleanup: () => void
     /**
      * Read-only accessor over the React session's finished result — null
-     * before a run finishes, a SHALLOW COPY per call so a debug caller
-     * cannot mutate what the app reads. OPTIONAL by design: initFramework
+     * before a run finishes, a DETACHED CLONE per call (nested stats
+     * included) so a debug caller cannot mutate what the app reads.
+     * OPTIONAL by design: initFramework
      * cannot know the session (the MineGridScreen island creates it), so
      * the island wires this from the session adapter it builds. E2E polls
      * it to await a settled save (`saveStatus !== 'pending'`) before

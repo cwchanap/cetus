@@ -214,11 +214,12 @@ export default function MineGridScreen({ signedIn }: { signedIn: boolean }) {
         )
         // E2E accessor (documented on MineGridInitResult): the session
         // adapter owns the finished result, so the read-only getter is
-        // attached here, from the session this island created. Shallow
-        // copy: a debug caller must not mutate what the app reads.
+        // attached here, from the session this island created. Detached
+        // clone per call (nested stats included): a debug caller must
+        // not mutate what the app reads.
         result.getResult = () => {
           const finished = createdSession?.getCachedSnapshot().result ?? null
-          return finished ? { ...finished } : null
+          return finished ? structuredClone(finished) : null
         }
         ;(window as WindowWithMineGridGame).mineGridGame = result
         setSession(createdSession)
