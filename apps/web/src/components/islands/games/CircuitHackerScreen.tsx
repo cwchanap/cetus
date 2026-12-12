@@ -8,7 +8,7 @@ import {
   type HandleSessionHandlers,
 } from '@cetus/app-core'
 import { GameID } from '@cetus/shared/games'
-import type { BaseGameStats } from '@cetus/games'
+import { GameEventEmitter, type BaseGameStats } from '@cetus/games'
 import { DIFFICULTY_CONFIGS } from '@cetus/games/circuit-hacker/utils'
 import type {
   CircuitHackerStats,
@@ -44,6 +44,14 @@ type CircuitHackerShellHandle = CircuitHackerHandle & {
 
 interface CircuitHackerProjected {
   rotations: number
+}
+
+// Minimal BaseGame-shaped bridge for the shared records lifecycle: the
+// initializer's runGuard token plays the runId role, and settled outcomes
+// are re-emitted as structured end events so superseded saves still refresh
+// Records after the UI has correctly dropped them from the session.
+type RunRecordsBridge = GameEventEmitter & {
+  getRunId: () => number
 }
 
 const DEFAULT_TIER: Difficulty = 'medium'
@@ -202,6 +210,7 @@ export default function CircuitHackerScreen({
   // Highest run token accepted so far; rejects a superseded run's late
   // callback from being mistaken for the live run's first result.
   const lastAcceptedRunRef = useRef(0)
+  const recordsGameRef = useRef<RunRecordsBridge | null>(null)
   const { snapshot, actions, capabilities } = useGameSession(
     session,
     IDLE_CIRCUIT_SNAPSHOT
@@ -215,14 +224,20 @@ export default function CircuitHackerScreen({
     resume: () => actions.resume(),
   })
 
-  const { best, leaderboard, startBest, captureBaseline, recordDisplay } =
-    useRunRecords({
-      gameId: GameID.CIRCUIT_HACKER,
-      signedIn,
-      recordsOpen: sheetState.sheet === 'records',
-      result: snapshot.result,
-      phase: snapshot.status,
-    })
+  const {
+    best,
+    leaderboard,
+    startBest,
+    captureBaseline,
+    recordDisplay,
+    trackPendingSave,
+  } = useRunRecords({
+    gameId: GameID.CIRCUIT_HACKER,
+    signedIn,
+    recordsOpen: sheetState.sheet === 'records',
+    result: snapshot.result,
+    game: recordsGameRef.current,
+  })
 
   // The baseline captures at ACTUAL start (initializer onStart callback),
   // which lives inside the mount effect — read the latest closure through
@@ -239,6 +254,10 @@ export default function CircuitHackerScreen({
       capabilities: { pausable: false, resettable: false },
       snapshot: IDLE_CIRCUIT_SNAPSHOT,
     })
+    const recordsGame: RunRecordsBridge = Object.assign(
+      new GameEventEmitter(),
+      { getRunId: () => uiRunRef.current ?? 0 }
+    )
 
     const mount = async () => {
       const container = boardRef.current
@@ -274,11 +293,26 @@ export default function CircuitHackerScreen({
             send({ type: 'started' })
           },
           onEnd: (stats, outcome) => {
+            const emitSettledEnd = () => {
+              if (
+                outcome.saveStatus !== 'saved' &&
+                outcome.saveStatus !== 'unconfirmed'
+              ) {
+                return
+              }
+              recordsGame.emit('end', {
+                score: stats.finalScore,
+                stats,
+                runId: outcome.runToken,
+                save: { success: outcome.saveStatus === 'saved' },
+              })
+            }
             if (awaitingEndRef.current) {
               // First outcome of the live run: accept only a newer run
               // token, so a superseded run's late callback can never come
               // back as a new result.
               if (outcome.runToken <= lastAcceptedRunRef.current) {
+                emitSettledEnd()
                 return
               }
               awaitingEndRef.current = false
@@ -287,9 +321,12 @@ export default function CircuitHackerScreen({
             } else if (uiRunRef.current !== outcome.runToken) {
               // Status replacement for a run the UI no longer displays
               // (e.g. the save landed after Play again): ignore — must not
-              // reopen Results or flip the session back to finished.
+              // reopen Results or flip the session back to finished. The
+              // records bridge still observes the settlement.
+              emitSettledEnd()
               return
             }
+            emitSettledEnd()
             bundle.handlers.onEnd({
               score: stats.finalScore,
               // Display-only projection into the session result shape;
@@ -314,6 +351,7 @@ export default function CircuitHackerScreen({
       }
       initRef.current = handle
       handlersRef.current = bundle.handlers
+      recordsGameRef.current = recordsGame
       // E2E accessor (documented on the shell handle type): the session
       // owns the finished result, so the read-only getter is attached
       // here, from the session this island created. Shallow copy: a debug
@@ -339,6 +377,9 @@ export default function CircuitHackerScreen({
       initRef.current?.cleanup()
       initRef.current = null
       handlersRef.current = null
+      if (recordsGameRef.current === recordsGame) {
+        recordsGameRef.current = null
+      }
       const debugHandle = (window as WindowWithCircuitHackerGame)
         .circuitHackerGame
       if (debugHandle === handle) {
@@ -397,6 +438,10 @@ export default function CircuitHackerScreen({
   // the run token invalidates, so a save settling for the finished run
   // cannot reopen Results. Never a silent auto-start.
   const handlePlayAgain = () => {
+    // Track a still-pending save before invalidating the run token; its
+    // late settlement is dropped from the session but must still refresh
+    // the records lifecycle through the bridge.
+    trackPendingSave()
     handlersRef.current?.onIdle?.()
     handlersRef.current?.onTime?.(DIFFICULTY_CONFIGS[tier].duration)
     projectedRef.current = { rotations: 0 }
