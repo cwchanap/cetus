@@ -77,6 +77,29 @@ describe('circuit-hacker renderer', () => {
         expect(container.contains(rs.app.canvas)).toBe(true)
     })
 
+    it('scales the backing resolution to an upscaled container, falling back at zero width', async () => {
+        const dpr = window.devicePixelRatio || 1
+        // 528px host displaying a 240px logical board (5x5 at 48px):
+        // resolution must grow by the display/logical ratio.
+        Object.defineProperty(container, 'clientWidth', {
+            value: 528,
+            configurable: true,
+        })
+        const upscaled = await setupPixiJS(container, 5, 5, 48)
+        expect(upscaled.app.init).toHaveBeenCalledWith(
+            expect.objectContaining({ resolution: dpr * (528 / 240) })
+        )
+        // No laid-out width yet: today's behaviour (devicePixelRatio only).
+        Object.defineProperty(container, 'clientWidth', {
+            value: 0,
+            configurable: true,
+        })
+        const fallback = await setupPixiJS(container, 5, 5, 48)
+        expect(fallback.app.init).toHaveBeenCalledWith(
+            expect.objectContaining({ resolution: dpr })
+        )
+    })
+
     it('maps pointer coordinates to a cell', () => {
         expect(pointerToCell(10, 10, 48, 5, 5)).toEqual({ row: 0, col: 0 })
         expect(pointerToCell(100, 50, 48, 5, 5)).toEqual({ row: 1, col: 2 })
