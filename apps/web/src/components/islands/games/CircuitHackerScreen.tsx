@@ -188,6 +188,10 @@ export default function CircuitHackerScreen({
   // startPending while the async start() is in flight (Start button and
   // segmented option disabled; a double click cannot start twice).
   const [startPending, setStartPending] = useState(false)
+  // Synchronous twin of startPending: a second activation in the same
+  // tick (before React commits the disabled prop) must not reach the
+  // handle — its rejection would clear the pending guard mid-start.
+  const startPendingRef = useRef(false)
   // Start-sheet error for a thrown actions.start() (retryable in place).
   const [startError, setStartError] = useState(false)
   const [initError, setInitError] = useState(false)
@@ -395,9 +399,10 @@ export default function CircuitHackerScreen({
   // recoverable in place (Retry re-runs the same sequence).
   const handleStart = () => {
     const handle = initRef.current
-    if (!handle || session === null) {
+    if (!handle || session === null || startPendingRef.current) {
       return
     }
+    startPendingRef.current = true
     // Outcomes from any earlier run are stale from this instant.
     uiRunRef.current = null
     awaitingEndRef.current = false
@@ -411,6 +416,7 @@ export default function CircuitHackerScreen({
         setStartError(true)
       })
       .finally(() => {
+        startPendingRef.current = false
         setStartPending(false)
       })
   }
@@ -524,8 +530,13 @@ export default function CircuitHackerScreen({
         sheetTitle = HELP_SHEET_DEFAULT_TITLE
         sheetContent = (
           <HelpSheet
-            // Nonpausable: time keeps running while the sheet is open.
-            note="Time keeps running while this sheet is open."
+            // Nonpausable: warn only while a run is actually live (Help
+            // also opens from the idle Start sheet — same gate as Records).
+            note={
+              running
+                ? 'Time keeps running while this sheet is open.'
+                : undefined
+            }
             sections={CIRCUIT_HELP_SECTIONS}
             onBack={() => send({ type: 'back' })}
           />

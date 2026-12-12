@@ -116,7 +116,7 @@ export async function initializeCircuitHackerGame(
         }
         startInFlight = true
         try {
-            runGuard.next()
+            const startToken = runGuard.next()
             if (game) {
                 game.cleanup()
             }
@@ -129,6 +129,15 @@ export async function initializeCircuitHackerGame(
                 tier.cols,
                 CELL_SIZE
             )
+
+            // cleanup() (or a superseding init) advanced the guard while
+            // Pixi was initializing: destroy the late renderer instead of
+            // leaking a live canvas, a countdown timer and callbacks on a
+            // disposed caller.
+            if (runGuard.isStale(startToken)) {
+                teardownRenderer()
+                return
+            }
 
             game = new CircuitHackerGame(
                 { difficulty, cellSize: CELL_SIZE },

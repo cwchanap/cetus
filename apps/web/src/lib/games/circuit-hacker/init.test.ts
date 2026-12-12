@@ -559,6 +559,54 @@ describe('initializeCircuitHackerGame', () => {
         handle.cleanup()
     })
 
+    it('tears down the renderer and never starts the game when cleanup runs while setupPixiJS is in flight', async () => {
+        const { Application } = await import('pixi.js')
+        let releaseInit!: () => void
+        const initGate = new Promise<void>(resolve => {
+            releaseInit = resolve
+        })
+        const canvas = document.createElement('canvas')
+        Object.defineProperty(canvas, 'style', {
+            value: { border: '', borderRadius: '', boxShadow: '' },
+            writable: true,
+        })
+        canvas.getBoundingClientRect = () =>
+            ({ left: 0, top: 0, width: 240, height: 240 }) as DOMRect
+        const destroy = vi.fn()
+        vi.mocked(Application).mockImplementationOnce(function () {
+            return {
+                init: vi.fn(() => initGate),
+                canvas,
+                stage: { addChild: vi.fn() },
+                destroy,
+            } as unknown as InstanceType<typeof Application>
+        })
+        const container = setupDom()
+        const onStart = vi.fn()
+        const onTimeUpdate = vi.fn()
+        const onEnd = vi.fn()
+        const handle = await initializeCircuitHackerGame(container, {
+            onTimeUpdate,
+            onRotation: vi.fn(),
+            onStart,
+            onEnd,
+        })
+        const started = handle.start('easy')
+        // Disposal while Pixi initialization is still pending.
+        handle.cleanup()
+        releaseInit()
+        await started
+
+        // The late renderer is destroyed, no game/timer/callbacks leak.
+        expect(destroy).toHaveBeenCalled()
+        expect(container.contains(canvas)).toBe(false)
+        expect(handle.getGame()).toBeNull()
+        vi.advanceTimersByTime(10_000)
+        expect(onStart).not.toHaveBeenCalled()
+        expect(onTimeUpdate).not.toHaveBeenCalled()
+        expect(onEnd).not.toHaveBeenCalled()
+    })
+
     it('advances the run guard on cleanup so a disposed run\u2019s late save is stale', async () => {
         mockDeferredSave()
         const container = setupDom()

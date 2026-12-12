@@ -4459,6 +4459,12 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
         // Fresh user: nothing was ever saved for this account.
         await signInTestUser(page)
         await page.clock.install({ time: T0 })
+        // Applied-best gate (see holdInitialBestLookup): the Records-entry
+        // refresh below must be proven APPLIED, not merely settled — a
+        // waitForResponse can return on headers before the app applies
+        // it, and the stale 'No score yet' cell would then pass over a
+        // failed refresh's error.
+        const initialBest = await holdInitialBestLookup(page)
         await shell.goto()
         await page.clock.pauseAt(PAUSE_AT)
         await shell.expectSheet(CH_TITLE, { timeout: 30_000 })
@@ -4495,18 +4501,16 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
         // 'No score yet', proof the timed-out run saved nothing — above
         // the public leaderboard's resolved state (the solved-run scenario
         // may already have saved entries; a failed fetch would render
-        // error + Retry instead). Wait for the Records-entry best refresh
-        // to SETTLE first: a failed refresh keeps the stale 'No score yet'
-        // text visible above its role="status" error + Retry, which the
-        // text assertion alone cannot see.
-        const bestSettled = page.waitForResponse(
-            response =>
-                response.url().includes('/api/scores/best') &&
-                response.request().method() === 'GET',
-            { timeout: 15_000 }
-        )
+        // error + Retry instead). Applied-refresh gate: the held initial
+        // GET (poisoned 999) is discarded by the generation guard once
+        // the Records-entry refresh starts, so the cell can only become
+        // 'No score yet' when that refresh APPLIED as error-free null —
+        // a headers-only settle or a stale cached cell cannot pass it,
+        // and a failed refresh leaves loading/error visible instead.
+        await expect.poll(() => initialBest.count(), { timeout: 15000 }).toBe(1)
         await shell.openRecordsFromSheet()
-        await bestSettled
+        await expect.poll(() => initialBest.count(), { timeout: 15000 }).toBe(2)
+        initialBest.release()
         await expect(shell.recordsBestValue()).toHaveText('No score yet', {
             timeout: 15000,
         })
@@ -4522,7 +4526,7 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
         // No retryable error in either block: Records errors render as
         // role="status" + a Retry button (never role="alert"), asserted
         // here on the surface the sheet actually renders — after the
-        // best refresh settled above.
+        // best refresh applied above.
         await expect(
             shell.sheet.getByRole('button', { name: 'Retry', exact: true })
         ).toHaveCount(0)
@@ -4672,6 +4676,10 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
         const scorePosts = trackScorePosts(page)
         await signInTestUser(page)
         await page.clock.install({ time: T0 })
+        // Applied-best gate (see holdInitialBestLookup + the signed-in
+        // timeout scenario): the Records-entry refresh must be proven
+        // APPLIED, not merely settled on headers.
+        const initialBest = await holdInitialBestLookup(page)
         await shell.goto()
         await page.clock.pauseAt(PAUSE_AT)
         await shell.start()
@@ -4696,17 +4704,14 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
         // Records from the Results sheet: the fresh user's best is a
         // resolved null — 'No score yet', proof the manual run saved
         // nothing — above the public leaderboard's success state. As in
-        // the signed-in timeout scenario, wait for the Records-entry
-        // best refresh to settle before trusting the value: a failed
-        // refresh leaves the stale text above a role="status" error.
-        const bestSettled = page.waitForResponse(
-            response =>
-                response.url().includes('/api/scores/best') &&
-                response.request().method() === 'GET',
-            { timeout: 15_000 }
-        )
+        // the signed-in timeout scenario, the applied-refresh gate: the
+        // held initial GET (poisoned 999) is discarded once the
+        // Records-entry refresh starts, so the cell only becomes
+        // 'No score yet' when that refresh applied as error-free null.
+        await expect.poll(() => initialBest.count(), { timeout: 15000 }).toBe(1)
         await shell.openRecordsFromSheet()
-        await bestSettled
+        await expect.poll(() => initialBest.count(), { timeout: 15000 }).toBe(2)
+        initialBest.release()
         await expect(shell.recordsBestValue()).toHaveText('No score yet', {
             timeout: 15000,
         })
@@ -4723,7 +4728,7 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
                 .or(shell.sheet.getByRole('term').first())
         ).toBeVisible({ timeout: 15000 })
         // No retryable error in either block (role="status" + Retry,
-        // never role="alert") — asserted after the best refresh settled.
+        // never role="alert") — asserted after the best refresh applied.
         await expect(
             shell.sheet.getByRole('button', { name: 'Retry', exact: true })
         ).toHaveCount(0)
