@@ -3723,9 +3723,16 @@ function trackScorePosts(page: Page): string[] {
 /**
  * Post-result observation barrier for the no-save outcomes: hold the
  * finished state for a controlled interval (several fake seconds fire
- * any delayed timer callbacks, then the real network drains to idle)
+ * any delayed timer callbacks) and then keep OBSERVING in real time
  * BEFORE the no-POST verdict. An assertion made the moment the sheet
  * appears could miss a save attempt that lands after it.
+ *
+ * The real-time window is a test-side sleep, NOT waitForLoadState
+ * ('networkidle'): that resolves immediately when the document is
+ * already idle — whenever that idle began — so it proves nothing about
+ * a submission that resumes from asynchronous work after the fake
+ * advance. While this sleep runs the page's request listener (the
+ * `posts` array) stays attached, so a delayed POST lands in it.
  */
 async function expectNoScorePostAfterDrain(
     page: Page,
@@ -3733,7 +3740,7 @@ async function expectNoScorePostAfterDrain(
     why: string
 ) {
     await advanceGameTime(page, 5000)
-    await page.waitForLoadState('networkidle', { timeout: 10_000 })
+    await new Promise(resolve => setTimeout(resolve, 1000))
     expect(posts, why).toEqual([])
 }
 
@@ -3764,6 +3771,70 @@ async function expectSheetPinnedToBottom(shell: GameShellPage, what: string) {
     ).toBeLessThanOrEqual(viewportHeight + 2)
 }
 
+interface E2EAppTicker {
+    started: boolean
+    start(): void
+    stop(): void
+    add(listener: () => void): void
+    remove(listener: () => void): void
+}
+
+/**
+ * Count frames delivered by the Circuit Pixi APPLICATION ticker over a
+ * 96 fake-ms window (frames fire every 16 ticks, so a live ticker
+ * delivers ~6). This is the render-loop probe: it listens on the app
+ * ticker itself — the ticker whose listener calls render — NOT on
+ * arbitrary rAF callbacks, which Pixi's separate shared/system ticker
+ * also produces and which would keep firing even if the application
+ * ticker (and thus rendering) had stopped. Returns null when no app
+ * ticker is reachable (no renderer mounted).
+ */
+async function probeAppFrames(page: Page): Promise<number | null> {
+    const started = await page.evaluate(() => {
+        const w = window as unknown as {
+            circuitHackerGame?: {
+                getAppTicker?: () => E2EAppTicker | null
+            }
+            __e2eAppFrameProbe?: {
+                ticker: E2EAppTicker
+                listener: () => void
+                holder: { count: number }
+            }
+        }
+        const ticker = w.circuitHackerGame?.getAppTicker?.() ?? null
+        if (!ticker) {
+            return false
+        }
+        const holder = { count: 0 }
+        const listener = () => {
+            holder.count += 1
+        }
+        ticker.add(listener)
+        w.__e2eAppFrameProbe = { ticker, listener, holder }
+        return true
+    })
+    if (!started) {
+        return null
+    }
+    await page.clock.runFor(96)
+    return page.evaluate(() => {
+        const w = window as unknown as {
+            __e2eAppFrameProbe?: {
+                ticker: E2EAppTicker
+                listener: () => void
+                holder: { count: number }
+            }
+        }
+        const probe = w.__e2eAppFrameProbe
+        if (!probe) {
+            return null
+        }
+        probe.ticker.remove(probe.listener)
+        delete w.__e2eAppFrameProbe
+        return probe.holder.count
+    })
+}
+
 /**
  * Advance the PAUSED fake clock across a long game-timer stretch without
  * firing thousands of faked rAF frames: Playwright's runFor delivers
@@ -3780,20 +3851,10 @@ async function expectSheetPinnedToBottom(shell: GameShellPage, what: string) {
  * discarded, and flushed back through the restored rAF after the
  * advance — keeping only the last frame could discard an earlier
  * loop's callback and leave that loop dead (its next-frame chain
- * broken). After the restore the rAF is wrapped so callbacks are
- * tracked by LOOP LINEAGE: a callback scheduled from OUTSIDE an
- * executing rAF callback gets a FRESH lineage id, while a callback
- * scheduled from INSIDE one INHERITS that callback's lineage id —
- * exactly what re-arming looks like. Each lineage records the ordered
- * frame timestamps its callbacks executed on (the rAF timestamp,
- * which under the fake clock is the fake tick count: frames fire
- * every 16 ticks, so consecutive frames are exactly 16 apart). The
- * probe then requires SOME lineage to have executed on ≥3 DISTINCT
- * and CONSECUTIVE frame timestamps (t, t+16, t+32): one-shot
- * callbacks — however many there are, on whatever frames they land —
- * each form their own single-frame lineage and can never produce that
- * chain, so only a loop that keeps re-arming ITSELF across
- * consecutive frames (a self-sustaining render loop) passes.
+ * broken). The advance then proves the render loop resumed by counting
+ * APPLICATION-ticker frames (see probeAppFrames): ≥3 over the probe
+ * window, so a dead app ticker fails here even if some other rAF loop
+ * keeps firing.
  */
 async function advanceGameTime(page: Page, ms: number) {
     await page.evaluate(() => {
@@ -3813,102 +3874,59 @@ async function advanceGameTime(page: Page, ms: number) {
     })
     try {
         await page.clock.runFor(ms)
-        // Restore, then flush EVERY queued frame through a wrapper that
-        // tracks LOOP LINEAGE: a callback scheduled from OUTSIDE an
-        // executing rAF callback starts a FRESH lineage; a callback
-        // scheduled from INSIDE one INHERITS that callback's lineage —
-        // exactly what re-arming looks like. Each lineage records the
-        // ORDERED frame timestamps (the rAF timestamp; under the fake
-        // clock frames fire every 16 ticks, so consecutive frames are
-        // exactly 16 apart). The probe runs 96 fake-ms — < 1000, so the
-        // game's 1 s countdown interval cannot add a tick inside the
-        // window and exact HUD assertions after an advance (e.g. 04:00 /
-        // 80%) stay intact — and then requires SOME lineage to have
-        // executed on ≥3 DISTINCT and CONSECUTIVE frames (t, t+16,
-        // t+32): a one-shot callback, however many there are and on
-        // whatever frames they land, always forms its own single-frame
-        // lineage, so only a loop that keeps re-arming ITSELF across
-        // consecutive frames — a self-sustaining render loop — passes.
+        // Restore the real rAF and flush EVERY queued frame through it:
+        // each queued tick re-arms its own loop (the app ticker's _tick
+        // requests the next frame from inside itself).
         await page.evaluate(() => {
             const w = window as unknown as {
                 requestAnimationFrame: (cb: FrameRequestCallback) => number
                 __origRAF?: (cb: FrameRequestCallback) => number
                 __e2eQueuedFrames?: FrameRequestCallback[]
-                __e2eFrameProbe?: () => {
-                    selfSustaining: boolean
-                    lineageCount: number
-                }
             }
             if (!w.__origRAF) {
                 return
             }
             const original = w.__origRAF
-            let nextLineage = 0
-            let running: number | null = null
-            const lineageFrames = new Map<number, number[]>()
-            w.requestAnimationFrame = cb => {
-                const lineage = running ?? ++nextLineage
-                return original(timestamp => {
-                    const outer = running
-                    running = lineage
-                    const frames = lineageFrames.get(lineage) ?? []
-                    frames.push(timestamp)
-                    lineageFrames.set(lineage, frames)
-                    try {
-                        cb(timestamp)
-                    } finally {
-                        running = outer
-                    }
-                })
-            }
+            w.requestAnimationFrame = original
             for (const queued of w.__e2eQueuedFrames ?? []) {
-                w.requestAnimationFrame(queued)
-            }
-            w.__e2eFrameProbe = () => {
-                let selfSustaining = false
-                for (const frames of lineageFrames.values()) {
-                    const unique = [...new Set(frames)]
-                    for (let i = 2; i < unique.length; i++) {
-                        if (
-                            unique[i] - unique[i - 1] === 16 &&
-                            unique[i - 1] - unique[i - 2] === 16
-                        ) {
-                            selfSustaining = true
-                        }
-                    }
-                }
-                return { selfSustaining, lineageCount: lineageFrames.size }
+                original(queued)
             }
         })
-        await page.clock.runFor(96)
-        const probe = await page.evaluate(() =>
-            (
-                window as unknown as {
-                    __e2eFrameProbe?: () => {
-                        selfSustaining: boolean
-                        lineageCount: number
-                    }
-                }
-            ).__e2eFrameProbe?.()
-        )
+        // Render-loop resume proof on the APPLICATION ticker (96 fake-ms
+        // — < 1000, so the game's 1 s countdown cannot add a tick inside
+        // the window and exact HUD assertions after an advance such as
+        // 04:00 / 80% stay intact): a live app ticker delivers ~6 frames;
+        // require ≥3. Counting app frames — not any rAF lineage — means
+        // a stopped app ticker fails here even while Pixi's separate
+        // shared/system ticker keeps producing rAF callbacks.
+        const appFrames = await probeAppFrames(page)
         expect(
-            probe?.selfSustaining,
-            `render loop resumed after the clock advance: some lineage must have executed on ≥3 DISTINCT CONSECUTIVE frames (t, t+16, t+32 under the fake clock) — one-shot callbacks each form their own single-frame lineage and can never form that chain (lineages seen: ${probe?.lineageCount ?? 0})`
-        ).toBe(true)
+            appFrames ?? 0,
+            `render loop resumed after the clock advance: the Pixi application ticker must deliver ≥3 frames in the 96ms probe window (seen: ${appFrames ?? 'no app ticker reachable'})`
+        ).toBeGreaterThanOrEqual(3)
     } finally {
         await page.evaluate(() => {
             const w = window as unknown as {
                 requestAnimationFrame: (cb: FrameRequestCallback) => number
                 __origRAF?: (cb: FrameRequestCallback) => number
                 __e2eQueuedFrames?: FrameRequestCallback[]
-                __e2eFrameProbe?: () => number
+                __e2eAppFrameProbe?: {
+                    ticker: E2EAppTicker
+                    listener: () => void
+                    holder: { count: number }
+                }
+            }
+            if (w.__e2eAppFrameProbe) {
+                w.__e2eAppFrameProbe.ticker.remove(
+                    w.__e2eAppFrameProbe.listener
+                )
+                delete w.__e2eAppFrameProbe
             }
             if (w.__origRAF) {
                 w.requestAnimationFrame = w.__origRAF
                 delete w.__origRAF
             }
             delete w.__e2eQueuedFrames
-            delete w.__e2eFrameProbe
         })
     }
 }
@@ -4052,6 +4070,92 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
         await advanceGameTime(page, 60_000)
         await expect(page.locator('#circuit-hacker-time')).toHaveText('04:00')
         await expect(shell.timerBar).toHaveAttribute('aria-valuenow', '80')
+    })
+
+    test('frame probe counts app-ticker frames: stopping only the app ticker fails it, restarting resumes it', async ({
+        page,
+    }) => {
+        await page.clock.install({ time: T0 })
+        await shell.goto()
+        await page.clock.pauseAt(PAUSE_AT)
+        await shell.start()
+        await shell.expectNoSheet()
+
+        const appTicker = (stop: boolean) =>
+            page.evaluate(stop => {
+                const w = window as unknown as {
+                    circuitHackerGame?: {
+                        getAppTicker?: () => E2EAppTicker | null
+                    }
+                }
+                const ticker = w.circuitHackerGame?.getAppTicker?.()
+                if (!ticker) {
+                    throw new Error('app ticker unreachable')
+                }
+                if (stop) {
+                    ticker.stop()
+                } else {
+                    ticker.start()
+                }
+                return ticker.started
+            }, stop)
+
+        // Positive control: the live app ticker delivers frames.
+        expect(await probeAppFrames(page)).toBeGreaterThanOrEqual(3)
+
+        // Negative control: stop ONLY the application ticker — the probe
+        // that gates every clock advance must now see zero app frames,
+        // even though generic rAF callbacks may keep flowing from Pixi's
+        // separate shared/system ticker (the false-pass source the old
+        // any-lineage probe had).
+        await expect(appTicker(true)).resolves.toBe(false)
+        try {
+            // Count RAW rAF executions over the same window: the shared
+            // ticker keeps its own loop alive independent of the app
+            // ticker, which is exactly what the old probe mistook for a
+            // live render loop.
+            await page.evaluate(() => {
+                const w = window as unknown as {
+                    __e2eRawFrameCount?: number
+                    __e2eOrigRAF?: (cb: FrameRequestCallback) => number
+                }
+                const orig = window.requestAnimationFrame.bind(window)
+                w.__e2eOrigRAF = orig
+                w.__e2eRawFrameCount = 0
+                window.requestAnimationFrame = cb =>
+                    orig(t => {
+                        w.__e2eRawFrameCount = (w.__e2eRawFrameCount ?? 0) + 1
+                        cb(t)
+                    })
+            })
+            await page.clock.runFor(96)
+            const rawFrames = await page.evaluate(() => {
+                const w = window as unknown as {
+                    __e2eRawFrameCount?: number
+                    __e2eOrigRAF?: (cb: FrameRequestCallback) => number
+                }
+                if (w.__e2eOrigRAF) {
+                    window.requestAnimationFrame = w.__e2eOrigRAF
+                    delete w.__e2eOrigRAF
+                }
+                const count = w.__e2eRawFrameCount ?? null
+                delete w.__e2eRawFrameCount
+                return count
+            })
+            expect(
+                rawFrames ?? 0,
+                'raw rAF callbacks keep flowing from the shared/system ticker while the app ticker is stopped'
+            ).toBeGreaterThanOrEqual(3)
+            expect(
+                await probeAppFrames(page),
+                'a stopped application ticker delivers no frames to the probe'
+            ).toBe(0)
+        } finally {
+            await expect(appTicker(false)).resolves.toBe(true)
+        }
+
+        // Restarting the app ticker resumes its frames.
+        expect(await probeAppFrames(page)).toBeGreaterThanOrEqual(3)
     })
 
     test('pointer mapping: a real click rotates exactly the clicked tile; board focus after Start', async ({
@@ -4229,10 +4333,12 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
             'a solved run submits the score exactly once'
         ).toHaveLength(1)
         // Observation interval AFTER settlement: hold the finished state
-        // for several fake seconds + a network drain — the count must
-        // STILL be exactly one, so a delayed duplicate would fail here.
+        // for several fake seconds, then keep observing in REAL time
+        // (networkidle would resolve instantly on an already-idle
+        // document and prove nothing) — the count must STILL be exactly
+        // one, so a delayed duplicate would fail here.
         await advanceGameTime(page, 5000)
-        await page.waitForLoadState('networkidle', { timeout: 10_000 })
+        await new Promise(resolve => setTimeout(resolve, 1000))
         expect(
             scorePosts,
             'no delayed duplicate save after settlement'
@@ -4337,7 +4443,7 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
         await expect(shell.resultsSaveStatus()).toHaveText('')
         await expect(shell.resultsRecord()).toHaveText('Previous best: —')
         // Observation barrier before the no-POST verdict: hold the result
-        // open for several fake seconds + a network drain — a DELAYED save
+        // open for several fake seconds + a real-time observation window — a DELAYED save
         // attempt would surface here.
         await expectNoScorePostAfterDrain(
             page,
@@ -4377,7 +4483,7 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
         // live region renders empty — an absent status renders nothing).
         await expect(shell.resultsSaveStatus()).toHaveText('')
         // Observation barrier before the no-POST verdict: hold the result
-        // open for several fake seconds + a network drain — a DELAYED save
+        // open for several fake seconds + a real-time observation window — a DELAYED save
         // attempt would surface here.
         await expectNoScorePostAfterDrain(
             page,
@@ -4389,18 +4495,43 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
         // 'No score yet', proof the timed-out run saved nothing — above
         // the public leaderboard's resolved state (the solved-run scenario
         // may already have saved entries; a failed fetch would render
-        // error + Retry instead).
+        // error + Retry instead). Wait for the Records-entry best refresh
+        // to SETTLE first: a failed refresh keeps the stale 'No score yet'
+        // text visible above its role="status" error + Retry, which the
+        // text assertion alone cannot see.
+        const bestSettled = page.waitForResponse(
+            response =>
+                response.url().includes('/api/scores/best') &&
+                response.request().method() === 'GET',
+            { timeout: 15_000 }
+        )
         await shell.openRecordsFromSheet()
+        await bestSettled
         await expect(shell.recordsBestValue()).toHaveText('No score yet', {
             timeout: 15000,
         })
         await expect(shell.sheet.locator('.std-sheet-note')).toHaveCount(0)
         await expect(
             shell.sheet
-                .getByText('No scores yet')
+                // Visible paragraph ONLY: the sr-only live region renders
+                // the same words, so an unscoped text locator strict-mode
+                // fails on the empty board.
+                .locator('p.std-help-content', { hasText: 'No scores yet' })
                 .or(shell.sheet.getByRole('term').first())
         ).toBeVisible({ timeout: 15000 })
-        await expect(shell.sheet.locator('[role="alert"]')).toHaveCount(0)
+        // No retryable error in either block: Records errors render as
+        // role="status" + a Retry button (never role="alert"), asserted
+        // here on the surface the sheet actually renders — after the
+        // best refresh settled above.
+        await expect(
+            shell.sheet.getByRole('button', { name: 'Retry', exact: true })
+        ).toHaveCount(0)
+        await expect(
+            shell.sheet.getByText('Could not load your best score.')
+        ).toHaveCount(0)
+        await expect(
+            shell.sheet.getByText('Could not load the leaderboard.')
+        ).toHaveCount(0)
         await shell.recordsBack()
         await shell.expectSheet("Time's up")
     })
@@ -4502,8 +4633,8 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
         // public leaderboard's SUCCESS state is resolved either way: the
         // solved-run scenario in this file may already have saved a real
         // circuit score (entries), or the board is still empty ('No
-        // scores yet') — a failed fetch renders the error + Retry
-        // ('[role="alert"]') instead, asserted absent below.
+        // scores yet') — a failed fetch renders a role="status" error +
+        // Retry instead, asserted absent below.
         await expect(
             shell.sheet.getByRole('link', {
                 name: 'Sign in to track your personal best',
@@ -4516,10 +4647,21 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
         await expect(shell.sheet.locator('.std-sheet-note')).toHaveCount(0)
         await expect(
             shell.sheet
-                .getByText('No scores yet')
+                // Visible paragraph ONLY: the sr-only live region renders
+                // the same words, so an unscoped text locator strict-mode
+                // fails on the empty board.
+                .locator('p.std-help-content', { hasText: 'No scores yet' })
                 .or(shell.sheet.getByRole('term').first())
         ).toBeVisible({ timeout: 15000 })
-        await expect(shell.sheet.locator('[role="alert"]')).toHaveCount(0)
+        // No retryable leaderboard error: it renders as role="status" +
+        // a Retry button (never role="alert") — assert that surface (the
+        // resolved-branch visibility above is the settle wait).
+        await expect(
+            shell.sheet.getByRole('button', { name: 'Retry', exact: true })
+        ).toHaveCount(0)
+        await expect(
+            shell.sheet.getByText('Could not load the leaderboard.')
+        ).toHaveCount(0)
         await shell.recordsBack()
         await shell.expectStartSheet()
     })
@@ -4553,8 +4695,18 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
 
         // Records from the Results sheet: the fresh user's best is a
         // resolved null — 'No score yet', proof the manual run saved
-        // nothing — above the public leaderboard's success state.
+        // nothing — above the public leaderboard's success state. As in
+        // the signed-in timeout scenario, wait for the Records-entry
+        // best refresh to settle before trusting the value: a failed
+        // refresh leaves the stale text above a role="status" error.
+        const bestSettled = page.waitForResponse(
+            response =>
+                response.url().includes('/api/scores/best') &&
+                response.request().method() === 'GET',
+            { timeout: 15_000 }
+        )
         await shell.openRecordsFromSheet()
+        await bestSettled
         await expect(shell.recordsBestValue()).toHaveText('No score yet', {
             timeout: 15000,
         })
@@ -4564,10 +4716,23 @@ test.describe('Standard game shell — Circuit Hacker (desktop 1280×800)', () =
         // error + Retry instead.
         await expect(
             shell.sheet
-                .getByText('No scores yet')
+                // Visible paragraph ONLY: the sr-only live region renders
+                // the same words, so an unscoped text locator strict-mode
+                // fails on the empty board.
+                .locator('p.std-help-content', { hasText: 'No scores yet' })
                 .or(shell.sheet.getByRole('term').first())
         ).toBeVisible({ timeout: 15000 })
-        await expect(shell.sheet.locator('[role="alert"]')).toHaveCount(0)
+        // No retryable error in either block (role="status" + Retry,
+        // never role="alert") — asserted after the best refresh settled.
+        await expect(
+            shell.sheet.getByRole('button', { name: 'Retry', exact: true })
+        ).toHaveCount(0)
+        await expect(
+            shell.sheet.getByText('Could not load your best score.')
+        ).toHaveCount(0)
+        await expect(
+            shell.sheet.getByText('Could not load the leaderboard.')
+        ).toHaveCount(0)
         await shell.recordsBack()
         await shell.expectSheet('Game over')
     })

@@ -658,6 +658,104 @@ describe('Score Service', () => {
             expect(global.fetch).toHaveBeenCalledTimes(1)
         })
 
+        it('delivers a stale success to onStaleSettled without rewards or callbacks', async () => {
+            global.fetch = vi.fn().mockResolvedValue({
+                ok: true,
+                json: () =>
+                    Promise.resolve({
+                        success: true,
+                        newAchievements: [{ id: 'x', name: 'X' }],
+                        challengeUpdates: {
+                            completedChallenges: [{ id: 'c' }],
+                            xpEarned: 10,
+                            levelUp: false,
+                        },
+                    }),
+            })
+
+            const onSuccess = vi.fn()
+            const onError = vi.fn()
+            const onStaleSettled = vi.fn()
+            mockWindow.showAchievementAward = vi.fn()
+            mockWindow.showChallengeComplete = vi.fn()
+
+            await saveGameScore(
+                GameID.TETRIS,
+                100,
+                onSuccess,
+                onError,
+                undefined,
+                {
+                    isStale: () => true,
+                    onStaleSettled,
+                }
+            )
+
+            expect(onStaleSettled).toHaveBeenCalledTimes(1)
+            expect(onStaleSettled).toHaveBeenCalledWith({
+                success: true,
+                result: expect.objectContaining({ success: true }),
+            })
+            expect(onSuccess).not.toHaveBeenCalled()
+            expect(onError).not.toHaveBeenCalled()
+            expect(mockWindow.showAchievementAward).not.toHaveBeenCalled()
+            expect(mockWindow.showChallengeComplete).not.toHaveBeenCalled()
+        })
+
+        it('delivers a stale failure to onStaleSettled with the transport result', async () => {
+            global.fetch = vi.fn().mockResolvedValue({
+                ok: false,
+                status: 500,
+                text: () => Promise.resolve('Server Error'),
+            })
+
+            const onError = vi.fn()
+            const onStaleSettled = vi.fn()
+            await saveGameScore(
+                GameID.TETRIS,
+                100,
+                undefined,
+                onError,
+                undefined,
+                {
+                    isStale: () => true,
+                    onStaleSettled,
+                }
+            )
+
+            expect(onStaleSettled).toHaveBeenCalledTimes(1)
+            expect(onStaleSettled).toHaveBeenCalledWith({
+                success: false,
+                result: expect.objectContaining({ success: false }),
+            })
+            expect(onError).not.toHaveBeenCalled()
+        })
+
+        it('does not call onStaleSettled when the run is not stale', async () => {
+            global.fetch = vi.fn().mockResolvedValue({
+                ok: true,
+                json: () =>
+                    Promise.resolve({ success: true, newAchievements: [] }),
+            })
+
+            const onSuccess = vi.fn()
+            const onStaleSettled = vi.fn()
+            await saveGameScore(
+                GameID.TETRIS,
+                100,
+                onSuccess,
+                undefined,
+                undefined,
+                {
+                    isStale: () => false,
+                    onStaleSettled,
+                }
+            )
+
+            expect(onSuccess).toHaveBeenCalled()
+            expect(onStaleSettled).not.toHaveBeenCalled()
+        })
+
         it('behaves normally when isStale returns false', async () => {
             global.fetch = vi.fn().mockResolvedValue({
                 ok: true,
@@ -731,6 +829,47 @@ describe('Score Service', () => {
 
             expect(mockWindow.showAchievementAward).toHaveBeenCalled()
             expect(isStaleCallCount).toBe(2)
+            expect(onError).not.toHaveBeenCalled()
+        })
+
+        it('delivers the catch-path stale settlement to onStaleSettled', async () => {
+            // Same stateful guard as above: not stale in the try block (the
+            // throwing toast is reached), stale in the catch block.
+            global.fetch = vi.fn().mockResolvedValue({
+                ok: true,
+                json: () =>
+                    Promise.resolve({
+                        success: true,
+                        newAchievements: [{ id: 'x', name: 'X' }],
+                    }),
+            })
+
+            mockWindow.showAchievementAward = vi.fn(() => {
+                throw new Error('achievement handler blew up')
+            })
+
+            let isStaleCallCount = 0
+            const isStale = () => {
+                isStaleCallCount++
+                return isStaleCallCount > 1
+            }
+
+            const onError = vi.fn()
+            const onStaleSettled = vi.fn()
+            await saveGameScore(
+                GameID.TETRIS,
+                100,
+                undefined,
+                onError,
+                undefined,
+                {
+                    isStale,
+                    onStaleSettled,
+                }
+            )
+
+            expect(onStaleSettled).toHaveBeenCalledTimes(1)
+            expect(onStaleSettled).toHaveBeenCalledWith({ success: false })
             expect(onError).not.toHaveBeenCalled()
         })
 

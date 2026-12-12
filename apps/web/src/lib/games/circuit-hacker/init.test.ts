@@ -103,7 +103,20 @@ function setupDom(): HTMLElement {
     return document.getElementById('game-canvas-container') as HTMLElement
 }
 
-/** Save mock that withholds the transport result until the test fires it. */
+interface DeferredSaveOptions {
+    isStale?: () => boolean
+    onStaleSettled?: (settled: {
+        success: boolean
+        result?: { success: boolean; code?: string }
+    }) => void
+}
+
+/**
+ * Save mock that withholds the transport result until the test fires it.
+ * Mirrors the REAL saveGameScore contract: when the run has gone stale by
+ * delivery time, `onSuccess`/`onError` are suppressed and the outcome is
+ * reported through `onStaleSettled` instead.
+ */
 function mockDeferredSave(): () => void {
     // Gate object: the deferred promise assigns the real deliverer before
     // the test can fire it (no non-null assertion needed at the call site).
@@ -112,11 +125,50 @@ function mockDeferredSave(): () => void {
         (
             _gameId: unknown,
             _score: unknown,
-            onSuccess: (result: { success: boolean }) => void
+            onSuccess: (result: { success: boolean }) => void,
+            _onError: unknown,
+            _gameData: unknown,
+            opts?: DeferredSaveOptions
         ) =>
             new Promise<void>(resolve => {
                 gate.deliver = () => {
-                    onSuccess({ success: true })
+                    if (opts?.isStale?.()) {
+                        opts.onStaleSettled?.({
+                            success: true,
+                            result: { success: true },
+                        })
+                    } else {
+                        onSuccess({ success: true })
+                    }
+                    resolve()
+                }
+            })
+    )
+    return () => gate.deliver()
+}
+
+/** Failure twin of mockDeferredSave: settles with a coded transport failure. */
+function mockDeferredSaveFailure(): () => void {
+    const gate: { deliver: () => void } = { deliver: () => {} }
+    saveGameScore.mockImplementationOnce(
+        (
+            _gameId: unknown,
+            _score: unknown,
+            _onSuccess: unknown,
+            onError: (error: string, result?: { code?: string }) => void,
+            _gameData: unknown,
+            opts?: DeferredSaveOptions
+        ) =>
+            new Promise<void>(resolve => {
+                gate.deliver = () => {
+                    if (opts?.isStale?.()) {
+                        opts.onStaleSettled?.({
+                            success: false,
+                            result: { success: false, code: 'UNAUTHENTICATED' },
+                        })
+                    } else {
+                        onError('not logged in', { code: 'UNAUTHENTICATED' })
+                    }
                     resolve()
                 }
             })
@@ -410,19 +462,54 @@ describe('initializeCircuitHackerGame', () => {
         const pendingOutcome = onEnd.mock.calls[0][1] as { runToken: number }
         const opts = saveGameScore.mock.calls[0][5] as {
             isStale: () => boolean
+            onStaleSettled: unknown
         }
 
         // A new run starts before the save settles: the old run's rewards
-        // are isStale-suppressed, and the late status update is still
-        // delivered — carrying the OLD run token for the page to filter.
+        // are isStale-suppressed (the faithful mock routes the outcome
+        // through onStaleSettled, exactly like the real saveGameScore),
+        // and the late status update is still delivered — carrying the
+        // OLD run token for the page to filter.
         await handle.start('easy')
         expect(opts.isStale()).toBe(true)
+        expect(opts.onStaleSettled).toBeTypeOf('function')
         deliverSuccess()
 
         const lastCall = onEnd.mock.calls[onEnd.mock.calls.length - 1]
         expect(lastCall[1]).toEqual({
             title: 'CIRCUIT POWERED!',
             saveStatus: 'saved',
+            runToken: pendingOutcome.runToken,
+        })
+        handle.cleanup()
+    })
+
+    it('delivers a stale failed save as unconfirmed with its code (old run token)', async () => {
+        const deliverFailure = mockDeferredSaveFailure()
+        const onEnd = vi.fn()
+        const container = setupDom()
+        const handle = await initializeCircuitHackerGame(container, {
+            onTimeUpdate: vi.fn(),
+            onRotation: vi.fn(),
+            onStart: vi.fn(),
+            onEnd,
+        })
+        await handle.start('easy')
+        solveGameForTest(handle.getGame()!)
+        await vi.runAllTimersAsync()
+
+        const pendingOutcome = onEnd.mock.calls[0][1] as { runToken: number }
+
+        // New run starts; the old save then fails: rewards/callbacks stay
+        // suppressed, but the records lifecycle still learns the outcome.
+        await handle.start('easy')
+        deliverFailure()
+
+        const lastCall = onEnd.mock.calls[onEnd.mock.calls.length - 1]
+        expect(lastCall[1]).toEqual({
+            title: 'CIRCUIT POWERED!',
+            saveStatus: 'unconfirmed',
+            saveCode: 'UNAUTHENTICATED',
             runToken: pendingOutcome.runToken,
         })
         handle.cleanup()
