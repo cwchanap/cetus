@@ -1973,37 +1973,81 @@ test.describe('Ice Slide', () => {
 })
 
 test.describe('Mine Grid', () => {
-    test('starts on Easy and exercises flag then reveal', async ({ page }) => {
+    test('starts on Easy and exercises flag, reveal, and the run end', async ({
+        page,
+    }) => {
         await page.goto('/mine-grid')
         await expect(page.locator('#mine-grid-board')).toBeVisible()
 
-        await page.locator('#easy-btn').click()
-        await expect(page.locator('#difficulty')).toHaveText(/Easy/i)
-        await startGameWhenReady(page)
+        // The standard shell gates the run behind the mandatory Start
+        // sheet; difficulty is its segmented option (HPA-1293). The radio
+        // itself rides visually hidden inside its segment label, so the
+        // click goes through the visible label like a real user's.
+        const easy = page.getByRole('radio', { name: 'Easy' })
+        await expect(easy).toBeEnabled({ timeout: 15000 })
+        await page.getByText('Easy · 8×8').click()
+        await expect(easy).toBeChecked()
+        // The preset swap is visible in the HUD denominators
+        // (Easy = 8×8, 8 mines, 56 safe cells).
+        await expect(page.locator('#mine-grid-flags')).toHaveText('0/8')
+        await expect(page.locator('#mine-grid-safe')).toHaveText('0/56')
 
-        await page.locator('#flag-mode-btn').click()
-        const firstHidden = page
+        const start = page.locator('#start-btn')
+        await expect(start).toBeEnabled()
+        await start.click()
+        await expect(
+            page.locator('dialog[data-game-sheet]')
+        ).not.toHaveJSProperty('open', true)
+
+        // Dock (touch AND desktop): flag one cell, then switch back to
+        // Reveal; right-click would flag regardless of the mode.
+        await page.getByRole('button', { name: 'Flag', exact: true }).click()
+        await page
             .locator('#mine-grid-board .mine-grid-cell[data-state="hidden"]')
             .first()
-        await firstHidden.click()
+            .click()
         await expect(
             page.locator(
                 '#mine-grid-board .mine-grid-cell[data-state="flagged"]'
             )
         ).toHaveCount(1)
 
-        await page.locator('#reveal-mode-btn').click()
-        await page
-            .locator('#mine-grid-board .mine-grid-cell[data-state="hidden"]')
-            .first()
-            .click()
-
-        await page.locator('#reset-btn').click()
-        await expect(
-            page.locator(
+        await page.getByRole('button', { name: 'Reveal', exact: true }).click()
+        // Reveal until the run ends: a detonation or the full clear both
+        // open the mandatory Results sheet (no reset tool on the shell).
+        const results = page.locator('dialog[data-sheet="results"]')
+        for (let click = 0; click < 56; click++) {
+            if (await results.isVisible()) {
+                break
+            }
+            const hidden = page.locator(
                 '#mine-grid-board .mine-grid-cell[data-state="hidden"]'
             )
-        ).toHaveCount(64)
+            if ((await hidden.count()) === 0) {
+                break
+            }
+            await hidden.first().click()
+            // A detonating/clearing click ends the run in the model
+            // synchronously, but the Results dialog opens in a later
+            // React render — sampling visibility alone can miss that
+            // window and click again under the opening modal. Stop on
+            // the terminal state instead; the awaited visibility check
+            // below then waits for the dialog itself.
+            const isGameOver = await page.evaluate(() => {
+                const handle = (
+                    window as unknown as {
+                        mineGridGame?: {
+                            getState?: () => { isGameOver?: boolean }
+                        }
+                    }
+                ).mineGridGame
+                return handle?.getState?.().isGameOver === true
+            })
+            if (isGameOver) {
+                break
+            }
+        }
+        await expect(results).toBeVisible()
     })
 })
 

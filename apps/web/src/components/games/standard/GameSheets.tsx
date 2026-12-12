@@ -143,6 +143,65 @@ export function StartSheet(props: StartSheetProps): JSX.Element {
   )
 }
 
+export interface SegmentedOptionProps<T extends string> {
+  /** Fieldset legend / group accessible name (e.g. "Difficulty"). */
+  label: string
+  /** Radio group name. */
+  name: string
+  /** One entry per tier; the label is the radio's accessible name
+   * (e.g. "Easy · 8×8"). */
+  options: { value: T; label: string }[]
+  value: T
+  onChange(value: T): void
+  disabled?: boolean
+}
+
+/**
+ * The Start sheet's at-most-one option as a segmented control (HPA-1293,
+ * mockup .seg3): native radios in a fieldset/legend — accessible and
+ * keyboard-ready with no custom roving tabindex. Fully controlled: the
+ * checked segment follows `value` until the parent commits the change.
+ * Circuit Hacker reuses it for its difficulty next.
+ */
+export function SegmentedOption<T extends string>(
+  props: SegmentedOptionProps<T>
+): JSX.Element {
+  return (
+    <fieldset className="std-seg" disabled={props.disabled}>
+      <legend className="std-label">{props.label}</legend>
+      <div className="std-seg-row">
+        {props.options.map(option => {
+          const checked = option.value === props.value
+          return (
+            <label
+              key={option.value}
+              className="std-seg-item"
+              data-checked={checked || undefined}
+            >
+              <input
+                type="radio"
+                name={props.name}
+                value={option.value}
+                checked={checked}
+                disabled={props.disabled}
+                onChange={() => {
+                  // Synthetic events reach a disabled radio's handler; a
+                  // real user cannot (fieldset disabled).
+                  if (props.disabled) {
+                    return
+                  }
+                  props.onChange(option.value)
+                }}
+              />
+              <span>{option.label}</span>
+            </label>
+          )
+        })}
+      </div>
+    </fieldset>
+  )
+}
+
 export interface PauseSheetProps {
   /** Pass-through: the node the island passes to GameSheet's heading. */
   title?: ReactNode
@@ -504,6 +563,8 @@ export interface RecordsSheetProps {
   /** Private best data; null for guests (the endpoint needs a session). */
   best: UseRemoteDataResult<BestScoreResponse> | null
   leaderboard: UseRemoteDataResult<GameLeaderboardResponse>
+  /** Prominent note above the content (e.g. a nonpausable-game warning). */
+  note?: ReactNode
   onBack(): void
   signInHref?: string
 }
@@ -531,7 +592,14 @@ function bestLabel(best: UseRemoteDataResult<BestScoreResponse>): string {
  * with its error; Retry re-runs the hook's own refresh.
  */
 export function RecordsSheet(props: RecordsSheetProps): JSX.Element {
-  const { signedIn, best, leaderboard, onBack, signInHref = '/login' } = props
+  const {
+    signedIn,
+    best,
+    leaderboard,
+    note,
+    onBack,
+    signInHref = '/login',
+  } = props
   const entries = leaderboard.data?.leaderboard ?? []
 
   // Persistent polite live region for loading/completion: focus stays
@@ -557,6 +625,7 @@ export function RecordsSheet(props: RecordsSheetProps): JSX.Element {
 
   return (
     <div className="std-sheet-body">
+      {note !== undefined && <div className="std-sheet-note">{note}</div>}
       <div className="sr-only" role="status" aria-live="polite">
         {statusParts.join(' ')}
       </div>

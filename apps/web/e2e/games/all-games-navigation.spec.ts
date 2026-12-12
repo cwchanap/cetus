@@ -19,7 +19,7 @@ const FIELD_PLATE_GAMES = new Set([
 
 // Standard shell pilots render the GameBar: no "Home" nav link — the CETUS
 // wordmark is the way home (href="/").
-const SHELL_GAMES = new Set(['snake'])
+const SHELL_GAMES = new Set(['snake', 'mine_grid'])
 
 test.describe('Game catalog navigation', () => {
     test('every specimen card on the homepage navigates to its game page', async ({
@@ -50,10 +50,10 @@ test.describe('Game catalog navigation', () => {
         // Same 23-navigation loop as the specimen-card test above.
         test.slow()
         for (const game of NAV_TARGETS) {
-            // Snake: install the fake clock BEFORE loading the page and
-            // pause it below before Start, so the just-started run
-            // cannot reach the wall (and open the mandatory Results
-            // sheet over the CETUS link) while this test is delayed.
+            // Standard-shell games: install the fake clock BEFORE loading
+            // the page and pause it below before Start, so the just-started
+            // run cannot end (and open the mandatory Results sheet over the
+            // CETUS link) while this test is delayed.
             if (SHELL_GAMES.has(game.id)) {
                 await page.clock.install()
             }

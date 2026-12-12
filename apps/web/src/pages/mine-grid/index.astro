@@ -1,32 +1,37 @@
 ---
 import AppLayout from '@/layouts/AppLayout.astro'
 import MineGridScreen from '@/components/islands/games/MineGridScreen'
+import GameBar from '@/components/ui/GameBar.astro'
+
+const user = Astro.locals.user
 ---
 
 <AppLayout
   title="Mine Grid - Cetus Minigames"
   description="Scan the field, flag hidden mines, and reveal every safe cell"
-  navigation={[
-    { href: '/', label: 'Home' },
-    { href: '#', label: 'Mine Grid' },
-  ]}
   includeFooter={false}
+  rewardModal
 >
-  <MineGridScreen client:load />
+  <Fragment slot="header">
+    <GameBar />
+  </Fragment>
+  <MineGridScreen client:load signedIn={Boolean(user)} />
 </AppLayout>
 
 <style is:global>
-  /* Selected difficulty/mode buttons mirror the React Button `primary`
-     variant from @cetus/ui (the pre-port Button.astro contract).
-     `aria-pressed` is the single trigger for both a11y state and styling,
-     so initFramework only toggles the attribute — no class swapping.
-     `hover-glow-cyan` is a global class on the buttons themselves.
-     The buttons are rendered by the MineGridScreen island, so these
-     selectors must stay global (HPA-393 island migration). */
-  @reference "../../styles/global.css";
-  .mine-grid-difficulty[aria-pressed='true'],
-  .mine-grid-mode[aria-pressed='true'] {
-    @apply border-0 bg-gradient-to-r from-[var(--cetus-btn-from)] to-[var(--cetus-btn-to)] text-white shadow-lg shadow-cetus-accent-2/25 hover:from-cetus-accent hover:to-cetus-accent-2;
+  /* Board grid sizing (HPA-1293): the shell's square host sizes the board;
+     the renderer fills #mine-grid-board with per-tier 1fr rows/columns.
+     Gaps and cell typography are container-relative so 8×8, 10×10 and
+     12×12 cells all fit the square board at 390px — never overflowing or
+     clipped. The island renders this element; these selectors stay global
+     (island-owned dynamic DOM). */
+  .mine-grid-board {
+    width: 100%;
+    height: 100%;
+    display: grid;
+    container-type: size;
+    /* Mockup gap: 12×12 still leaves ~27px cells at 390px. */
+    gap: 3px;
   }
 
   /* Cell visual states keyed by `data-state` (set by MineGridRenderer).
@@ -38,7 +43,9 @@ import MineGridScreen from '@/components/islands/games/MineGridScreen'
     justify-content: center;
     border-radius: 0.25rem;
     font-weight: 700;
-    font-size: 0.9rem;
+    /* Container-relative: readable numbers on an 8×8 desktop board,
+       still inside a 12×12 cell at 390px. */
+    font-size: clamp(10px, 4cqi, 20px);
     line-height: 1;
     transition:
       background-color 0.15s ease,

@@ -1,65 +1,43 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   createBaseGameSession,
   useGameSession,
   type GameSession,
-  type GameSessionSnapshot,
 } from '@cetus/app-core'
-import { Badge, Button, Card } from '@cetus/ui'
-import type { BaseGameState } from '@cetus/games'
+import { GameID } from '@cetus/shared/games'
 import {
   MINE_GRID_PRESETS,
   type MineGridDifficulty,
-  type MineGridState,
   type MineGridStats,
 } from '@cetus/games/mine-grid/types'
-import { GameScreen } from '@/components/games/GameScreen'
+import { cn } from '@/lib/utils'
+import { GameSheet } from '@/components/games/standard/GameSheet'
+import {
+  HELP_SHEET_DEFAULT_TITLE,
+  HelpSheet,
+  RecordLine,
+  RecordsSheet,
+  ResultsSheet,
+  SaveStatusLine,
+  SegmentedOption,
+  StartSheet,
+  type HelpSection,
+} from '@/components/games/standard/GameSheets'
+import { StandardGameShell } from '@/components/games/standard/StandardGameShell'
+import { useGameSheets } from '@/components/games/standard/useGameSheets'
+import { useRunRecords } from '@/components/games/standard/useRunRecords'
+import {
+  createMineGridProjector,
+  IDLE_MINE_GRID_SNAPSHOT,
+  type MineGridProjected,
+} from '@/lib/games/mine-grid/projector'
 import type { MineGridInitResult } from '@/lib/games/mine-grid/initFramework'
-
-interface MineGridProjected {
-  difficulty: MineGridDifficulty
-  flagsPlaced: number
-  revealedSafeCells: number
-}
 
 type WindowWithMineGridGame = Window & {
   mineGridGame?: MineGridInitResult
 }
 
-const INITIAL_TIME = 300
-
-/** Stable null-session default so SSR markup matches the legacy route. */
-const IDLE_MINE_GRID_SNAPSHOT: GameSessionSnapshot<MineGridProjected> = {
-  status: 'idle',
-  score: 0,
-  timeRemaining: INITIAL_TIME,
-  projected: { difficulty: 'medium', flagsPlaced: 0, revealedSafeCells: 0 },
-  result: null,
-}
-
-/**
- * Project the Mine Grid HUD fields with a stable reference for unchanged
- * values — the session adapter requires it to keep `useSyncExternalStore`
- * from notifying on every fresh `getState()` object.
- */
-function createMineGridProjector() {
-  let cached: MineGridProjected = IDLE_MINE_GRID_SNAPSHOT.projected
-  return (state: BaseGameState): MineGridProjected => {
-    const mineGridState = state as MineGridState
-    if (
-      cached.difficulty !== mineGridState.difficulty ||
-      cached.flagsPlaced !== mineGridState.flagsPlaced ||
-      cached.revealedSafeCells !== mineGridState.revealedSafeCells
-    ) {
-      cached = {
-        difficulty: mineGridState.difficulty,
-        flagsPlaced: mineGridState.flagsPlaced,
-        revealedSafeCells: mineGridState.revealedSafeCells,
-      }
-    }
-    return cached
-  }
-}
+type ActionMode = 'reveal' | 'flag'
 
 function capitalize(value: string): string {
   return value.charAt(0).toUpperCase() + value.slice(1)
@@ -71,6 +49,7 @@ function formatTime(seconds: number): string {
     .padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}`
 }
 
+// Outcome heading mapping preserved from the legacy island (Results).
 function getOutcomeLabel(result: MineGridStats['result']): string {
   switch (result) {
     case 'cleared':
@@ -84,37 +63,122 @@ function getOutcomeLabel(result: MineGridStats['result']): string {
   }
 }
 
-function getOutcomeTitle(result: MineGridStats['result']): string {
-  switch (result) {
-    case 'cleared':
-      return 'GRID CLEARED!'
-    case 'mine':
-      return 'MINE DETONATED'
-    case 'timeout':
-      return 'TIMEOUT'
-    default:
-      return 'GAME OVER!'
-  }
-}
+// Start-sheet option labels carry the preset board size (HPA-1293 spec
+// table: Difficulty: Easy / Medium / Hard).
+const DIFFICULTY_OPTIONS: {
+  value: MineGridDifficulty
+  label: string
+}[] = (['easy', 'medium', 'hard'] as const).map(difficulty => ({
+  value: difficulty,
+  label: `${capitalize(difficulty)} · ${MINE_GRID_PRESETS[difficulty].rows}×${MINE_GRID_PRESETS[difficulty].cols}`,
+}))
+
+const MINE_GRID_RULES = [
+  'Reveal every safe cell before time runs out',
+  'Numbers count the mines touching that cell',
+  'Flag a mine with right-click or Flag mode',
+]
+
+// The real scoring rule from the model (calculateMineGridScore): only a
+// cleared field scores; correct flags add, incorrect flags cost.
+const MINE_GRID_HELP_SECTIONS: HelpSection[] = [
+  {
+    title: 'Rules',
+    content: (
+      <ul className="std-rules">
+        <li>
+          <span className="std-rule-no">01</span>
+          <span>Reveal every safe cell before the preset time runs out</span>
+        </li>
+        <li>
+          <span className="std-rule-no">02</span>
+          <span>
+            Numbers count the mines touching that cell — use them to locate the
+            rest
+          </span>
+        </li>
+        <li>
+          <span className="std-rule-no">03</span>
+          <span>
+            Flag suspected mines with Flag mode or right-click; a detonated mine
+            or the timeout ends the run
+          </span>
+        </li>
+      </ul>
+    ),
+  },
+  {
+    title: 'Scoring',
+    content: (
+      <p>
+        Only a cleared field scores: each safe cell is worth 10 points, each
+        correctly flagged mine 50, and every second left on the clock a 5-point
+        bonus — each incorrect flag action costs 100 points.
+      </p>
+    ),
+  },
+  {
+    title: 'Controls',
+    content: (
+      <p>
+        Cell clicks follow the selected dock mode (Reveal or Flag — the Flag
+        button only selects Flag mode) · Right-click always flags · Pick the
+        difficulty on the Start sheet.
+      </p>
+    ),
+  },
+]
+
+// Mockup dock segments (Reveal highlighted while selected); rendered on
+// touch AND desktop for Mine Grid.
+const dockButtonClasses = (pressed: boolean) =>
+  cn(
+    'h-12 min-w-0 flex-1 select-none rounded-lg border font-medium transition-colors',
+    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cetus-accent/60',
+    'disabled:pointer-events-none disabled:opacity-50',
+    pressed
+      ? 'border-cetus-accent bg-cetus-accent/10 text-cetus-accent'
+      : 'border-cetus-hairline bg-cetus-surface text-cetus-ink-muted'
+  )
 
 /**
- * Mine Grid route island (HPA-393 Stage 2). React owns the HUD, shared
- * buttons and overlay via `useGameSession`; the effect imports the browser
- * initializer, mounts it on the board ref and publishes
- * `window.mineGridGame`. The difficulty/mode selectors stay initializer-
- * wired custom controls (HPA-393 recipe: bespoke interactive controls are
- * not shared chrome) — the island renders their exact legacy markup and
- * the `aria-pressed`/disabled state keeps being managed by the
- * initializer. Teardown disposes the session, runs the initializer
- * cleanup (cell listeners, selectors, unload warning, renderer) once and
- * clears the debug handle only if it still points at this instance.
+ * Mine Grid route island on the standard game shell (HPA-1293). React owns
+ * the HUD, sheets and Reveal/Flag dock via `useGameSession` +
+ * `useGameSheets` (pausable false — Help/Records never pause; time keeps
+ * running); the effect imports the browser initializer, mounts it on the
+ * shell's board host and publishes `window.mineGridGame`. Difficulty is
+ * the Start sheet's segmented option (selectDifficulty while idle); the
+ * dock switches the action mode while running. Right-click always flags
+ * (initializer). No Pause tool and no End run tool — the game is
+ * nonpausable. Teardown disposes the session, runs the initializer cleanup
+ * once and clears the debug handle only if it still points at this
+ * instance.
  */
-export default function MineGridScreen() {
+export default function MineGridScreen({ signedIn }: { signedIn: boolean }) {
   const boardRef = useRef<HTMLDivElement>(null)
+  const initRef = useRef<MineGridInitResult | null>(null)
   const [session, setSession] = useState<GameSession<MineGridProjected> | null>(
     null
   )
-  const { snapshot, actions } = useGameSession(session, IDLE_MINE_GRID_SNAPSHOT)
+  const [initError, setInitError] = useState(false)
+  // Start-sheet error for a thrown actions.start() (retryable in place).
+  const [startError, setStartError] = useState(false)
+  // Re-running the mount effect re-runs initialization (Retry).
+  const [initAttempt, setInitAttempt] = useState(0)
+  const [actionMode, setActionMode] = useState<ActionMode>('reveal')
+  const { snapshot, actions, capabilities } = useGameSession(
+    session,
+    IDLE_MINE_GRID_SNAPSHOT
+  )
+
+  // The initializer restores Reveal internally on every fresh idle
+  // state-change; this effect is the backstop for idle transitions
+  // initiated elsewhere (e.g. debug-handle restarts).
+  useEffect(() => {
+    if (snapshot.status === 'idle') {
+      setActionMode('reveal')
+    }
+  }, [snapshot.status])
 
   useEffect(() => {
     let disposed = false
@@ -126,256 +190,405 @@ export default function MineGridScreen() {
       if (!container) {
         return
       }
-      const { initMineGridGameFramework } =
-        await import('@/lib/games/mine-grid/initFramework')
-      if (disposed) {
-        return
+      try {
+        const { initMineGridGameFramework } =
+          await import('@/lib/games/mine-grid/initFramework')
+        if (disposed) {
+          return
+        }
+        const result = await initMineGridGameFramework(container)
+        if (disposed) {
+          result?.cleanup()
+          return
+        }
+        if (!result) {
+          // Fatal renderer failure — surfaced through the Start sheet.
+          setInitError(true)
+          return
+        }
+        init = result
+        initRef.current = result
+        createdSession = createBaseGameSession(
+          result.game,
+          createMineGridProjector()
+        )
+        // E2E accessor (documented on MineGridInitResult): the session
+        // adapter owns the finished result, so the read-only getter is
+        // attached here, from the session this island created. Shallow
+        // copy: a debug caller must not mutate what the app reads.
+        result.getResult = () => {
+          const finished = createdSession?.getCachedSnapshot().result ?? null
+          return finished ? { ...finished } : null
+        }
+        ;(window as WindowWithMineGridGame).mineGridGame = result
+        setSession(createdSession)
+      } catch {
+        if (!disposed) {
+          setInitError(true)
+        }
       }
-      const result = await initMineGridGameFramework(container)
-      if (disposed) {
-        result?.cleanup()
-        return
-      }
-      if (!result) {
-        return
-      }
-      init = result
-      createdSession = createBaseGameSession(
-        result.game,
-        createMineGridProjector()
-      )
-      ;(window as WindowWithMineGridGame).mineGridGame = result
-      setSession(createdSession)
     }
     void mount()
 
     return () => {
       disposed = true
       createdSession?.dispose()
+      initRef.current = null
       init?.cleanup()
       const debugHandle = (window as WindowWithMineGridGame).mineGridGame
       if (debugHandle === init) {
         delete (window as WindowWithMineGridGame).mineGridGame
       }
     }
-  }, [])
+  }, [initAttempt])
 
-  const running = snapshot.status === 'running' || snapshot.status === 'paused'
-  // BaseGame.start() clears a completed run itself, so a single start
-  // covers both first run and post-game-over restart (legacy behavior).
-  const startRun = () => {
-    actions.start()
+  const { state: sheetState, send } = useGameSheets({
+    status: snapshot.status,
+    // Mine Grid never pauses implicitly (nonpausable); Help/Records stay
+    // open over live time.
+    pausable: capabilities.pausable,
+    pause: () => actions.pause(),
+    resume: () => actions.resume(),
+  })
+
+  const {
+    best,
+    leaderboard,
+    startBest,
+    captureBaseline,
+    recordDisplay,
+    trackPendingSave,
+  } = useRunRecords({
+    gameId: GameID.MINE_GRID,
+    signedIn,
+    recordsOpen: sheetState.sheet === 'records',
+    result: snapshot.result,
+    phase: snapshot.status,
+    game: initRef.current?.game ?? null,
+  })
+
+  // Start and Retry share one sequence — captureBaseline → reset → start
+  // → `started`. The reset is UNCONDITIONAL: a thrown start can leave a
+  // half-started run (BaseGame marks it active before the step that
+  // throws — e.g. the timer start — and the failure may emit no event, so
+  // the session's cached snapshot still reports idle and cannot be
+  // probed); reset() on an already-idle game is a harmless no-op (it
+  // recreates the initial state and re-emits idle). Retry and the initial
+  // start share one catch, so a throwing reset cannot escape before the
+  // error is set — the sheet keeps its actionable Retry.
+  const handleStart = () => {
+    // The hook snapshots the pre-run best from its freshness verdict;
+    // the value is computed here, BEFORE the run begins.
+    captureBaseline()
+    try {
+      actions.reset()
+      actions.start()
+    } catch {
+      // A start that threw after partially activating the game must not
+      // reconcile as running and close the sheet behind a broken run.
+      // Reset best-effort; the next attempt's leading reset remains the
+      // recovery path even when this reset also throws.
+      try {
+        actions.reset()
+      } catch {
+        // Best-effort only — the next attempt leads with reset.
+      }
+      setStartError(true)
+      return
+    }
+    setStartError(false)
+    send({ type: 'started' })
   }
-  // One reset only: onGameReset emits state-change, so the initializer's
-  // derived control sync re-renders the fresh board and restores Reveal
-  // mode/difficulty while the session adapter refreshes to idle.
-  const resetRun = () => {
+  const openRecords = () => {
+    send({ type: 'openRecords' })
+  }
+  // Play again (Results): reset to the Start sheet — never a silent
+  // auto-start. Mode returns to Reveal; the selected difficulty tier is
+  // retained (the game keeps its preset through reset).
+  const handlePlayAgain = () => {
+    setActionMode('reveal')
+    trackPendingSave()
     actions.reset()
+    send({ type: 'playAgain' })
+  }
+  // Idle-only preset swap through the explicit handle: newGame() resets
+  // through reset() → onGameReset → emitStateChange, so the projector
+  // re-derives the difficulty (HUD denominators + timer fraction follow).
+  // The handle rejects live runs; the idle guard keeps an eager
+  // fireEvent-style call a no-op too.
+  const selectDifficulty = (difficulty: MineGridDifficulty) => {
+    if (snapshot.status !== 'idle') {
+      return
+    }
+    if (initRef.current?.selectDifficulty(difficulty)) {
+      setActionMode('reveal')
+    }
+  }
+  const switchActionMode = (mode: ActionMode) => {
+    // The dock is disabled unless running and unobscured; guard the
+    // handle explicitly anyway so fireEvent-style clicks on a disabled
+    // button stay a no-op (and a pre-init click cannot desync React from
+    // the initializer's Reveal default).
+    if (!initRef.current || snapshot.status !== 'running') {
+      return
+    }
+    initRef.current.setActionMode(mode)
+    setActionMode(mode)
+  }
+  const retryInit = () => {
+    setInitError(false)
+    setInitAttempt(attempt => attempt + 1)
   }
 
-  const resultStats = snapshot.result?.stats as MineGridStats | undefined
-  const overlayTitle = resultStats
-    ? getOutcomeTitle(resultStats.result)
-    : 'Game Over'
+  const running = snapshot.status === 'running'
+  const sheet = sheetState.sheet
+  // HUD denominators and the timer fraction always derive from the
+  // projected difficulty — the projector's word is the selected preset.
   const preset = MINE_GRID_PRESETS[snapshot.projected.difficulty]
+  const resultStats = snapshot.result?.stats as MineGridStats | undefined
+  const outcomeLabel = resultStats
+    ? getOutcomeLabel(resultStats.result)
+    : 'Game Over'
+  const dockDisabled = !(running && sheet === null)
+
+  // With no active sheet the dialog stays mounted (open={false}) for close
+  // and focus handling, but renders no sheet content and no title.
+  let sheetTitle: ReactNode = null
+  let sheetContent: ReactNode = null
+  if (sheet !== null) {
+    switch (sheet) {
+      case 'start':
+        sheetTitle = 'Mine Grid'
+        sheetContent = (
+          <StartSheet
+            gameTitle="Mine Grid"
+            rules={MINE_GRID_RULES}
+            // Freshness-checked by the hook: known value or '—'.
+            best={startBest === null ? '—' : String(startBest)}
+            option={
+              <SegmentedOption
+                label="Difficulty"
+                name="mine-grid-difficulty"
+                options={DIFFICULTY_OPTIONS}
+                value={snapshot.projected.difficulty}
+                onChange={selectDifficulty}
+                disabled={session === null || snapshot.status !== 'idle'}
+              />
+            }
+            onStart={handleStart}
+            startDisabled={session === null}
+            onHelp={() => send({ type: 'openHelp' })}
+            onRecords={openRecords}
+            error={
+              initError ? (
+                <>
+                  Could not load the game.{' '}
+                  <button type="button" onClick={retryInit}>
+                    Retry
+                  </button>
+                </>
+              ) : startError ? (
+                <>
+                  Could not start the run.{' '}
+                  <button type="button" onClick={handleStart}>
+                    Retry
+                  </button>
+                </>
+              ) : undefined
+            }
+          />
+        )
+        break
+      case 'help':
+        sheetTitle = HELP_SHEET_DEFAULT_TITLE
+        sheetContent = (
+          <HelpSheet
+            // Nonpausable: time keeps running while the sheet is open.
+            note="Time keeps running while this sheet is open."
+            sections={MINE_GRID_HELP_SECTIONS}
+            onBack={() => send({ type: 'back' })}
+          />
+        )
+        break
+      case 'records':
+        sheetTitle = 'Records'
+        sheetContent = (
+          <RecordsSheet
+            signedIn={signedIn}
+            best={signedIn ? best : null}
+            leaderboard={leaderboard}
+            // Nonpausable: the clock keeps going behind the sheet — warn
+            // only while a run is actually live (Records also opens from
+            // Start/Results where it is not).
+            note={
+              running
+                ? 'Time keeps running while this sheet is open.'
+                : undefined
+            }
+            onBack={() => send({ type: 'back' })}
+          />
+        )
+        break
+      case 'results':
+        sheetTitle = outcomeLabel
+        sheetContent = (
+          <ResultsSheet
+            outcome={outcomeLabel}
+            score={snapshot.result?.score ?? snapshot.score}
+            stats={[
+              {
+                label: 'Safe cells',
+                value: snapshot.projected.revealedSafeCells,
+              },
+              {
+                label: 'Correct flags',
+                value: snapshot.projected.correctFlags,
+              },
+              {
+                label: 'Time left',
+                value: formatTime(Math.ceil(snapshot.timeRemaining)),
+              },
+            ]}
+            // The pre-run baseline only — a post-submit best refresh or a
+            // stale-mark error never changes this line.
+            record={
+              <RecordLine
+                display={recordDisplay(snapshot.result)}
+                score={snapshot.result?.score ?? snapshot.score}
+              />
+            }
+            saveStatus={
+              <SaveStatusLine
+                status={snapshot.result?.saveStatus}
+                code={snapshot.result?.saveCode}
+                signedIn={signedIn}
+              />
+            }
+            onPlayAgain={handlePlayAgain}
+            onRecords={openRecords}
+          />
+        )
+        break
+      case 'pause':
+        // Unreachable for a nonpausable game; a typed no-op keeps the
+        // switch exhaustive without rendering a Pause tool.
+        sheetContent = null
+        break
+    }
+  }
 
   return (
-    <GameScreen
-      gameId="mine-grid"
+    <StandardGameShell
+      gameId={GameID.MINE_GRID}
       title="Mine Grid"
-      description="Scan the field, flag hidden mines, and reveal every safe cell"
-      icon="💣"
-      board={
-        <div className="w-[min(560px,calc(100vw-2rem))]">
-          <div
-            ref={boardRef}
-            id="mine-grid-container"
-            className="w-full max-w-[560px] aspect-square"
+      phase={snapshot.status}
+      tools={
+        <>
+          {/* Rendered in every phase; the modal makes it inert while a
+              sheet is open, so no phase guard is needed. */}
+          <button
+            type="button"
+            aria-label="How to play"
+            onClick={() => send({ type: 'openHelp' })}
           >
-            <div
-              id="mine-grid-board"
-              className="grid w-full h-full gap-1"
-              role="grid"
-              aria-label="Mine Grid board"
-            />
-          </div>
-        </div>
-      }
-      statsProps={{
-        score: snapshot.score,
-        time: snapshot.timeRemaining,
-        initialTime: INITIAL_TIME,
-        children: (
-          <>
-            <Badge variant="outline" className="px-4 py-2">
-              <span className="font-mono">
-                Difficulty:{' '}
-                <span id="difficulty">
-                  {capitalize(snapshot.projected.difficulty)}
-                </span>
-              </span>
-            </Badge>
-            <Badge variant="outline" className="px-4 py-2">
-              <span className="font-mono">
-                Flags: <span id="flags">{snapshot.projected.flagsPlaced}</span>
-              </span>
-            </Badge>
-            <Badge variant="outline" className="px-4 py-2">
-              <span className="font-mono">
-                Safe:{' '}
-                <span id="safe-progress">
-                  {snapshot.projected.revealedSafeCells} /{' '}
-                  {preset.rows * preset.cols - preset.mines}
-                </span>
-              </span>
-            </Badge>
-          </>
-        ),
-      }}
-      controlsProps={{
-        showPause: false,
-        showEnd: false,
-        running,
-        onStart: startRun,
-        onReset: resetRun,
-      }}
-      sidebarExtras={
-        <>
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ DIFFICULTY
-            </h3>
-            {/* Wired by the initializer (bespoke custom control):
-                            clicking swaps the idle preset through
-                            game.newGame; disabled while a run is active.
-                            They also START disabled: the initializer wires
-                            them only after its async mount, so an eager
-                            pre-init click would be silently lost — init
-                            enables them (setDifficultyButtonsDisabled(false))
-                            as soon as the handlers are attached. */}
-            <div className="grid grid-cols-3 gap-2">
-              <Button
-                id="easy-btn"
-                variant="outline"
-                size="sm"
-                aria-pressed="false"
-                disabled
-                className="mine-grid-difficulty hover-glow-cyan"
-              >
-                Easy
-              </Button>
-              <Button
-                id="medium-btn"
-                variant="outline"
-                size="sm"
-                aria-pressed="true"
-                disabled
-                className="mine-grid-difficulty hover-glow-cyan"
-              >
-                Medium
-              </Button>
-              <Button
-                id="hard-btn"
-                variant="outline"
-                size="sm"
-                aria-pressed="false"
-                disabled
-                className="mine-grid-difficulty hover-glow-cyan"
-              >
-                Hard
-              </Button>
-            </div>
-          </Card>
-
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ ACTION MODE
-            </h3>
-            {/* Wired by the initializer (bespoke custom control). */}
-            <div className="flex gap-2">
-              <Button
-                id="reveal-mode-btn"
-                variant="outline"
-                size="sm"
-                aria-pressed="true"
-                className="mine-grid-mode hover-glow-cyan"
-              >
-                Reveal
-              </Button>
-              <Button
-                id="flag-mode-btn"
-                variant="outline"
-                size="sm"
-                aria-pressed="false"
-                className="mine-grid-mode hover-glow-cyan"
-              >
-                Flag
-              </Button>
-            </div>
-            <p className="mt-3 text-xs text-cetus-ink-muted">
-              Right-click any cell to flag it regardless of the selected mode.
-            </p>
-          </Card>
-
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ HOW TO PLAY
-            </h3>
-            <div className="space-y-2 text-sm text-cetus-ink">
-              <p>Reveal every safe cell without detonating a mine.</p>
-              <p>Use adjacent numbers to locate hidden mines.</p>
-              <p>Flag suspected mines with Flag mode or right-click.</p>
-            </div>
-          </Card>
-
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ SCORING
-            </h3>
-            <div className="space-y-2 text-sm text-cetus-ink">
-              <p>Safe cells are worth points when the field is cleared.</p>
-              <p>
-                Correct flags add bonus points; incorrect flags cost points.
-              </p>
-              <p>Clear the grid quickly for a larger time bonus.</p>
-            </div>
-          </Card>
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              aria-hidden="true"
+            >
+              <path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" />
+              <circle cx="12" cy="17" r=".5" fill="currentColor" />
+            </svg>
+          </button>
+          <button type="button" aria-label="Records" onClick={openRecords}>
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              aria-hidden="true"
+            >
+              <path d="M8 21h8M12 17v4M17 4H7v6a5 5 0 0 0 10 0V4Z" />
+              <path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3" />
+            </svg>
+          </button>
+          {/* No Pause and no End run tool: the game is nonpausable and
+              ends through gameplay only. */}
         </>
       }
-      overlayProps={{
-        open: snapshot.status === 'finished',
-        score: snapshot.result?.score ?? 0,
-        defaultTitle: overlayTitle,
-        onButtonClick: resetRun,
-      }}
-      finalStats={
+      hud={[
+        { label: 'Score', value: snapshot.score, id: 'mine-grid-score' },
+        {
+          label: 'Time',
+          value: formatTime(Math.ceil(snapshot.timeRemaining)),
+          id: 'mine-grid-time',
+        },
+        {
+          label: 'Flags',
+          value: `${snapshot.projected.flagsPlaced}/${preset.mines}`,
+          id: 'mine-grid-flags',
+        },
+        {
+          label: 'Safe',
+          value: `${snapshot.projected.revealedSafeCells}/${preset.rows * preset.cols - preset.mines}`,
+          id: 'mine-grid-safe',
+        },
+      ]}
+      // Preset duration — never a fixed constant.
+      timerFraction={snapshot.timeRemaining / preset.duration}
+      board={
+        // The frozen e2e/grid host id the renderer resolves and the
+        // coverage spec relies on; the shell's square host sizes it.
+        <div
+          id="mine-grid-board"
+          className="mine-grid-board"
+          role="grid"
+          aria-label="Mine Grid board"
+        />
+      }
+      boardHostRef={boardRef}
+      hint="Click reveal · Right-click flag"
+      dock={
         <>
-          <div className="text-lg text-cetus-ink">
-            Outcome:{' '}
-            <span id="final-outcome" className="text-cetus-accent">
-              {resultStats ? getOutcomeLabel(resultStats.result) : '—'}
-            </span>
-          </div>
-          <div className="text-lg text-cetus-ink">
-            Difficulty:{' '}
-            <span id="final-difficulty" className="text-cetus-accent-3">
-              {resultStats ? capitalize(resultStats.difficulty) : 'Medium'}
-            </span>
-          </div>
-          <div className="text-lg text-cetus-ink">
-            Time:{' '}
-            <span id="final-time" className="text-cetus-accent">
-              {resultStats ? formatTime(resultStats.timeElapsed) : '00:00'}
-            </span>
-          </div>
-          <div className="text-lg text-cetus-ink">
-            Incorrect Flags:{' '}
-            <span id="final-incorrect-flags" className="text-cetus-accent-2">
-              {resultStats?.incorrectFlagActions ?? 0}
-            </span>
-          </div>
+          <button
+            type="button"
+            className={dockButtonClasses(actionMode === 'reveal')}
+            aria-pressed={actionMode === 'reveal'}
+            disabled={dockDisabled}
+            onClick={() => switchActionMode('reveal')}
+          >
+            Reveal
+          </button>
+          <button
+            type="button"
+            className={dockButtonClasses(actionMode === 'flag')}
+            aria-pressed={actionMode === 'flag'}
+            disabled={dockDisabled}
+            onClick={() => switchActionMode('flag')}
+          >
+            Flag
+          </button>
         </>
       }
-    />
+      boardMaxPx={540}
+    >
+      {/* One persistent sheet dialog: content/title swap in place, the
+          board is never unmounted. Start/Results are mandatory. */}
+      <GameSheet
+        open={sheet !== null}
+        sheet={sheet ?? 'start'}
+        title={sheetTitle}
+        mandatory={sheet === 'start' || sheet === 'results'}
+        onDismiss={
+          sheet === 'help' || sheet === 'records'
+            ? () => send({ type: 'back' })
+            : undefined
+        }
+      >
+        {sheetContent}
+      </GameSheet>
+    </StandardGameShell>
   )
 }
