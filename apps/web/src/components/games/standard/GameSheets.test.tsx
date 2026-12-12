@@ -85,6 +85,29 @@ describe('StartSheet', () => {
     expect(screen.getByRole('button', { name: 'Start' })).toBeDisabled()
   })
 
+  it('disables How to play / Records while a start is pending, then re-enables them', () => {
+    const onHelp = vi.fn()
+    const onRecords = vi.fn()
+    const { rerender } = render(
+      <StartSheet {...startProps({ onHelp, onRecords, startPending: true })} />
+    )
+    const help = screen.getByRole('button', { name: 'How to play' })
+    const records = screen.getByRole('button', { name: 'Records' })
+    expect(help).toBeDisabled()
+    expect(records).toBeDisabled()
+    fireEvent.click(help)
+    fireEvent.click(records)
+    expect(onHelp).not.toHaveBeenCalled()
+    expect(onRecords).not.toHaveBeenCalled()
+
+    // Setup settled (including a rejected start): both actions return.
+    rerender(
+      <StartSheet {...startProps({ onHelp, onRecords, startPending: false })} />
+    )
+    expect(screen.getByRole('button', { name: 'How to play' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Records' })).toBeEnabled()
+  })
+
   it('renders a custom start label', () => {
     render(<StartSheet {...startProps({ startLabel: 'Begin the dive' })} />)
     expect(

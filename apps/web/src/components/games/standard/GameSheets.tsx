@@ -109,6 +109,11 @@ export function StartSheet(props: StartSheetProps): JSX.Element {
                 variant="outline"
                 size="lg"
                 className="flex-1"
+                // Disabled while a start is pending: opening an optional
+                // sheet during setup records origin 'start', so the
+                // started/finished reconciliation that follows would
+                // strand the live run behind the mandatory Start sheet.
+                disabled={startPending === true}
                 onClick={onHelp}
               >
                 How to play
@@ -120,6 +125,7 @@ export function StartSheet(props: StartSheetProps): JSX.Element {
                 variant="outline"
                 size="lg"
                 className="flex-1"
+                disabled={startPending === true}
                 onClick={onRecords}
               >
                 Records

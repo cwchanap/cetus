@@ -24,6 +24,17 @@ import { createApiClient } from '@cetus/api-client/api-client'
 
 export interface SaveScoreOptions {
     isStale?: () => boolean
+    /**
+     * Settlement observer for a save suppressed by `isStale`: fires with the
+     * transport outcome where `onSuccess`/`onError` (and the reward toasts)
+     * do not, so a records lifecycle can retire/refresh a superseded run's
+     * pending save without ever surfacing its rewards. Never fires when the
+     * run is not stale — the normal callbacks own that path.
+     */
+    onStaleSettled?: (settled: {
+        success: boolean
+        result?: ScoreSubmissionResult
+    }) => void
     context?: ScoreSubmissionContext
     submitScore?: ScoreSubmitter
     platform?: ScorePlatform
@@ -76,6 +87,7 @@ export async function saveGameScore(
             : submitScore(scoreData))
 
         if (options?.isStale?.()) {
+            options.onStaleSettled?.({ success: result.success, result })
             return
         }
 
@@ -112,6 +124,7 @@ export async function saveGameScore(
         }
     } catch (_error) {
         if (options?.isStale?.()) {
+            options.onStaleSettled?.({ success: false })
             return
         }
         onError?.('Network error occurred')

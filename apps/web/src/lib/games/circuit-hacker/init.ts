@@ -23,7 +23,9 @@ import { createRunGuard } from '@cetus/games'
 // This is the persistence/reward guard: advanced on every start() and in
 // cleanup(), never on the page's Play again/idle — a save landing while
 // the next Start sheet is open still delivers its reward toasts, while a
-// save from a superseded/disposed run is stale and reports nothing.
+// save from a superseded/disposed run is stale and reports no rewards.
+// Its settlement is still reported (onStaleSettled below) so the page's
+// records lifecycle can retire/refresh the superseded run's pending save.
 const runGuard = createRunGuard()
 
 export const CELL_SIZE = 48
@@ -54,11 +56,23 @@ export interface CircuitHackerEndOutcome {
     runToken: number
 }
 
+/** Minimal structural view of the Pixi application ticker (debug/E2E). */
+export interface CircuitHackerTicker {
+    started: boolean
+    start(): void
+    stop(): void
+    add(listener: () => void): void
+    remove(listener: () => void): void
+}
+
 export interface CircuitHackerHandle {
     start: (difficulty: Difficulty) => Promise<void>
     stop: () => void
     cleanup: () => void
     getGame: () => CircuitHackerGame | null
+    /** Debug/test access to the Pixi app ticker (the E2E render-loop probe
+     * counts ITS frames, not arbitrary rAF callbacks). */
+    getAppTicker: () => CircuitHackerTicker | null
 }
 
 export async function initializeCircuitHackerGame(
@@ -196,7 +210,27 @@ export async function initializeCircuitHackerGame(
                                     rotationsUsed: stats.rotationsUsed,
                                     solved: stats.solved,
                                 },
-                                { isStale: () => runGuard.isStale(runToken) }
+                                {
+                                    isStale: () => runGuard.isStale(runToken),
+                                    // Superseded settlement: the stale guard
+                                    // keeps the rewards above suppressed, but
+                                    // the outcome still reaches the page
+                                    // through onEnd (old runToken) so its
+                                    // records lifecycle can retire/refresh —
+                                    // the page gates it away from Results.
+                                    onStaleSettled: ({ success, result }) => {
+                                        callbacks.onEnd(stats, {
+                                            title: 'CIRCUIT POWERED!',
+                                            saveStatus: success
+                                                ? 'saved'
+                                                : 'unconfirmed',
+                                            ...(result?.code
+                                                ? { saveCode: result.code }
+                                                : {}),
+                                            runToken,
+                                        })
+                                    },
+                                }
                             )
                         } catch {
                             // saveGameScore threw: unconfirmed without a
@@ -290,12 +324,19 @@ export async function initializeCircuitHackerGame(
 
     const cleanup = () => {
         // Advance the guard: a disposed instance's late save callbacks are
-        // stale, so they deliver neither rewards nor result updates.
+        // stale, so they deliver no rewards (the records-only settlement
+        // still reports, but the disposed page gates it away).
         runGuard.next()
         game?.cleanup()
         game = null
         teardownRenderer()
     }
 
-    return { start, stop, cleanup, getGame: () => game }
+    return {
+        start,
+        stop,
+        cleanup,
+        getGame: () => game,
+        getAppTicker: () => renderer?.app.ticker ?? null,
+    }
 }

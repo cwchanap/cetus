@@ -23,6 +23,20 @@ const FIELD_PLATE_GAMES = new Set([
 // run before clicking the wordmark for these games.
 const SHELL_GAMES = new Set(['snake', 'mine_grid', 'circuit_hacker'])
 
+// Games whose live run actually registers a beforeunload guard (verified
+// against each initializer): only these may prompt during the loop's own
+// leave click. Deliberately NOT the same set as SHELL_GAMES/FIELD_PLATE_GAMES
+// — Circuit Hacker and Bejeweled take the shell/field-plate leave FLOW but
+// register no guard, so a prompt from them must be recorded as unexpected
+// and fail their leg instead of being silently accepted.
+const LEAVE_PROMPT_GAMES = new Set([
+    'snake',
+    'mine_grid',
+    'tetris',
+    'bubble_shooter',
+    '2048',
+])
+
 test.describe('Game catalog navigation', () => {
     test('every specimen card on the homepage navigates to its game page', async ({
         page,
@@ -74,8 +88,7 @@ test.describe('Game catalog navigation', () => {
             const expectedBeforeUnload =
                 dialog.type() === 'beforeunload' &&
                 expectingBeforeUnload &&
-                (SHELL_GAMES.has(currentGame) ||
-                    FIELD_PLATE_GAMES.has(currentGame))
+                LEAVE_PROMPT_GAMES.has(currentGame)
             if (expectedBeforeUnload) {
                 void dialog.accept().catch(() => undefined)
                 return
@@ -152,8 +165,8 @@ test.describe('Game catalog navigation', () => {
                 page.getByRole('heading', { name: 'SHALLOW' })
             ).toBeVisible()
             // Any unexpected dialog observed during THIS game's leg fails
-            // right here — the strict handler only ever confirms the shell
-            // pilots' beforeunload guard.
+            // right here — the strict handler only ever confirms the
+            // beforeunload guard of a game known to register one.
             expect(
                 unexpectedDialogs,
                 `${game.id} raised an unexpected dialog`
