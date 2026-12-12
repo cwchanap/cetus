@@ -332,6 +332,44 @@ describe('CircuitHackerScreen (standard game shell)', () => {
     expect(screen.queryByRole('button', { name: 'Start' })).toBeNull()
   })
 
+  it('a same-tick second Start activation never reaches the handle or clears the pending guard', async () => {
+    let resolveStart: () => void = () => {}
+    startMock.mockImplementationOnce(
+      () =>
+        new Promise<void>(resolve => {
+          resolveStart = resolve
+        })
+    )
+    startMock.mockImplementationOnce(() =>
+      Promise.reject(new Error('Circuit Hacker start is already in progress'))
+    )
+    const { callbacks } = await renderReady()
+
+    const startButton = screen.getByRole('button', { name: 'Start' })
+    // Both activations in ONE act batch: React has not committed
+    // startPending (or the disabled prop) between them, so only the
+    // handler's synchronous ref guard can stop the second start.
+    act(() => {
+      startButton.click()
+      startButton.click()
+    })
+    // Let any second-start rejection chain settle.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    expect(startMock).toHaveBeenCalledTimes(1)
+    expect(startButton).toBeDisabled()
+    expect(sheetDialog().textContent).not.toContain('Could not start the run.')
+
+    resolveStart()
+    act(() => {
+      callbacks.onStart()
+    })
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+  })
+
   it('the End run tool exists only while running, calls the existing stop and yields Results "Game over" (no pause)', async () => {
     const { callbacks } = await renderReady()
     // Idle: no End run tool on the Start sheet.
@@ -417,6 +455,21 @@ describe('CircuitHackerScreen (standard game shell)', () => {
     expect(
       document.querySelector('#circuit-hacker-rotations')?.textContent
     ).toBe('3')
+  })
+
+  it('Help from the Start sheet shows no time-keeps-running note while idle', async () => {
+    await renderReady()
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'How to play' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    // No run is live from Start — the timer warning would be false.
+    expect(
+      screen.queryByText('Time keeps running while this sheet is open.')
+    ).not.toBeInTheDocument()
   })
 
   it('Records from the board does not pause and the time note appears only while a run is live', async () => {
