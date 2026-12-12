@@ -130,7 +130,11 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
 type WindowWithMineGridGame = Window & {
   mineGridGame?: {
     cleanup: () => void
-    getResult?: () => { score: number; saveStatus?: string } | null
+    getResult?: () => {
+      score: number
+      saveStatus?: string
+      stats?: { result?: string }
+    } | null
   }
 }
 
@@ -766,7 +770,7 @@ describe('MineGridScreen', () => {
     expect(stubGame.listenerCount('end')).toBe(1)
   })
 
-  it('getResult() returns null before finish and a shallow copy after', async () => {
+  it('getResult() returns null before finish and a detached clone after', async () => {
     await renderStarted()
     const handle = (window as WindowWithMineGridGame).mineGridGame
     expect(typeof handle?.getResult).toBe('function')
@@ -781,10 +785,16 @@ describe('MineGridScreen', () => {
       score: 15,
       saveStatus: 'saved',
     })
-    // Shallow copy per call: a debug caller cannot mutate the cached
-    // result the app reads.
+    // Detached clone per call: a debug caller gets a fresh object —
+    // including nested stats — and cannot mutate the cached result the
+    // app reads.
     const first = handle?.getResult?.()
     expect(handle?.getResult?.()).not.toBe(first)
+    expect(first?.stats).not.toBe(handle?.getResult?.()?.stats)
+    if (first?.stats) {
+      first.stats.result = 'mutated'
+    }
+    expect(handle?.getResult?.()?.stats?.result).toBe('mine')
   })
 
   it('signed-in Start shows the known best and results render the record line', async () => {
