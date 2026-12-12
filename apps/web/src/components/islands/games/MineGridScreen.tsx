@@ -251,14 +251,21 @@ export default function MineGridScreen({ signedIn }: { signedIn: boolean }) {
     resume: () => actions.resume(),
   })
 
-  const { best, leaderboard, startBest, captureBaseline, recordDisplay } =
-    useRunRecords({
-      gameId: GameID.MINE_GRID,
-      signedIn,
-      recordsOpen: sheetState.sheet === 'records',
-      result: snapshot.result,
-      phase: snapshot.status,
-    })
+  const {
+    best,
+    leaderboard,
+    startBest,
+    captureBaseline,
+    recordDisplay,
+    trackPendingSave,
+  } = useRunRecords({
+    gameId: GameID.MINE_GRID,
+    signedIn,
+    recordsOpen: sheetState.sheet === 'records',
+    result: snapshot.result,
+    phase: snapshot.status,
+    game: initRef.current?.game ?? null,
+  })
 
   // Start and Retry share one sequence — captureBaseline → reset → start
   // → `started`. The reset is UNCONDITIONAL: a thrown start can leave a
@@ -277,6 +284,17 @@ export default function MineGridScreen({ signedIn }: { signedIn: boolean }) {
       actions.reset()
       actions.start()
     } catch {
+      // A start that threw after partially activating the game must not
+      // reconcile as running and close the sheet behind a broken run.
+      // Reset best-effort; the next attempt's leading reset remains the
+      // recovery path even when this reset also throws.
+      try {
+        if (session !== null && session.getCachedSnapshot().status !== 'idle') {
+          actions.reset()
+        }
+      } catch {
+        // Best-effort only — the next attempt leads with reset.
+      }
       setStartError(true)
       return
     }
@@ -291,6 +309,7 @@ export default function MineGridScreen({ signedIn }: { signedIn: boolean }) {
   // retained (the game keeps its preset through reset).
   const handlePlayAgain = () => {
     setActionMode('reveal')
+    trackPendingSave()
     actions.reset()
     send({ type: 'playAgain' })
   }
