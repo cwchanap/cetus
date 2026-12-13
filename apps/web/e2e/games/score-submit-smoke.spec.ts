@@ -745,12 +745,6 @@ test.describe('Authenticated score submit smoke', () => {
             await saveHeld
             await route.continue()
         })
-        const submitted = page.waitForResponse(
-            response =>
-                new URL(response.url()).pathname === '/api/scores' &&
-                response.request().method() === 'POST',
-            { timeout: 30_000 }
-        )
 
         await shell.goto()
         await page.clock.pauseAt(PAUSE_AT)
@@ -810,6 +804,15 @@ test.describe('Authenticated score submit smoke', () => {
         )
         await expect(shell.resultsSaveStatus()).toHaveText('Saving score…')
 
+        // The response wait starts immediately before releasing the held
+        // POST, so its 30s budget covers only the released response — the
+        // held route guarantees it cannot arrive before this listener.
+        const submitted = page.waitForResponse(
+            response =>
+                new URL(response.url()).pathname === '/api/scores' &&
+                response.request().method() === 'POST',
+            { timeout: 30_000 }
+        )
         // Release the held POST; waiting for the response proves the real
         // save completed server-side.
         releaseSave()
