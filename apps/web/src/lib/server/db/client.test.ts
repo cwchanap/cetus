@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resolveE2eDbPath } from './e2e-db-path'
 
 const { createClientMock } = vi.hoisted(() => ({
-    createClientMock: vi.fn(() => ({})),
+    createClientMock: vi.fn((..._args: [{ url: string }]) => ({})),
 }))
 
 vi.mock('@libsql/kysely-libsql', () => ({
@@ -35,7 +35,7 @@ describe('db client file fallback', () => {
         await import('./client')
 
         expect(createClientMock).toHaveBeenCalledTimes(1)
-        const arg = createClientMock.mock.calls[0][0] as { url: string }
-        expect(arg.url).toBe(pathToFileURL(resolveE2eDbPath()).toString())
+        const arg = createClientMock.mock.calls[0]?.[0]
+        expect(arg?.url).toBe(pathToFileURL(resolveE2eDbPath()).toString())
     })
 })
