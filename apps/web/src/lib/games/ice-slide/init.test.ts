@@ -65,6 +65,9 @@ vi.mock('@cetus/games/ice-slide/expedition', async () => {
         createIceSlideExpeditionRunDefinition: vi.fn(
             actual.createIceSlideExpeditionRunDefinition
         ),
+        createIceSlideExpeditionSeed: vi.fn(
+            actual.createIceSlideExpeditionSeed
+        ),
     }
 })
 
@@ -86,6 +89,7 @@ import { cleanup as rendererCleanup, setupPixiJS } from './renderer'
 import { createIceSlideDailyRunDefinition } from '@cetus/games/ice-slide/daily'
 import {
     createIceSlideExpeditionRunDefinition,
+    createIceSlideExpeditionSeed,
     ICE_SLIDE_EXPEDITION_RULESET_VERSION,
 } from '@cetus/games/ice-slide/expedition'
 import {
@@ -1851,6 +1855,11 @@ describe('initializeIceSlide', () => {
     })
 
     it('recreates the renderer when a generated Expedition stage changes size', async () => {
+        // The first three stages are all 7×7, so the run reaches the
+        // post-stage-2 route choice before resizing.
+        vi.mocked(createIceSlideExpeditionSeed).mockReturnValueOnce(
+            'renderer-resize-seed-8'
+        )
         const container = mountDom()
         const handle = await initializeIceSlide(container, baseCallbacks())
 
@@ -1867,7 +1876,8 @@ describe('initializeIceSlide', () => {
         // the renderer for each new board size. Same-size stages reuse the
         // renderer; the first size change recreates it. Expedition non-final
         // clears lock wired input behind the shared stage-clear overlay, so
-        // Continue is clicked between stages.
+        // Continue is clicked between stages; Safe is a no-op unless Continue
+        // opened a route choice.
         let stage = handle.getGame()!.getState()
         let stageCounter = 0
         const maxStages = stage.stagesTotal
@@ -1899,6 +1909,7 @@ describe('initializeIceSlide', () => {
             )
             // No-op for the final clear (status is won, input never locked).
             document.getElementById('stage-clear-continue-btn')?.click()
+            document.getElementById('expedition-safe-btn')?.click()
             const next = handle.getGame()!.getState()
             if (next.rows === stage.rows && next.cols === stage.cols) {
                 expect(vi.mocked(setupPixiJS).mock.calls.length).toBe(
