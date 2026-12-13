@@ -181,10 +181,6 @@ export function StandardGameShell({
       if (document.querySelector('dialog[open]')) {
         return
       }
-      // A game sheet is open: its own machinery owns focus.
-      if (document.querySelector('dialog[data-game-sheet][open]')) {
-        return
-      }
       const active = document.activeElement
       if (active instanceof Node && hostRef.current?.contains(active)) {
         return

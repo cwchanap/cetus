@@ -208,6 +208,19 @@ describe('GameSheet', () => {
     expect(onClosed).not.toHaveBeenCalled()
   })
 
+  it('ignores a close event that arrives while the dialog is still open', () => {
+    const onClosed = vi.fn()
+    render(<SheetHarness open onClosed={onClosed} />)
+    const dialog = sheetDialog()
+    // A close event without the dialog actually closing (open stays
+    // true) must not report a close the DOM never made.
+    act(() => {
+      dialog.dispatchEvent(new Event('close'))
+    })
+    expect(dialog.open).toBe(true)
+    expect(onClosed).not.toHaveBeenCalled()
+  })
+
   it('marks mandatory sheets closedby="none" and leaves others unset', () => {
     const { rerender } = render(<SheetHarness open mandatory />)
     expect(sheetDialog()).toHaveAttribute('closedby', 'none')
@@ -265,6 +278,35 @@ describe('GameSheet', () => {
 
     rewardA.remove()
     rewardB.remove()
+  })
+
+  it('does not re-show the sheet when the deferred re-entry fires after it reopened (C5)', () => {
+    const onClosed = vi.fn()
+    render(<SheetHarness open onClosed={onClosed} />)
+    const foreign = document.createElement('dialog')
+    foreign.setAttribute('open', '')
+    document.body.append(foreign)
+    act(() => {
+      sheetDialog().close()
+    })
+    expect(sheetDialog().open).toBe(false)
+
+    // Another path re-shows the sheet before the reward closes; the
+    // deferred re-entry must then stand down instead of showModal-ing
+    // an already-open dialog.
+    const showModal = vi.spyOn(sheetDialog(), 'showModal')
+    act(() => {
+      sheetDialog().showModal()
+    })
+    expect(showModal).toHaveBeenCalledTimes(1)
+    act(() => {
+      foreign.close()
+    })
+    expect(showModal).toHaveBeenCalledTimes(1)
+    expect(sheetDialog().open).toBe(true)
+    expect(onClosed).toHaveBeenCalledTimes(1)
+
+    foreign.remove()
   })
 
   it('defers showModal while a foreign dialog is open, then opens on its close', () => {
@@ -553,6 +595,32 @@ describe('GameSheet', () => {
       rewardB.remove()
     })
 
+    it('does not restore heading focus while a replacement reward is already open at the close (F5)', () => {
+      render(<SheetHarness open phase="running" />)
+      const heading = sheetDialog().querySelector('.std-sheet-title')
+      // Both rewards are on the top layer when the first closes: its
+      // close must not steal focus from the second.
+      const rewardA = document.createElement('dialog')
+      rewardA.tabIndex = -1
+      rewardA.setAttribute('open', '')
+      document.body.append(rewardA)
+      const rewardB = document.createElement('dialog')
+      rewardB.tabIndex = -1
+      rewardB.setAttribute('open', '')
+      document.body.append(rewardB)
+      rewardB.focus()
+      expect(rewardB).toHaveFocus()
+
+      act(() => {
+        rewardA.close()
+      })
+      expect(rewardB).toHaveFocus()
+      expect(heading).not.toHaveFocus()
+
+      rewardA.remove()
+      rewardB.remove()
+    })
+
     it('focuses the first tool button for non-active-play closes', () => {
       const tools = (
         <>
@@ -662,6 +730,17 @@ describe('GameSheet', () => {
       expect(document.getElementById('game-board')).not.toHaveFocus()
 
       reward.remove()
+    })
+
+    it('ignores a close event whose target is not a dialog (C4)', () => {
+      render(<SheetHarness />)
+      // No sheet open and focus outside the board: a non-dialog close
+      // must not trigger the board-focus restore.
+      act(() => {
+        document.body.dispatchEvent(new Event('close', { bubbles: true }))
+      })
+      expect(document.getElementById('game-board')).not.toHaveFocus()
+      expect(document.activeElement).toBe(document.body)
     })
   })
 
