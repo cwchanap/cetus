@@ -935,6 +935,15 @@ describe('CircuitHackerScreen (standard game shell)', () => {
     }
   })
 
+  it('does not initialize when unmounted while the chunk import is in flight', async () => {
+    const view = render(<CircuitHackerScreen signedIn={false} />)
+    // Unmount before the mount's dynamic import resolves: the disposed
+    // guard must stop it from initializing a detached board.
+    view.unmount()
+    await act(async () => {})
+    expect(initializeCircuitHackerGameMock).not.toHaveBeenCalled()
+  })
+
   it('a rejected start keeps the Start sheet with a Retry that restarts cleanly', async () => {
     startMock.mockRejectedValueOnce(new Error('boom'))
     const { callbacks } = await renderReady()
