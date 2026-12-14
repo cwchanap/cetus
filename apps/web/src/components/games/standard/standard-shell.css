@@ -201,12 +201,16 @@
      the 100cqw/100cqh units; the board is sized by BOTH available inline
      size and the remaining block size minus the hint/dock rows below it
      (--std-below, measured by the shell — V2/V7), capped by the same
-     --std-board-max. The 288px floor is kept. Containment and the zero
-     basis live here only — in the non-CQ fallback they would stop the
-     square board from growing the stage (overflowing neighboring rows
-     instead of scrolling the page). */
+     --std-board-max. The floor is kept by adding that reserve to the
+     stage's minimum height: size containment ignores the children's
+     intrinsic height, so a short touch viewport would otherwise let the
+     dock consume the board instead of scrolling the page. Containment
+     and the zero basis live here only — in the non-CQ fallback they would
+     stop the square board from growing the stage (overflowing neighboring
+     rows instead of scrolling the page). */
   .std-stage {
     flex: 1 1 0;
+    min-height: calc(288px + var(--std-below, 0px));
     container-type: size;
   }
 
