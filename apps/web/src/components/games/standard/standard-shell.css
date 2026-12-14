@@ -160,6 +160,7 @@
      container-unit browsers and collapse the board on short viewports. */
   width: min(100%, var(--std-board-max, 560px));
   aspect-ratio: 1;
+  flex-shrink: 0;
   border: 1px solid var(--cetus-hairline);
   border-radius: 6px;
   background: var(--cetus-surface);
@@ -627,6 +628,15 @@ dialog[data-game-sheet] .std-actions a:not(.hover-glow-cyan) {
   color: var(--cetus-ink-muted);
   background-color: var(--cetus-surface);
   box-shadow: none;
+}
+
+/* This unlayered quiet rule beats Tailwind's layered ring utilities, so
+   keyboard focus must re-establish the ring here. */
+dialog[data-game-sheet] .std-actions button:not(.hover-glow-cyan):focus-visible,
+dialog[data-game-sheet] .std-actions a:not(.hover-glow-cyan):focus-visible {
+  box-shadow:
+    0 0 0 2px var(--cetus-surface),
+    0 0 0 4px var(--cetus-accent);
 }
 
 dialog[data-game-sheet] .std-actions button:not(.hover-glow-cyan):hover,
