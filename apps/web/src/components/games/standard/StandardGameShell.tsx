@@ -20,6 +20,12 @@ import { SHEET_CONFIRMED_CLOSE_EVENT } from './GameSheet'
 import type { GamePhase } from './sheetState'
 import './standard-shell.css'
 
+// Islands are SSR-rendered then hydrated: useLayoutEffect warns during
+// SSR, so fall back to useEffect on the server (the measurement is
+// client-only anyway).
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? useLayoutEffect : useEffect
+
 export interface ShellHudItem {
   label: string
   value: string | number
@@ -106,7 +112,7 @@ export function StandardGameShell({
   const [belowReserve, setBelowReserve] = useState(0)
   const hasHint = hint !== undefined
   const hasDock = dock !== undefined
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     const remeasure = () => {
       const hint = hasHint ? hintRef.current : null
       const dock = hasDock ? dockRef.current : null
@@ -148,7 +154,7 @@ export function StandardGameShell({
   // measurement. jsdom's CSS.supports claims 1cqw support and has no
   // ResizeObserver, so unit tests mock both.
   const [chromeReserve, setChromeReserve] = useState(0)
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (
       typeof CSS !== 'undefined' &&
       typeof CSS.supports === 'function' &&

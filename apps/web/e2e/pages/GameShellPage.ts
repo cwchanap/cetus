@@ -142,7 +142,8 @@ export class GameShellPage {
         const bar = await this.bar.boundingBox()
         const hud = await this.hud.boundingBox()
         const board = await this.boardHost.boundingBox()
-        const hint = await this.hint.boundingBox()
+        const hint =
+            (await this.hint.count()) > 0 ? await this.hint.boundingBox() : null
         const dock = requireDock ? await this.dock.boundingBox() : null
         requireBox(bar, 'GameBar is rendered')
         requireBox(hud, 'HUD is rendered')
