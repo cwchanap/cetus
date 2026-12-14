@@ -2023,7 +2023,7 @@ describe('SnakeScreen', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it('Retry resets a half-started run even when the failed start emitted no event', async () => {
+  it('a failed start resets a half-started run even when it emitted no event', async () => {
     recordsClient.getBestScore.mockResolvedValue({ bestScore: 5 })
     render(<SnakeScreen signedIn />)
     const startButton = await screen.findByRole('button', { name: 'Start' })
@@ -2052,9 +2052,11 @@ describe('SnakeScreen', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(
       'Could not start the run.'
     )
+    expect(stubGame.getState().isActive).toBe(false)
     // C2: EVERY attempt resets first (not only after a failed one) — the
-    // first attempt's reset ran before the throwing start.
-    expect(resetSpy.mock.calls).toHaveLength(1)
+    // first attempt's reset ran before the throwing start, and the catch
+    // resets again so a half-started run cannot keep playing.
+    expect(resetSpy.mock.calls).toHaveLength(2)
 
     // Retry: reset again, then a clean start — running, sheet closed,
     // board focused.
@@ -2062,7 +2064,52 @@ describe('SnakeScreen', () => {
     await waitFor(() => {
       expect(sheetDialog().open).toBe(false)
     })
+    expect(resetSpy.mock.calls).toHaveLength(3)
+    expect(stubGame.getState().isActive).toBe(true)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(boardHost()).toHaveFocus()
+  })
+
+  it('a start that throws after emitting start is rolled back to idle with Retry visible', async () => {
+    recordsClient.getBestScore.mockResolvedValue({ bestScore: 5 })
+    render(<SnakeScreen signedIn />)
+    const startButton = await screen.findByRole('button', { name: 'Start' })
+    await waitFor(() => {
+      expect(screen.getByText('Best · 5')).toBeInTheDocument()
+    })
+
+    // BaseGame emits `start` (the session adapter reconciles to running)
+    // BEFORE invoking the step that throws — a listener registered after
+    // the session's reproduces that ordering exactly: the adapter sees
+    // the event first, then this listener throws out of start().
+    const throwAfterStart = () => {
+      stubGame.off('start', throwAfterStart)
+      throw new Error('post-start failed')
+    }
+    stubGame.on('start', throwAfterStart)
+    const resetSpy = vi.spyOn(stubGame, 'reset')
+
+    fireEvent.click(startButton)
+
+    // The catch-path reset ends the half-started run idle: the sheet
+    // reconciles back to Start with its Retry instead of hiding behind
+    // the board while the broken run keeps playing.
+    expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    expect(sheetDialog().open).toBe(true)
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Could not start the run.'
+    )
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
+    expect(stubGame.getState().isActive).toBe(false)
+    // Leading reset + catch-path recovery reset.
     expect(resetSpy.mock.calls).toHaveLength(2)
+
+    // Retry: reset again, then a clean start — running, sheet closed.
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(resetSpy.mock.calls).toHaveLength(3)
     expect(stubGame.getState().isActive).toBe(true)
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(boardHost()).toHaveFocus()

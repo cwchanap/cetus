@@ -24,10 +24,13 @@ import { GameShellPage } from '../pages/GameShellPage'
  * a post-result observation barrier so a delayed duplicate would fail),
  * the persisted best reads back, and the Records sheet's game-filtered
  * leaderboard request carries no mode/competitionKey scoping. A
- * non-qualifying Circuit Hacker failure submits nothing. The only route
- * interception below is a pass-through HOLD (`route.continue()`) that
- * keeps the real response in flight long enough to observe the pending
- * save phase — never a mock.
+ * non-qualifying Circuit Hacker failure submits nothing. Route
+ * interception below is limited to two HOLDs that keep REAL responses
+ * in flight (the held save POST and the held initial best GET, whose
+ * delayed response is released as poisoned data the client's
+ * generation guard discards once the Records refresh — a real API
+ * call — has superseded it; see holdInitialBestLookup): never a mock
+ * of a save or readback outcome.
  */
 
 const DIRECTION_TO_KEY = {
@@ -462,6 +465,66 @@ async function readBestScore(page: Page, gameId: string) {
     }, gameId)
 }
 
+/**
+ * Hold a signed-in scenario's INITIAL best lookup until the Records
+ * entry refresh has superseded it, then prove the refreshed result was
+ * APPLIED before Start captures its baseline (pilot parity with
+ * standard-game-shell.spec.ts `holdInitialBestLookup`, except the
+ * refresh here uses the REAL API): the held first response is a
+ * poisoned 999 the generation guard discards once the refresh starts,
+ * and with no cached best row the 'No score yet' cell can only appear
+ * when the real refresh applied as non-loading, error-free null data.
+ * Without this, a still-pending initial GET at Start captures an
+ * unknown baseline and a correct run can fail the later
+ * 'No previous best' assertions. Later best lookups continue to the
+ * real API.
+ */
+async function holdInitialBestLookup(page: Page) {
+    let bestLookupCount = 0
+    let releaseInitialBest!: () => void
+    const initialBestGate = new Promise<void>(resolve => {
+        releaseInitialBest = resolve
+    })
+    await page.route('**/api/scores/best?*', async route => {
+        bestLookupCount += 1
+        if (bestLookupCount === 1) {
+            await initialBestGate
+            await route.fulfill({ json: { bestScore: 999 } })
+            return
+        }
+        await route.continue()
+    })
+    return {
+        count: () => bestLookupCount,
+        release: () => releaseInitialBest(),
+    }
+}
+
+/** Drive the applied-best gate: hold → Records entry refresh (real API) → release → back to Start. */
+async function awaitAppliedInitialBest(
+    shell: GameShellPage,
+    gate: Awaited<ReturnType<typeof holdInitialBestLookup>>
+) {
+    await expect.poll(() => gate.count(), { timeout: 15000 }).toBe(1)
+    await shell.openRecordsFromSheet()
+    await expect.poll(() => gate.count(), { timeout: 15000 }).toBe(2)
+    gate.release()
+    await expect(shell.recordsBestValue()).toHaveText('No score yet', {
+        timeout: 15000,
+    })
+    await expect(
+        shell.sheet.getByText('Could not load your best score.')
+    ).toHaveCount(0)
+    await shell.recordsBack()
+    await shell.expectStartSheet()
+}
+
+/** Escape a display name for interpolation into a RegExp (the name
+ * carries the email local part, which may contain metacharacters). */
+function escapeRegExp(text: string): string {
+    return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
 /** Give the fresh smoke user a deterministic display name so the
  * leaderboard-row assertions can filter by it. */
 async function setDisplayName(page: Page, name: string) {
@@ -634,9 +697,14 @@ test.describe('Authenticated score submit smoke', () => {
             boardId: 'snake-container',
             debugHandle: 'snakeGame',
         })
+        // Applied-best gate (see holdInitialBestLookup): Start must
+        // capture the resolved "no record yet" baseline, not an unknown
+        // one from a still-pending initial GET.
+        const initialBest = await holdInitialBestLookup(page)
         await shell.goto()
         await page.clock.pauseAt(PAUSE_AT)
         await shell.expectSheet('Snake', { timeout: 30_000 })
+        await awaitAppliedInitialBest(shell, initialBest)
         await shell.start()
         await shell.expectNoSheet()
 
@@ -700,7 +768,9 @@ test.describe('Authenticated score submit smoke', () => {
         // so the score assert cannot pass on a substring (10 in 100).
         const row = shell.sheet
             .locator('.std-rows dt')
-            .filter({ hasText: new RegExp(`^\\d+\\. ${RECORDS_NAME}$`) })
+            .filter({
+                hasText: new RegExp(`^\\d+\\. ${escapeRegExp(RECORDS_NAME)}$`),
+            })
             .locator('..')
         await expect(
             row,
@@ -746,9 +816,14 @@ test.describe('Authenticated score submit smoke', () => {
             await route.continue()
         })
 
+        // Applied-best gate (see holdInitialBestLookup): the onStart
+        // baseline capture must see the resolved "no record yet", not
+        // an unknown from a still-pending initial GET.
+        const initialBest = await holdInitialBestLookup(page)
         await shell.goto()
         await page.clock.pauseAt(PAUSE_AT)
         await shell.expectSheet('Circuit Hacker', { timeout: 30_000 })
+        await awaitAppliedInitialBest(shell, initialBest)
         // Seeded Easy solve via real clicks (the radio rides visually
         // hidden inside its segment label, so the click goes through the
         // visible label like a real user's).
@@ -865,7 +940,9 @@ test.describe('Authenticated score submit smoke', () => {
         // cannot pass on a substring.
         const row = shell.sheet
             .locator('.std-rows dt')
-            .filter({ hasText: new RegExp(`^\\d+\\. ${RECORDS_NAME}$`) })
+            .filter({
+                hasText: new RegExp(`^\\d+\\. ${escapeRegExp(RECORDS_NAME)}$`),
+            })
             .locator('..')
         await expect(
             row,
@@ -922,7 +999,10 @@ test.describe('Authenticated score submit smoke', () => {
     }) => {
         test.setTimeout(150_000)
         const scorePosts = trackScorePosts(page)
-        await signInTestUser(page)
+        const leaderboardRequests = trackLeaderboardRequests(page)
+        const email = await signInTestUser(page)
+        const RECORDS_NAME = `Mine Grid Smoke E2E ${email.split('@')[0]}`
+        await setDisplayName(page, RECORDS_NAME)
 
         await page.clock.install({ time: T0 })
         await seedMineGridRandom(page)
@@ -931,9 +1011,14 @@ test.describe('Authenticated score submit smoke', () => {
             boardId: 'game-board',
             debugHandle: 'mineGridGame',
         })
+        // Applied-best gate (see holdInitialBestLookup): Start must
+        // capture the resolved "no record yet" baseline, not an unknown
+        // one from a still-pending initial GET.
+        const initialBest = await holdInitialBestLookup(page)
         await shell.goto()
         await page.clock.pauseAt(PAUSE_AT)
         await shell.expectSheet(MG_TITLE, { timeout: 30_000 })
+        await awaitAppliedInitialBest(shell, initialBest)
         // Easy tier (radio rides visually hidden inside its segment label).
         const easyRadio = page.getByRole('radio', {
             name: 'Easy · 8×8',
@@ -1009,6 +1094,28 @@ test.describe('Authenticated score submit smoke', () => {
 
         const best = await readBestScore(page, 'mine_grid')
         expect(best.bestScore).toBe(1460)
+
+        // Records readback (see the Snake test): the exact user row under
+        // the run-unique display name, plus the game-scoped leaderboard
+        // query proof.
+        await shell.openRecordsFromSheet()
+        await expect(shell.recordsBestValue()).toHaveText('1460', {
+            timeout: 15000,
+        })
+        const row = shell.sheet
+            .locator('.std-rows dt')
+            .filter({
+                hasText: new RegExp(`^\\d+\\. ${escapeRegExp(RECORDS_NAME)}$`),
+            })
+            .locator('..')
+        await expect(
+            row,
+            'exactly one leaderboard row for the run-unique user'
+        ).toHaveCount(1)
+        await expect(row.locator('dd')).toHaveText('1460')
+        expectGameScopedLeaderboard(leaderboardRequests, 'mine_grid')
+        await shell.recordsBack()
+        await shell.expectSheet('Cleared')
     })
 
     test('Mine Grid lost run submits its zero score with unchanged eligibility', async ({
@@ -1025,9 +1132,14 @@ test.describe('Authenticated score submit smoke', () => {
             boardId: 'game-board',
             debugHandle: 'mineGridGame',
         })
+        // Applied-best gate (see holdInitialBestLookup): Start must
+        // capture the resolved "no record yet" baseline, not an unknown
+        // one from a still-pending initial GET.
+        const initialBest = await holdInitialBestLookup(page)
         await shell.goto()
         await page.clock.pauseAt(PAUSE_AT)
         await shell.expectSheet(MG_TITLE, { timeout: 30_000 })
+        await awaitAppliedInitialBest(shell, initialBest)
         // Default Medium tier; the seed rewind makes the layout the
         // verified one (MG_SEED=1 Medium floods exactly 1 cell from (5,5)).
         await resetMineGridSeed(page)
