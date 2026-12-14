@@ -277,6 +277,16 @@ describe('StandardGameShell', () => {
     expect(fallback).toContain('flex-shrink: 0')
   })
 
+  it('keeps the pinned Start eyebrow row from compressing in the sheet column', () => {
+    const eyebrow = shellCss.match(
+      /\.std-sheet > \.std-sheet-top\s*\{[^}]*\}/
+    )?.[0]
+    if (!eyebrow) {
+      throw new Error('Start eyebrow rule missing')
+    }
+    expect(eyebrow).toContain('flex-shrink: 0')
+  })
+
   it('composes the stage as a centered column with the measured reserve (V2/V7)', () => {
     const stage = shellCss.match(/\.std-stage\s*\{[^}]*\}/)?.[0]
     if (!stage) {
@@ -359,6 +369,14 @@ describe('StandardGameShell', () => {
     // The measured reserve rides on the stage: the mocked rows are visible
     // but zero-height, so only the two 14px gaps remain.
     expect(stage?.getAttribute('style')).toContain('--std-below: 28px')
+  })
+
+  it('renders no hint/dock wrapper for null/false conditional slots', () => {
+    render(<StandardGameShell {...props({ hint: null, dock: false })} />)
+    // An empty wrapper would still be a flex row in the stage column,
+    // adding a phantom 14px gap to the measured board budget.
+    expect(document.querySelector('.std-hint')).toBeNull()
+    expect(document.querySelector('.std-dock')).toBeNull()
   })
 
   it('measures the non-board chrome into --std-chrome when container units are unsupported (S4)', () => {
@@ -516,6 +534,10 @@ describe('StandardGameShell', () => {
     // The anchor actions (All games, sign-in prompt) are covered too.
     expect(shellCss).toContain(
       'dialog[data-game-sheet] .std-actions a:not(.hover-glow-cyan)'
+    )
+    // Hover styling must not reach a disabled secondary button action.
+    expect(shellCss).toContain(
+      'button:not(.hover-glow-cyan):not(:disabled):hover'
     )
   })
 

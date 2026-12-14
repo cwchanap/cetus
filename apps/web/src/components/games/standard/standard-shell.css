@@ -351,6 +351,7 @@ dialog[data-game-sheet]::backdrop {
    .std-sheet-top rows it carries the dialog's own side padding, and the
    heading under it keeps only the mockup's small gap. */
 .std-sheet > .std-sheet-top {
+  flex-shrink: 0;
   padding: 26px 26px 0;
 }
 
@@ -639,7 +640,9 @@ dialog[data-game-sheet] .std-actions a:not(.hover-glow-cyan):focus-visible {
     0 0 0 4px var(--cetus-accent);
 }
 
-dialog[data-game-sheet] .std-actions button:not(.hover-glow-cyan):hover,
+dialog[data-game-sheet]
+  .std-actions
+  button:not(.hover-glow-cyan):not(:disabled):hover,
 dialog[data-game-sheet] .std-actions a:not(.hover-glow-cyan):hover {
   border-color: color-mix(
     in srgb,

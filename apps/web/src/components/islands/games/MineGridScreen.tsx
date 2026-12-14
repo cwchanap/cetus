@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import {
   createBaseGameSession,
   useGameSession,
@@ -33,6 +39,11 @@ import {
   type MineGridProjected,
 } from '@/lib/games/mine-grid/projector'
 import type { MineGridInitResult } from '@/lib/games/mine-grid/initFramework'
+
+// SSR-rendered then hydrated: useLayoutEffect warns during SSR, so fall
+// back to useEffect on the server (as in StandardGameShell).
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? useLayoutEffect : useEffect
 
 type WindowWithMineGridGame = Window & {
   mineGridGame?: MineGridInitResult
@@ -358,7 +369,7 @@ export default function MineGridScreen({ signedIn }: { signedIn: boolean }) {
   // S2: the accepted-start guard re-arms whenever the Start sheet renders
   // again (initial mount, play again / restart). The pre-commit double
   // click never passes through a render, so the guard still holds there.
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (sheet === 'start') {
       startAcceptedRef.current = false
     }
