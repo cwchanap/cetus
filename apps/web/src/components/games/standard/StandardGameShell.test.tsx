@@ -223,6 +223,12 @@ describe('StandardGameShell', () => {
     expect(fallbackStage).not.toContain('1 1 0')
     expect(fallbackStage).toContain('min-height: 288px')
     expect(containerQuery).toContain('flex: 1 1 0')
+    // The size-contained CQ stage ignores its children's intrinsic height:
+    // its minimum must reserve the measured hint/dock rows too, or a short
+    // touch viewport lets them consume the board's usable floor.
+    expect(containerQuery).toContain(
+      'min-height: calc(288px + var(--std-below, 0px))'
+    )
   })
 
   it('composes the stage as a centered column with the measured reserve (V2/V7)', () => {
