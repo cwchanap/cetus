@@ -14,6 +14,7 @@ describe('UserDropdown', () => {
     )
     const button = getByRole('button', { name: 'Account: Ada Lovelace' })
     expect(button.className).toContain('bg-cetus-accent')
+    expect(button.className).toContain('hover:bg-cetus-accent/90')
     expect(button.className).toContain('text-slate-900')
     expect(button.textContent).toBe('AL')
   })

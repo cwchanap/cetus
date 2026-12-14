@@ -28,7 +28,7 @@ const defaultTriggerClass =
 // with dark initials — same fixed 36px round size, default (non-compact)
 // variant untouched.
 const compactTriggerClass =
-  'inline-flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-cetus-accent text-slate-900 transition-all duration-300'
+  'inline-flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-cetus-accent hover:bg-cetus-accent/90 text-slate-900 transition-all duration-300'
 
 export function UserDropdown({
   user,

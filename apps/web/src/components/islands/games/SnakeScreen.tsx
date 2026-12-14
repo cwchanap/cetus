@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import {
   createBaseGameSession,
   useGameSession,
@@ -26,6 +32,11 @@ import { StandardGameShell } from '@/components/games/standard/StandardGameShell
 import { useGameSheets } from '@/components/games/standard/useGameSheets'
 import { useRunRecords } from '@/components/games/standard/useRunRecords'
 import type { SnakeInitResult } from '@/lib/games/snake/initFramework'
+
+// SSR-rendered then hydrated: useLayoutEffect warns during SSR, so fall
+// back to useEffect on the server (as in StandardGameShell).
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? useLayoutEffect : useEffect
 
 interface SnakeProjected {
   length: number
@@ -317,7 +328,7 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
   // S2: the accepted-start guard re-arms whenever the Start sheet renders
   // again (initial mount, play again / restart). The pre-commit double
   // click never passes through a render, so the guard still holds there.
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (sheet === 'start') {
       startAcceptedRef.current = false
     }

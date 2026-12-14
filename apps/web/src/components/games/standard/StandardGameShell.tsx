@@ -110,8 +110,8 @@ export function StandardGameShell({
   // dock's height is the island's content: the D-pad renders only on
   // coarse pointers, the safe-area inset rides on the dock's padding).
   const [belowReserve, setBelowReserve] = useState(0)
-  const hasHint = hint !== undefined
-  const hasDock = dock !== undefined
+  const hasHint = hint !== undefined && hint !== null && hint !== false
+  const hasDock = dock !== undefined && dock !== null && dock !== false
   useIsomorphicLayoutEffect(() => {
     const remeasure = () => {
       const hint = hasHint ? hintRef.current : null
@@ -383,12 +383,12 @@ export function StandardGameShell({
         {/* V2/V7: hint and dock are the column's next rows — directly
             under the board on BOTH viewports, the whole group centered
             in the stage's remaining space. */}
-        {hint !== undefined && (
+        {hasHint && (
           <div ref={hintRef} className="std-hint">
             {hint}
           </div>
         )}
-        {dock !== undefined && (
+        {hasDock && (
           <div ref={dockRef} className="std-dock">
             {dock}
           </div>
