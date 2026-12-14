@@ -583,6 +583,45 @@ describe('initializeCircuitHackerGame', () => {
         handle.cleanup()
     })
 
+    it('leaves no ticking timer or renderer behind when a post-startGame step throws, and retry succeeds', async () => {
+        const onStart = vi.fn()
+        const onTimeUpdate = vi.fn()
+        const onEnd = vi.fn()
+        const container = setupDom()
+        const handle = await initializeCircuitHackerGame(container, {
+            onTimeUpdate,
+            onRotation: vi.fn(),
+            onStart,
+            onEnd,
+        })
+
+        // startGame() fully ran (first render + initial onTimeUpdate + the
+        // 1s countdown armed) before onStart throws: the failure must tear
+        // the half-started run down, not leave its timer ticking behind the
+        // Start sheet.
+        onStart.mockImplementationOnce(() => {
+            throw new Error('onStart exploded')
+        })
+        await expect(handle.start('easy')).rejects.toThrow('onStart exploded')
+        expect(handle.getGame()).toBeNull()
+        expect(container.querySelector('canvas')).toBeNull()
+        const timeUpdatesAfterFailure = onTimeUpdate.mock.calls.length
+        vi.advanceTimersByTime(121_000)
+        expect(onTimeUpdate.mock.calls.length).toBe(timeUpdatesAfterFailure)
+        expect(onEnd).not.toHaveBeenCalled()
+
+        // Retry: a clean run publishes `started` and its timer ticks again.
+        await handle.start('easy')
+        expect(onStart).toHaveBeenCalledTimes(2)
+        expect(handle.getGame()?.getState().isGameActive).toBe(true)
+        expect(container.querySelector('canvas')).not.toBeNull()
+        vi.advanceTimersByTime(2_000)
+        expect(onTimeUpdate.mock.calls.length).toBeGreaterThan(
+            timeUpdatesAfterFailure
+        )
+        handle.cleanup()
+    })
+
     it('rejects a second start while a start is still pending', async () => {
         const container = setupDom()
         const handle = await initializeCircuitHackerGame(container, {

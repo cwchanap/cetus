@@ -250,6 +250,15 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
       actions.reset()
       actions.start()
     } catch {
+      // A start that threw after partially activating the game (timer
+      // already running, game marked active) must not leave a broken run
+      // playing behind the Start sheet. Reset best-effort; the next
+      // attempt's leading reset remains the recovery path.
+      try {
+        actions.reset()
+      } catch {
+        // Best-effort only — the next attempt leads with reset.
+      }
       setStartError(true)
       return
     }
@@ -273,6 +282,7 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
   // tracks it inside the hook first (the superseded run's late result is
   // dropped, so its settle event never reaches the session snapshot).
   const handleRestart = () => {
+    setStartError(false)
     trackPendingSave()
     actions.reset()
     send({ type: 'playAgain' })

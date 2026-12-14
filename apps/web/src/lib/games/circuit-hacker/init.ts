@@ -324,13 +324,22 @@ export async function initializeCircuitHackerGame(
             renderer.app.canvas.addEventListener('pointerdown', pointerHandler)
 
             game.startGame()
-            render()
             // C2: `started` only after the model has ACTUALLY started —
-            // startGame() (with its first render) already ran, so every
-            // throwing step above rejects start() and keeps the Start
-            // sheet with its actionable Retry; `started` is only ever
-            // sent for a run whose board painted.
+            // startGame() (with its first render via onGameStart) already
+            // ran, so every throwing step above rejects start() and keeps
+            // the Start sheet with its actionable Retry; `started` is only
+            // ever sent for a run whose board painted.
             callbacks.onStart()
+        } catch (error) {
+            // A throw after setupPixiJS (the first render, a timer tick
+            // callback, onStart, …) must not leave a live countdown timer
+            // or an orphaned canvas/pointer handler ticking behind the
+            // Start sheet: tear the half-started run down, then rethrow so
+            // the island keeps its Retry.
+            game?.cleanup()
+            game = null
+            teardownRenderer()
+            throw error
         } finally {
             startInFlight = false
         }
