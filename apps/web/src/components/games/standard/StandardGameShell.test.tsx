@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import type { Ref, RefObject } from 'react'
+import { flushSync } from 'react-dom'
+import { createRoot } from 'react-dom/client'
 import {
   gameKicker,
   StandardGameShell,
@@ -46,6 +48,42 @@ class FakeResizeObserver {
   fire(): void {
     this.callback([], this as unknown as ResizeObserver)
   }
+}
+
+function clientRects(rect: DOMRect | null): DOMRectList {
+  const rects = rect ? [rect] : []
+  return Object.assign(rects, {
+    item: (index: number) => rects[index] ?? null,
+  }) as DOMRectList
+}
+
+/** jsdom has no layout; make elements visible-but-zero-height by default. */
+function mockVisibleLayout() {
+  const rect = new DOMRect(0, 0, 100, 0)
+  vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue(
+    clientRects(rect)
+  )
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(rect)
+}
+
+/** Give a jsdom row the layout signals a real rendered/hidden row has. */
+function mockRowLayout(
+  el: HTMLElement,
+  { height, rendered }: { height: number; rendered: boolean }
+) {
+  const rect = new DOMRect(0, 0, 100, height)
+  Object.defineProperty(el, 'offsetHeight', {
+    value: height,
+    configurable: true,
+  })
+  Object.defineProperty(el, 'getBoundingClientRect', {
+    value: () => rect,
+    configurable: true,
+  })
+  Object.defineProperty(el, 'getClientRects', {
+    value: () => clientRects(rendered ? rect : null),
+    configurable: true,
+  })
 }
 
 describe('gameKicker', () => {
@@ -231,6 +269,14 @@ describe('StandardGameShell', () => {
     )
   })
 
+  it('keeps the board host from flex-shrinking out of square', () => {
+    const fallback = shellCss.match(/\.std-board-host\s*\{[^}]*\}/)?.[0]
+    if (!fallback) {
+      throw new Error('.std-board-host fallback rule missing')
+    }
+    expect(fallback).toContain('flex-shrink: 0')
+  })
+
   it('composes the stage as a centered column with the measured reserve (V2/V7)', () => {
     const stage = shellCss.match(/\.std-stage\s*\{[^}]*\}/)?.[0]
     if (!stage) {
@@ -258,7 +304,35 @@ describe('StandardGameShell', () => {
     expect(dock).toContain('justify-content: center')
   })
 
+  it('publishes the measured reserve in the synchronous layout commit', () => {
+    mockVisibleLayout()
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    flushSync(() => {
+      root.render(
+        <StandardGameShell
+          {...props({
+            hint: <span>hint text</span>,
+            dock: <button type="button">Dock button</button>,
+          })}
+        />
+      )
+    })
+    const styleAtCommit = container
+      .querySelector('.std-stage')
+      ?.getAttribute('style')
+    root.unmount()
+    container.remove()
+
+    // Passive effects still expose the initial 0px reserve at this point;
+    // the layout measurement must already reserve the two visible rows'
+    // 14px gaps before the first paint.
+    expect(styleAtCommit).toContain('--std-below: 28px')
+  })
+
   it('renders hint and dock inside the stage column, board first (V2/V7)', () => {
+    mockVisibleLayout()
     render(
       <StandardGameShell
         {...props({
@@ -280,12 +354,13 @@ describe('StandardGameShell', () => {
     expect(stage?.contains(dock)).toBe(true)
     expect(hint?.previousElementSibling).toBe(host)
     expect(dock?.previousElementSibling).toBe(hint)
-    // The measured reserve rides on the stage: jsdom has no layout, so
-    // the rows measure 0 and only the two 14px gaps remain.
+    // The measured reserve rides on the stage: the mocked rows are visible
+    // but zero-height, so only the two 14px gaps remain.
     expect(stage?.getAttribute('style')).toContain('--std-below: 28px')
   })
 
   it('measures the non-board chrome into --std-chrome when container units are unsupported (S4)', () => {
+    mockVisibleLayout()
     vi.stubGlobal('ResizeObserver', FakeResizeObserver)
     const supportsSpy = vi.spyOn(CSS, 'supports').mockReturnValue(false)
     render(
@@ -297,7 +372,7 @@ describe('StandardGameShell', () => {
       />
     )
     const stage = document.querySelector('.std-stage')
-    // The mount-time measure runs with jsdom's zero layout: only the
+    // The mount-time measure sees visible zero-height rows: only the
     // stage's own 28px padding plus one 14px gap per row below the board.
     expect(stage?.getAttribute('style')).toContain('--std-chrome: 56px')
 
@@ -311,10 +386,7 @@ describe('StandardGameShell', () => {
       [hint, 12],
       [dock, 20],
     ] as const) {
-      Object.defineProperty(el, 'offsetHeight', {
-        value: height,
-        configurable: true,
-      })
+      mockRowLayout(el, { height, rendered: true })
     }
     // 28 stage padding + 100 title row + 80 HUD + (12 hint + 14 gap) +
     // (20 dock + 14 gap) = 268 — the fallback board cap subtracts ALL of
@@ -325,6 +397,84 @@ describe('StandardGameShell', () => {
       }
     })
     expect(stage?.getAttribute('style')).toContain('--std-chrome: 268px')
+    supportsSpy.mockRestore()
+  })
+
+  it('skips unrendered rows in both chrome measurements', () => {
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+    const supportsSpy = vi.spyOn(CSS, 'supports').mockReturnValue(false)
+    render(
+      <StandardGameShell
+        {...props({
+          hint: <span>hint text</span>,
+          dock: <button type="button">Dock button</button>,
+        })}
+      />
+    )
+    const trow = document.querySelector('.std-trow') as HTMLElement
+    const hud = document.querySelector('.std-hud') as HTMLElement
+    const hint = document.querySelector('.std-hint') as HTMLElement
+    const dock = document.querySelector('.std-dock') as HTMLElement
+    mockRowLayout(trow, { height: 100, rendered: true })
+    mockRowLayout(hud, { height: 80, rendered: true })
+    // The phone media query hides the hint with display:none: no layout
+    // box means its 14px column gap must disappear too.
+    mockRowLayout(hint, { height: 0, rendered: false })
+    mockRowLayout(dock, { height: 20, rendered: true })
+
+    act(() => {
+      for (const observer of observerInstances) {
+        observer.fire()
+      }
+    })
+    const style = document.querySelector('.std-stage')?.getAttribute('style')
+    // Below the board: only the visible dock row (20 + one 14px gap).
+    expect(style).toContain('--std-below: 34px')
+    // Fallback chrome: 28 stage padding + 100 title + 80 HUD + the same
+    // visible dock row — never the hidden hint's gap.
+    expect(style).toContain('--std-chrome: 242px')
+    supportsSpy.mockRestore()
+  })
+
+  it('measures fractional row heights instead of integer offsetHeight', () => {
+    mockVisibleLayout()
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+    const supportsSpy = vi.spyOn(CSS, 'supports').mockReturnValue(false)
+    render(
+      <StandardGameShell
+        {...props({
+          hint: <span>hint text</span>,
+          dock: <button type="button">Dock button</button>,
+        })}
+      />
+    )
+    const rows: Array<[string, number]> = [
+      ['.std-trow', 100.5],
+      ['.std-hud', 80.25],
+      ['.std-hint', 12.5],
+      ['.std-dock', 20.75],
+    ]
+    for (const [selector, height] of rows) {
+      const el = document.querySelector(selector) as HTMLElement
+      mockRowLayout(el, { height, rendered: true })
+      // offsetHeight is integral even when layout height is fractional;
+      // keep the old signal visibly different from the exact rect.
+      Object.defineProperty(el, 'offsetHeight', {
+        value: Math.floor(height),
+        configurable: true,
+      })
+    }
+
+    act(() => {
+      for (const observer of observerInstances) {
+        observer.fire()
+      }
+    })
+    const style = document.querySelector('.std-stage')?.getAttribute('style')
+    // (12.5 + 14) + (20.75 + 14) = 61.25.
+    expect(style).toContain('--std-below: 61.25px')
+    // 28 + 100.5 + 80.25 + 26.5 + 34.75 = 270 exactly.
+    expect(style).toContain('--std-chrome: 270px')
     supportsSpy.mockRestore()
   })
 
@@ -367,6 +517,22 @@ describe('StandardGameShell', () => {
     // The anchor actions (All games, sign-in prompt) are covered too.
     expect(shellCss).toContain(
       'dialog[data-game-sheet] .std-actions a:not(.hover-glow-cyan)'
+    )
+  })
+
+  it('restores an accent focus ring on quiet sheet actions', () => {
+    // The quiet rule wins over Tailwind's layered ring utilities because
+    // it is unlayered; keyboard focus needs its own more specific rule.
+    const rule = shellCss.match(
+      /dialog\[data-game-sheet\] \.std-actions button:not\(\.hover-glow-cyan\):focus-visible[\s\S]*?\{[^}]*\}/
+    )?.[0]
+    if (!rule) {
+      throw new Error('quiet-action focus-visible rule missing')
+    }
+    expect(rule).toContain('box-shadow:')
+    expect(rule).toContain('var(--cetus-accent)')
+    expect(shellCss).toContain(
+      'dialog[data-game-sheet] .std-actions a:not(.hover-glow-cyan):focus-visible'
     )
   })
 

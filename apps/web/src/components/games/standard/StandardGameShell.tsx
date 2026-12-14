@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useInsertionEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -105,16 +106,16 @@ export function StandardGameShell({
   const [belowReserve, setBelowReserve] = useState(0)
   const hasHint = hint !== undefined
   const hasDock = dock !== undefined
-  useEffect(() => {
+  useLayoutEffect(() => {
     const remeasure = () => {
       const hint = hasHint ? hintRef.current : null
       const dock = hasDock ? dockRef.current : null
       let reserve = 0
-      if (hint) {
-        reserve += hint.offsetHeight + 14
+      if (hint && hint.getClientRects().length > 0) {
+        reserve += hint.getBoundingClientRect().height + 14
       }
-      if (dock) {
-        reserve += dock.offsetHeight + 14
+      if (dock && dock.getClientRects().length > 0) {
+        reserve += dock.getBoundingClientRect().height + 14
       }
       setBelowReserve(reserve)
     }
@@ -147,7 +148,7 @@ export function StandardGameShell({
   // measurement. jsdom's CSS.supports claims 1cqw support and has no
   // ResizeObserver, so unit tests mock both.
   const [chromeReserve, setChromeReserve] = useState(0)
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (
       typeof CSS !== 'undefined' &&
       typeof CSS.supports === 'function' &&
@@ -161,16 +162,24 @@ export function StandardGameShell({
       // the fallback CSS lays out with.
       let reserve = 28
       if (trowRef.current) {
-        reserve += trowRef.current.offsetHeight
+        reserve += trowRef.current.getBoundingClientRect().height
       }
       if (hudRef.current) {
-        reserve += hudRef.current.offsetHeight
+        reserve += hudRef.current.getBoundingClientRect().height
       }
-      if (hasHint && hintRef.current) {
-        reserve += hintRef.current.offsetHeight + 14
+      if (
+        hasHint &&
+        hintRef.current &&
+        hintRef.current.getClientRects().length > 0
+      ) {
+        reserve += hintRef.current.getBoundingClientRect().height + 14
       }
-      if (hasDock && dockRef.current) {
-        reserve += dockRef.current.offsetHeight + 14
+      if (
+        hasDock &&
+        dockRef.current &&
+        dockRef.current.getClientRects().length > 0
+      ) {
+        reserve += dockRef.current.getBoundingClientRect().height + 14
       }
       setChromeReserve(reserve)
     }
