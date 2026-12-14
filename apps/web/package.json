@@ -27,7 +27,7 @@
   "dependencies": {
     "@astrojs/react": "^4.4.2",
     "@astrojs/vercel": "^8.2.11",
-    "@better-auth/expo": "1.7.29",
+    "@better-auth/expo": "1.7.30",
     "@cetus/api-client": "workspace:*",
     "@cetus/app-core": "workspace:*",
     "@cetus/games": "workspace:*",
@@ -39,7 +39,7 @@
     "@tailwindcss/vite": "^4.3.5",
     "@types/canvas-confetti": "^1.9.0",
     "astro": "^5.10.1",
-    "better-auth": "^1.7.29",
+    "better-auth": "^1.7.30",
     "canvas-confetti": "^1.9.4",
     "cropperjs": "^1.6.2",
     "jose": "^6.3.0",
@@ -53,7 +53,7 @@
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
     "@cetus/config": "workspace:*",
-    "@playwright/test": "^1.65.2",
+    "@playwright/test": "^1.66.0",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^6.6.3",
     "@testing-library/react": "^16.3.3",
