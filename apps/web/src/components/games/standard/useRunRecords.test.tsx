@@ -482,6 +482,84 @@ describe('useRunRecords', () => {
     expect(h.result.current.baseline).toEqual({ status: 'unknown' })
   })
 
+  // Combined overlap: Records-entry refresh FAILS, the player clicks Retry
+  // (held), and the below-threshold Retry resolution lands in the SAME
+  // committed render as Back. The mark must still survive.
+  it('FAILED Records entry followed by held Retry + Back in the same render keeps the mark', async () => {
+    const client = makeClient()
+    client.getBestScore
+      .mockResolvedValueOnce({ bestScore: 5 }) // initial
+      .mockResolvedValueOnce({ bestScore: 5 }) // reset refresh: old score
+      .mockRejectedValueOnce(new Error('offline')) // Records-entry refresh FAILS
+    const retry = deferred<BestScoreResponse>()
+    client.getBestScore.mockImplementationOnce(() => retry.promise) // Retry HELD
+    client.getLeaderboard.mockResolvedValue(boardResponse())
+    const h = renderRunRecords(client)
+    await waitFor(() => {
+      expect(h.result.current.best.data).toEqual({ bestScore: 5 })
+    })
+
+    h.set({ result: runResult(20, 'pending'), phase: 'finished' })
+    h.set({ result: null, phase: 'idle' })
+    await act(async () => {})
+    expect(h.result.current.startBest).toBeNull()
+
+    // Records entry refreshes the best and FAILS.
+    h.set({ recordsOpen: true })
+    await waitFor(() => {
+      expect(client.getBestScore).toHaveBeenCalledTimes(3)
+    })
+    await waitFor(() => {
+      expect(h.result.current.best.error).toBeInstanceOf(Error)
+    })
+    expect(h.result.current.startBest).toBeNull()
+
+    // Retry starts a held fetch.
+    act(() => {
+      h.result.current.best.refresh()
+    })
+    await waitFor(() => {
+      expect(client.getBestScore).toHaveBeenCalledTimes(4)
+    })
+
+    // One committed render carries BOTH the below-threshold Retry
+    // resolution and Back (closing Records).
+    await act(async () => {
+      retry.resolve({ bestScore: 7 })
+      queueMicrotask(() => h.set({ recordsOpen: false }))
+    })
+
+    expect(h.result.current.startBest).toBeNull()
+    act(() => h.result.current.captureBaseline())
+    expect(h.result.current.baseline).toEqual({ status: 'unknown' })
+  })
+
+  // Default settle fallback is 120s so an in-flight POST is never expired
+  // early (only a genuinely lost settle signal should hit the deadline).
+  it('defaults the pending-save freshness deadline to 120s', async () => {
+    const client = makeClient()
+    client.getBestScore.mockResolvedValue({ bestScore: 5 })
+    const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout')
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_000_000)
+    try {
+      const h = renderRunRecords(client)
+      await waitFor(() => {
+        expect(h.result.current.best.data).toEqual({ bestScore: 5 })
+      })
+
+      setTimeoutSpy.mockClear()
+      h.set({ result: runResult(20, 'pending'), phase: 'finished' })
+      h.set({ result: null, phase: 'idle' })
+      await act(async () => {})
+
+      const delays = setTimeoutSpy.mock.calls.map(call => call[1])
+      expect(delays).toContain(120_000)
+    } finally {
+      nowSpy.mockRestore()
+      setTimeoutSpy.mockRestore()
+    }
+  })
+
   // Fast reset-refresh resolution: the identity-based judgment
   // (lastJudgedRef) clears the mark from the qualifying value of the
   // reset refresh itself — no observed loading render and no later
