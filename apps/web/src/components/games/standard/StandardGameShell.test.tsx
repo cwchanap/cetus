@@ -309,15 +309,17 @@ describe('StandardGameShell', () => {
     const container = document.createElement('div')
     document.body.appendChild(container)
     const root = createRoot(container)
-    flushSync(() => {
-      root.render(
-        <StandardGameShell
-          {...props({
-            hint: <span>hint text</span>,
-            dock: <button type="button">Dock button</button>,
-          })}
-        />
-      )
+    act(() => {
+      flushSync(() => {
+        root.render(
+          <StandardGameShell
+            {...props({
+              hint: <span>hint text</span>,
+              dock: <button type="button">Dock button</button>,
+            })}
+          />
+        )
+      })
     })
     const styleAtCommit = container
       .querySelector('.std-stage')
@@ -487,10 +489,7 @@ describe('StandardGameShell', () => {
     // firing it must never touch the chrome reserve.
     expect(observerInstances).toHaveLength(1)
     const hud = document.querySelector('.std-hud') as HTMLElement
-    Object.defineProperty(hud, 'offsetHeight', {
-      value: 90,
-      configurable: true,
-    })
+    mockRowLayout(hud, { height: 90, rendered: true })
     act(() => {
       for (const observer of observerInstances) {
         observer.fire()
