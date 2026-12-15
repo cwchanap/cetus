@@ -1,6 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { initBejeweledGame } from './init'
 
+const { findLegalSwapMock } = vi.hoisted(() => ({
+    findLegalSwapMock: vi.fn(),
+}))
+
 // Mock score service
 vi.mock('@/lib/services/scoreService', () => ({
     submitScore: vi
@@ -8,6 +12,30 @@ vi.mock('@/lib/services/scoreService', () => ({
         .mockResolvedValue({ success: true, newAchievements: [] }),
     saveGameScore: vi.fn().mockResolvedValue({ success: true }),
 }))
+
+vi.mock('@cetus/games/bejeweled/utils', async importOriginal => {
+    const actual =
+        await importOriginal<typeof import('@cetus/games/bejeweled/utils')>()
+    return { ...actual, findLegalSwap: findLegalSwapMock }
+})
+
+let mockState: Record<string, unknown>
+
+function resetMockState() {
+    mockState = {
+        score: 0,
+        timeRemaining: 60,
+        isActive: true,
+        isPaused: false,
+        isGameOver: false,
+        gameStarted: true,
+        grid: [],
+        selected: null,
+        combo: 0,
+        movesMade: 0,
+        isAnimating: false,
+    }
+}
 
 // Mock BejeweledGame
 vi.mock('@cetus/games/bejeweled/game', () => ({
@@ -18,17 +46,8 @@ vi.mock('@cetus/games/bejeweled/game', () => ({
             resume: vi.fn(),
             end: vi.fn().mockResolvedValue(undefined),
             reset: vi.fn(),
-            getState: vi.fn(() => ({
-                score: 0,
-                timeRemaining: 60,
-                isActive: false,
-                isPaused: false,
-                isGameOver: false,
-                gameStarted: false,
-                grid: [],
-                selectedCell: null,
-                combo: 0,
-            })),
+            getState: vi.fn(() => ({ ...mockState })),
+            getGameStats: vi.fn(() => ({ maxCombo: 0 })),
             destroy: vi.fn(),
             on: vi.fn(),
             off: vi.fn(),
@@ -48,6 +67,10 @@ vi.mock('./renderer', () => ({
             cancelAnimations: vi.fn(),
             setPaused: vi.fn(),
             setCellClickCallback: vi.fn(),
+            setPreferences: vi.fn(),
+            showHint: vi.fn(),
+            moveCursor: vi.fn(),
+            selectCursor: vi.fn(),
         }
     }),
 }))
@@ -55,14 +78,30 @@ vi.mock('./renderer', () => ({
 function setupDOM() {
     document.body.innerHTML = `
         <div id="bejeweled-container"></div>
-        <span id="score">0</span>
-        <span id="time-remaining">60</span>
+        <p id="board-notice" role="status">Drag a gem onto its neighbour</p>
+        <span id="score">decoy-score</span>
+        <span id="time-remaining">decoy-time</span>
+        <span id="moves">decoy-moves</span>
+        <span id="max-combo">decoy-combo</span>
         <div id="game-over-overlay" class="hidden"></div>
-        <span id="final-score">0</span>
-        <button id="start-btn" style="display:inline-flex">Start</button>
-        <button id="end-btn" style="display:none">End</button>
-        <button id="play-again-btn">Play Again</button>
+        <span id="final-score">decoy-final</span>
+        <button id="start-btn" style="display:inline-flex">decoy-start</button>
+        <button id="end-btn" style="display:none">decoy-end</button>
+        <button id="play-again-btn">decoy-play-again</button>
+        <button id="hint-btn" disabled>decoy-hint</button>
+        <button id="pause-btn" disabled>decoy-pause</button>
+        <button id="reset-btn">decoy-reset</button>
     `
+}
+
+const keydown = (init: KeyboardEventInit, target: EventTarget = document) => {
+    const event = new KeyboardEvent('keydown', {
+        bubbles: true,
+        cancelable: true,
+        ...init,
+    })
+    target.dispatchEvent(event)
+    return event
 }
 
 describe('initBejeweledGame', () => {
@@ -70,7 +109,9 @@ describe('initBejeweledGame', () => {
 
     beforeEach(() => {
         setupDOM()
+        resetMockState()
         vi.clearAllMocks()
+        findLegalSwapMock.mockReturnValue(null)
         cleanup = undefined
     })
 
@@ -83,71 +124,47 @@ describe('initBejeweledGame', () => {
             }
         }
         document.body.innerHTML = ''
+        vi.unstubAllGlobals()
     })
 
     describe('initialization', () => {
-        it('should return a result with game, renderer, and cleanup', async () => {
+        it('returns a handle with game, renderer, cleanup, hint, preferences, sound and endGame', async () => {
             const result = await initBejeweledGame()
             cleanup = result.cleanup
 
-            expect(result).toBeDefined()
             expect(result.game).toBeDefined()
             expect(result.renderer).toBeDefined()
             expect(typeof result.cleanup).toBe('function')
+            expect(typeof result.hint).toBe('function')
+            expect(typeof result.setPreferences).toBe('function')
+            expect(typeof result.setSound).toBe('function')
+            expect(typeof result.endGame).toBe('function')
         })
 
-        it('should initialize the renderer', async () => {
+        it('initializes the renderer, wires the animator and click callback', async () => {
             const { BejeweledRenderer } = await import('./renderer')
+            const { BejeweledGame } =
+                await import('@cetus/games/bejeweled/game')
             const result = await initBejeweledGame()
             cleanup = result.cleanup
 
             const rendererInstance =
                 vi.mocked(BejeweledRenderer).mock.results[0].value
+            const gameInstance = vi.mocked(BejeweledGame).mock.results[0].value
             expect(rendererInstance.initialize).toHaveBeenCalled()
-        })
-
-        it('should call setAnimator on the game', async () => {
-            const { BejeweledGame } =
-                await import('@cetus/games/bejeweled/game')
-            const result = await initBejeweledGame()
-            cleanup = result.cleanup
-
-            const gameInstance = vi.mocked(BejeweledGame).mock.results[0].value
-            expect(gameInstance.setAnimator).toHaveBeenCalled()
-        })
-
-        it('should wire renderer cell click to game', async () => {
-            const { BejeweledRenderer } = await import('./renderer')
-            const { BejeweledGame } =
-                await import('@cetus/games/bejeweled/game')
-            const result = await initBejeweledGame()
-            cleanup = result.cleanup
-
-            const rendererInstance =
-                vi.mocked(BejeweledRenderer).mock.results[0].value
-            const gameInstance = vi.mocked(BejeweledGame).mock.results[0].value
+            expect(gameInstance.setAnimator).toHaveBeenCalledWith(
+                rendererInstance
+            )
             expect(rendererInstance.setCellClickCallback).toHaveBeenCalled()
-
-            // Trigger the captured callback to cover line 134
             const capturedCallback = vi.mocked(
                 rendererInstance.setCellClickCallback
             ).mock.calls[0]?.[0]
-            expect(capturedCallback).toBeDefined()
             capturedCallback!(1, 2)
             expect(gameInstance.clickCell).toHaveBeenCalledWith(1, 2)
-        })
-
-        it('should call renderer.render on initial state', async () => {
-            const { BejeweledRenderer } = await import('./renderer')
-            const result = await initBejeweledGame()
-            cleanup = result.cleanup
-
-            const rendererInstance =
-                vi.mocked(BejeweledRenderer).mock.results[0].value
             expect(rendererInstance.render).toHaveBeenCalled()
         })
 
-        it('should accept custom config overrides', async () => {
+        it('accepts custom config overrides', async () => {
             const { BejeweledGame } =
                 await import('@cetus/games/bejeweled/game')
             const result = await initBejeweledGame({ duration: 30 })
@@ -159,357 +176,429 @@ describe('initBejeweledGame', () => {
                 expect.any(Object)
             )
         })
-    })
 
-    describe('enhanced callbacks', () => {
-        it('onScoreUpdate should update score DOM element', async () => {
+        it('endGame ends the game through the handle', async () => {
             const { BejeweledGame } =
                 await import('@cetus/games/bejeweled/game')
             const result = await initBejeweledGame()
             cleanup = result.cleanup
-
-            // Get the callbacks passed to BejeweledGame
-            const callbacksArg = vi.mocked(BejeweledGame).mock
-                .calls[0][2] as any
-            callbacksArg.onScoreUpdate(150)
-
-            expect(document.getElementById('score')!.textContent).toBe('150')
-        })
-
-        it('onTimeUpdate should update time-remaining DOM element', async () => {
-            const { BejeweledGame } =
-                await import('@cetus/games/bejeweled/game')
-            const result = await initBejeweledGame()
-            cleanup = result.cleanup
-
-            const callbacksArg = vi.mocked(BejeweledGame).mock
-                .calls[0][2] as any
-            callbacksArg.onTimeUpdate(45)
-
-            expect(document.getElementById('time-remaining')!.textContent).toBe(
-                '45'
-            )
-        })
-
-        it('onStart should hide start-btn and show end-btn', async () => {
-            const { BejeweledGame } =
-                await import('@cetus/games/bejeweled/game')
-            const result = await initBejeweledGame()
-            cleanup = result.cleanup
-
-            const callbacksArg = vi.mocked(BejeweledGame).mock
-                .calls[0][2] as any
-            callbacksArg.onStart()
-
-            const startBtn = document.getElementById(
-                'start-btn'
-            ) as HTMLButtonElement
-            const endBtn = document.getElementById(
-                'end-btn'
-            ) as HTMLButtonElement
-            expect(startBtn.style.display).toBe('none')
-            expect(endBtn.style.display).toBe('inline-flex')
-        })
-
-        it('onStart should hide game-over-overlay', async () => {
-            const { BejeweledGame } =
-                await import('@cetus/games/bejeweled/game')
-            const overlay = document.getElementById('game-over-overlay')!
-            overlay.classList.remove('hidden')
-
-            const result = await initBejeweledGame()
-            cleanup = result.cleanup
-
-            const callbacksArg = vi.mocked(BejeweledGame).mock
-                .calls[0][2] as any
-            callbacksArg.onStart()
-
-            expect(overlay.classList.contains('hidden')).toBe(true)
-        })
-
-        it('onEnd should show start-btn and hide end-btn', async () => {
-            const { BejeweledGame } =
-                await import('@cetus/games/bejeweled/game')
-            const result = await initBejeweledGame()
-            cleanup = result.cleanup
-
-            const callbacksArg = vi.mocked(BejeweledGame).mock
-                .calls[0][2] as any
-            callbacksArg.onEnd(100, {})
-
-            const startBtn = document.getElementById(
-                'start-btn'
-            ) as HTMLButtonElement
-            const endBtn = document.getElementById(
-                'end-btn'
-            ) as HTMLButtonElement
-            expect(startBtn.style.display).toBe('inline-flex')
-            expect(endBtn.style.display).toBe('none')
-        })
-
-        it('onEnd should show game-over-overlay and update final score', async () => {
-            const { BejeweledGame } =
-                await import('@cetus/games/bejeweled/game')
-            const result = await initBejeweledGame()
-            cleanup = result.cleanup
-
-            const callbacksArg = vi.mocked(BejeweledGame).mock
-                .calls[0][2] as any
-            callbacksArg.onEnd(250, {})
-
-            const overlay = document.getElementById('game-over-overlay')!
-            expect(overlay.classList.contains('hidden')).toBe(false)
-            expect(document.getElementById('final-score')!.textContent).toBe(
-                '250'
-            )
-        })
-
-        it('onStateChange should call renderer.render', async () => {
-            const { BejeweledGame } =
-                await import('@cetus/games/bejeweled/game')
-            const { BejeweledRenderer } = await import('./renderer')
-            const result = await initBejeweledGame()
-            cleanup = result.cleanup
-
-            const rendererInstance =
-                vi.mocked(BejeweledRenderer).mock.results[0].value
-            vi.mocked(rendererInstance.render).mockClear()
-
-            const callbacksArg = vi.mocked(BejeweledGame).mock
-                .calls[0][2] as any
-            callbacksArg.onStateChange({ score: 0, grid: [] })
-
-            expect(rendererInstance.render).toHaveBeenCalled()
+            const gameInstance = vi.mocked(BejeweledGame).mock.results[0].value
+            await result.endGame()
+            expect(gameInstance.end).toHaveBeenCalledTimes(1)
         })
     })
 
-    describe('button event listeners', () => {
-        it('clicking start-btn should call game.start', async () => {
-            const { BejeweledGame } =
-                await import('@cetus/games/bejeweled/game')
-            const result = await initBejeweledGame()
-            cleanup = result.cleanup
-
-            const gameInstance = vi.mocked(BejeweledGame).mock.results[0].value
-            document.getElementById('start-btn')!.click()
-            expect(gameInstance.start).toHaveBeenCalled()
-        })
-
-        it('clicking end-btn should call game.end', async () => {
-            const { BejeweledGame } =
-                await import('@cetus/games/bejeweled/game')
-            const result = await initBejeweledGame()
-            cleanup = result.cleanup
-
-            const gameInstance = vi.mocked(BejeweledGame).mock.results[0].value
-            document.getElementById('end-btn')!.click()
-            expect(gameInstance.end).toHaveBeenCalled()
-        })
-
-        it('clicking play-again-btn should reset, start, and hide overlay', async () => {
-            const { BejeweledGame } =
-                await import('@cetus/games/bejeweled/game')
-            const result = await initBejeweledGame()
-            cleanup = result.cleanup
-
-            const overlay = document.getElementById('game-over-overlay')!
-            overlay.classList.remove('hidden')
-
-            const gameInstance = vi.mocked(BejeweledGame).mock.results[0].value
-            document.getElementById('play-again-btn')!.click()
-            expect(gameInstance.reset).toHaveBeenCalled()
-            expect(gameInstance.start).toHaveBeenCalled()
-            expect(overlay.classList.contains('hidden')).toBe(true)
-        })
-    })
-
-    describe('cleanup', () => {
-        it('should call renderer.cleanup and game.destroy on cleanup', async () => {
-            const { BejeweledGame } =
-                await import('@cetus/games/bejeweled/game')
-            const { BejeweledRenderer } = await import('./renderer')
-            const result = await initBejeweledGame()
-
-            const gameInstance = vi.mocked(BejeweledGame).mock.results[0].value
-            const rendererInstance =
-                vi.mocked(BejeweledRenderer).mock.results[0].value
-
-            result.cleanup()
-            expect(rendererInstance.cleanup).toHaveBeenCalled()
-            expect(gameInstance.destroy).toHaveBeenCalled()
-        })
-    })
-
-    describe('achievement notifications', () => {
-        it('should call showAchievementAward when game ends with achievements', async () => {
-            const { BejeweledGame } =
-                await import('@cetus/games/bejeweled/game')
-            const showAchievementAward = vi.fn()
-            vi.stubGlobal('window', { ...window, showAchievementAward })
-
-            const result = await initBejeweledGame()
-            cleanup = result.cleanup
-
-            // Get the 'end' event listener
-            const gameInstance = vi.mocked(BejeweledGame).mock.results[0].value
-            const onCall = vi
-                .mocked(gameInstance.on)
-                .mock.calls.find((c: unknown[]) => c[0] === 'end')
-
-            expect(onCall).toBeDefined()
-            const handler = onCall![1] as (...args: unknown[]) => void
-            handler({
-                type: 'end',
-                data: {
-                    newAchievements: [
-                        {
-                            id: 'bejeweled_pro',
-                            name: 'Bejeweled Pro',
-                            description: 'Score 500',
-                            icon: '💎',
-                            rarity: 'rare',
-                        },
-                    ],
-                },
-                timestamp: Date.now(),
-            })
-            expect(showAchievementAward).toHaveBeenCalled()
-
-            vi.unstubAllGlobals()
-        })
-
-        it('should not call showAchievementAward when no achievements', async () => {
-            const { BejeweledGame } =
-                await import('@cetus/games/bejeweled/game')
-            const showAchievementAward = vi.fn()
-            vi.stubGlobal('window', { ...window, showAchievementAward })
-
-            const result = await initBejeweledGame()
-            cleanup = result.cleanup
-
-            const gameInstance = vi.mocked(BejeweledGame).mock.results[0].value
-            const onCall = vi
-                .mocked(gameInstance.on)
-                .mock.calls.find((c: unknown[]) => c[0] === 'end')
-
-            expect(onCall).toBeDefined()
-            const handler = onCall![1] as (...args: unknown[]) => void
-            handler({
-                type: 'end',
-                data: { newAchievements: [] },
-                timestamp: Date.now(),
-            })
-            expect(showAchievementAward).not.toHaveBeenCalled()
-
-            vi.unstubAllGlobals()
-        })
-    })
-
-    describe('custom callbacks forwarding', () => {
-        it('should forward onScoreUpdate to custom callback', async () => {
+    describe('board announcements and callbacks (no shell chrome writes)', () => {
+        it('forwards callbacks without touching legacy chrome ids', async () => {
             const { BejeweledGame } =
                 await import('@cetus/games/bejeweled/game')
             const onScoreUpdate = vi.fn()
-            const result = await initBejeweledGame(undefined, { onScoreUpdate })
-            cleanup = result.cleanup
-
-            const callbacksArg = vi.mocked(BejeweledGame).mock
-                .calls[0][2] as any
-            callbacksArg.onScoreUpdate(99)
-            expect(onScoreUpdate).toHaveBeenCalledWith(99)
-        })
-
-        it('should forward onTimeUpdate to custom callback', async () => {
-            const { BejeweledGame } =
-                await import('@cetus/games/bejeweled/game')
             const onTimeUpdate = vi.fn()
-            const result = await initBejeweledGame(undefined, { onTimeUpdate })
-            cleanup = result.cleanup
-
-            const callbacksArg = vi.mocked(BejeweledGame).mock
-                .calls[0][2] as any
-            callbacksArg.onTimeUpdate(25)
-            expect(onTimeUpdate).toHaveBeenCalledWith(25)
-        })
-
-        it('should forward onStart to custom callback', async () => {
-            const { BejeweledGame } =
-                await import('@cetus/games/bejeweled/game')
             const onStart = vi.fn()
-            const result = await initBejeweledGame(undefined, { onStart })
-            cleanup = result.cleanup
-
-            const callbacksArg = vi.mocked(BejeweledGame).mock
-                .calls[0][2] as any
-            callbacksArg.onStart()
-            expect(onStart).toHaveBeenCalled()
-        })
-
-        it('should forward onEnd to custom callback', async () => {
-            const { BejeweledGame } =
-                await import('@cetus/games/bejeweled/game')
             const onEnd = vi.fn()
-            const result = await initBejeweledGame(undefined, { onEnd })
-            cleanup = result.cleanup
-
-            const callbacksArg = vi.mocked(BejeweledGame).mock
-                .calls[0][2] as any
-            callbacksArg.onEnd(200, { moves: 10 })
-            expect(onEnd).toHaveBeenCalledWith(200, { moves: 10 })
-        })
-
-        it('should forward onStateChange to custom callback', async () => {
-            const { BejeweledGame } =
-                await import('@cetus/games/bejeweled/game')
             const onStateChange = vi.fn()
-            const result = await initBejeweledGame(undefined, { onStateChange })
+            const result = await initBejeweledGame(undefined, {
+                onScoreUpdate,
+                onTimeUpdate,
+                onStart,
+                onEnd,
+                onStateChange,
+            })
             cleanup = result.cleanup
-
             const callbacksArg = vi.mocked(BejeweledGame).mock
                 .calls[0][2] as any
-            const mockState = { score: 42, grid: [] }
-            callbacksArg.onStateChange(mockState)
-            expect(onStateChange).toHaveBeenCalledWith(mockState)
+
+            callbacksArg.onScoreUpdate(150)
+            callbacksArg.onTimeUpdate(45)
+            callbacksArg.onStart()
+            callbacksArg.onEnd(250, { movesMade: 4 })
+            callbacksArg.onStateChange({ isAnimating: true })
+
+            expect(onScoreUpdate).toHaveBeenCalledWith(150)
+            expect(onTimeUpdate).toHaveBeenCalledWith(45)
+            expect(onStart).toHaveBeenCalled()
+            expect(onEnd).toHaveBeenCalledWith(250, { movesMade: 4 })
+            expect(onStateChange).toHaveBeenCalledWith({ isAnimating: true })
+            expect(document.getElementById('score')!.textContent).toBe(
+                'decoy-score'
+            )
+            expect(document.getElementById('time-remaining')!.textContent).toBe(
+                'decoy-time'
+            )
+            expect(
+                (document.getElementById('start-btn') as HTMLButtonElement)
+                    .style.display
+            ).toBe('inline-flex')
+            expect(
+                (document.getElementById('end-btn') as HTMLButtonElement).style
+                    .display
+            ).toBe('none')
+            expect(
+                document.getElementById('game-over-overlay')!.classList
+            ).toContain('hidden')
+            expect(document.getElementById('final-score')!.textContent).toBe(
+                'decoy-final'
+            )
+            expect(document.getElementById('board-notice')!.textContent).toBe(
+                'Chain in motion'
+            )
         })
 
-        it('should not throw when customCallbacks object lacks specific callbacks', async () => {
+        it('onStateChange renders and restores the idle board notice', async () => {
             const { BejeweledGame } =
                 await import('@cetus/games/bejeweled/game')
-            // Pass an empty callbacks object — none of the optional functions are defined
-            const result = await initBejeweledGame(undefined, {})
-            cleanup = result.cleanup
-
-            const callbacksArg = vi.mocked(BejeweledGame).mock
-                .calls[0][2] as any
-            expect(() => callbacksArg.onScoreUpdate(10)).not.toThrow()
-            expect(() => callbacksArg.onTimeUpdate(10)).not.toThrow()
-            expect(() => callbacksArg.onStart()).not.toThrow()
-            expect(() => callbacksArg.onEnd(0, {})).not.toThrow()
-            expect(() => callbacksArg.onStateChange({})).not.toThrow()
-        })
-    })
-
-    describe('missing DOM elements', () => {
-        it('should handle missing optional DOM elements in callbacks', async () => {
-            document.getElementById('score')!.remove()
-            document.getElementById('time-remaining')!.remove()
-            document.getElementById('game-over-overlay')!.remove()
-            document.getElementById('final-score')!.remove()
-            document.getElementById('start-btn')!.remove()
-            document.getElementById('end-btn')!.remove()
-            document.getElementById('play-again-btn')!.remove()
-
-            const { BejeweledGame } =
-                await import('@cetus/games/bejeweled/game')
+            const { BejeweledRenderer } = await import('./renderer')
             const result = await initBejeweledGame()
             cleanup = result.cleanup
+            const rendererInstance =
+                vi.mocked(BejeweledRenderer).mock.results[0].value
+            const callbacksArg = vi.mocked(BejeweledGame).mock
+                .calls[0][2] as any
+            vi.mocked(rendererInstance.render).mockClear()
 
+            callbacksArg.onStateChange({ isAnimating: false })
+            expect(rendererInstance.render).toHaveBeenCalled()
+            expect(document.getElementById('board-notice')!.textContent).toBe(
+                'Drag a gem onto its neighbour'
+            )
+        })
+
+        it('callbacks never throw with missing optional DOM elements', async () => {
+            document.body.innerHTML = '<div id="bejeweled-container"></div>'
+            const { BejeweledGame } =
+                await import('@cetus/games/bejeweled/game')
+            const result = await initBejeweledGame(undefined, {})
+            cleanup = result.cleanup
             const callbacksArg = vi.mocked(BejeweledGame).mock
                 .calls[0][2] as any
             expect(() => callbacksArg.onScoreUpdate(10)).not.toThrow()
             expect(() => callbacksArg.onTimeUpdate(30)).not.toThrow()
             expect(() => callbacksArg.onStart()).not.toThrow()
             expect(() => callbacksArg.onEnd(0, {})).not.toThrow()
+            expect(() => callbacksArg.onStateChange({})).not.toThrow()
+            expect(() => result.hint()).not.toThrow()
+        })
+    })
+
+    describe('legacy ID-bound listeners are gone', () => {
+        it('decoy shell buttons are inert', async () => {
+            const { BejeweledGame } =
+                await import('@cetus/games/bejeweled/game')
+            const result = await initBejeweledGame()
+            cleanup = result.cleanup
+            const gameInstance = vi.mocked(BejeweledGame).mock.results[0].value
+            ;(document.getElementById('start-btn') as HTMLButtonElement).click()
+            ;(document.getElementById('end-btn') as HTMLButtonElement).click()
+            ;(
+                document.getElementById('play-again-btn') as HTMLButtonElement
+            ).click()
+            expect(gameInstance.start).not.toHaveBeenCalled()
+            expect(gameInstance.end).not.toHaveBeenCalled()
+            expect(gameInstance.reset).not.toHaveBeenCalled()
+        })
+    })
+
+    describe('hint handle', () => {
+        it('clears a pending selection and shows the legal swap', async () => {
+            const { BejeweledGame } =
+                await import('@cetus/games/bejeweled/game')
+            const { BejeweledRenderer } = await import('./renderer')
+            const result = await initBejeweledGame()
+            cleanup = result.cleanup
+            const gameInstance = vi.mocked(BejeweledGame).mock.results[0].value
+            const rendererInstance =
+                vi.mocked(BejeweledRenderer).mock.results[0].value
+            mockState = {
+                ...mockState,
+                selected: { row: 2, col: 3 },
+            }
+            findLegalSwapMock.mockReturnValue([
+                { row: 0, col: 1 },
+                { row: 0, col: 2 },
+            ])
+            result.hint()
+            expect(gameInstance.clickCell).toHaveBeenCalledWith(2, 3)
+            expect(rendererInstance.showHint).toHaveBeenCalledWith([
+                { row: 0, col: 1 },
+                { row: 0, col: 2 },
+            ])
+            expect(
+                document.getElementById('board-notice')!.textContent
+            ).toContain('Swap row 1, column 2 with row 1, column 3')
+        })
+
+        it('warns when no legal swap exists', async () => {
+            const { BejeweledRenderer } = await import('./renderer')
+            const result = await initBejeweledGame()
+            cleanup = result.cleanup
+            const rendererInstance =
+                vi.mocked(BejeweledRenderer).mock.results[0].value
+            mockState = { ...mockState, selected: null }
+            findLegalSwapMock.mockReturnValue(null)
+            result.hint()
+            expect(rendererInstance.showHint).toHaveBeenCalledWith([])
+            expect(
+                document.getElementById('board-notice')!.textContent
+            ).toContain('No legal swaps')
+        })
+
+        it('does nothing while paused, animating or inactive', async () => {
+            const { BejeweledRenderer } = await import('./renderer')
+            const result = await initBejeweledGame()
+            cleanup = result.cleanup
+            const rendererInstance =
+                vi.mocked(BejeweledRenderer).mock.results[0].value
+            for (const state of [
+                { ...mockState, isPaused: true },
+                { ...mockState, isAnimating: true },
+                { ...mockState, isActive: false },
+            ]) {
+                mockState = state
+                result.hint()
+            }
+            expect(rendererInstance.showHint).not.toHaveBeenCalled()
+        })
+    })
+
+    describe('preferences and sound', () => {
+        it('setPreferences delegates to the renderer', async () => {
+            const { BejeweledRenderer } = await import('./renderer')
+            const result = await initBejeweledGame()
+            cleanup = result.cleanup
+            const rendererInstance =
+                vi.mocked(BejeweledRenderer).mock.results[0].value
+            result.setPreferences('measured', true, true)
+            expect(rendererInstance.setPreferences).toHaveBeenCalledWith(
+                'measured',
+                true,
+                true
+            )
+        })
+
+        it('sound gates score blips and closes audio on cleanup', async () => {
+            const audioInstances: Array<{
+                close: ReturnType<typeof vi.fn>
+            }> = []
+            const AudioContextMock = vi.fn().mockImplementation(function () {
+                const instance = {
+                    currentTime: 0,
+                    destination: {},
+                    resume: vi.fn().mockResolvedValue(undefined),
+                    close: vi.fn().mockResolvedValue(undefined),
+                    createOscillator: vi.fn(() => ({
+                        type: '',
+                        frequency: { value: 0 },
+                        connect: vi.fn(),
+                        start: vi.fn(),
+                        stop: vi.fn(),
+                    })),
+                    createGain: vi.fn(() => ({
+                        gain: {
+                            setValueAtTime: vi.fn(),
+                            exponentialRampToValueAtTime: vi.fn(),
+                        },
+                        connect: vi.fn(),
+                    })),
+                }
+                audioInstances.push(instance)
+                return instance
+            })
+            vi.stubGlobal('AudioContext', AudioContextMock)
+            const { BejeweledGame } =
+                await import('@cetus/games/bejeweled/game')
+            const result = await initBejeweledGame()
+            cleanup = result.cleanup
+            const callbacksArg = vi.mocked(BejeweledGame).mock
+                .calls[0][2] as any
+
+            callbacksArg.onScoreUpdate(0)
+            expect(AudioContextMock).not.toHaveBeenCalled()
+            callbacksArg.onScoreUpdate(10)
+            expect(AudioContextMock).toHaveBeenCalledTimes(1)
+
+            result.setSound(false)
+            callbacksArg.onScoreUpdate(20)
+            result.setSound(true)
+            callbacksArg.onScoreUpdate(30)
+            // The context is created once and reused.
+            expect(AudioContextMock).toHaveBeenCalledTimes(1)
+
+            result.cleanup()
+            cleanup = undefined
+            expect(audioInstances[0].close).toHaveBeenCalled()
+        })
+    })
+
+    describe('keyboard controls', () => {
+        let result: Awaited<ReturnType<typeof initBejeweledGame>>
+
+        beforeEach(async () => {
+            result = await initBejeweledGame()
+            cleanup = result.cleanup
+        })
+
+        it('P toggles pause and resume, ignoring auto-repeat and inactive runs', async () => {
+            const { BejeweledGame } =
+                await import('@cetus/games/bejeweled/game')
+            const gameInstance = vi.mocked(BejeweledGame).mock.results[0].value
+            mockState = { ...mockState, isActive: true, isPaused: false }
+            keydown({ key: 'p' })
+            expect(gameInstance.pause).toHaveBeenCalledTimes(1)
+            mockState = { ...mockState, isPaused: true }
+            keydown({ key: 'P' })
+            expect(gameInstance.resume).toHaveBeenCalledTimes(1)
+            mockState = { ...mockState, isPaused: false }
+            keydown({ key: 'p', repeat: true })
+            expect(gameInstance.pause).toHaveBeenCalledTimes(1)
+            mockState = { ...mockState, isActive: false }
+            keydown({ key: 'p' })
+            expect(gameInstance.pause).toHaveBeenCalledTimes(1)
+        })
+
+        it('H calls hint only while active and dormant behind dialogs', async () => {
+            const { BejeweledRenderer } = await import('./renderer')
+            const rendererInstance =
+                vi.mocked(BejeweledRenderer).mock.results[0].value
+            mockState = { ...mockState, isActive: true }
+            findLegalSwapMock.mockReturnValue([
+                { row: 0, col: 0 },
+                { row: 0, col: 1 },
+            ])
+            keydown({ key: 'h' })
+            expect(rendererInstance.showHint).toHaveBeenCalledTimes(1)
+
+            const dialog = document.createElement('dialog')
+            dialog.setAttribute('open', '')
+            document.body.appendChild(dialog)
+            keydown({ key: 'h' })
+            keydown({ key: 'p' })
+            expect(rendererInstance.showHint).toHaveBeenCalledTimes(1)
+            dialog.remove()
+        })
+
+        it('arrow keys move the cursor and Enter / Space select it', async () => {
+            const { BejeweledRenderer } = await import('./renderer')
+            const rendererInstance =
+                vi.mocked(BejeweledRenderer).mock.results[0].value
+            keydown({ key: 'ArrowUp' })
+            expect(rendererInstance.moveCursor).toHaveBeenCalledWith(-1, 0)
+            keydown({ key: 'ArrowDown' })
+            expect(rendererInstance.moveCursor).toHaveBeenCalledWith(1, 0)
+            keydown({ key: 'ArrowLeft' })
+            expect(rendererInstance.moveCursor).toHaveBeenCalledWith(0, -1)
+            keydown({ key: 'ArrowRight' })
+            expect(rendererInstance.moveCursor).toHaveBeenCalledWith(0, 1)
+            keydown({ key: 'Enter' })
+            keydown({ key: ' ', code: 'Space' })
+            expect(rendererInstance.selectCursor).toHaveBeenCalledTimes(2)
+        })
+
+        it('ignores editable targets, buttons, anchors and handled keys', async () => {
+            const { BejeweledRenderer } = await import('./renderer')
+            const rendererInstance =
+                vi.mocked(BejeweledRenderer).mock.results[0].value
+            const input = document.createElement('input')
+            document.body.appendChild(input)
+            const anchor = document.createElement('a')
+            anchor.href = '/x'
+            document.body.appendChild(anchor)
+            const button = document.getElementById(
+                'hint-btn'
+            ) as HTMLButtonElement
+            keydown({ key: 'ArrowUp' }, input)
+            keydown({ key: 'Enter' }, button)
+            keydown({ key: 'h' }, anchor)
+            const handled = new KeyboardEvent('keydown', {
+                key: 'ArrowDown',
+                bubbles: true,
+                cancelable: true,
+            })
+            handled.preventDefault()
+            document.dispatchEvent(handled)
+            expect(rendererInstance.moveCursor).not.toHaveBeenCalled()
+            expect(rendererInstance.selectCursor).not.toHaveBeenCalled()
+            expect(rendererInstance.showHint).not.toHaveBeenCalled()
+        })
+    })
+
+    describe('reward dispatch', () => {
+        it('forwards structured-end achievements and challenges to window sinks', async () => {
+            const { BejeweledGame } =
+                await import('@cetus/games/bejeweled/game')
+            const showAchievementAward = vi.fn()
+            const showChallengeComplete = vi.fn()
+            vi.stubGlobal('showAchievementAward', showAchievementAward)
+            vi.stubGlobal('showChallengeComplete', showChallengeComplete)
+            const result = await initBejeweledGame()
+            cleanup = result.cleanup
+            const gameInstance = vi.mocked(BejeweledGame).mock.results[0].value
+            const onCall = vi
+                .mocked(gameInstance.on)
+                .mock.calls.find((call: unknown[]) => call[0] === 'end')
+            const handler = onCall![1] as (event: unknown) => void
+            handler({
+                data: {
+                    score: 120,
+                    stats: { movesMade: 6 },
+                    newAchievements: [{ id: 'bejeweled_pro' }],
+                    challengeUpdates: {
+                        completedChallenges: [{ id: 'score_bejeweled_200' }],
+                    },
+                },
+            })
+            expect(showAchievementAward).toHaveBeenCalledWith([
+                { id: 'bejeweled_pro' },
+            ])
+            expect(showChallengeComplete).toHaveBeenCalledWith({
+                completedChallenges: [{ id: 'score_bejeweled_200' }],
+            })
+        })
+
+        it('ignores bare timer ends and empty structured ends', async () => {
+            const { BejeweledGame } =
+                await import('@cetus/games/bejeweled/game')
+            const showAchievementAward = vi.fn()
+            vi.stubGlobal('showAchievementAward', showAchievementAward)
+            const result = await initBejeweledGame()
+            cleanup = result.cleanup
+            const gameInstance = vi.mocked(BejeweledGame).mock.results[0].value
+            const onCall = vi
+                .mocked(gameInstance.on)
+                .mock.calls.find((call: unknown[]) => call[0] === 'end')
+            const handler = onCall![1] as (event: unknown) => void
+            handler({
+                data: {
+                    newAchievements: [{ id: 'bare-end' }],
+                },
+            })
+            handler({
+                data: {
+                    score: 0,
+                    stats: { movesMade: 0 },
+                },
+            })
+            expect(showAchievementAward).not.toHaveBeenCalled()
+        })
+    })
+
+    describe('cleanup', () => {
+        it('cleans up renderer, game, keyboard listener and forwarder exactly once', async () => {
+            const { BejeweledGame } =
+                await import('@cetus/games/bejeweled/game')
+            const { BejeweledRenderer } = await import('./renderer')
+            const result = await initBejeweledGame()
+            const gameInstance = vi.mocked(BejeweledGame).mock.results[0].value
+            const rendererInstance =
+                vi.mocked(BejeweledRenderer).mock.results[0].value
+
+            result.cleanup()
+            result.cleanup()
+            expect(rendererInstance.cleanup).toHaveBeenCalledTimes(1)
+            expect(gameInstance.destroy).toHaveBeenCalledTimes(1)
+            expect(gameInstance.off).toHaveBeenCalled()
+            rendererInstance.moveCursor.mockClear()
+            keydown({ key: 'ArrowUp' })
+            expect(rendererInstance.moveCursor).not.toHaveBeenCalled()
         })
     })
 })

@@ -100,7 +100,7 @@ const chromaticTideRouteMarkup = readFileSync(
     'utf-8'
 )
 
-const fieldPlateGames = ['tetris', 'bejeweled', '2048']
+const fieldPlateGames = ['tetris', '2048']
 
 describe('Game board page markup', () => {
     it('keeps Reflex and Evader default boards visible before start', () => {
@@ -207,34 +207,32 @@ describe('2048 island markup', () => {
     })
 })
 
-describe('Bejeweled island markup', () => {
-    it('keeps the plate body ids in the island and the route thin', () => {
-        // The plate body (title row, HUD, cascade cues, board frame, tray
-        // + hint) moved into the island (HPA-393 Stage 4); the route keeps
-        // only AppLayout chrome, the retained field sheet + commission
-        // template and the style block.
+describe('Bejeweled standard-shell route and markup', () => {
+    it('is the thin standard-shell page with no legacy panels or fonts', () => {
         expect(bejeweledRouteMarkup).toContain(
             "import BejeweledScreen from '@/components/islands/games/BejeweledScreen'"
         )
         expect(bejeweledRouteMarkup).toContain('client:load')
         expect(bejeweledRouteMarkup).not.toMatch(/<script[^>]*>/)
-        for (const id of [
-            'bejeweled-container',
-            'time-remaining',
-            'time-fill',
-            'score',
-            'moves',
-            'cascade-label',
-            'cascade-pips',
-            'max-combo',
-            'board-notice',
-            'hint-btn',
-            'pause-btn',
-        ]) {
+        expect(bejeweledRouteMarkup).toContain('rewardModal')
+        expect(bejeweledRouteMarkup).toContain('GameBar')
+        expect(bejeweledRouteMarkup).not.toContain('data-field-plate')
+        expect(bejeweledRouteMarkup).not.toContain('#field-sheet')
+        expect(bejeweledRouteMarkup).not.toContain('slot="notifications"')
+        expect(bejeweledRouteMarkup).not.toContain('@font-face')
+        expect(bejeweledRouteMarkup).not.toContain('intro-panel')
+    })
+
+    it('keeps the board host, Hint dock and HUD hooks in the island', () => {
+        expect(bejeweledIslandMarkup).toContain('boardId="bejeweled-container"')
+        for (const id of ['time-remaining', 'score', 'moves', 'max-combo']) {
+            expect(bejeweledIslandMarkup).toContain(`id: '${id}'`)
+        }
+        for (const id of ['board-notice', 'hint-btn', 'pause-btn']) {
             expect(bejeweledIslandMarkup).toContain(`id="${id}"`)
         }
-        // The five cascade pips the e2e assertions count and recolor.
-        expect(bejeweledIslandMarkup).toContain('{ length: 5 }')
+        expect(bejeweledIslandMarkup).not.toContain('cascade-pips')
+        expect(bejeweledIslandMarkup).toContain('CommissionSection')
     })
 })
 

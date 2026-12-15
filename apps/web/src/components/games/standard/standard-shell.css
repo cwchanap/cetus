@@ -542,6 +542,107 @@ dialog[data-game-sheet]::backdrop {
   padding-top: 14px;
 }
 
+/* Pause preference controls (HPA-1291): segmented pace plus toggle rows. */
+.std-prefs {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.std-pref-note {
+  margin: 0;
+  font: 400 12px/1.4 var(--font-sans);
+  color: var(--cetus-ink-muted);
+}
+
+.std-pref-rows {
+  border-top: 1px solid var(--cetus-hairline);
+}
+
+.std-pref-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--cetus-hairline);
+  background: transparent;
+  color: var(--cetus-ink);
+  font: 500 14px/1.4 var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+
+.std-pref-row:hover {
+  color: var(--cetus-accent);
+}
+
+.std-pref-row:focus-visible {
+  outline: 2px solid var(--cetus-accent);
+  outline-offset: 2px;
+}
+
+/* Shared Records commission section (HPA-1291). */
+.std-commission {
+  margin-top: 18px;
+  padding-top: 4px;
+  border-top: 1px solid var(--cetus-hairline);
+}
+
+.std-commission-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.std-commission-card {
+  padding: 12px;
+  border: 1px solid var(--cetus-hairline);
+  border-radius: 8px;
+  background: var(--cetus-surface);
+}
+
+.std-commission-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.std-commission-name {
+  flex: 1;
+  min-width: 0;
+  font: 600 14px/1.3 var(--font-sans);
+  color: var(--cetus-ink);
+}
+
+.std-commission-xp {
+  color: var(--cetus-accent);
+}
+
+.std-commission-card .std-help-content {
+  padding-bottom: 8px;
+}
+
+.std-commission-card progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  margin-bottom: 8px;
+  accent-color: var(--cetus-accent);
+}
+
+.std-commission-signin {
+  display: inline-block;
+  margin-top: 8px;
+  font: 400 13px/1.4 var(--font-sans);
+  color: var(--cetus-accent);
+  text-decoration: underline;
+}
+
 .std-score-row {
   display: flex;
   align-items: flex-end;
