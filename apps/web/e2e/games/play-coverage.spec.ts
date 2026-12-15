@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { signInTestUser } from '../helpers/test-auth'
 import { ASTEROID_DRIFT_RULES } from '@cetus/games/asteroid-drift/types'
 import { selectGreedyChromaticTideColor } from '@cetus/games/chromatic-tide/test-fixtures'
 import {
@@ -753,326 +754,41 @@ test.describe('Sudoku', () => {
 })
 
 test.describe('Bejeweled', () => {
-    test('countdown warnings color both the number and the bar', async ({
-        page,
-    }) => {
-        await page.clock.install()
-        await page.goto('/bejeweled')
-        await expect(page.locator('#start-btn')).toBeEnabled()
-        await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000))
-        await page.locator('#start-btn').click()
-        for (const [remaining, color] of [
-            [21, 'rgb(34, 245, 208)'],
-            [20, 'rgb(255, 194, 74)'],
-            [10, 'rgb(255, 61, 138)'],
-        ] as const) {
-            const current = Number(
-                await page.locator('#time-remaining').innerText()
-            )
-            await page.clock.fastForward((current - remaining) * 1000)
-            await expect(page.locator('#time-remaining')).toHaveText(
-                String(remaining)
-            )
-            await expect(page.locator('#time-remaining')).toHaveCSS(
-                'color',
-                color
-            )
-            await expect(page.locator('#time-fill')).toHaveCSS('color', color)
-        }
-        await page.locator('#pause-btn').click()
-        await page.locator('#reset-btn').click()
-        await expect(page.locator('#time-remaining')).toHaveCSS(
-            'color',
-            'rgb(34, 245, 208)'
-        )
-        await expect(page.locator('#time-fill')).toHaveCSS(
-            'color',
-            'rgb(34, 245, 208)'
-        )
-    })
-
-    test('scrolling a narrow sheet does not hide the next panel header', async ({
-        page,
-    }) => {
-        await page.setViewportSize({ width: 320, height: 568 })
-        await page.goto('/bejeweled')
-        await page
-            .locator('#intro-panel')
-            .getByRole('button', { name: '? Method' })
-            .click()
-        await page.getByRole('button', { name: 'Got it', exact: true }).click()
-        const sheet = page.locator('#field-sheet')
-        await expect.poll(() => sheet.evaluate(el => el.scrollTop)).toBe(0)
-        await expect(page.locator('#intro-title')).toBeFocused()
-        await page.locator('#start-btn').click()
-        await page.locator('#pause-btn').click()
-        await page.locator('#end-btn').click()
-        await expect(page.locator('#game-over-overlay')).toBeVisible()
-        await expect.poll(() => sheet.evaluate(el => el.scrollTop)).toBe(0)
-        await expect(page.locator('#results-title')).toBeFocused()
-        await expect(page.locator('.neighbour-art')).toHaveCount(3)
-    })
-
-    async function readHint(page: Page): Promise<number[]> {
+    async function readHintNotice(page: Page): Promise<number[]> {
         await page.locator('#hint-btn').click()
         return (await page.locator('#board-notice').innerText())
             .match(/\d+/g)!
-            .map(value => Number(value) - 1)
+            .map(Number)
     }
 
-    async function clickGem(page: Page, row: number, col: number) {
+    async function keyboardSwap(page: Page, coords: number[]) {
+        const [row, col, targetRow, targetCol] = coords.map(value => value - 1)
+        for (let r = 0; r < row; r++) {
+            await page.keyboard.press('ArrowDown')
+        }
+        for (let c = 0; c < col; c++) {
+            await page.keyboard.press('ArrowRight')
+        }
+        await page.keyboard.press('Enter')
+        if (targetRow !== row) {
+            const key = targetRow > row ? 'ArrowDown' : 'ArrowUp'
+            for (let i = 0; i < Math.abs(targetRow - row); i++) {
+                await page.keyboard.press(key)
+            }
+        } else {
+            const key = targetCol > col ? 'ArrowRight' : 'ArrowLeft'
+            for (let i = 0; i < Math.abs(targetCol - col); i++) {
+                await page.keyboard.press(key)
+            }
+        }
+        await page.keyboard.press('Enter')
+    }
+
+    async function dragSwap(page: Page, coords: number[]) {
+        const [row, col, targetRow, targetCol] = coords
         const box = (await page
             .locator('#bejeweled-container canvas')
             .boundingBox())!
-        await page.mouse.click(
-            box.x + ((col + 0.5) * box.width) / 8,
-            box.y + ((row + 0.5) * box.height) / 8
-        )
-    }
-
-    test('a match shows the field-plate cascade cues', async ({
-        page,
-    }, testInfo) => {
-        await page.clock.install()
-        await page.goto('/bejeweled')
-        await page.locator('#start-btn').click()
-        await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000))
-        const [row, col, targetRow, targetCol] = await readHint(page)
-        await clickGem(page, row, col)
-        await clickGem(page, targetRow, targetCol)
-        await page.clock.runFor(200)
-        await expect(page.locator('#cascade-label')).toHaveText('×1 chain')
-        await expect(page.locator('#cascade-label')).toHaveCSS(
-            'color',
-            'rgb(34, 245, 208)'
-        )
-        await expect(page.locator('#cascade-pips span')).toHaveCount(5)
-        await expect(page.locator('#cascade-pips span').first()).toHaveCSS(
-            'background-color',
-            'rgb(34, 245, 208)'
-        )
-        await page.clock.runFor(80)
-        await page.screenshot({
-            path: testInfo.outputPath('bejeweled-clear-feedback.png'),
-        })
-        await page.clock.resume()
-        await expect(page.locator('#cascade-label')).toHaveText('Idle')
-        await expect(page.locator('#cascade-pips .active')).toHaveCount(0)
-    })
-
-    test('a hint clears an old selection before the marked pair is tapped', async ({
-        page,
-    }) => {
-        await page.clock.install()
-        await page.goto('/bejeweled')
-        await page.locator('#start-btn').click()
-        await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000))
-        const [row, col, targetRow, targetCol] = await readHint(page)
-        const [selectedRow, selectedCol] = [
-            [row + 1, col],
-            [row - 1, col],
-            [row, col + 1],
-            [row, col - 1],
-        ].find(
-            ([r, c]) =>
-                r >= 0 &&
-                r < 8 &&
-                c >= 0 &&
-                c < 8 &&
-                !(r === targetRow && c === targetCol)
-        )!
-        await clickGem(page, selectedRow, selectedCol)
-        await readHint(page)
-        await clickGem(page, row, col)
-        await expect(page.locator('#cascade-label')).toHaveText('Idle')
-        await expect(page.locator('#moves')).toHaveText('0')
-        await clickGem(page, targetRow, targetCol)
-        await page.clock.resume()
-        await expect(page.locator('#moves')).toHaveText('1')
-        await expect
-            .poll(async () => Number(await page.locator('#score').innerText()))
-            .toBeGreaterThan(0)
-    })
-
-    for (const savedBest of [10000, 0, null]) {
-        test(`personal-best badge waits for the saved record (${savedBest ?? 'unavailable'})`, async ({
-            page,
-        }) => {
-            let releaseBest!: () => void
-            const pendingBest = new Promise<void>(resolve => {
-                releaseBest = resolve
-            })
-            // Exercise the signed-in UI with fixture responses, without creating an account.
-            await page.route('**/bejeweled', async route => {
-                const response = await route.fetch()
-                const body = (await response.text()).replace(
-                    'data-signed-in="false"',
-                    'data-signed-in="true"'
-                )
-                await route.fulfill({ response, body })
-            })
-            await page.route('**/api/scores/best?*', async route => {
-                await pendingBest
-                await route.fulfill({
-                    status: savedBest === null ? 503 : 200,
-                    json: { bestScore: savedBest },
-                })
-            })
-            await page.route('**/api/challenges', route =>
-                route.fulfill({
-                    json: {
-                        challenges: [],
-                        xp: 0,
-                        level: 1,
-                        xpProgress: 0,
-                        xpToNextLevel: 100,
-                        streak: 0,
-                    },
-                })
-            )
-            await page.route('**/api/scores', route =>
-                route.fulfill({ json: { success: true } })
-            )
-            await page.goto('/bejeweled')
-            await page.locator('#start-btn').click()
-            const [row, col, targetRow, targetCol] = await readHint(page)
-            await clickGem(page, row, col)
-            await clickGem(page, targetRow, targetCol)
-            await expect
-                .poll(async () =>
-                    Number(await page.locator('#score').innerText())
-                )
-                .toBeGreaterThan(0)
-            await expect(page.locator('#hint-btn')).toBeEnabled()
-            await page.locator('#pause-btn').click()
-            await page.locator('#end-btn').click()
-            await expect(page.locator('#game-over-overlay')).toBeVisible()
-            await expect(page.locator('#personal-best')).toBeHidden()
-            await expect(page.locator('[data-best]').first()).toHaveText('—')
-            const score = Number(await page.locator('#final-score').innerText())
-            const responseFinished = page.waitForResponse(
-                '**/api/scores/best?*'
-            )
-            releaseBest()
-            await responseFinished
-            // The account refresh follows the best-score response, including its failure path.
-            await expect(page.locator('#account-label')).toHaveText('LV 1')
-            await expect(page.locator('[data-best]').first()).toHaveText(
-                savedBest === null
-                    ? '—'
-                    : Math.max(savedBest, score).toLocaleString()
-            )
-            if (savedBest === 0) {
-                await expect(page.locator('#personal-best')).toBeVisible()
-            } else {
-                await expect(page.locator('#personal-best')).toBeHidden()
-            }
-        })
-    }
-
-    test('keyboard hints score, pause freezes the timer, and replay starts a fresh dive', async ({
-        page,
-    }) => {
-        // shortcut: canvas-heavy flow runs ~20s locally, over 30s on slow CI runners
-        test.setTimeout(90_000)
-        const errors: string[] = []
-        page.on('pageerror', error => errors.push(error.message))
-        await page.clock.install()
-        await page.goto('/bejeweled')
-        await expectVisibleGameSurface(page, '#bejeweled-container canvas')
-        await page.locator('#start-btn').click()
-        const canvas = page.locator('#bejeweled-container canvas')
-        await expect(canvas).toBeFocused()
-        await canvas.press('h')
-        const coordinates = (await page.locator('#board-notice').innerText())
-            .match(/\d+/g)!
-            .map(Number)
-        const [row, col, targetRow] = coordinates
-        for (let r = 1; r < row; r++) {
-            await canvas.press('ArrowDown')
-        }
-        for (let c = 1; c < col; c++) {
-            await canvas.press('ArrowRight')
-        }
-        await canvas.press('Enter')
-        await canvas.press(targetRow !== row ? 'ArrowDown' : 'ArrowRight')
-        await canvas.press('Enter')
-        await expect(page.locator('#moves')).toHaveText('1')
-        await expect
-            .poll(async () => Number(await page.locator('#score').innerText()))
-            .toBeGreaterThan(0)
-        await expect(page.locator('#hint-btn')).toBeEnabled()
-        await canvas.press('p')
-        await expect(page.locator('#pause-panel')).toBeVisible()
-        const time = await page.locator('#time-remaining').innerText()
-        // fastForward jumps time and fires due timers at most once. runFor
-        // executed every paused renderer frame and took ~57s under parallel
-        // load, starving whichever spec shared the worker.
-        await page.clock.fastForward(5000)
-        await expect(page.locator('#time-remaining')).toHaveText(time)
-        await page
-            .getByRole('button', { name: 'Measured', exact: true })
-            .click()
-        await page.locator('#glyphs-btn').click()
-        await expect(page.locator('#glyphs-btn')).toHaveAttribute(
-            'aria-pressed',
-            'true'
-        )
-        await page.locator('#motion-btn').click()
-        await page.locator('#sound-btn').click()
-        await page.locator('#resume-btn').click()
-        await expect(page.locator('#field-sheet')).not.toBeVisible()
-        await canvas.press('p')
-        await page.locator('#end-btn').click()
-        await expect(page.locator('#game-over-overlay')).toBeVisible()
-        await expect(page.locator('#final-moves')).toHaveText('1')
-        await page.locator('#play-again-btn').click()
-        await expect(page.locator('#field-sheet')).not.toBeVisible()
-        await expect(page.locator('#score')).toHaveText('0')
-        await expect(page.locator('#moves')).toHaveText('0')
-        await page.clock.fastForward(61000)
-        await expect(page.locator('#game-over-overlay')).toBeVisible()
-        await expect(page.locator('#time-remaining')).toHaveText('0')
-        expect(errors).toEqual([])
-    })
-
-    test('drag swaps score on a narrow screen and the field sheets remain usable', async ({
-        page,
-    }, testInfo) => {
-        await page.setViewportSize({ width: 390, height: 844 })
-        await page.goto('/bejeweled')
-        await expect(page.locator('#start-btn')).toBeEnabled()
-        await expect(page.locator('#intro-panel img')).toHaveCount(3)
-        expect(
-            await page
-                .locator('#intro-panel img')
-                .evaluateAll(images =>
-                    images.every(
-                        image => (image as HTMLImageElement).naturalWidth > 0
-                    )
-                )
-        ).toBe(true)
-        await page.screenshot({
-            path: testInfo.outputPath('bejeweled-mobile-intro.png'),
-        })
-        await page
-            .locator('#intro-panel')
-            .getByRole('button', { name: 'Field log', exact: true })
-            .click()
-        await expect(page.locator('section[data-panel="log"]')).toBeVisible()
-        await expect(
-            page.locator('section[data-panel="log"] a[href="/login"]')
-        ).toBeVisible()
-        await page.getByRole('button', { name: 'Close field log' }).click()
-        await page.locator('#start-btn').click()
-        await page.locator('#hint-btn').click()
-        const [row, col, targetRow, targetCol] = (
-            await page.locator('#board-notice').innerText()
-        )
-            .match(/\d+/g)!
-            .map(Number)
-        const canvas = page.locator('#bejeweled-container canvas')
-        const box = (await canvas.boundingBox())!
         const x = box.x + ((col - 0.5) * box.width) / 8
         const y = box.y + ((row - 0.5) * box.height) / 8
         await page.mouse.move(x, y)
@@ -1083,39 +799,410 @@ test.describe('Bejeweled', () => {
             { steps: 5 }
         )
         await page.mouse.up()
-        await expect(page.locator('#moves')).toHaveText('1')
-        await expect
-            .poll(async () => Number(await page.locator('#score').innerText()))
-            .toBeGreaterThan(0)
-        await expect(page.locator('#hint-btn')).toBeEnabled()
-        await page.screenshot({
-            path: testInfo.outputPath('bejeweled-mobile-board.png'),
+    }
+
+    test('countdown ticks the HUD and bar, freezes behind Pause, and time-up ends into Results', async ({
+        page,
+    }) => {
+        await page.clock.install()
+        await page.goto('/bejeweled')
+        await expectVisibleGameSurface(page, '#bejeweled-container canvas')
+        const sheet = page.locator('dialog[data-game-sheet]')
+        await expect(sheet).toBeVisible()
+        await expect(page.locator('#start-btn')).toBeEnabled({
+            timeout: 15000,
         })
-        await expect(page.locator('#board-notice')).toHaveText(
-            'Drag a gem onto its neighbour'
+        await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000))
+        await page.locator('#start-btn').click()
+        await expect(sheet).toBeHidden()
+        await expect(page.locator('#time-remaining')).toHaveText('60s')
+
+        await page.clock.fastForward(1000)
+        await expect(page.locator('#time-remaining')).toHaveText('59s')
+        const timer = page.getByRole('progressbar', { name: 'Timer' })
+        await expect(timer).toHaveAttribute('aria-valuenow', '98')
+
+        await page.getByRole('button', { name: 'Pause', exact: true }).click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'pause')
+        await page.clock.fastForward(5000)
+        await expect(page.locator('#time-remaining')).toHaveText('59s')
+
+        await sheet.getByRole('button', { name: 'Resume', exact: true }).click()
+        await expect(sheet).toBeHidden()
+        await page.clock.fastForward(1000)
+        await expect(page.locator('#time-remaining')).toHaveText('58s')
+
+        await page.clock.fastForward(60000)
+        await expect(sheet).toHaveAttribute('data-sheet', 'results')
+        await expect(sheet).toBeVisible()
+        await expect(sheet.locator('#final-score')).toHaveText('0')
+        await expect(sheet.getByText('Moves made')).toBeVisible()
+    })
+
+    test('queues rewards above Results and Play again returns to Start without autoplay', async ({
+        page,
+    }) => {
+        test.setTimeout(60_000)
+        await page.clock.install()
+        await page.route('**/api/scores', route =>
+            route.fulfill({
+                json: {
+                    success: true,
+                    newAchievements: ['First specimen', 'Second specimen'].map(
+                        (name, index) => ({
+                            id: `review-award-${index}`,
+                            name,
+                            description: 'Achievement queue regression check',
+                            icon: '💎',
+                            rarity: 'common',
+                        })
+                    ),
+                },
+            })
         )
-        await page
-            .getByRole('button', { name: 'How it plays', exact: true })
+        await page.goto('/bejeweled')
+        await expectVisibleGameSurface(page, '#bejeweled-container canvas')
+        const sheet = page.locator('dialog[data-game-sheet]')
+        await expect(sheet).toBeVisible()
+        await expect(page.locator('#start-btn')).toBeEnabled({
+            timeout: 15000,
+        })
+        await page.locator('#start-btn').click()
+        await expect(sheet).toBeHidden()
+        await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000))
+        await page.getByRole('button', { name: 'Pause', exact: true }).click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'pause')
+        await sheet
+            .getByRole('button', { name: 'End Game', exact: true })
             .click()
-        await expect(page.locator('section[data-panel="help"]')).toBeVisible()
-        await page.keyboard.press('Escape')
-        await expect(page.locator('#field-sheet')).not.toBeVisible()
-        await page
-            .getByRole('button', { name: "Today's commission", exact: true })
+        await expect(sheet).toHaveAttribute('data-sheet', 'results')
+        await expect(sheet).toBeVisible()
+
+        const reward = page.locator('dialog[data-cetus-reward-dialog]')
+        await expect(reward).toBeVisible({ timeout: 15000 })
+        await page.clock.runFor(1000)
+        await expect(
+            reward.locator('#achievement-award-container')
+        ).toContainText('First specimen')
+        await expect(reward).toHaveAttribute('id', 'achievement-award-overlay')
+        await expect(sheet).toHaveAttribute('data-sheet', 'results')
+        await page.keyboard.press('p')
+        await expect(sheet).toHaveAttribute('data-sheet', 'results')
+
+        await reward
+            .getByRole('button', { name: 'Continue', exact: true })
             .click()
-        await expect(page.locator('#commission-status')).toContainText(
-            'Sign in'
-        )
-        await page.keyboard.press('Escape')
-        await page.locator('#pause-btn').click()
-        await page.locator('#reset-btn').click()
+        await page.clock.runFor(1300)
+        await expect(
+            reward.locator('#achievement-award-container')
+        ).toContainText('Second specimen')
+        await expect(reward).toBeVisible()
+
+        await reward
+            .getByRole('button', { name: 'Continue', exact: true })
+            .click()
+        await page.clock.runFor(1300)
+        await expect(reward).not.toBeVisible({ timeout: 15000 })
+        await expect(sheet).toHaveAttribute('data-sheet', 'results')
+
+        await page.getByRole('button', { name: 'Play again' }).click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'start')
+        await expect(page.locator('#score')).toHaveText('0')
         await expect(page.locator('#moves')).toHaveText('0')
-        await page.setViewportSize({ width: 320, height: 740 })
-        expect(
-            await page.evaluate(
-                () => document.documentElement.scrollWidth <= innerWidth
+        await expect(page.locator('#start-btn')).toBeEnabled()
+        await expect(
+            page.getByRole('button', { name: 'Pause', exact: true })
+        ).toHaveCount(0)
+
+        await page.locator('#start-btn').click()
+        await expect(sheet).toBeHidden()
+        await expect(
+            page.getByRole('button', { name: 'Pause', exact: true })
+        ).toBeVisible()
+        await expect(page.locator('#score')).toHaveText('0')
+    })
+
+    for (const { width, height, input } of [
+        { width: 1280, height: 800, input: 'keyboard' as const },
+        { width: 390, height: 844, input: 'drag' as const },
+    ]) {
+        test(`standard shell plays, hints, pauses, logs and replays at ${width}x${height}`, async ({
+            page,
+        }) => {
+            // shortcut: canvas-heavy flow runs ~25-35s locally
+            test.setTimeout(90_000)
+            await page.setViewportSize({ width, height })
+            await page.goto('/bejeweled')
+            await expectVisibleGameSurface(page, '#bejeweled-container canvas')
+            const sheet = page.locator('dialog[data-game-sheet]')
+            await expect(sheet).toBeVisible()
+            await expect(sheet).toHaveAttribute('data-sheet', 'start')
+            await expect(page.locator('#start-btn')).toBeEnabled({
+                timeout: 15000,
+            })
+            const startBox = await page.locator('#start-btn').boundingBox()
+            expect(startBox).not.toBeNull()
+            expect(startBox!.y + startBox!.height).toBeLessThanOrEqual(height)
+            expect(
+                await page.evaluate(() => document.documentElement.scrollWidth)
+            ).toBeLessThanOrEqual(width)
+
+            // Records and Help from Start return to Start without starting.
+            await sheet
+                .getByRole('button', { name: 'Records', exact: true })
+                .click()
+            await expect(sheet).toHaveAttribute('data-sheet', 'records')
+            await expect(page.locator('#empty-log')).toBeVisible()
+            await expect(sheet).toContainText(
+                'Sign in to track daily commissions and earn XP.'
             )
-        ).toBe(true)
+            await page.keyboard.press('Escape')
+            await expect(sheet).toHaveAttribute('data-sheet', 'start')
+            await sheet
+                .getByRole('button', { name: 'How to play', exact: true })
+                .click()
+            await expect(sheet).toHaveAttribute('data-sheet', 'help')
+            await expect(sheet).toContainText(
+                'A swap holds only if it makes a line of three or more gems.'
+            )
+            await page.keyboard.press('Escape')
+            await expect(sheet).toHaveAttribute('data-sheet', 'start')
+
+            await page.locator('#start-btn').click()
+            await expect(sheet).toBeHidden()
+            await expect(
+                page.getByRole('button', { name: 'Pause', exact: true })
+            ).toBeVisible()
+            await expect
+                .poll(() =>
+                    page.evaluate(() => document.activeElement?.id ?? null)
+                )
+                .toBe('bejeweled-container')
+            await expect(page.locator('.std-dock-touch-only')).toHaveCount(0)
+
+            // Full board + Hint dock (+ desktop hint) fit inside the viewport.
+            const boardBox = await page
+                .locator('#bejeweled-container')
+                .boundingBox()
+            const dockBox = await page.locator('.std-dock').boundingBox()
+            expect(boardBox).not.toBeNull()
+            expect(dockBox).not.toBeNull()
+            expect(
+                Math.abs(boardBox!.width - boardBox!.height)
+            ).toBeLessThanOrEqual(1)
+            let bottomMost = Math.max(
+                boardBox!.y + boardBox!.height,
+                dockBox!.y + dockBox!.height
+            )
+            if (width > 640) {
+                const hintBox = await page.locator('.std-hint').boundingBox()
+                expect(hintBox).not.toBeNull()
+                expect(hintBox!.y).toBeGreaterThanOrEqual(
+                    dockBox!.y + dockBox!.height
+                )
+                bottomMost = Math.max(bottomMost, hintBox!.y + hintBox!.height)
+            } else {
+                await expect(page.locator('.std-hint')).toBeHidden()
+            }
+            expect(bottomMost).toBeLessThanOrEqual(height)
+            expect(
+                await page.evaluate(() => document.documentElement.scrollWidth)
+            ).toBeLessThanOrEqual(width)
+
+            // Hint marks a legal swap; keyboard (desktop) or drag (phone)
+            // performs it through the real board surface.
+            if (input === 'keyboard') {
+                await page.keyboard.press('h')
+                const coords = (await page.locator('#board-notice').innerText())
+                    .match(/\d+/g)!
+                    .map(Number)
+                await keyboardSwap(page, coords)
+            } else {
+                const coords = await readHintNotice(page)
+                await dragSwap(page, coords)
+            }
+            await expect(page.locator('#moves')).toHaveText('1')
+            await expect
+                .poll(async () =>
+                    Number(await page.locator('#score').innerText())
+                )
+                .toBeGreaterThan(0)
+            await expect(page.locator('#hint-btn')).toBeEnabled()
+
+            // Pause freezes the clock and exposes pace/sound/display prefs.
+            await page
+                .getByRole('button', { name: 'Pause', exact: true })
+                .click()
+            await expect(sheet).toHaveAttribute('data-sheet', 'pause')
+            await expect(sheet).toBeVisible()
+            const pausedTime = await page.locator('#time-remaining').innerText()
+            await page.waitForTimeout(1150)
+            await expect(page.locator('#time-remaining')).toHaveText(pausedTime)
+            await expect(
+                sheet.getByRole('radio', { name: 'Swift' })
+            ).toBeChecked()
+            await sheet.getByText('Measured', { exact: true }).click()
+            await expect(
+                sheet.getByRole('radio', { name: 'Measured' })
+            ).toBeChecked()
+            await sheet.getByRole('button', { name: /Pigment glyphs/ }).click()
+            await expect(
+                sheet.getByRole('button', { name: /Pigment glyphs/ })
+            ).toHaveAttribute('aria-pressed', 'true')
+            await sheet.getByRole('button', { name: /Sound/ }).click()
+            await expect(
+                sheet.getByRole('button', { name: /Sound/ })
+            ).toHaveAttribute('aria-pressed', 'false')
+            await sheet.getByRole('button', { name: /Reduced motion/ }).click()
+            await expect(
+                sheet.getByRole('button', { name: /Reduced motion/ })
+            ).toHaveAttribute('aria-pressed', 'true')
+            await sheet.locator('.std-sheet-title').focus()
+            await page.keyboard.press('p')
+            await expect(sheet).toBeHidden()
+
+            // Help from play auto-pauses; Escape returns and resumes.
+            await page.getByRole('button', { name: 'How to play' }).click()
+            await expect(sheet).toHaveAttribute('data-sheet', 'help')
+            const helpTime = await page.locator('#time-remaining').innerText()
+            await page.waitForTimeout(1150)
+            await expect(page.locator('#time-remaining')).toHaveText(helpTime)
+            await page.keyboard.press('Escape')
+            await expect(sheet).toBeHidden()
+            await expect
+                .poll(() => page.locator('#time-remaining').innerText())
+                .not.toBe(helpTime)
+
+            // End Game through Pause shows Results with the design's fields.
+            await page
+                .getByRole('button', { name: 'Pause', exact: true })
+                .click()
+            await expect(sheet).toHaveAttribute('data-sheet', 'pause')
+            await sheet
+                .getByRole('button', { name: 'End Game', exact: true })
+                .click()
+            await expect(sheet).toHaveAttribute('data-sheet', 'results')
+            await expect(sheet).toBeVisible()
+            const statValue = (label: string) =>
+                sheet
+                    .locator('.std-rows > div')
+                    .filter({ hasText: label })
+                    .locator('dd')
+            await expect(statValue('Moves made')).toHaveText('1')
+            await expect(statValue('Best chain')).toHaveText(/^×[1-9]\d*$/)
+            await expect(statValue('Matches cleared')).toHaveText(/^[1-9]\d*$/)
+            await expect(sheet.locator('#final-score')).not.toHaveText('0')
+
+            // Results -> Records lists exactly one visit; Escape returns to Results.
+            await sheet
+                .getByRole('button', { name: 'Records', exact: true })
+                .click()
+            await expect(sheet).toHaveAttribute('data-sheet', 'records')
+            await expect(page.locator('#recent-dives li')).toHaveCount(1)
+            await expect(page.locator('#recent-dives')).toContainText('1 moves')
+            await page.keyboard.press('Escape')
+            await expect(sheet).toHaveAttribute('data-sheet', 'results')
+
+            // Play again -> Start; Start -> Pause -> Restart returns to Start.
+            await page.getByRole('button', { name: 'Play again' }).click()
+            await expect(sheet).toHaveAttribute('data-sheet', 'start')
+            await expect(page.locator('#score')).toHaveText('0')
+            await expect(page.locator('#moves')).toHaveText('0')
+            await expect(
+                page.getByRole('button', { name: 'Pause', exact: true })
+            ).toHaveCount(0)
+
+            await page.locator('#start-btn').click()
+            await expect(sheet).toBeHidden()
+            await page
+                .getByRole('button', { name: 'Pause', exact: true })
+                .click()
+            await expect(sheet).toHaveAttribute('data-sheet', 'pause')
+            await sheet
+                .getByRole('button', { name: 'Restart', exact: true })
+                .click()
+            await expect(sheet).toHaveAttribute('data-sheet', 'start')
+            await expect(sheet).toBeVisible()
+            await expect(
+                page.getByRole('button', { name: 'Pause', exact: true })
+            ).toHaveCount(0)
+            await expect(page.locator('#score')).toHaveText('0')
+        })
+    }
+
+    test('signed-in Records shows personal best, leaderboard and today’s commission', async ({
+        page,
+    }) => {
+        await signInTestUser(page)
+        await page.route('**/api/challenges', route =>
+            route.fulfill({
+                json: {
+                    challenges: [
+                        {
+                            challengeId: 'score_bejeweled_200',
+                            name: 'Gem Hunter',
+                            description: 'Score 200+ points in Bejeweled',
+                            icon: '💎',
+                            type: 'score_target',
+                            gameId: 'bejeweled',
+                            targetValue: 200,
+                            currentValue: 50,
+                            xpReward: 50,
+                            difficulty: 'medium',
+                            completed: false,
+                            completedAt: null,
+                        },
+                        {
+                            challengeId: 'play_2_games',
+                            name: 'Warm Up',
+                            description: 'Play 2 games today',
+                            icon: '🎮',
+                            type: 'play_games',
+                            targetValue: 2,
+                            currentValue: 1,
+                            xpReward: 30,
+                            difficulty: 'easy',
+                            completed: false,
+                            completedAt: null,
+                        },
+                        {
+                            challengeId: 'score_snake_100',
+                            name: 'Snake Snack',
+                            description: 'Score 100+ in Snake',
+                            icon: '🐍',
+                            type: 'score_target',
+                            gameId: 'snake',
+                            targetValue: 100,
+                            currentValue: 0,
+                            xpReward: 30,
+                            difficulty: 'easy',
+                            completed: false,
+                            completedAt: null,
+                        },
+                    ],
+                    xp: 120,
+                    level: 2,
+                    xpProgress: 20,
+                    xpToNextLevel: 80,
+                    streak: 1,
+                    resetIn: 3600,
+                    date: '2026-12-15',
+                },
+            })
+        )
+        await page.goto('/bejeweled')
+        const sheet = page.locator('dialog[data-game-sheet]')
+        await expect(page.locator('#start-btn')).toBeEnabled({
+            timeout: 15000,
+        })
+        await sheet
+            .getByRole('button', { name: 'Records', exact: true })
+            .click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'records')
+        await expect(sheet).toContainText('Personal best')
+        await expect(sheet.getByText('Gem Hunter')).toBeVisible()
+        await expect(sheet.getByText('Warm Up')).toBeVisible()
+        await expect(sheet.getByText('Snake Snack')).toHaveCount(0)
     })
 })
 

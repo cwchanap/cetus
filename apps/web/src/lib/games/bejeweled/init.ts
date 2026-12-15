@@ -3,13 +3,17 @@ import type {
     BaseGameCallbacks,
     BaseGameState,
     BaseGameStats,
-    ChallengeUpdates,
 } from '@cetus/games/core/types'
 import { BejeweledGame } from '@cetus/games/bejeweled/game'
 import {
     DEFAULT_BEJEWELED_CONFIG,
     type BejeweledConfig,
+    type BejeweledState,
 } from '@cetus/games/bejeweled/types'
+import { findLegalSwap } from '@cetus/games/bejeweled/utils'
+import { isGameKeyBlocked } from '@/lib/keyboard'
+import { forwardBaseGameResults } from '@/lib/games/core/notificationForwarder'
+import { submitScore } from '@/lib/services/scoreService'
 import { BejeweledRenderer, type BejeweledRendererConfig } from './renderer'
 
 const DEFAULT_RENDERER_CONFIG: BejeweledRendererConfig = {
@@ -26,10 +30,15 @@ export interface BejeweledInitResult {
     game: BejeweledGame
     renderer: BejeweledRenderer
     cleanup: () => void
+    hint: () => void
+    setPreferences: (
+        pace: 'swift' | 'measured',
+        glyphs: boolean,
+        reducedMotion: boolean
+    ) => void
+    setSound: (enabled: boolean) => void
+    endGame: () => Promise<void>
 }
-
-import { type AchievementNotification } from '@cetus/shared/achievements'
-import { submitScore } from '@/lib/services/scoreService'
 
 export async function initBejeweledGame(
     customConfig?: Partial<BejeweledConfig>,
@@ -49,46 +58,67 @@ export async function initBejeweledGame(
     const renderer = new BejeweledRenderer(rendererConfig)
     await renderer.initialize()
 
-    const abortController = new AbortController()
-    const { signal } = abortController
+    let sound = true
+    let audio: AudioContext | undefined
 
-    // Enhance callbacks to wire up rendering + UI updates
+    const setNotice = (message: string): void => {
+        const notice = document.getElementById('board-notice')
+        if (notice) {
+            notice.textContent = message
+        }
+    }
+
+    const blip = (): void => {
+        if (!sound) {
+            return
+        }
+        try {
+            audio ??= new AudioContext()
+            void audio.resume().catch(() => {})
+            const oscillator = audio.createOscillator()
+            const gain = audio.createGain()
+            oscillator.type = 'triangle'
+            oscillator.frequency.value = 540
+            gain.gain.setValueAtTime(0.035, audio.currentTime)
+            gain.gain.exponentialRampToValueAtTime(
+                0.0001,
+                audio.currentTime + 0.14
+            )
+            oscillator.connect(gain)
+            gain.connect(audio.destination)
+            oscillator.start()
+            oscillator.stop(audio.currentTime + 0.14)
+        } catch {
+            /* Audio may be unavailable in the browser. */
+        }
+    }
+
+    // Enhanced callbacks keep board wiring and accessibility announcements;
+    // React owns the HUD, sheets and controls (no chrome DOM writes here).
     const enhancedCallbacks: BaseGameCallbacks = {
         ...customCallbacks,
         onStateChange: (state: BaseGameState) => {
             renderer.render(state)
+            const s = state as BejeweledState
+            setNotice(
+                s.isAnimating
+                    ? 'Chain in motion'
+                    : 'Drag a gem onto its neighbour'
+            )
             customCallbacks?.onStateChange?.(state)
         },
         onScoreUpdate: (score: number) => {
-            const scoreEl = document.getElementById('score')
-            if (scoreEl) {
-                scoreEl.textContent = String(score)
+            if (score > 0) {
+                blip()
             }
             customCallbacks?.onScoreUpdate?.(score)
         },
         onTimeUpdate: (time: number) => {
-            const timeEl = document.getElementById('time-remaining')
-            if (timeEl) {
-                timeEl.textContent = String(time)
-            }
             customCallbacks?.onTimeUpdate?.(time)
         },
         onStart: () => {
             renderer.cancelAnimations()
-            const startBtn = document.getElementById(
-                'start-btn'
-            ) as HTMLButtonElement | null
-            const endBtn = document.getElementById(
-                'end-btn'
-            ) as HTMLButtonElement | null
-            if (startBtn && endBtn) {
-                startBtn.style.display = 'none'
-                endBtn.style.display = 'inline-flex'
-            }
-            const overlay = document.getElementById('game-over-overlay')
-            if (overlay) {
-                overlay.classList.add('hidden')
-            }
+            setNotice('Drag a gem onto its neighbour')
             customCallbacks?.onStart?.()
         },
         onPause: () => {
@@ -101,24 +131,6 @@ export async function initBejeweledGame(
         },
         onEnd: (finalScore: number, stats: BaseGameStats) => {
             renderer.cancelAnimations()
-            const startBtn = document.getElementById(
-                'start-btn'
-            ) as HTMLButtonElement | null
-            const endBtn = document.getElementById(
-                'end-btn'
-            ) as HTMLButtonElement | null
-            if (startBtn && endBtn) {
-                startBtn.style.display = 'inline-flex'
-                endBtn.style.display = 'none'
-            }
-            const overlay = document.getElementById('game-over-overlay')
-            if (overlay) {
-                overlay.classList.remove('hidden')
-            }
-            const finalScoreEl = document.getElementById('final-score')
-            if (finalScoreEl) {
-                finalScoreEl.textContent = String(finalScore)
-            }
             customCallbacks?.onEnd?.(finalScore, stats)
         },
     }
@@ -132,73 +144,106 @@ export async function initBejeweledGame(
         game.clickCell(row, col)
     })
 
-    // Show achievement awards on game end (parity with notificationForwarder)
-    game.on('end', event => {
-        const data = event.data as {
-            newAchievements?: AchievementNotification[]
-            challengeUpdates?: ChallengeUpdates
-        }
-        if (data?.newAchievements && data.newAchievements.length > 0) {
-            if (
-                typeof window !== 'undefined' &&
-                typeof window.showAchievementAward === 'function'
-            ) {
-                window.showAchievementAward(data.newAchievements)
-            }
-        }
-        if (data?.challengeUpdates?.completedChallenges?.length) {
-            if (
-                typeof window !== 'undefined' &&
-                typeof window.showChallengeComplete === 'function'
-            ) {
-                window.showChallengeComplete(data.challengeUpdates)
-            }
-        }
-    })
+    // One shared 'end' listener forwards structured results to the global
+    // toasts (the AppNotifications bridge).
+    const removeForwarder = forwardBaseGameResults(game)
 
-    // Hook up standard buttons
-    const startBtn = document.getElementById(
-        'start-btn'
-    ) as HTMLButtonElement | null
-    if (startBtn) {
-        startBtn.addEventListener('click', () => game.start(), { signal })
-    }
-
-    const endBtn = document.getElementById(
-        'end-btn'
-    ) as HTMLButtonElement | null
-    if (endBtn) {
-        endBtn.addEventListener('click', () => game.end(), { signal })
-    }
-
-    const playAgainBtn = document.getElementById(
-        'play-again-btn'
-    ) as HTMLButtonElement | null
-    if (playAgainBtn) {
-        playAgainBtn.addEventListener(
-            'click',
-            () => {
-                const overlay = document.getElementById('game-over-overlay')
-                if (overlay) {
-                    overlay.classList.add('hidden')
-                }
-                game.reset()
-                game.start()
-            },
-            { signal }
+    const hint = (): void => {
+        const state = game.getState()
+        if (!state.isActive || state.isPaused || state.isAnimating) {
+            return
+        }
+        if (state.selected) {
+            game.clickCell(state.selected.row, state.selected.col)
+        }
+        const move = findLegalSwap(state.grid)
+        renderer.showHint(move ?? [])
+        setNotice(
+            move
+                ? `Swap row ${move[0].row + 1}, column ${move[0].col + 1} with row ${move[1].row + 1}, column ${move[1].col + 1}`
+                : 'No legal swaps — pause to start a fresh dive'
         )
     }
+
+    const cleanupKeyboardControls = setupKeyboardControls(game, renderer, hint)
 
     // Initial render
     renderer.render(game.getState())
 
+    let cleaned = false
     return {
         game,
         renderer,
         cleanup: () => {
-            abortController.abort()
+            if (cleaned) {
+                return
+            }
+            cleaned = true
+            cleanupKeyboardControls()
+            removeForwarder()
             renderer.cleanup()
             game.destroy()
+            void audio?.close()
+            audio = undefined
         },
+        hint,
+        setPreferences: (pace, glyphs, reducedMotion) => {
+            renderer.setPreferences(pace, glyphs, reducedMotion)
+        },
+        setSound: enabled => {
+            sound = enabled
+        },
+        endGame: () => game.end(),
+    }
+}
+
+function setupKeyboardControls(
+    game: BejeweledGame,
+    renderer: BejeweledRenderer,
+    hint: () => void
+): () => void {
+    const keydownHandler = (e: KeyboardEvent): void => {
+        // Any open dialog (sheet or reward), editable targets, control
+        // descendants and already-handled keys own the keyboard.
+        if (isGameKeyBlocked(e)) {
+            return
+        }
+        if ((e.key === 'p' || e.key === 'P') && !e.repeat) {
+            const state = game.getState()
+            if (!state.isActive || state.isGameOver) {
+                return
+            }
+            e.preventDefault()
+            if (state.isPaused) {
+                game.resume()
+            } else {
+                game.pause()
+            }
+            return
+        }
+        if (e.key.toLowerCase() === 'h') {
+            e.preventDefault()
+            hint()
+            return
+        }
+        const delta = {
+            ArrowUp: [-1, 0],
+            ArrowDown: [1, 0],
+            ArrowLeft: [0, -1],
+            ArrowRight: [0, 1],
+        }[e.key]
+        if (delta) {
+            e.preventDefault()
+            renderer.moveCursor(delta[0], delta[1])
+        } else if (e.key === 'Enter' || e.code === 'Space') {
+            e.preventDefault()
+            renderer.selectCursor()
+        }
+    }
+
+    document.addEventListener('keydown', keydownHandler)
+
+    return () => {
+        document.removeEventListener('keydown', keydownHandler)
     }
 }
