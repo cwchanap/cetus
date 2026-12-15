@@ -895,6 +895,64 @@ describe('BejeweledScreen', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
+  it('failed attempt after canvas attachment is aborted and Retry leaves one canvas and one listener', async () => {
+    const firstCanvas = document.createElement('canvas')
+    const secondCanvas = document.createElement('canvas')
+    const firstListener = vi.fn()
+    const secondListener = vi.fn()
+    mountMock.mockImplementationOnce(
+      async (host: HTMLElement, signal: AbortSignal) => {
+        host.appendChild(firstCanvas)
+        document.addEventListener('keydown', firstListener)
+        signal.addEventListener(
+          'abort',
+          () => {
+            firstCanvas.remove()
+            document.removeEventListener('keydown', firstListener)
+          },
+          { once: true }
+        )
+        throw new Error('init failed after canvas attachment')
+      }
+    )
+    mountMock.mockImplementationOnce(
+      async (host: HTMLElement, signal: AbortSignal) => {
+        host.appendChild(secondCanvas)
+        document.addEventListener('keydown', secondListener)
+        signal.addEventListener(
+          'abort',
+          () => {
+            secondCanvas.remove()
+            document.removeEventListener('keydown', secondListener)
+          },
+          { once: true }
+        )
+        return handle
+      }
+    )
+
+    render(<BejeweledScreen signedIn={false} />)
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toBeInTheDocument()
+    })
+    const firstSignal = mountMock.mock.calls[0][1] as AbortSignal
+    expect(firstSignal.aborted).toBe(true)
+    expect(firstCanvas.isConnected).toBe(false)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => {
+      expect(mountMock).toHaveBeenCalledTimes(2)
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    expect(boardHost().querySelectorAll('canvas')).toHaveLength(1)
+    expect(firstCanvas.isConnected).toBe(false)
+    expect(secondCanvas.isConnected).toBe(true)
+
+    fireEvent.keyDown(document, { key: 'ArrowUp' })
+    expect(firstListener).not.toHaveBeenCalled()
+    expect(secondListener).toHaveBeenCalledTimes(1)
+  })
+
   it('aborts a pending dynamic import without calling the controller', async () => {
     const { unmount } = render(<BejeweledScreen signedIn={false} />)
     unmount()

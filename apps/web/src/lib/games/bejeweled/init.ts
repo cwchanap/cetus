@@ -56,144 +56,168 @@ export async function initBejeweledGame(
     }
 
     const renderer = new BejeweledRenderer(rendererConfig)
-    await renderer.initialize()
 
     let sound = true
     let audio: AudioContext | undefined
-
-    const setNotice = (message: string): void => {
-        const notice = document.getElementById('board-notice')
-        if (notice) {
-            notice.textContent = message
-        }
-    }
-
-    const blip = (): void => {
-        if (!sound) {
-            return
-        }
-        try {
-            audio ??= new AudioContext()
-            void audio.resume().catch(() => {})
-            const oscillator = audio.createOscillator()
-            const gain = audio.createGain()
-            oscillator.type = 'triangle'
-            oscillator.frequency.value = 540
-            gain.gain.setValueAtTime(0.035, audio.currentTime)
-            gain.gain.exponentialRampToValueAtTime(
-                0.0001,
-                audio.currentTime + 0.14
-            )
-            oscillator.connect(gain)
-            gain.connect(audio.destination)
-            oscillator.start()
-            oscillator.stop(audio.currentTime + 0.14)
-        } catch {
-            /* Audio may be unavailable in the browser. */
-        }
-    }
-
-    // Enhanced callbacks keep board wiring and accessibility announcements;
-    // React owns the HUD, sheets and controls (no chrome DOM writes here).
-    const enhancedCallbacks: BaseGameCallbacks = {
-        ...customCallbacks,
-        onStateChange: (state: BaseGameState) => {
-            renderer.render(state)
-            const s = state as BejeweledState
-            setNotice(
-                s.isAnimating
-                    ? 'Chain in motion'
-                    : 'Drag a gem onto its neighbour'
-            )
-            customCallbacks?.onStateChange?.(state)
-        },
-        onScoreUpdate: (score: number) => {
-            if (score > 0) {
-                blip()
-            }
-            customCallbacks?.onScoreUpdate?.(score)
-        },
-        onTimeUpdate: (time: number) => {
-            customCallbacks?.onTimeUpdate?.(time)
-        },
-        onStart: () => {
-            renderer.cancelAnimations()
-            setNotice('Drag a gem onto its neighbour')
-            customCallbacks?.onStart?.()
-        },
-        onPause: () => {
-            renderer.setPaused(true)
-            customCallbacks?.onPause?.()
-        },
-        onResume: () => {
-            renderer.setPaused(false)
-            customCallbacks?.onResume?.()
-        },
-        onEnd: (finalScore: number, stats: BaseGameStats) => {
-            renderer.cancelAnimations()
-            customCallbacks?.onEnd?.(finalScore, stats)
-        },
-    }
-
-    const game = new BejeweledGame(GameID.BEJEWELED, config, enhancedCallbacks)
-    // Bridge animations: renderer implements BejeweledAnimator
-    game.setAnimator(renderer)
-
-    // Wire renderer input to game action
-    renderer.setCellClickCallback((row, col) => {
-        game.clickCell(row, col)
-    })
-
-    // One shared 'end' listener forwards structured results to the global
-    // toasts (the AppNotifications bridge).
-    const removeForwarder = forwardBaseGameResults(game)
-
-    const hint = (): void => {
-        const state = game.getState()
-        if (!state.isActive || state.isPaused || state.isAnimating) {
-            return
-        }
-        if (state.selected) {
-            game.clickCell(state.selected.row, state.selected.col)
-        }
-        const move = findLegalSwap(state.grid)
-        renderer.showHint(move ?? [])
-        setNotice(
-            move
-                ? `Swap row ${move[0].row + 1}, column ${move[0].col + 1} with row ${move[1].row + 1}, column ${move[1].col + 1}`
-                : 'No legal swaps — pause to start a fresh dive'
-        )
-    }
-
-    const cleanupKeyboardControls = setupKeyboardControls(game, renderer, hint)
-
-    // Initial render
-    renderer.render(game.getState())
-
+    let game: BejeweledGame | undefined
+    let removeForwarder: (() => void) | undefined
+    let cleanupKeyboardControls: (() => void) | undefined
     let cleaned = false
-    return {
-        game,
-        renderer,
-        cleanup: () => {
-            if (cleaned) {
+
+    const cleanup = (): void => {
+        if (cleaned) {
+            return
+        }
+        cleaned = true
+        cleanupKeyboardControls?.()
+        removeForwarder?.()
+        renderer.cleanup()
+        game?.destroy()
+        void audio?.close()
+        audio = undefined
+    }
+
+    try {
+        await renderer.initialize()
+
+        const setNotice = (message: string): void => {
+            const notice = document.getElementById('board-notice')
+            if (notice) {
+                notice.textContent = message
+            }
+        }
+
+        const blip = (): void => {
+            if (!sound) {
                 return
             }
-            cleaned = true
-            cleanupKeyboardControls()
-            removeForwarder()
-            renderer.cleanup()
-            game.destroy()
-            void audio?.close()
-            audio = undefined
-        },
-        hint,
-        setPreferences: (pace, glyphs, reducedMotion) => {
-            renderer.setPreferences(pace, glyphs, reducedMotion)
-        },
-        setSound: enabled => {
-            sound = enabled
-        },
-        endGame: () => game.end(),
+            try {
+                audio ??= new AudioContext()
+                void audio.resume().catch(() => {})
+                const oscillator = audio.createOscillator()
+                const gain = audio.createGain()
+                oscillator.type = 'triangle'
+                oscillator.frequency.value = 540
+                gain.gain.setValueAtTime(0.035, audio.currentTime)
+                gain.gain.exponentialRampToValueAtTime(
+                    0.0001,
+                    audio.currentTime + 0.14
+                )
+                oscillator.connect(gain)
+                gain.connect(audio.destination)
+                oscillator.start()
+                oscillator.stop(audio.currentTime + 0.14)
+            } catch {
+                /* Audio may be unavailable in the browser. */
+            }
+        }
+
+        // Enhanced callbacks keep board wiring and accessibility announcements;
+        // React owns the HUD, sheets and controls (no chrome DOM writes here).
+        const enhancedCallbacks: BaseGameCallbacks = {
+            ...customCallbacks,
+            onStateChange: (state: BaseGameState) => {
+                renderer.render(state)
+                const s = state as BejeweledState
+                setNotice(
+                    s.isAnimating
+                        ? 'Chain in motion'
+                        : 'Drag a gem onto its neighbour'
+                )
+                customCallbacks?.onStateChange?.(state)
+            },
+            onScoreUpdate: (score: number) => {
+                if (score > 0) {
+                    blip()
+                }
+                customCallbacks?.onScoreUpdate?.(score)
+            },
+            onTimeUpdate: (time: number) => {
+                customCallbacks?.onTimeUpdate?.(time)
+            },
+            onStart: () => {
+                renderer.cancelAnimations()
+                setNotice('Drag a gem onto its neighbour')
+                customCallbacks?.onStart?.()
+            },
+            onPause: () => {
+                renderer.setPaused(true)
+                customCallbacks?.onPause?.()
+            },
+            onResume: () => {
+                renderer.setPaused(false)
+                customCallbacks?.onResume?.()
+            },
+            onEnd: (finalScore: number, stats: BaseGameStats) => {
+                renderer.cancelAnimations()
+                customCallbacks?.onEnd?.(finalScore, stats)
+            },
+        }
+
+        const createdGame = new BejeweledGame(
+            GameID.BEJEWELED,
+            config,
+            enhancedCallbacks
+        )
+        game = createdGame
+        // Bridge animations: renderer implements BejeweledAnimator
+        createdGame.setAnimator(renderer)
+
+        // Wire renderer input to game action
+        renderer.setCellClickCallback((row, col) => {
+            createdGame.clickCell(row, col)
+        })
+
+        // One shared 'end' listener forwards structured results to the global
+        // toasts (the AppNotifications bridge).
+        removeForwarder = forwardBaseGameResults(createdGame)
+
+        const hint = (): void => {
+            const state = createdGame.getState()
+            if (!state.isActive || state.isPaused || state.isAnimating) {
+                return
+            }
+            if (state.selected) {
+                createdGame.clickCell(state.selected.row, state.selected.col)
+            }
+            const move = findLegalSwap(state.grid)
+            renderer.showHint(move ?? [])
+            setNotice(
+                move
+                    ? `Swap row ${move[0].row + 1}, column ${move[0].col + 1} with row ${move[1].row + 1}, column ${move[1].col + 1}`
+                    : 'No legal swaps — pause to start a fresh dive'
+            )
+        }
+
+        cleanupKeyboardControls = setupKeyboardControls(
+            createdGame,
+            renderer,
+            hint
+        )
+
+        // Initial render
+        renderer.render(createdGame.getState())
+
+        return {
+            game: createdGame,
+            renderer,
+            cleanup,
+            hint,
+            setPreferences: (pace, glyphs, reducedMotion) => {
+                renderer.setPreferences(pace, glyphs, reducedMotion)
+            },
+            setSound: enabled => {
+                sound = enabled
+            },
+            endGame: () => createdGame.end(),
+        }
+    } catch (error) {
+        try {
+            cleanup()
+        } catch {
+            // Preserve the original initialization failure.
+        }
+        throw error
     }
 }
 

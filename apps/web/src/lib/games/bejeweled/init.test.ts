@@ -188,6 +188,93 @@ describe('initBejeweledGame', () => {
         })
     })
 
+    describe('partial initialization cleanup', () => {
+        it('disposes renderer, game, forwarder and keyboard listener when the initial render fails; retry leaves one renderer and one listener', async () => {
+            const { BejeweledRenderer } = await import('./renderer')
+            const { BejeweledGame } =
+                await import('@cetus/games/bejeweled/game')
+
+            const createRenderer = (
+                canvas: HTMLCanvasElement,
+                failRender: boolean
+            ) => {
+                const moveCursor = vi.fn()
+                const cleanupFn = vi.fn(() => {
+                    canvas.remove()
+                })
+                vi.mocked(BejeweledRenderer).mockImplementationOnce(
+                    function () {
+                        return {
+                            initialize: vi.fn(async () => {
+                                document
+                                    .getElementById('bejeweled-container')!
+                                    .appendChild(canvas)
+                            }),
+                            render: vi.fn(() => {
+                                if (failRender) {
+                                    throw new Error('render failed')
+                                }
+                            }),
+                            cleanup: cleanupFn,
+                            cancelAnimations: vi.fn(),
+                            setPaused: vi.fn(),
+                            setCellClickCallback: vi.fn(),
+                            setPreferences: vi.fn(),
+                            showHint: vi.fn(),
+                            moveCursor,
+                            selectCursor: vi.fn(),
+                        }
+                    }
+                )
+                return { moveCursor, cleanup: cleanupFn }
+            }
+
+            const firstCanvas = document.createElement('canvas')
+            const first = createRenderer(firstCanvas, true)
+            await expect(initBejeweledGame()).rejects.toThrow('render failed')
+
+            const firstGame = vi.mocked(BejeweledGame).mock.results[0].value
+            expect(first.cleanup).toHaveBeenCalledTimes(1)
+            expect(firstCanvas.isConnected).toBe(false)
+            expect(firstGame.destroy).toHaveBeenCalledTimes(1)
+            const endHandler = vi
+                .mocked(firstGame.on)
+                .mock.calls.find((call: unknown[]) => call[0] === 'end')?.[1]
+            expect(endHandler).toBeDefined()
+            expect(firstGame.off).toHaveBeenCalledWith('end', endHandler)
+            keydown({ key: 'ArrowUp' })
+            expect(first.moveCursor).not.toHaveBeenCalled()
+
+            const secondCanvas = document.createElement('canvas')
+            const second = createRenderer(secondCanvas, false)
+            const result = await initBejeweledGame()
+            cleanup = result.cleanup
+            expect(vi.mocked(BejeweledRenderer)).toHaveBeenCalledTimes(2)
+            expect(
+                document.querySelectorAll('#bejeweled-container canvas')
+            ).toHaveLength(1)
+            keydown({ key: 'ArrowUp' })
+            expect(first.moveCursor).not.toHaveBeenCalled()
+            expect(second.moveCursor).toHaveBeenCalledTimes(1)
+        })
+
+        it('cleans up a renderer whose initialize fails before any canvas attaches', async () => {
+            const { BejeweledRenderer } = await import('./renderer')
+            const cleanupFn = vi.fn()
+            vi.mocked(BejeweledRenderer).mockImplementationOnce(function () {
+                return {
+                    initialize: vi
+                        .fn()
+                        .mockRejectedValue(new Error('init failed')),
+                    cleanup: cleanupFn,
+                }
+            })
+            await expect(initBejeweledGame()).rejects.toThrow('init failed')
+            expect(cleanupFn).toHaveBeenCalledTimes(1)
+            keydown({ key: 'ArrowUp' })
+        })
+    })
+
     describe('board announcements and callbacks (no shell chrome writes)', () => {
         it('forwards callbacks without touching legacy chrome ids', async () => {
             const { BejeweledGame } =
