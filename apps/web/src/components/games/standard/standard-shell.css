@@ -248,6 +248,19 @@
   min-width: 0;
 }
 
+/* touch-only dock (Snake's D-pad): hiding the wrapper itself — not just
+   its child — removes the row from the flex column on fine pointers, so
+   no phantom 14px gap enters the layout or the measured reserves */
+.std-dock.std-dock-touch-only {
+  display: none;
+}
+
+@media (pointer: coarse), (hover: none) {
+  .std-dock.std-dock-touch-only {
+    display: flex;
+  }
+}
+
 /* phone: tighter bands, no hint (dock only) */
 @media (max-width: 640px) {
   .std-trow {

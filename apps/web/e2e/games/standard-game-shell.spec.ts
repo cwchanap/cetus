@@ -391,7 +391,12 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         expect(fonts.body).toContain('Inter')
         expect(fonts.hudValue).toContain('JetBrains Mono')
 
-        await shell.expectGeometry({ barHeight: BAR_HEIGHT })
+        // Desktop: Snake's touch-only dock wrapper is display:none, so
+        // there is no dock layout box to require.
+        await shell.expectGeometry({
+            barHeight: BAR_HEIGHT,
+            requireDock: false,
+        })
         await shell.expectNoHorizontalOverflow()
     })
 
@@ -420,7 +425,10 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
             exact: true,
         })
         await expect(pauseTool).toBeVisible()
-        await shell.expectGeometry({ barHeight: BAR_HEIGHT })
+        await shell.expectGeometry({
+            barHeight: BAR_HEIGHT,
+            requireDock: false,
+        })
         await shell.expectNoHorizontalOverflow()
 
         // Reverse-direction rule with a controlled tick: the initial
@@ -717,6 +725,9 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
     test('fine pointer: no D-pad, keyboard hint visible', async () => {
         await shell.goto()
         await shell.dpad().expectHidden()
+        // The dock wrapper itself leaves the column (no layout box), so
+        // it reserves no phantom gap under the board.
+        await expect(shell.dock).toBeHidden()
         await expect(shell.hint).toBeVisible()
         await expect(shell.hint).toHaveText('Arrows / WASD steer · P pauses')
     })

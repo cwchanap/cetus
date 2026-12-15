@@ -526,9 +526,9 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
           }
           layout={{ up: 'up', down: 'down', left: 'left', right: 'right' }}
           disabled={!(running && sheet === null)}
-          className="hidden [@media(pointer:coarse)]:grid [@media(hover:none)]:grid"
         />
       }
+      dockClassName="std-dock-touch-only"
       boardMaxPx={500}
     >
       {/* One persistent sheet dialog: content/title swap in place, the
