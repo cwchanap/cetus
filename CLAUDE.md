@@ -253,10 +253,15 @@ private renderBoard(): void {
 this.container.innerHTML = '<div>content</div>' // Breaks styling
 ```
 
-**Game Hosting Architecture (HPA-393)** — one controller + one toast owner per screen:
-- **16 React-controlled BaseGame screens**: the island wires `@cetus/app-core` `useGameSession` over a `createBaseGameSession` adapter; a mount effect imports the browser initializer (`lib/games/<game>/initFramework.ts`), which mounts BaseGame + renderer and attaches exactly one `forwardBaseGameResults` 'end' listener for achievement/challenge toasts
-- **4 controller-owned BaseGame screens** (Tetris, 2048, Bejeweled, Bubble Shooter): the island renders `StandardGameShell` and wires `useGameSession` over a `createBaseGameSession` adapter from the existing init handle, while `lib/games/<game>/controller.ts` (`mount(host, signal)`) owns only the board subtree lifetime and returns that handle; the island owns HUD, sheets, tools and Records, and the shared `forwardBaseGameResults` listener forwards results to the AppNotifications bridge
-- **3 handle-based screens** (Circuit Hacker, Satellite Sync, Ice Slide): the island wires `createHandleSession`; the legacy initializer keeps persistence (`saveGameScore`) and stays the one toast owner
+**Game Hosting Architecture (HPA-393)** — one controller + one toast owner per screen. Session ownership (20 BaseGame + 3 handle) is independent of shell choice (7 StandardGameShell + 16 GameScreen):
+- **20 BaseGame session consumers**: the island wires `@cetus/app-core` `useGameSession` over a `createBaseGameSession` adapter; its initializer mounts BaseGame + renderer and attaches exactly one `forwardBaseGameResults` 'end' listener for achievement/challenge toasts:
+  - **14 `GameScreen` routes** (Asteroid Drift, Chromatic Tide, Evader, Gravity Flip, Memory Matrix, Path Navigator, Pattern Pulse, Potion Sorter, Quick Math, Reflex, Rhythm Reactor, Signal Switch, Sudoku, Word Scramble)
+  - **2 BaseGame `StandardGameShell` pilots** (Snake, Mine Grid)
+  - **4 controller-owned BaseGame `StandardGameShell` routes** (Tetris, 2048, Bejeweled, Bubble Shooter): `lib/games/<game>/controller.ts` (`mount(host, signal)`) owns only the board subtree lifetime and returns the existing init handle; the island owns HUD, sheets, tools and Records
+- **3 handle-based session consumers**: the island wires `createHandleSession`; the legacy initializer keeps persistence (`saveGameScore`) and stays the one toast owner:
+  - **1 handle `StandardGameShell` pilot**: Circuit Hacker
+  - **2 `GameScreen` routes**: Satellite Sync, Ice Slide
+- **Shell totals**: **7 `StandardGameShell` routes** (Snake, Mine Grid, Circuit Hacker, Tetris, 2048, Bejeweled, Bubble Shooter) and **16 `GameScreen` routes** (the 14 BaseGame routes above + Satellite Sync + Ice Slide), matching the 23 game routes
 - **Notification ownership**: the `AppNotifications` island in `AppLayout.astro` is the sole `window.showAchievementAward`/`window.showChallengeComplete` registrant; screens forward results to it and never register their own toast paths
 - Astro responsibility per route: static page shell, chrome markup and the single `<XScreen client:load>` island — no root `<script>` game code
 
@@ -360,7 +365,7 @@ Sci-fi design system (Tailwind v4, CSS-first — there is no `tailwind.config.js
 - **DOM vs Canvas**: Understand renderer types - DOM-based (Memory Matrix, Mine Grid, Pattern Pulse, Potion Sorter, Chromatic Tide) vs PixiJS Canvas (most games)
 - **Debug Access**: Games expose debugging via `window.gameNameGame` for development inspection
 - **Framework Patterns**: 20 of 23 games use `BaseGame` (framework-native). Circuit Hacker, Satellite Sync, and Ice Slide intentionally use a handle-based pattern (`createRunGuard` + manual `saveGameScore`) suited to their multi-phase/custom-state-machine game loops — this is a blessed pattern, not a migration debt.
-- **Island Architecture**: since HPA-393 all 23 games are island-hosted — 20 BaseGame session consumers via `@cetus/app-core` (`useGameSession`), including 4 `StandardGameShell` routes with controller-owned boards (`mount(host, signal)`: Tetris, 2048, Bejeweled, Bubble Shooter) and 16 legacy `GameScreen` routes, plus 3 handle games (`createHandleSession`); game routes carry no root `<script>` game code and exactly one toast owner per screen.
+- **Island Architecture**: since HPA-393 all 23 games are island-hosted (`<XScreen client:load>`) — session ownership: 20 BaseGame consumers via `@cetus/app-core` (`useGameSession` + `createBaseGameSession`) and 3 handle games (`createHandleSession`); shell choice: 7 `StandardGameShell` routes (4 controller-owned BaseGame: Tetris, 2048, Bejeweled, Bubble Shooter; 2 BaseGame pilots: Snake, Mine Grid; 1 handle pilot: Circuit Hacker) and 16 `GameScreen` routes (14 BaseGame + Satellite Sync and Ice Slide); game routes carry no root `<script>` game code and exactly one toast owner per screen.
 - **Core Framework**: `src/lib/games/core/` provides BaseGame/BaseRenderer/RendererFactory consumers plus the web-only `notificationForwarder` (`forwardBaseGameResults`); the unused `GameInitializer` was deleted (HPA-393 Stage 5).
 
 # important-instruction-reminders
