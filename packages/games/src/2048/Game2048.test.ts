@@ -311,6 +311,43 @@ describe('Game2048', () => {
     })
 
     describe('game over detection', () => {
+        it('lets a synchronous state-change pause pre-empt the no-undo auto-end', async () => {
+            const submit = vi.fn().mockResolvedValue({ success: true })
+            const pausedGame = new Game2048(
+                { submitScore: submit, undos: 0 },
+                {
+                    onStateChange: state => {
+                        const s = state as Game2048State
+                        if (s.won && s.stuck) {
+                            // Web host decision pause happens synchronously
+                            // inside the state-change callback, before move()
+                            // reaches its no-undo auto-end check.
+                            pausedGame.pause()
+                        }
+                    },
+                }
+            )
+            pausedGame.reset()
+            pausedGame.start()
+            setBoard(pausedGame, createEmptyBoard())
+            const board = pausedGame.getBoard()
+            board[0][0] = makeTile('a', 1024, 0, 0)
+            board[0][1] = makeTile('b', 1024, 0, 1)
+            vi.mocked(canMove).mockReturnValue(false)
+
+            pausedGame.move('left')
+
+            expect(pausedGame.getState()).toMatchObject({
+                won: true,
+                stuck: true,
+                isPaused: true,
+                isGameOver: false,
+                isActive: true,
+            })
+            expect(submit).not.toHaveBeenCalled()
+            pausedGame.destroy()
+        })
+
         it('ends the game when no moves and no undos remain', async () => {
             game.setUndos(0)
             game.reset()

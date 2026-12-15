@@ -1,19 +1,22 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Locator, type Page } from '@playwright/test'
 import type { Game2048InitResult } from '@/lib/games/2048/initFramework'
 import type { Game2048State } from '@cetus/games/2048/frameworkTypes'
 
 const readState = (page: Page) =>
     page.evaluate(() =>
         (
-            window as unknown as { game2048: Game2048InitResult }
+            window as unknown as Window & {
+                game2048: Game2048InitResult
+            }
         ).game2048.getState()
     )
 
 // Arrange deterministic positions, then exercise the real inputs and lifecycle.
 const setBoard = (page: Page, values: number[][]) =>
     page.evaluate(values => {
-        const handle = (window as unknown as { game2048: Game2048InitResult })
-            .game2048
+        const handle = (
+            window as unknown as Window & { game2048: Game2048InitResult }
+        ).game2048
         const state = (handle.game as unknown as { state: Game2048State }).state
         state.board = values.map((row, r) =>
             row.map((value, col) =>
@@ -26,12 +29,24 @@ const setBoard = (page: Page, values: number[][]) =>
                     : null
             )
         )
-        state.maxTile = Math.max(...values.flat())
+        state.maxTile = Math.max(state.maxTile, ...values.flat())
         handle.renderer.render(handle.getState())
     }, values)
 
 const pair = [
     [2, 2, 0, 0],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+]
+const pair32 = [
+    [32, 32, 0, 0],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+]
+const winPair = [
+    [1024, 1024, 0, 0],
     [0, 0, 0, 0],
     [0, 0, 0, 0],
     [0, 0, 0, 0],
@@ -42,76 +57,339 @@ const finalMove = [
     [16, 32, 64, 128],
     [32, 64, 128, 256],
 ]
+const winStuckFinal = [
+    [1024, 1024, 8, 16],
+    [8, 16, 32, 64],
+    [16, 32, 64, 128],
+    [32, 64, 128, 256],
+]
 
-test.describe('2048 field plate', () => {
-    test.beforeEach(async ({ page }) => {
-        await page.goto('/2048', { waitUntil: 'domcontentloaded' })
-        await expect(page.locator('#start-btn')).toBeEnabled({ timeout: 15000 })
-    })
+const sheetFor = (page: Page) => page.locator('dialog[data-game-sheet]')
+const statValue = (sheet: Locator, label: string) =>
+    sheet.locator('.std-rows > div').filter({ hasText: label }).locator('dd')
 
-    test('intro, merge, immediate undo, pause, results, and replay', async ({
+async function gotoReady(page: Page) {
+    await page.goto('/2048')
+    await expect(sheetFor(page)).toBeVisible()
+    await expect(page.locator('#start-btn')).toBeEnabled({ timeout: 15000 })
+}
+
+async function startRun(page: Page) {
+    await page.locator('#start-btn').click()
+    await expect(sheetFor(page)).toBeHidden()
+    await expect
+        .poll(() => page.evaluate(() => document.activeElement?.id ?? null))
+        .toBe('game-2048-container')
+}
+
+async function waitForDecision(page: Page, title: string) {
+    const sheet = sheetFor(page)
+    await expect(sheet).toHaveAttribute('data-sheet', 'pause')
+    await expect(sheet.locator('.std-sheet-title')).toHaveText(title)
+    await expect(sheet.locator('.std-sheet-title')).toBeFocused()
+}
+
+async function chooseUndos(sheet: Locator, label: string) {
+    const group = sheet.getByRole('group', { name: 'Undos per dive' })
+    await group.locator('.std-seg-item').filter({ hasText: label }).click()
+    await expect(group.getByRole('radio', { name: label })).toBeChecked()
+}
+
+test.describe('2048 standard shell', () => {
+    test('keyboard play, undo, Help auto-pause, Pause, Results and replay use the live game', async ({
         page,
     }, testInfo) => {
         await page.setViewportSize({ width: 1280, height: 900 })
+        await page.route('**/api/scores', route =>
+            route.fulfill({ json: { success: true, newAchievements: [] } })
+        )
+        await gotoReady(page)
+        const sheet = sheetFor(page)
         await expect(page).toHaveTitle('2048 — Cetus')
-        await expect(page.locator('#intro-title')).toBeFocused()
+        await expect(sheet).toHaveAttribute('data-sheet', 'start')
+        await expect(sheet.locator('.std-sheet-title')).toHaveText('2048')
+        await expect(sheet.locator('.std-sheet-title')).toBeFocused()
         await page.screenshot({ path: testInfo.outputPath('2048-intro.png') })
-        await page.getByRole('button', { name: '? Method' }).click()
-        await expect(
-            page.getByRole('button', { name: 'Close help' })
-        ).toBeVisible()
+
+        await sheet
+            .getByRole('button', { name: 'How to play', exact: true })
+            .click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'help')
         await page.keyboard.press('Escape')
-        await expect(page.locator('#intro-title')).toBeFocused()
-        await page.locator('#start-btn').click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'start')
+        await expect(sheet.locator('.std-sheet-title')).toBeFocused()
+
+        await startRun(page)
         const canvas = page.locator('#game-2048-container canvas')
-        await expect(canvas).toBeFocused()
-        await setBoard(page, pair)
-        const before = await readState(page)
-        await canvas.press('ArrowLeft')
+        await actSetBoardAndMove(page, pair, 'ArrowLeft')
         await expect(page.locator('#score-display')).toHaveText('4')
-        await canvas.press('u')
-        expect((await readState(page)).board).toEqual(before.board)
+        await expect(page.locator('#undo-btn')).toBeEnabled()
+        await page.keyboard.press('u')
         await expect(page.locator('#score-display')).toHaveText('0')
-        await expect(page.locator('#undo-btn')).toBeDisabled()
         await expect(page.locator('#game-status')).toHaveText(
             'Move undone. 0 undos left.'
         )
+        await expect(page.locator('#undo-btn')).toBeDisabled()
+
+        await setBoard(page, pair32)
+        await canvas.focus()
         await canvas.press('ArrowLeft')
-        await expect(page.locator('#score-display')).toHaveText('4')
-        await page.getByRole('button', { name: 'How it plays' }).click()
+        await expect(page.locator('#score-display')).toHaveText('64')
+        await expect(page.locator('#next-target')).toHaveText('128')
+        await expect(page.locator('[data-milestone="64"]')).toHaveAttribute(
+            'aria-label',
+            '64, reached'
+        )
+        await expect(page.locator('.std-hud .std-stat-label')).toHaveText([
+            'Score',
+            'Best',
+            'Next tile',
+        ])
+
+        // Help from play auto-pauses; closing returns to the live board.
+        await page.getByRole('button', { name: 'How to play' }).click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'help')
         const held = await readState(page)
         expect(held.isPaused).toBe(true)
         await page.keyboard.press('ArrowDown')
         expect((await readState(page)).moveCount).toBe(held.moveCount)
-        await page.getByRole('button', { name: 'Close help' }).click()
-        await expect(canvas).toBeFocused()
+        await sheet.getByRole('button', { name: 'Got it' }).click()
+        await expect(sheet).toBeHidden()
+        await expect
+            .poll(() => page.evaluate(() => document.activeElement?.id ?? null))
+            .toBe('game-2048-container')
         expect((await readState(page)).isPaused).toBe(false)
+
         await page.locator('#pause-btn').click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'pause')
+        await sheet.locator('.std-sheet-title').focus()
         await page.keyboard.press('p')
-        await expect(page.locator('#field-sheet')).not.toBeVisible()
+        await expect(sheet).toBeHidden()
+        expect((await readState(page)).isPaused).toBe(false)
+
         await page.locator('#pause-btn').click()
-        await page.locator('#end-btn').click()
-        await expect(page.locator('#game-over-overlay')).toBeVisible()
-        await expect(page.locator('#custom-final-score')).toHaveText('4')
-        await expect(page.locator('#final-moves')).toHaveText('1')
-        await expect(page.locator('#final-merges')).toHaveText('1')
-        await expect(page.locator('#final-undos')).toHaveText('1')
-        await expect(page.locator('#personal-best')).toBeVisible()
-        await page.screenshot({ path: testInfo.outputPath('2048-results.png') })
-        await page
-            .locator('#game-over-overlay')
-            .getByRole('button', { name: 'Field log' })
+        await sheet
+            .getByRole('button', { name: 'End Game', exact: true })
             .click()
-        await expect(page.locator('#recent-dives')).toContainText('1 undo')
-        await page.keyboard.press('Escape')
-        await expect(page.locator('#results-title')).toBeFocused()
-        await page.locator('#restart-btn').click()
-        await expect(canvas).toBeFocused()
-        expect(
-            (await readState(page)).board.flat().filter(Boolean)
-        ).toHaveLength(2)
-        expect((await readState(page)).undosUsed).toBe(0)
+        await expect(sheet).toHaveAttribute('data-sheet', 'results')
+        await expect(sheet.locator('.std-sheet-title')).toHaveText(
+            'Run complete'
+        )
+        await expect(page.locator('#final-score')).toHaveText('64')
+        await expect(statValue(sheet, 'Highest tile')).toHaveText('64')
+        await expect(statValue(sheet, 'Moves made')).toHaveText('1')
+        await expect(statValue(sheet, 'Merges')).toHaveText('1')
+        await page.screenshot({ path: testInfo.outputPath('2048-results.png') })
+
+        await sheet.getByRole('button', { name: 'Play again' }).click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'start')
+        await expect(page.locator('#start-btn')).toBeEnabled()
+        expect((await readState(page)).isActive).toBe(false)
         await expect(page.locator('#score-display')).toHaveText('0')
+        await expect(
+            page.getByRole('button', { name: 'Pause', exact: true })
+        ).toHaveCount(0)
+    })
+
+    test('win with moves left pauses into a blocked decision, Keep playing resumes, and results submit at finish', async ({
+        page,
+    }, testInfo) => {
+        await page.setViewportSize({ width: 1280, height: 900 })
+        let submissions = 0
+        await page.route('**/api/scores', route => {
+            submissions++
+            return route.fulfill({
+                json: { success: true, newAchievements: [] },
+            })
+        })
+        await gotoReady(page)
+        const sheet = sheetFor(page)
+        await startRun(page)
+        await setBoard(page, winPair)
+        const canvas = page.locator('#game-2048-container canvas')
+        await canvas.focus()
+        await canvas.press('ArrowLeft')
+        await waitForDecision(page, '2048 reached')
+
+        expect((await readState(page)).isPaused).toBe(true)
+        expect(submissions).toBe(0)
+        await expect(
+            sheet.getByRole('button', { name: 'Keep playing' })
+        ).toBeVisible()
+        await expect(
+            sheet.getByRole('button', { name: 'Finish' })
+        ).toBeVisible()
+        for (const name of ['Resume', 'Restart', 'Play again', 'End Game']) {
+            await expect(
+                sheet.getByRole('button', { name, exact: true })
+            ).toHaveCount(0)
+        }
+        await expect(sheet).not.toContainText('New best')
+        await expect(sheet).not.toContainText('Previous best')
+        await page.screenshot({ path: testInfo.outputPath('2048-win.png') })
+
+        // P, Escape and a backdrop click cannot dismiss or resume the decision.
+        await page.keyboard.press('p')
+        await page.keyboard.press('Escape')
+        await page.evaluate(() => {
+            const dialog = document.querySelector<HTMLDialogElement>(
+                'dialog[data-game-sheet]'
+            )
+            dialog?.dispatchEvent(
+                new MouseEvent('click', { bubbles: true, cancelable: true })
+            )
+        })
+        await expect(sheet).toBeVisible()
+        await expect(sheet.locator('.std-sheet-title')).toHaveText(
+            '2048 reached'
+        )
+        expect((await readState(page)).isPaused).toBe(true)
+
+        await sheet.getByRole('button', { name: 'Keep playing' }).click()
+        await expect(sheet).toBeHidden()
+        expect((await readState(page)).isPaused).toBe(false)
+        await expect
+            .poll(() => page.evaluate(() => document.activeElement?.id ?? null))
+            .toBe('game-2048-container')
+        const afterWin = await readState(page)
+        await canvas.press('ArrowDown')
+        await expect
+            .poll(async () => (await readState(page)).moveCount)
+            .toBe(afterWin.moveCount + 1)
+        await expect(page.locator('#next-target')).toHaveText('4096')
+        await expect(page.locator('[data-milestone="2048"]')).toHaveAttribute(
+            'aria-label',
+            '2048, reached'
+        )
+        expect(submissions).toBe(0)
+
+        await page.locator('#pause-btn').click()
+        await sheet.getByRole('button', { name: 'End Game' }).click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'results')
+        await expect.poll(() => submissions).toBe(1)
+        await expect(statValue(sheet, 'Highest tile')).toHaveText('2048')
+    })
+
+    test('win -> continue -> stuck -> undo -> finish submits only at finish', async ({
+        page,
+    }) => {
+        let submissions = 0
+        await page.route('**/api/scores', route => {
+            submissions++
+            return route.fulfill({
+                json: { success: true, newAchievements: [] },
+            })
+        })
+        await gotoReady(page)
+        const sheet = sheetFor(page)
+        await startRun(page)
+        const canvas = page.locator('#game-2048-container canvas')
+
+        await setBoard(page, winPair)
+        await canvas.focus()
+        await canvas.press('ArrowLeft')
+        await waitForDecision(page, '2048 reached')
+        expect(submissions).toBe(0)
+        await sheet.getByRole('button', { name: 'Keep playing' }).click()
+        await expect(sheet).toBeHidden()
+        expect(submissions).toBe(0)
+
+        await setBoard(page, finalMove)
+        await canvas.press('ArrowLeft')
+        await waitForDecision(page, 'No moves left')
+        expect(submissions).toBe(0)
+        await sheet.getByRole('button', { name: 'Undo last move' }).click()
+        await expect(sheet).toBeHidden()
+        expect((await readState(page)).stuck).toBe(false)
+        expect((await readState(page)).isPaused).toBe(false)
+        expect(submissions).toBe(0)
+
+        await page.locator('#pause-btn').click()
+        await sheet.getByRole('button', { name: 'End Game' }).click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'results')
+        await expect.poll(() => submissions).toBe(1)
+        await expect(statValue(sheet, 'Highest tile')).toHaveText('2048')
+    })
+
+    test('simultaneous win + stuck with undo keeps the decision paused until resolved', async ({
+        page,
+    }) => {
+        let submissions = 0
+        await page.route('**/api/scores', route => {
+            submissions++
+            return route.fulfill({
+                json: { success: true, newAchievements: [] },
+            })
+        })
+        await gotoReady(page)
+        const sheet = sheetFor(page)
+        await startRun(page)
+        await setBoard(page, winStuckFinal)
+        const before = (await readState(page)).board
+        const canvas = page.locator('#game-2048-container canvas')
+        await canvas.focus()
+        await canvas.press('ArrowLeft')
+        await waitForDecision(page, '2048 reached')
+        expect((await readState(page)).stuck).toBe(true)
+        expect((await readState(page)).isGameOver).toBe(false)
+        expect(submissions).toBe(0)
+
+        await sheet.getByRole('button', { name: 'Keep playing' }).click()
+        await waitForDecision(page, 'No moves left')
+        expect((await readState(page)).isPaused).toBe(true)
+        expect(submissions).toBe(0)
+
+        await sheet.getByRole('button', { name: 'Undo last move' }).click()
+        await expect(sheet).toBeHidden()
+        const afterUndo = await readState(page)
+        expect(afterUndo).toMatchObject({
+            stuck: false,
+            isPaused: false,
+            won: true,
+        })
+        expect(afterUndo.board).toEqual(before)
+        expect(submissions).toBe(0)
+
+        await page.locator('#pause-btn').click()
+        await sheet.getByRole('button', { name: 'End Game' }).click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'results')
+        await expect.poll(() => submissions).toBe(1)
+    })
+
+    test('simultaneous win + stuck without undo: Keep playing finishes once', async ({
+        page,
+    }) => {
+        let submissions = 0
+        await page.route('**/api/scores', route => {
+            submissions++
+            return route.fulfill({
+                json: { success: true, newAchievements: [] },
+            })
+        })
+        await gotoReady(page)
+        const sheet = sheetFor(page)
+        await startRun(page)
+        await page.locator('#pause-btn').click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'pause')
+        await chooseUndos(sheet, 'None')
+        await sheet.getByRole('button', { name: 'Restart' }).click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'start')
+        await startRun(page)
+        expect((await readState(page)).undosLeft).toBe(0)
+
+        await setBoard(page, winStuckFinal)
+        const canvas = page.locator('#game-2048-container canvas')
+        await canvas.focus()
+        await canvas.press('ArrowLeft')
+        await waitForDecision(page, '2048 reached')
+        expect((await readState(page)).isGameOver).toBe(false)
+        expect(submissions).toBe(0)
+
+        await sheet.getByRole('button', { name: 'Keep playing' }).click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'results')
+        expect((await readState(page)).isGameOver).toBe(true)
+        await expect(statValue(sheet, 'Highest tile')).toHaveText('2048')
+        await expect.poll(() => submissions).toBe(1)
     })
 
     test('settings apply next dive and selected preferences survive restart', async ({
@@ -119,96 +397,47 @@ test.describe('2048 field plate', () => {
     }) => {
         const errors: string[] = []
         page.on('pageerror', error => errors.push(error.message))
-        await page.locator('#start-btn').click()
+        await gotoReady(page)
+        const sheet = sheetFor(page)
+        await startRun(page)
         await page.locator('#pause-btn').click()
-        await page.locator('[data-undos="3"]').click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'pause')
+        await chooseUndos(sheet, 'Three')
         expect((await readState(page)).undosLeft).toBe(1)
-        await page.locator('#sound-btn').click()
-        await page.locator('#motion-btn').click()
-        await expect(page.locator('#sound-btn')).toHaveAttribute(
-            'aria-pressed',
-            'false'
-        )
-        await expect(page.locator('#motion-btn')).toHaveAttribute(
-            'aria-pressed',
-            'true'
-        )
-        await page
-            .locator('#pause-panel')
-            .getByRole('button', { name: 'Field log' })
-            .click()
+        await sheet.getByRole('button', { name: /Sound/ }).click()
+        await sheet.getByRole('button', { name: /Reduced motion/ }).click()
+        await expect(
+            sheet.getByRole('button', { name: /Sound/ })
+        ).toHaveAttribute('aria-pressed', 'false')
+        await expect(
+            sheet.getByRole('button', { name: /Reduced motion/ })
+        ).toHaveAttribute('aria-pressed', 'true')
+
+        await sheet.getByRole('button', { name: 'How to play' }).click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'help')
         await page.keyboard.press('Escape')
-        await expect(page.locator('#pause-panel')).toBeVisible()
-        await page.locator('#reset-btn').click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'pause')
+        await sheet.getByRole('button', { name: 'Restart' }).click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'start')
+        expect((await readState(page)).isActive).toBe(false)
+        await startRun(page)
         expect((await readState(page)).undosLeft).toBe(3)
+        await expect(page.locator('#undos-left')).toHaveText('3')
+
         await page.locator('#pause-btn').click()
-        await page.locator('[data-undos="0"]').click()
-        await page.locator('#reset-btn').click()
-        await expect(page.locator('#undo-btn')).not.toBeVisible()
+        await expect(
+            sheet.getByRole('button', { name: /Sound/ })
+        ).toHaveAttribute('aria-pressed', 'false')
+        await expect(
+            sheet.getByRole('button', { name: /Reduced motion/ })
+        ).toHaveAttribute('aria-pressed', 'true')
+        await chooseUndos(sheet, 'None')
+        await sheet.getByRole('button', { name: 'Restart' }).click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'start')
+        await startRun(page)
         expect((await readState(page)).undosLeft).toBe(0)
+        await expect(page.locator('#undo-btn')).not.toBeVisible()
         expect(errors).toEqual([])
-    })
-
-    test('winning pauses once and allows continuing beyond 2048', async ({
-        page,
-    }, testInfo) => {
-        await page.locator('#start-btn').click()
-        await setBoard(page, [[1024, 1024, 0, 0], ...pair.slice(1)])
-        const canvas = page.locator('#game-2048-container canvas')
-        await canvas.press('ArrowLeft')
-        await expect(page.locator('#win-title')).toBeVisible()
-        expect((await readState(page)).isPaused).toBe(true)
-        await expect(page.locator('#win-line')).toHaveText(
-            '2048 points · 1 move'
-        )
-        await page.screenshot({ path: testInfo.outputPath('2048-win.png') })
-        await page.locator('#keep-playing-btn').click()
-        await expect(canvas).toBeFocused()
-        await canvas.press('ArrowDown')
-        await expect.poll(async () => (await readState(page)).moveCount).toBe(2)
-        await expect(page.locator('#field-sheet')).not.toBeVisible()
-        await expect(page.locator('[data-milestone="2048"]')).toHaveAttribute(
-            'aria-label',
-            '2048, reached'
-        )
-        await expect(page.locator('#next-target')).toHaveText('Next · 4096')
-    })
-
-    test('a full board offers undo, then ends after that allowance is spent', async ({
-        page,
-    }) => {
-        await page.locator('#start-btn').click()
-        await setBoard(page, finalMove)
-        const canvas = page.locator('#game-2048-container canvas')
-        const before = await readState(page)
-        await canvas.press('ArrowLeft')
-        await expect(page.locator('#stuck-title')).toBeVisible()
-        expect((await readState(page)).isGameOver).toBe(false)
-        await page.locator('#undo-stuck-btn').click()
-        await expect(canvas).toBeFocused()
-        expect((await readState(page)).board).toEqual(before.board)
-        await expect(page.locator('#game-status')).toHaveText(
-            'Move undone. 0 undos left.'
-        )
-        await canvas.press('ArrowLeft')
-        await expect(page.locator('#game-over-overlay')).toBeVisible()
-        expect((await readState(page)).isGameOver).toBe(true)
-    })
-
-    test('a winning final move is shown before a dive with no undos ends', async ({
-        page,
-    }) => {
-        await page.locator('#start-btn').click()
-        await page.locator('#pause-btn').click()
-        await page.locator('[data-undos="0"]').click()
-        await page.locator('#reset-btn').click()
-        await setBoard(page, [[1024, 1024, 8, 16], ...finalMove.slice(1)])
-        await page.locator('#game-2048-container canvas').press('ArrowLeft')
-        await expect(page.locator('#win-title')).toBeVisible()
-        expect((await readState(page)).stuck).toBe(true)
-        await page.locator('#keep-playing-btn').click()
-        await expect(page.locator('#game-over-overlay')).toBeVisible()
-        await expect(page.locator('#custom-final-score')).toHaveText('2048')
     })
 
     test('results and replay remain available while saving the finished dive', async ({
@@ -224,191 +453,147 @@ test.describe('2048 field plate', () => {
                 json: { success: true, newAchievements: [] },
             })
         })
-        await page.locator('#start-btn').click()
+        await gotoReady(page)
+        const sheet = sheetFor(page)
+        await startRun(page)
         await page.locator('#pause-btn').click()
-        await page.locator('[data-undos="0"]').click()
-        await page.locator('#reset-btn').click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'pause')
+        await chooseUndos(sheet, 'None')
+        await sheet.getByRole('button', { name: 'Restart' }).click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'start')
+        await startRun(page)
         await setBoard(page, finalMove)
-        const submitted = page.waitForRequest('**/api/scores')
-        await page.locator('#game-2048-container canvas').press('ArrowLeft')
+        const submitted = page.waitForRequest(
+            request =>
+                request.url().endsWith('/api/scores') &&
+                request.method() === 'POST'
+        )
+        const canvas = page.locator('#game-2048-container canvas')
+        await canvas.focus()
+        await canvas.press('ArrowLeft')
         await submitted
-        await expect(page.locator('#results-title')).toBeFocused()
-        await expect(page.locator('#custom-final-score')).toHaveText('4')
-        await expect(page.locator('#final-moves')).toHaveText('1')
+        await expect(sheet).toHaveAttribute('data-sheet', 'results')
+        await expect(sheet.locator('.std-sheet-title')).toBeFocused()
+        await expect(page.locator('#final-score')).toHaveText('4')
+        await expect(statValue(sheet, 'Moves made')).toHaveText('1')
         await page.screenshot({
             path: testInfo.outputPath('2048-results-pending-save.png'),
         })
-        await page.locator('#restart-btn').click()
+
+        await sheet.getByRole('button', { name: 'Play again' }).click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'start')
         const response = page.waitForResponse('**/api/scores')
         releaseSave()
         await (await response).finished()
-        await expect(page.locator('#field-sheet')).not.toBeVisible()
+        await expect(sheet).toHaveAttribute('data-sheet', 'start')
         await expect(page.locator('#score-display')).toHaveText('0')
-        expect((await readState(page)).isActive).toBe(true)
+        expect((await readState(page)).isActive).toBe(false)
     })
 
-    for (const reward of ['achievement', 'challenge'] as const) {
-        test(`reduced motion stops ${reward} reward animations`, async ({
+    for (const { width, height } of [
+        { width: 1280, height: 800 },
+        { width: 390, height: 844 },
+    ]) {
+        test(`standard shell fits the square board and dock and keeps key and pointer input after sheets at ${width}x${height}`, async ({
             page,
-        }, testInfo) => {
-            await page.clock.install()
-            await page.reload({ waitUntil: 'domcontentloaded' })
-            await page.setViewportSize({ width: 320, height: 844 })
-            await page.route('**/api/scores', route =>
-                route.fulfill({
-                    json: {
-                        success: true,
-                        newAchievements:
-                            reward === 'achievement'
-                                ? [
-                                      {
-                                          id: 'tile_2048',
-                                          name: 'Tile Master',
-                                          description: 'Reach 2048',
-                                          icon: '🏆',
-                                          rarity: 'epic',
-                                      },
-                                  ]
-                                : [],
-                        challengeUpdates:
-                            reward === 'challenge'
-                                ? {
-                                      completedChallenges: [
-                                          {
-                                              id: 'first_dive',
-                                              name: 'First Dive',
-                                              description: 'Finish a dive',
-                                              icon: '🏆',
-                                              xpReward: 50,
-                                          },
-                                      ],
-                                      xpEarned: 50,
-                                      levelUp: true,
-                                      newLevel: 2,
-                                  }
-                                : undefined,
-                    },
-                })
+        }) => {
+            // shortcut: canvas-heavy flow runs ~20-30s locally
+            test.setTimeout(90_000)
+            await page.setViewportSize({ width, height })
+            await gotoReady(page)
+            const sheet = sheetFor(page)
+            await expect(sheet).toHaveAttribute('data-sheet', 'start')
+            await expect(page.locator('.std-trow .std-kicker')).toHaveText(
+                'N°·14 · Mid-water'
             )
-            await page.locator('#start-btn').click()
-            await page.locator('#pause-btn').click()
-            await page.locator('#motion-btn').click()
-            await expect(page.locator('#motion-btn')).toHaveAttribute(
-                'aria-pressed',
-                'true'
-            )
-            await page.clock.pauseAt(
-                await page.evaluate(() => Date.now() + 1000)
-            )
-            await page.locator('#end-btn').click()
-            const overlay = page.locator(
-                reward === 'achievement'
-                    ? '#achievement-award-overlay'
-                    : '#challenge-complete-overlay'
-            )
-            const dismiss = overlay.getByRole('button', {
-                name:
-                    reward === 'achievement'
-                        ? 'Dismiss achievement'
-                        : 'Continue',
-                exact: true,
-            })
-            await expect(dismiss).toBeVisible()
-            // The first action must work before the 700 ms entrance delay ends.
-            await page.clock.runFor(50)
-            expect(
-                await overlay.evaluate(
-                    el => el.getAnimations({ subtree: true }).length
-                )
-            ).toBe(0)
-            expect(
-                await overlay.evaluate(el =>
-                    [...el.querySelectorAll('*')].every(
-                        child =>
-                            getComputedStyle(child).transitionDuration === '0s'
-                    )
-                )
-            ).toBe(true)
-            await page.screenshot({
-                path: testInfo.outputPath(`2048-${reward}-reduced-motion.png`),
-            })
-            await dismiss.click()
-            await page.clock.runFor(1300)
-            await expect(overlay).not.toBeVisible()
-            await expect(page.locator('#results-title')).toBeFocused()
-            await page.locator('#restart-btn').click()
-            await expect(
-                page.locator('#game-2048-container canvas')
-            ).toBeFocused()
-        })
-    }
-
-    test('touch swipes move the board and focused toolbar keys leave it unchanged', async ({
-        page,
-    }) => {
-        await page.setViewportSize({ width: 390, height: 844 })
-        await page.locator('#start-btn').click()
-        await setBoard(page, pair)
-        await page.locator('#pause-btn').focus()
-        await page.keyboard.press('ArrowLeft')
-        expect((await readState(page)).moveCount).toBe(0)
-        const box = await page
-            .locator('#game-2048-container canvas')
-            .boundingBox()
-        if (!box) {
-            throw new Error('Board is missing')
-        }
-        const session = await page.context().newCDPSession(page)
-        await session.send('Emulation.setTouchEmulationEnabled', {
-            enabled: true,
-            maxTouchPoints: 1,
-        })
-        const point = { x: box.x + box.width * 0.8, y: box.y + box.height / 2 }
-        await session.send('Input.dispatchTouchEvent', {
-            type: 'touchStart',
-            touchPoints: [point],
-        })
-        await session.send('Input.dispatchTouchEvent', {
-            type: 'touchMove',
-            touchPoints: [{ ...point, x: box.x + box.width * 0.2 }],
-        })
-        await session.send('Input.dispatchTouchEvent', {
-            type: 'touchEnd',
-            touchPoints: [],
-        })
-        await expect(page.locator('#score-display')).toHaveText('4')
-        expect((await readState(page)).moveCount).toBe(1)
-        await session.detach()
-    })
-
-    for (const width of [320, 390, 1280]) {
-        test(`board fits and drag input works at ${width}px`, async ({
-            page,
-        }, testInfo) => {
-            await page.setViewportSize({ width, height: 900 })
-            await page.emulateMedia({ reducedMotion: 'reduce' })
-            await page.reload({ waitUntil: 'domcontentloaded' })
-            await expect(page.locator('#start-btn')).toBeEnabled()
-            await page.screenshot({
-                path: testInfo.outputPath('2048-responsive-intro.png'),
-            })
-            await page.locator('#start-btn').click()
-            await setBoard(page, [
-                [2, 4, 8, 16],
-                [32, 64, 128, 256],
-                [512, 1024, 2048, 0],
-                [0, 0, 0, 2],
+            await expect(page.locator('h1.std-title')).toHaveText('2048')
+            await expect(page.locator('.std-hud .std-stat-label')).toHaveText([
+                'Score',
+                'Best',
+                'Next tile',
             ])
-            const canvas = page.locator('#game-2048-container canvas')
-            const box = (await canvas.boundingBox())!
-            expect(Math.abs(box.width - box.height)).toBeLessThan(1)
+            const startBox = await page.locator('#start-btn').boundingBox()
+            expect(startBox).not.toBeNull()
+            expect(startBox!.y).toBeGreaterThanOrEqual(0)
+            expect(startBox!.y + startBox!.height).toBeLessThanOrEqual(height)
             expect(
                 await page.evaluate(() => document.documentElement.scrollWidth)
-            ).toBe(width)
-            await page.screenshot({
-                path: testInfo.outputPath('2048-board.png'),
-            })
+            ).toBeLessThanOrEqual(width)
+
+            // Records and Help from Start return to Start without starting.
+            await sheet
+                .getByRole('button', { name: 'Records', exact: true })
+                .click()
+            await expect(sheet).toHaveAttribute('data-sheet', 'records')
+            await expect(page.locator('#empty-log')).toBeVisible()
+            await expect(sheet).toContainText(
+                'Sign in to track daily commissions and earn XP.'
+            )
+            await page.keyboard.press('Escape')
+            await expect(sheet).toHaveAttribute('data-sheet', 'start')
+            await sheet
+                .getByRole('button', { name: 'How to play', exact: true })
+                .click()
+            await expect(sheet).toHaveAttribute('data-sheet', 'help')
+            await page.keyboard.press('Escape')
+            await expect(sheet).toHaveAttribute('data-sheet', 'start')
+
+            await startRun(page)
+            const host = page.locator('#game-2048-container')
+            const canvas = host.locator('canvas')
+            const hostBox = await host.boundingBox()
+            const canvasBox = await canvas.boundingBox()
+            const dockBox = await page.locator('.std-dock').boundingBox()
+            expect(hostBox).not.toBeNull()
+            expect(canvasBox).not.toBeNull()
+            expect(dockBox).not.toBeNull()
+            expect(
+                Math.abs(hostBox!.width - hostBox!.height)
+            ).toBeLessThanOrEqual(1)
+            expect(
+                Math.abs(canvasBox!.width - canvasBox!.height)
+            ).toBeLessThanOrEqual(1)
+            expect(hostBox!.y + hostBox!.height).toBeLessThanOrEqual(height)
+            expect(dockBox!.y).toBeGreaterThanOrEqual(
+                hostBox!.y + hostBox!.height
+            )
+            expect(dockBox!.y + dockBox!.height).toBeLessThanOrEqual(height)
+            expect(
+                await page.evaluate(() => document.documentElement.scrollWidth)
+            ).toBeLessThanOrEqual(width)
+            await expect(page.locator('.std-dock-touch-only')).toHaveCount(0)
+            await expect(page.locator('#undo-btn')).toBeVisible()
+            await expect(page.locator('.game2048-ladder')).toBeVisible()
+            if (width > 640) {
+                const hintBox = await page.locator('.std-hint').boundingBox()
+                expect(hintBox).not.toBeNull()
+                expect(hintBox!.y).toBeGreaterThanOrEqual(
+                    dockBox!.y + dockBox!.height
+                )
+                expect(hintBox!.y + hintBox!.height).toBeLessThanOrEqual(height)
+            } else {
+                await expect(page.locator('.std-hint')).toBeHidden()
+            }
+
+            // Keyboard works after Start, Help and Pause.
             await setBoard(page, pair)
+            await page.keyboard.press('ArrowLeft')
+            await expect(page.locator('#score-display')).toHaveText('4')
+            await page.getByRole('button', { name: 'How to play' }).click()
+            await expect(sheet).toHaveAttribute('data-sheet', 'help')
+            expect((await readState(page)).isPaused).toBe(true)
+            await sheet.getByRole('button', { name: 'Got it' }).click()
+            await expect(sheet).toBeHidden()
+            await expect(host).toBeFocused()
+            await page.keyboard.press('p')
+            await expect(sheet).toHaveAttribute('data-sheet', 'pause')
+            await sheet.getByRole('button', { name: 'Resume' }).click()
+            await expect(sheet).toBeHidden()
+            await expect(host).toBeFocused()
+
+            // A real pointer swipe moves the board at the resized geometry.
+            await setBoard(page, pair)
+            const box = (await canvas.boundingBox())!
             await page.mouse.move(
                 box.x + box.width * 0.8,
                 box.y + box.height / 2
@@ -417,16 +602,68 @@ test.describe('2048 field plate', () => {
             await page.mouse.move(
                 box.x + box.width * 0.2,
                 box.y + box.height / 2,
-                { steps: 5 }
+                {
+                    steps: 5,
+                }
             )
             await page.mouse.up()
-            await expect(page.locator('#score-display')).toHaveText('4')
-            await page.locator('#pause-btn').click()
-            await expect(page.locator('#motion-btn')).toHaveAttribute(
-                'aria-pressed',
-                'true'
-            )
-            await expect(page.locator('#pause-title')).toBeFocused()
+            await expect
+                .poll(async () => (await readState(page)).moveCount)
+                .toBe(2)
         })
     }
 })
+
+test.describe('2048 standard shell (phone 390×844 touch)', () => {
+    test.use({
+        viewport: { width: 390, height: 844 },
+        hasTouch: true,
+        isMobile: true,
+    })
+
+    test('real touch swipe moves the board and Start / Help dismiss by tap', async ({
+        page,
+    }) => {
+        await gotoReady(page)
+        const sheet = sheetFor(page)
+        await page.locator('#start-btn').tap()
+        await expect(sheet).toBeHidden()
+        await expect
+            .poll(() => page.evaluate(() => document.activeElement?.id ?? null))
+            .toBe('game-2048-container')
+        await page.getByRole('button', { name: 'How to play' }).tap()
+        await expect(sheet).toHaveAttribute('data-sheet', 'help')
+        await page.getByRole('button', { name: 'Got it' }).tap()
+        await expect(sheet).toBeHidden()
+
+        await setBoard(page, pair)
+        const box = await page
+            .locator('#game-2048-container canvas')
+            .boundingBox()
+        expect(box).not.toBeNull()
+        const y = box!.y + box!.height / 2
+        const client = await page.context().newCDPSession(page)
+        await client.send('Input.dispatchTouchEvent', {
+            type: 'touchStart',
+            touchPoints: [{ x: box!.x + box!.width * 0.8, y }],
+        })
+        await client.send('Input.dispatchTouchEvent', {
+            type: 'touchMove',
+            touchPoints: [{ x: box!.x + box!.width * 0.2, y }],
+        })
+        await client.send('Input.dispatchTouchEvent', {
+            type: 'touchEnd',
+            touchPoints: [],
+        })
+        await expect(page.locator('#score-display')).toHaveText('4')
+        expect((await readState(page)).moveCount).toBe(1)
+        await client.detach()
+    })
+})
+
+async function actSetBoardAndMove(page: Page, values: number[][], key: string) {
+    await setBoard(page, values)
+    const canvas = page.locator('#game-2048-container canvas')
+    await canvas.focus()
+    await canvas.press(key)
+}

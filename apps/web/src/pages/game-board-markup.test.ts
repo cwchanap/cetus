@@ -100,8 +100,6 @@ const chromaticTideRouteMarkup = readFileSync(
     'utf-8'
 )
 
-const fieldPlateGames = ['2048']
-
 describe('Game board page markup', () => {
     it('keeps Reflex and Evader default boards visible before start', () => {
         // Reflex's and Evader's boards (and their hidden-by-default
@@ -187,29 +185,37 @@ describe('Tetris standard-shell route and markup', () => {
     })
 })
 
-describe('2048 island markup', () => {
-    it('keeps the plate body ids in the island and the route thin', () => {
-        // The plate body (title row, HUD, ascent ladder, board frame,
-        // undo controls, live status) moved into the island (HPA-393
-        // Stage 4); the route keeps only AppLayout chrome, the retained
-        // field sheet + commission template and the style block.
+describe('2048 standard-shell route and markup', () => {
+    it('is the thin standard-shell page with no legacy panels or fonts', () => {
         expect(game2048RouteMarkup).toContain(
             "import Game2048Screen from '@/components/islands/games/Game2048Screen'"
         )
         expect(game2048RouteMarkup).toContain('client:load')
         expect(game2048RouteMarkup).not.toMatch(/<script[^>]*>/)
+        expect(game2048RouteMarkup).toContain('rewardModal')
+        expect(game2048RouteMarkup).toContain('GameBar')
+        expect(game2048RouteMarkup).not.toContain('data-field-plate')
+        expect(game2048RouteMarkup).not.toContain('#field-sheet')
+        expect(game2048RouteMarkup).not.toContain('slot="notifications"')
+        expect(game2048RouteMarkup).not.toContain('@font-face')
+        expect(game2048RouteMarkup).not.toContain('rule-figure')
+    })
+
+    it('keeps the board host, dock row, ladder and decision hooks in the island', () => {
+        expect(game2048IslandMarkup).toContain('<StandardGameShell')
+        expect(game2048IslandMarkup).toContain('boardId="game-2048-container"')
         for (const id of [
-            'game-2048-container',
             'merge-feedback',
             'board-warning',
             'undo-btn',
             'undos-left',
             'pause-btn',
-            'score-display',
-            'next-target',
             'game-status',
         ]) {
             expect(game2048IslandMarkup).toContain(`id="${id}"`)
+        }
+        for (const id of ['score-display', 'game2048-best', 'next-target']) {
+            expect(game2048IslandMarkup).toContain(`id: '${id}'`)
         }
         // The seven-rung ascent ladder renders from the same [64…4096]
         // constant the route frontmatter carried pre-migration.
@@ -217,6 +223,16 @@ describe('2048 island markup', () => {
             'const ladder = [64, 128, 256, 512, 1024, 2048, 4096]'
         )
         expect(game2048IslandMarkup).toContain('data-milestone={value}')
+        // The decision replaces PauseSheet in the Pause slot; the undo
+        // budget is a next-run Pause preference; Records reuses commission.
+        expect(game2048IslandMarkup).toContain('getDecision')
+        expect(game2048IslandMarkup).toContain('acknowledgeWin')
+        expect(game2048IslandMarkup).toContain('undoFromDecision')
+        expect(game2048IslandMarkup).toContain('SegmentedOption')
+        expect(game2048IslandMarkup).toContain('2048-undos')
+        expect(game2048IslandMarkup).toContain('CommissionSection')
+        expect(game2048IslandMarkup).not.toContain('plate-width field-plate')
+        expect(game2048IslandMarkup).not.toContain('data-sheet')
     })
 })
 
@@ -743,22 +759,4 @@ describe('Potion Sorter island markup', () => {
             expect(potionSorterIslandMarkup).toContain(`id="${id}"`)
         }
     })
-})
-
-describe('Field plate game pages', () => {
-    for (const game of fieldPlateGames) {
-        it(`${game} uses AppLayout with the field plate chrome`, () => {
-            const src = readFileSync(
-                resolve(appRoot, `src/pages/${game}/index.astro`),
-                'utf-8'
-            )
-            expect(src).toMatch(/import AppLayout/)
-            expect(src).toContain('data-field-plate')
-            expect(src).toContain('slot="header"')
-            expect(src).toContain('plate-header')
-            expect(src).toContain('slot="notifications"')
-            // Field plate pages replaced the shared GamePage chrome
-            expect(src).not.toContain('GamePage')
-        })
-    }
 })

@@ -7,10 +7,6 @@ const NAV_TARGETS = GAMES.filter(g => g.isActive).map(g => ({
     id: g.id,
 }))
 
-// Remaining field-plate page (2048) swaps the shared GamePage chrome for
-// a bespoke header whose home link is the "← Catalogue" anchor (href="/#games").
-const FIELD_PLATE_GAMES = new Set(['2048'])
-
 // Standard game shell routes render the GameBar: no "Home" nav link — the
 // CETUS wordmark is the way home (href="/"). Their mandatory Start sheet
 // (showModal) gates the bar until a run starts, so the loop below starts a
@@ -22,14 +18,15 @@ const SHELL_GAMES = new Set([
     'bubble_shooter',
     'bejeweled',
     'tetris',
+    '2048',
 ])
 
 // Games whose live run actually registers a beforeunload guard (verified
 // against each initializer): only these may prompt during the loop's own
-// leave click. Deliberately NOT the same set as SHELL_GAMES/FIELD_PLATE_GAMES
-// — Circuit Hacker and Bejeweled take the shell leave FLOW but register no
-// guard, so a prompt from them must be recorded as unexpected and fail their
-// leg instead of being silently accepted.
+// leave click. Deliberately NOT the same set as SHELL_GAMES — Circuit Hacker
+// and Bejeweled take the shell leave FLOW but register no guard, so a prompt
+// from them must be recorded as unexpected and fail their leg instead of
+// being silently accepted.
 const LEAVE_PROMPT_GAMES = new Set([
     'snake',
     'mine_grid',
@@ -76,8 +73,8 @@ test.describe('Game catalog navigation', () => {
         // STRICT scope: a beforeunload is confirmed ONLY while a live run
         // is being left through the loop's own leave click (armed window)
         // AND the current game legitimately starts such a run (shell
-        // pilots via the wordmark, field plates via their catalogue
-        // link). A beforeunload raised by any other game — whose loop leg
+        // routes via the wordmark). A beforeunload raised by any other game
+        // — whose loop leg
         // never starts a run — or at any other point (initial navigation,
         // sheet interactions) is recorded like any other dialog type,
         // dismissed, and fails that game's leg, so a blanket accept can
@@ -109,24 +106,7 @@ test.describe('Game catalog navigation', () => {
                 await page.clock.install()
             }
             await page.goto(game.url)
-            if (FIELD_PLATE_GAMES.has(game.id)) {
-                // Field plates gate the page behind the intro sheet; start
-                // the dive to release the header, then follow its catalogue
-                // link back home.
-                await expect(page.locator('#start-btn')).toBeEnabled({
-                    timeout: 10000,
-                })
-                await page.locator('#start-btn').click()
-                await expect(page.locator('#field-sheet')).toBeHidden()
-                // Arm the narrow window: the live run's beforeunload guard
-                // (2048 registers one) may be confirmed ONLY during this
-                // catalogue-link step. The URL only settles after the dialog
-                // is accepted, so the flag cannot reset too early.
-                expectingBeforeUnload = true
-                await page.getByRole('link', { name: '← Catalogue' }).click()
-                await expect(page).toHaveURL('/#games')
-                expectingBeforeUnload = false
-            } else if (SHELL_GAMES.has(game.id)) {
+            if (SHELL_GAMES.has(game.id)) {
                 // Standard shell: the mandatory Start sheet (showModal)
                 // leaves the GameBar inert until dismissed — start the run
                 // first, then follow the CETUS wordmark home. The live run

@@ -1,4 +1,6 @@
-// init2048GameFramework integration tests
+// init2048GameFramework integration tests (HPA-1291): the initializer keeps
+// only board wiring, keyboard/pointer controls, accessibility announcements,
+// score submission and the synchronous 2048 decision pause/undo flow.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 // Mock pixi.js so the real Game2048Renderer can initialize under jsdom
@@ -48,6 +50,7 @@ vi.mock('pixi.js', () => {
             value: { border: '', borderRadius: '', display: '' },
             writable: true,
         })
+        canvas.focus = vi.fn()
         return {
             init: vi.fn().mockResolvedValue(undefined),
             canvas,
@@ -73,7 +76,12 @@ vi.mock('pixi.js', () => {
 })
 
 import { init2048GameFramework } from './initFramework'
+import { Game2048Renderer } from './Game2048Renderer'
+import { Game2048 } from '@cetus/games/2048/Game2048'
+import type { Game2048State } from '@cetus/games/2048/frameworkTypes'
 import type { Direction, Tile } from '@cetus/games/2048/types'
+import type { BaseGameCallbacks } from '@cetus/games/core/types'
+import type { ScoreSubmitter } from '@cetus/shared/scores'
 import { Application } from 'pixi.js'
 
 const NO_MOVE_RESULT = {
@@ -84,42 +92,133 @@ const NO_MOVE_RESULT = {
     animations: [],
 }
 
+const WIN_PAIR = [
+    [1024, 1024, 0, 0],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+]
+const STUCK_FINAL = [
+    [2, 2, 8, 16],
+    [8, 16, 32, 64],
+    [16, 32, 64, 128],
+    [32, 64, 128, 256],
+]
+const WIN_STUCK_FINAL = [
+    [1024, 1024, 8, 16],
+    [8, 16, 32, 64],
+    [16, 32, 64, 128],
+    [32, 64, 128, 256],
+]
+
+const flush = () => new Promise(resolve => setTimeout(resolve, 0))
+
 function setupDOM(): void {
     document.body.innerHTML = `
         <div id="game-2048-container"></div>
-        <span id="score-display">0</span>
-        <span id="max-tile-display">0</span>
+        <div id="merge-feedback"></div>
+        <p id="board-warning"></p>
+        <p id="game-status" role="status"></p>
+        <button id="start-btn">decoy-start</button>
+        <button id="end-btn">decoy-end</button>
+        <button id="pause-btn">decoy-pause</button>
+        <button id="reset-btn">decoy-reset</button>
+        <button id="restart-btn">decoy-restart</button>
+        <span id="score-display">decoy-score</span>
         <div id="game-over-overlay" class="hidden"></div>
-        <span id="custom-final-score">0</span>
-        <span id="final-max-tile">0</span>
-        <span id="final-moves">0</span>
-        <h2 id="game-over-title">Game Over</h2>
-        <div id="win-notification" class="hidden"></div>
-        <button id="start-btn" style="display:inline-flex">Start</button>
-        <button id="pause-btn">Pause</button>
-        <button id="end-btn" style="display:none">End</button>
-        <button id="reset-btn">Reset</button>
-        <button id="restart-btn">Restart</button>
+        <span id="custom-final-score">decoy-final</span>
+        <span id="final-max-tile">decoy-tile</span>
+        <span id="final-moves">decoy-moves</span>
+        <div id="load-status">decoy-load</div>
+        <div id="game-error" class="hidden"></div>
     `
+}
+
+function setBoard(game: Game2048, values: number[][]): void {
+    const state = (game as unknown as { state: Game2048State }).state
+    state.board = values.map((row, r) =>
+        row.map((value, col) =>
+            value
+                ? {
+                      id: `fixture-${r}-${col}`,
+                      value,
+                      position: { row: r, col },
+                  }
+                : null
+        )
+    )
+    state.maxTile = Math.max(...values.flat())
+}
+
+function boardWith(free: number) {
+    const cells = Array.from({ length: 16 }, (_, i) =>
+        i < 16 - free
+            ? {
+                  id: `cell-${i}`,
+                  value: 2,
+                  position: { row: Math.floor(i / 4), col: i % 4 },
+              }
+            : null
+    )
+    return [
+        cells.slice(0, 4),
+        cells.slice(4, 8),
+        cells.slice(8, 12),
+        cells.slice(12, 16),
+    ]
+}
+
+class FakeAudioContext {
+    currentTime = 0
+    destination = {}
+    resume = vi.fn(async () => {})
+    close = vi.fn(async () => {})
+    createOscillator = vi.fn(() => ({
+        type: '',
+        frequency: { value: 0 },
+        connect: vi.fn(),
+        start: vi.fn(),
+        stop: vi.fn(),
+    }))
+    createGain = vi.fn(() => ({
+        gain: {
+            setValueAtTime: vi.fn(),
+            exponentialRampToValueAtTime: vi.fn(),
+        },
+        connect: vi.fn(),
+    }))
 }
 
 describe('init2048GameFramework', () => {
     let result: Awaited<ReturnType<typeof init2048GameFramework>>
+    let submitScore: ReturnType<typeof vi.fn>
 
     beforeEach(() => {
         setupDOM()
         vi.clearAllMocks()
-        vi.stubGlobal(
-            'fetch',
-            vi.fn().mockResolvedValue({
-                ok: true,
-                json: async () => ({ newAchievements: [] }),
-            })
-        )
+        submitScore = vi.fn(async () => ({
+            success: true,
+            newAchievements: [],
+        }))
         vi.stubGlobal(
             'requestAnimationFrame',
             vi.fn(() => 1)
         )
+        if (typeof Element !== 'undefined') {
+            Object.defineProperty(Element.prototype, 'animate', {
+                value: vi.fn(() => ({
+                    cancel: vi.fn(),
+                    finished: Promise.resolve(),
+                })),
+                configurable: true,
+                writable: true,
+            })
+            Object.defineProperty(Element.prototype, 'getAnimations', {
+                value: vi.fn(() => []),
+                configurable: true,
+                writable: true,
+            })
+        }
     })
 
     afterEach(() => {
@@ -127,13 +226,37 @@ describe('init2048GameFramework', () => {
             try {
                 result.cleanup()
             } catch {
-                // ignore
+                // ignore cleanup errors in teardown
             }
         }
         result = undefined
         vi.unstubAllGlobals()
+        vi.restoreAllMocks()
         document.body.innerHTML = ''
     })
+
+    async function mount(
+        config: Record<string, unknown> = {},
+        callbacks?: BaseGameCallbacks
+    ) {
+        result = await init2048GameFramework(
+            {
+                submitScore: submitScore as unknown as ScoreSubmitter,
+                ...config,
+            },
+            callbacks
+        )
+        expect(result).toBeDefined()
+        return result!
+    }
+
+    function startRun(handle: NonNullable<typeof result>, undos?: number) {
+        if (undos !== undefined) {
+            handle.game.setUndos(undos)
+        }
+        handle.game.reset()
+        handle.game.start()
+    }
 
     describe('initialization', () => {
         it('returns undefined when the container is missing', async () => {
@@ -141,9 +264,11 @@ describe('init2048GameFramework', () => {
             expect(await init2048GameFramework()).toBeUndefined()
         })
 
-        it('returns undefined when the renderer fails to initialize', async () => {
+        it('cleans up and rejects when the renderer fails to initialize', async () => {
+            const parent = document.createElement('div')
+            const canvas = document.createElement('canvas')
+            parent.appendChild(canvas)
             vi.mocked(Application).mockImplementationOnce(function () {
-                const canvas = document.createElement('canvas')
                 return {
                     init: vi.fn().mockRejectedValue(new Error('WebGL fail')),
                     canvas,
@@ -152,44 +277,58 @@ describe('init2048GameFramework', () => {
                 } as unknown as InstanceType<typeof Application>
             })
 
-            expect(await init2048GameFramework()).toBeUndefined()
+            await expect(init2048GameFramework()).rejects.toThrow('WebGL fail')
+            expect(canvas.parentNode).toBeNull()
         })
 
-        it('returns a game instance with the expected API', async () => {
-            result = await init2048GameFramework()
-            expect(result).toBeDefined()
-            expect(result!.game).toBeDefined()
-            expect(result!.renderer).toBeDefined()
-            expect(typeof result!.cleanup).toBe('function')
-            expect(typeof result!.restart).toBe('function')
-            expect(typeof result!.getState).toBe('function')
-            expect(typeof result!.endGame).toBe('function')
+        it('returns a handle with the board and decision API', async () => {
+            const handle = await mount()
+            expect(handle.game).toBeInstanceOf(Game2048)
+            expect(handle.renderer).toBeInstanceOf(Game2048Renderer)
+            expect(typeof handle.cleanup).toBe('function')
+            expect(typeof handle.restart).toBe('function')
+            expect(typeof handle.getState).toBe('function')
+            expect(typeof handle.endGame).toBe('function')
+            expect(typeof handle.undo).toBe('function')
+            expect(typeof handle.getDecision).toBe('function')
+            expect(typeof handle.acknowledgeWin).toBe('function')
+            expect(typeof handle.undoFromDecision).toBe('function')
+            expect(typeof handle.setSound).toBe('function')
+            expect(typeof handle.setReducedMotion).toBe('function')
         })
-    })
 
-    describe('start wiring', () => {
-        it('starts the game and swaps buttons via the start button', async () => {
-            result = await init2048GameFramework()
+        it('leaves legacy shell chrome decoys untouched and has no button listeners', async () => {
+            const handle = await mount()
+            startRun(handle)
             const startBtn = document.getElementById('start-btn')!
+            const resetBtn = document.getElementById('reset-btn')!
             const endBtn = document.getElementById('end-btn')!
-
             startBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-
-            expect(result!.game.getState().gameStarted).toBe(true)
-            expect(startBtn.style.display).toBe('none')
-            expect(endBtn.style.display).toBe('inline-flex')
-        })
-
-        it('hides the game-over overlay on start', async () => {
-            result = await init2048GameFramework()
-            const overlay = document.getElementById('game-over-overlay')!
-            overlay.classList.remove('hidden')
-
-            document
-                .getElementById('start-btn')!
-                .dispatchEvent(new MouseEvent('click', { bubbles: true }))
-
-            expect(overlay.classList.contains('hidden')).toBe(true)
+            resetBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+            endBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+            expect(handle.game.getState().isActive).toBe(true)
+            expect(startBtn.textContent).toBe('decoy-start')
+            expect(document.getElementById('score-display')!.textContent).toBe(
+                'decoy-score'
+            )
+            expect(
+                document.getElementById('game-over-overlay')!.className
+            ).toBe('hidden')
+            expect(
+                document.getElementById('custom-final-score')!.textContent
+            ).toBe('decoy-final')
+            expect(document.getElementById('final-max-tile')!.textContent).toBe(
+                'decoy-tile'
+            )
+            expect(document.getElementById('final-moves')!.textContent).toBe(
+                'decoy-moves'
+            )
+            expect(document.getElementById('load-status')!.textContent).toBe(
+                'decoy-load'
+            )
+            expect(document.getElementById('game-error')!.className).toBe(
+                'hidden'
+            )
         })
     })
 
@@ -207,14 +346,11 @@ describe('init2048GameFramework', () => {
             ['A', 'left'],
         ]
 
-        beforeEach(async () => {
-            result = await init2048GameFramework()
-            result!.game.start()
-        })
-
         it.each(keys)('dispatches %s -> move(%s)', async (key, direction) => {
+            const handle = await mount()
+            startRun(handle)
             const moveSpy = vi
-                .spyOn(result!.game, 'move')
+                .spyOn(handle.game, 'move')
                 .mockReturnValue(NO_MOVE_RESULT)
 
             document.dispatchEvent(
@@ -224,25 +360,35 @@ describe('init2048GameFramework', () => {
             expect(moveSpy).toHaveBeenCalledWith(direction)
         })
 
-        it('ignores non-directional keys', async () => {
+        it('ignores non-directional keys and blocks input while a dialog is open', async () => {
+            const handle = await mount()
+            startRun(handle)
             const moveSpy = vi
-                .spyOn(result!.game, 'move')
+                .spyOn(handle.game, 'move')
                 .mockReturnValue(NO_MOVE_RESULT)
 
             document.dispatchEvent(
                 new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })
             )
-
+            const dialog = document.createElement('dialog')
+            dialog.setAttribute('open', '')
+            document.body.appendChild(dialog)
+            document.dispatchEvent(
+                new KeyboardEvent('keydown', {
+                    key: 'ArrowLeft',
+                    bubbles: true,
+                })
+            )
             expect(moveSpy).not.toHaveBeenCalled()
         })
 
         it('leaves keys to focused buttons and links instead of driving the board', async () => {
+            const handle = await mount()
+            startRun(handle)
             const moveSpy = vi
-                .spyOn(result!.game, 'move')
+                .spyOn(handle.game, 'move')
                 .mockReturnValue(NO_MOVE_RESULT)
 
-            // A focused button owns its keys; the page handler must not
-            // move the board or swallow the keydown.
             const pauseBtn = document.getElementById('pause-btn')!
             pauseBtn.dispatchEvent(
                 new KeyboardEvent('keydown', {
@@ -267,15 +413,31 @@ describe('init2048GameFramework', () => {
             anchor.remove()
         })
 
-        it('does not move before the game starts', async () => {
-            // Clean up the beforeEach game so its keydown listener doesn't
-            // intercept the event dispatched against the fresh instance.
-            result!.cleanup()
-            result = undefined
+        it('pauses once on non-repeat P and never resumes from the keyboard', async () => {
+            const handle = await mount()
+            startRun(handle)
+            document.dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'p', bubbles: true })
+            )
+            expect(handle.game.getState().isPaused).toBe(true)
 
-            const fresh = await init2048GameFramework()
+            const pauseSpy = vi.spyOn(handle.game, 'pause')
+            handle.game.resume()
+            pauseSpy.mockClear()
+            document.dispatchEvent(
+                new KeyboardEvent('keydown', {
+                    key: 'p',
+                    bubbles: true,
+                    repeat: true,
+                })
+            )
+            expect(pauseSpy).not.toHaveBeenCalled()
+        })
+
+        it('does not move before the game starts', async () => {
+            const handle = await mount()
             const moveSpy = vi
-                .spyOn(fresh!.game, 'move')
+                .spyOn(handle.game, 'move')
                 .mockReturnValue(NO_MOVE_RESULT)
 
             document.dispatchEvent(
@@ -286,19 +448,40 @@ describe('init2048GameFramework', () => {
             )
 
             expect(moveSpy).not.toHaveBeenCalled()
-            fresh!.cleanup()
+        })
+
+        it('U steps back one move only while running and ignores dialogs', async () => {
+            const handle = await mount()
+            startRun(handle)
+            setBoard(handle.game, [
+                [2, 2, 0, 0],
+                [0, 0, 0, 0],
+                [0, 0, 0, 0],
+                [0, 0, 0, 0],
+            ])
+            handle.game.move('left')
+            expect(handle.game.getState().moveCount).toBe(1)
+
+            document.dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'u', bubbles: true })
+            )
+            expect(handle.game.getState().moveCount).toBe(0)
+
+            handle.game.pause()
+            const undoSpy = vi.spyOn(handle.game, 'undo')
+            document.dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'u', bubbles: true })
+            )
+            expect(undoSpy).not.toHaveBeenCalled()
         })
     })
 
     describe('pointer controls', () => {
-        beforeEach(async () => {
-            result = await init2048GameFramework()
-            result!.game.start()
-        })
-
-        it('triggers a move on a right swipe', async () => {
+        it('triggers moves on swipes and ignores sub-threshold gestures', async () => {
+            const handle = await mount()
+            startRun(handle)
             const moveSpy = vi
-                .spyOn(result!.game, 'move')
+                .spyOn(handle.game, 'move')
                 .mockReturnValue(NO_MOVE_RESULT)
             const container = document.getElementById('game-2048-container')!
 
@@ -308,332 +491,101 @@ describe('init2048GameFramework', () => {
             container.dispatchEvent(
                 new MouseEvent('pointerup', { clientX: 250, clientY: 105 })
             )
-
             expect(moveSpy).toHaveBeenCalledWith('right')
-        })
 
-        it('ignores swipes below the threshold', async () => {
-            const moveSpy = vi
-                .spyOn(result!.game, 'move')
-                .mockReturnValue(NO_MOVE_RESULT)
-            const container = document.getElementById('game-2048-container')!
-
+            moveSpy.mockClear()
             container.dispatchEvent(
                 new MouseEvent('pointerdown', { clientX: 100, clientY: 100 })
             )
             container.dispatchEvent(
                 new MouseEvent('pointerup', { clientX: 105, clientY: 103 })
             )
+            expect(moveSpy).not.toHaveBeenCalled()
+        })
 
+        it.each([
+            ['left', 250, 100, 100, 105],
+            ['up', 100, 250, 105, 100],
+            ['down', 100, 100, 105, 250],
+        ] as const)('triggers %s swipes', async (direction, x1, y1, x2, y2) => {
+            const handle = await mount()
+            startRun(handle)
+            const moveSpy = vi
+                .spyOn(handle.game, 'move')
+                .mockReturnValue(NO_MOVE_RESULT)
+            const container = document.getElementById('game-2048-container')!
+
+            container.dispatchEvent(
+                new MouseEvent('pointerdown', { clientX: x1, clientY: y1 })
+            )
+            container.dispatchEvent(
+                new MouseEvent('pointerup', { clientX: x2, clientY: y2 })
+            )
+            expect(moveSpy).toHaveBeenCalledWith(direction)
+        })
+
+        it('focuses the canvas and prevents default on pointerdown', async () => {
+            const handle = await mount()
+            startRun(handle)
+            const container = document.getElementById('game-2048-container')!
+            const canvas = container.querySelector(
+                'canvas'
+            ) as HTMLCanvasElement
+            const event = new MouseEvent('pointerdown', {
+                clientX: 100,
+                clientY: 100,
+                cancelable: true,
+            })
+            const preventDefaultSpy = vi.spyOn(event, 'preventDefault')
+            container.dispatchEvent(event)
+            expect(preventDefaultSpy).toHaveBeenCalled()
+            expect(canvas.focus).toHaveBeenCalled()
+        })
+
+        it('clears a cancelled gesture without moving', async () => {
+            const handle = await mount()
+            startRun(handle)
+            const moveSpy = vi
+                .spyOn(handle.game, 'move')
+                .mockReturnValue(NO_MOVE_RESULT)
+            const container = document.getElementById('game-2048-container')!
+            container.dispatchEvent(
+                new MouseEvent('pointerdown', { clientX: 100, clientY: 100 })
+            )
+            container.dispatchEvent(new Event('pointercancel'))
+            container.dispatchEvent(
+                new MouseEvent('pointerup', { clientX: 250, clientY: 100 })
+            )
             expect(moveSpy).not.toHaveBeenCalled()
         })
     })
 
-    describe('end game', () => {
-        it('shows local results once before saving and delivers a late save after replay', async () => {
-            let resolveSave!: (response: Response) => void
-            vi.mocked(fetch).mockImplementationOnce(
-                () => new Promise(resolve => (resolveSave = resolve))
-            )
-            const onEnd = vi.fn()
-            const showAchievementAward = vi.fn()
-            vi.stubGlobal('showAchievementAward', showAchievementAward)
-            result = await init2048GameFramework({}, { onEnd })
-            result!.game.start()
-            result!.game.addScore(32)
-
-            const saving = result!.endGame()
-            // onEnd is a local end-of-run signal: it fires at freeze time,
-            // before the pending score save resolves.
-            expect(onEnd).toHaveBeenCalledExactlyOnceWith(
-                32,
-                expect.objectContaining({ finalScore: 32, gameCompleted: true })
-            )
-            expect(
-                document
-                    .getElementById('game-over-overlay')!
-                    .classList.contains('hidden')
-            ).toBe(false)
-            await result!.endGame()
-            expect(onEnd).toHaveBeenCalledTimes(1)
-
-            result!.restart()
-            resolveSave(
-                new Response(
-                    JSON.stringify({ newAchievements: [{ id: 'late-award' }] })
-                )
-            )
-            await saving
-            // The late save does not re-run local callbacks, but its
-            // committed rewards still reach the toast path — the run
-            // going stale mid-save no longer suppresses them.
-            expect(onEnd).toHaveBeenCalledTimes(1)
-            expect(showAchievementAward).toHaveBeenCalledWith([
-                { id: 'late-award' },
-            ])
-            expect(result!.getState()).toMatchObject({
-                score: 0,
-                isActive: true,
-                isGameOver: false,
-            })
-            expect(
-                document
-                    .getElementById('game-over-overlay')!
-                    .classList.contains('hidden')
-            ).toBe(true)
-        })
-
-        it('shows the overlay and submits the score', async () => {
-            result = await init2048GameFramework()
-            result!.game.start()
-
-            await result!.endGame()
-            // Allow async score save to flush
-            await Promise.resolve()
-            await Promise.resolve()
-
-            const overlay = document.getElementById('game-over-overlay')!
-            expect(overlay.classList.contains('hidden')).toBe(false)
-            expect(fetch).toHaveBeenCalledWith(
-                '/api/scores',
-                expect.objectContaining({ method: 'POST' })
-            )
-        })
-    })
-
-    describe('win notification', () => {
-        it('shows the win notification when a move creates the 2048 tile', async () => {
-            result = await init2048GameFramework()
-            result!.game.start()
-
-            // Set up a deterministic board where moving left merges to 2048
-            const internals = (
-                result!.game as unknown as { state: { board: unknown[][] } }
-            ).state
-            internals.board = [
-                [
-                    { id: 'a', value: 1024, position: { row: 0, col: 0 } },
-                    { id: 'b', value: 1024, position: { row: 0, col: 1 } },
-                    null,
-                    null,
-                ],
-                [null, null, null, null],
-                [null, null, null, null],
-                [null, null, null, null],
-            ]
-            result!.game.move('left')
-
-            const notification = document.getElementById('win-notification')!
-            expect(notification.classList.contains('hidden')).toBe(false)
-        })
-
-        it('hides the win notification after the timeout fires', async () => {
-            vi.useFakeTimers()
-            result = await init2048GameFramework()
-            result!.game.start()
-            const internals = (
-                result!.game as unknown as { state: { board: unknown[][] } }
-            ).state
-            internals.board = [
-                [
-                    { id: 'a', value: 1024, position: { row: 0, col: 0 } },
-                    { id: 'b', value: 1024, position: { row: 0, col: 1 } },
-                    null,
-                    null,
-                ],
-                [null, null, null, null],
-                [null, null, null, null],
-                [null, null, null, null],
-            ]
-            result!.game.move('left')
-            const notification = document.getElementById('win-notification')!
-            expect(notification.classList.contains('hidden')).toBe(false)
-            // Advance past the 3000ms auto-hide timeout.
-            vi.advanceTimersByTime(3000)
-            expect(notification.classList.contains('hidden')).toBe(true)
-            vi.useRealTimers()
-        })
-    })
-
-    describe('restart', () => {
-        it('resets the game and hides the overlay', async () => {
-            result = await init2048GameFramework()
-            result!.game.start()
-            const overlay = document.getElementById('game-over-overlay')!
-            overlay.classList.remove('hidden')
-
-            result!.restart()
-
-            const state = result!.game.getState()
-            expect(state.gameStarted).toBe(true)
-            expect(state.score).toBe(0)
-            expect(overlay.classList.contains('hidden')).toBe(true)
-        })
-    })
-
-    describe('start after game over', () => {
-        it('resets the board and score before starting a new run', async () => {
-            result = await init2048GameFramework()
-            result!.game.start()
-            // Accumulate score and tiles from the first run
-            const internals = (
-                result!.game as unknown as {
-                    state: {
-                        board: unknown[][]
-                        score: number
-                        moveCount: number
-                    }
-                }
-            ).state
-            internals.board[0][0] = {
-                id: 'a',
-                value: 2,
-                position: { row: 0, col: 0 },
-            }
-            internals.board[0][1] = {
-                id: 'b',
-                value: 2,
-                position: { row: 0, col: 1 },
-            }
-            result!.game.move('left') // merges → score > 0, moveCount > 0
-            const scoreBeforeEnd = result!.game.getState().score
-            expect(scoreBeforeEnd).toBeGreaterThan(0)
-
-            await result!.endGame()
-            expect(result!.game.getState().isGameOver).toBe(true)
-
-            // Click Start again — should produce a fresh board, not reuse
-            // the ended run's board/score.
-            document
-                .getElementById('start-btn')!
-                .dispatchEvent(new MouseEvent('click', { bubbles: true }))
-
-            const state = result!.game.getState()
-            expect(state.gameStarted).toBe(true)
-            expect(state.isGameOver).toBe(false)
-            expect(state.score).toBe(0)
-            expect(state.moveCount).toBe(0)
-            const tiles = state.board
-                .flat()
-                .filter((t): t is Tile => t !== null)
-            // A fresh run spawns exactly INITIAL_TILES (2) tiles, not the
-            // accumulated tiles from the previous run.
-            expect(tiles.length).toBe(2)
-        })
-    })
-
-    describe('renderer error cleanup', () => {
-        it('removes a mounted canvas and cleans up the renderer when initialize fails', async () => {
-            const parent = document.createElement('div')
-            const canvas = document.createElement('canvas')
-            parent.appendChild(canvas)
-            vi.mocked(Application).mockImplementationOnce(function () {
-                return {
-                    init: vi.fn().mockRejectedValue(new Error('WebGL fail')),
-                    canvas,
-                    stage: { addChild: vi.fn() },
-                    destroy: vi.fn(),
-                } as unknown as InstanceType<typeof Application>
-            })
-            const res = await init2048GameFramework()
-            expect(res).toBeUndefined()
-            expect(canvas.parentNode).toBeNull()
-        })
-
-        it('swallows errors thrown during renderer cleanup after init failure', async () => {
-            const parent = document.createElement('div')
-            const canvas = document.createElement('canvas')
-            parent.appendChild(canvas)
-            vi.mocked(Application).mockImplementationOnce(function () {
-                const app = {
-                    init: vi.fn().mockRejectedValue(new Error('WebGL fail')),
-                    canvas,
-                    stage: { addChild: vi.fn() },
-                    destroy: vi.fn().mockImplementation(() => {
-                        throw new Error('cleanup boom')
-                    }),
-                }
-                return app as unknown as InstanceType<typeof Application>
-            })
-            const consoleSpy = vi
-                .spyOn(console, 'error')
-                .mockImplementation(() => {})
-            const res = await init2048GameFramework()
-            expect(res).toBeUndefined()
-            expect(consoleSpy).toHaveBeenCalled()
-            consoleSpy.mockRestore()
-        })
-    })
-
-    describe('achievement handler', () => {
-        it('calls showAchievementAward when the end event includes achievements', async () => {
-            const showAchievementAward = vi.fn()
-            vi.stubGlobal('showAchievementAward', showAchievementAward)
-            vi.stubGlobal(
-                'fetch',
-                vi.fn().mockResolvedValue({
-                    ok: true,
-                    json: async () => ({
-                        newAchievements: [
-                            {
-                                id: 'tile_master',
-                                name: 'Tile Master',
-                                description: 'Reach 2048',
-                                icon: 'trophy',
-                                rarity: 'epic',
-                            },
-                        ],
-                    }),
-                })
-            )
-            result = await init2048GameFramework()
-            result!.game.start()
-            await result!.endGame()
-            await Promise.resolve()
-            await Promise.resolve()
-            expect(showAchievementAward).toHaveBeenCalled()
-        })
-    })
-
-    describe('handleMove animation orchestration', () => {
+    describe('move animation orchestration', () => {
         it('plays animations when a move produces them', async () => {
-            result = await init2048GameFramework()
-            result!.game.start()
-            const rendererSpy = vi.spyOn(result!.renderer, 'playAnimations')
-            // Set up a board where moving left merges two tiles, producing animations.
-            const internals = (
-                result!.game as unknown as { state: { board: unknown[][] } }
-            ).state
-            internals.board = [
-                [
-                    { id: 'a', value: 2, position: { row: 0, col: 0 } },
-                    { id: 'b', value: 2, position: { row: 0, col: 1 } },
-                    null,
-                    null,
-                ],
-                [null, null, null, null],
-                [null, null, null, null],
-                [null, null, null, null],
-            ]
-            // Trigger handleMove via the keyboard (calling game.move directly
-            // bypasses the framework's handleMove orchestration).
+            const handle = await mount()
+            startRun(handle)
+            const rendererSpy = vi.spyOn(handle.renderer, 'playAnimations')
+            setBoard(handle.game, [
+                [2, 2, 0, 0],
+                [0, 0, 0, 0],
+                [0, 0, 0, 0],
+                [0, 0, 0, 0],
+            ])
             document.dispatchEvent(
                 new KeyboardEvent('keydown', {
                     key: 'ArrowLeft',
                     bubbles: true,
                 })
             )
-            // playAnimations is async; flush microtasks.
-            await Promise.resolve()
-            await Promise.resolve()
+            await flush()
             expect(rendererSpy).toHaveBeenCalled()
         })
 
         it('renders directly when a move produces no animations', async () => {
-            result = await init2048GameFramework()
-            result!.game.start()
-            const renderSpy = vi.spyOn(result!.renderer, 'render')
-            vi.spyOn(result!.game, 'move').mockReturnValue({
+            const handle = await mount()
+            startRun(handle)
+            const renderSpy = vi.spyOn(handle.renderer, 'render')
+            vi.spyOn(handle.game, 'move').mockReturnValue({
                 ...NO_MOVE_RESULT,
                 moved: true,
                 animations: [],
@@ -644,67 +596,40 @@ describe('init2048GameFramework', () => {
                     bubbles: true,
                 })
             )
-            await Promise.resolve()
+            await flush()
             expect(renderSpy).toHaveBeenCalled()
         })
 
-        it('catches errors thrown by game.move', async () => {
-            result = await init2048GameFramework()
-            result!.game.start()
+        it('catches errors thrown by game.move and queues a pending direction', async () => {
+            const handle = await mount()
+            startRun(handle)
             const consoleSpy = vi
                 .spyOn(console, 'error')
                 .mockImplementation(() => {})
-            vi.spyOn(result!.game, 'move').mockImplementation(() => {
-                throw new Error('move boom')
-            })
+            const moveSpy = vi
+                .spyOn(handle.game, 'move')
+                .mockImplementationOnce(() => {
+                    throw new Error('move boom')
+                })
             document.dispatchEvent(
                 new KeyboardEvent('keydown', {
                     key: 'ArrowLeft',
                     bubbles: true,
                 })
             )
-            await Promise.resolve()
+            await flush()
             expect(consoleSpy).toHaveBeenCalledWith(
                 'handleMove error',
                 expect.any(Error)
             )
-            consoleSpy.mockRestore()
-        })
 
-        it('does not move when the game is over', async () => {
-            result = await init2048GameFramework()
-            result!.game.start()
-            const moveSpy = vi.spyOn(result!.game, 'move')
-            // Force game-over state on the internal state (getState returns a copy).
-            const internal = result!.game as unknown as {
-                state: { isGameOver: boolean }
-            }
-            internal.state.isGameOver = true
-            document.dispatchEvent(
-                new KeyboardEvent('keydown', {
-                    key: 'ArrowLeft',
-                    bubbles: true,
-                })
-            )
-            await Promise.resolve()
-            expect(moveSpy).not.toHaveBeenCalled()
-        })
-
-        it('queues a pending direction while an animation is in progress and replays it after', async () => {
-            result = await init2048GameFramework()
-            result!.game.start()
-            const moveSpy = vi
-                .spyOn(result!.game, 'move')
-                .mockReturnValue(NO_MOVE_RESULT)
-            // Block the first move's animation so isAnimating stays true.
             let resolveAnimation: () => void = () => {}
             const animationPromise = new Promise<void>(r => {
                 resolveAnimation = r
             })
-            vi.spyOn(result!.renderer, 'playAnimations').mockReturnValue(
+            vi.spyOn(handle.renderer, 'playAnimations').mockReturnValue(
                 animationPromise as Promise<void>
             )
-            // First move with animations — enters the isAnimating branch.
             moveSpy.mockReturnValueOnce({
                 ...NO_MOVE_RESULT,
                 moved: true,
@@ -723,199 +648,570 @@ describe('init2048GameFramework', () => {
                     bubbles: true,
                 })
             )
-            await Promise.resolve()
-            // Second move while the first is still animating — should be queued.
+            await flush()
             document.dispatchEvent(
                 new KeyboardEvent('keydown', {
                     key: 'ArrowRight',
                     bubbles: true,
                 })
             )
-            // The second move should NOT have been called yet (it's pending).
-            expect(moveSpy).toHaveBeenCalledTimes(1)
-            // Resolve the animation to trigger the finally block + replay.
+            expect(moveSpy).toHaveBeenCalledTimes(2)
             resolveAnimation()
             await animationPromise
-            await Promise.resolve()
-            await Promise.resolve()
-            expect(moveSpy).toHaveBeenCalledTimes(2)
+            await flush()
             expect(moveSpy).toHaveBeenLastCalledWith('right')
+        })
+
+        it('does not move when the game is over', async () => {
+            const handle = await mount()
+            startRun(handle)
+            const moveSpy = vi.spyOn(handle.game, 'move')
+            const internal = handle.game as unknown as {
+                state: { isGameOver: boolean }
+            }
+            internal.state.isGameOver = true
+            document.dispatchEvent(
+                new KeyboardEvent('keydown', {
+                    key: 'ArrowLeft',
+                    bubbles: true,
+                })
+            )
+            await flush()
+            expect(moveSpy).not.toHaveBeenCalled()
         })
     })
 
-    describe('pointer controls — additional directions', () => {
-        beforeEach(async () => {
-            result = await init2048GameFramework()
-            result!.game.start()
-        })
+    describe('decision pause and acknowledgment', () => {
+        it('pauses synchronously on a win with moves left before returning from move()', async () => {
+            const handle = await mount()
+            startRun(handle)
+            setBoard(handle.game, WIN_PAIR)
 
-        it('triggers a left swipe', async () => {
-            const moveSpy = vi
-                .spyOn(result!.game, 'move')
-                .mockReturnValue(NO_MOVE_RESULT)
-            const container = document.getElementById('game-2048-container')!
-            container.dispatchEvent(
-                new MouseEvent('pointerdown', { clientX: 250, clientY: 100 })
-            )
-            container.dispatchEvent(
-                new MouseEvent('pointerup', { clientX: 100, clientY: 105 })
-            )
-            expect(moveSpy).toHaveBeenCalledWith('left')
-        })
+            handle.game.move('left')
 
-        it('triggers an up swipe', async () => {
-            const moveSpy = vi
-                .spyOn(result!.game, 'move')
-                .mockReturnValue(NO_MOVE_RESULT)
-            const container = document.getElementById('game-2048-container')!
-            container.dispatchEvent(
-                new MouseEvent('pointerdown', { clientX: 100, clientY: 250 })
-            )
-            container.dispatchEvent(
-                new MouseEvent('pointerup', { clientX: 105, clientY: 100 })
-            )
-            expect(moveSpy).toHaveBeenCalledWith('up')
-        })
-
-        it('triggers a down swipe', async () => {
-            const moveSpy = vi
-                .spyOn(result!.game, 'move')
-                .mockReturnValue(NO_MOVE_RESULT)
-            const container = document.getElementById('game-2048-container')!
-            container.dispatchEvent(
-                new MouseEvent('pointerdown', { clientX: 100, clientY: 100 })
-            )
-            container.dispatchEvent(
-                new MouseEvent('pointerup', { clientX: 105, clientY: 250 })
-            )
-            expect(moveSpy).toHaveBeenCalledWith('down')
-        })
-
-        it('accepts deliberate slow drags', async () => {
-            const moveSpy = vi
-                .spyOn(result!.game, 'move')
-                .mockReturnValue(NO_MOVE_RESULT)
-            const container = document.getElementById('game-2048-container')!
-            vi.useFakeTimers()
-            container.dispatchEvent(
-                new MouseEvent('pointerdown', { clientX: 100, clientY: 100 })
-            )
-            vi.advanceTimersByTime(400)
-            container.dispatchEvent(
-                new MouseEvent('pointerup', { clientX: 250, clientY: 105 })
-            )
-            vi.useRealTimers()
-            expect(moveSpy).toHaveBeenCalledWith('right')
-        })
-
-        it('prevents default on pointerdown', async () => {
-            result = await init2048GameFramework()
-            const container = document.getElementById('game-2048-container')!
-            const event = new MouseEvent('pointerdown', {
-                clientX: 100,
-                clientY: 100,
-                cancelable: true,
+            // No await/React effect: the pause happened inside move().
+            expect(handle.game.getState()).toMatchObject({
+                won: true,
+                stuck: false,
+                isPaused: true,
+                isActive: true,
+                isGameOver: false,
             })
-            const preventDefaultSpy = vi.spyOn(event, 'preventDefault')
-            container.dispatchEvent(event)
-            expect(preventDefaultSpy).toHaveBeenCalled()
+            expect(handle.getDecision()).toBe('win')
+            expect(submitScore).not.toHaveBeenCalled()
+
+            expect(handle.acknowledgeWin()).toBeNull()
+            expect(handle.getDecision()).toBeNull()
+            handle.game.resume()
+            expect(handle.game.getState().isPaused).toBe(false)
+            // Undoing past the acknowledged win never reopens the win decision.
+            expect(handle.undo()).toBe(true)
+            expect(handle.game.getState().won).toBe(true)
+            expect(handle.getDecision()).toBeNull()
+            expect(handle.game.getState().isPaused).toBe(false)
         })
 
-        it('setupPointerControls returns a no-op cleanup when the container is missing', async () => {
-            // Remove the container before init so setupPointerControls hits the
-            // no-container early return. The init itself checks the container
-            // first and would bail, so we init first, then remove the container
-            // and re-init with a fresh instance to exercise the guard.
-            result = await init2048GameFramework()
-            // Remove the container and create a new instance; the init's own
-            // container check (line 43) will return undefined before reaching
-            // setupPointerControls. So instead, directly test the guard by
-            // removing the container after init and calling cleanup.
-            document.getElementById('game-2048-container')!.remove()
-            // cleanup should still work even though the container is gone.
-            expect(() => result!.cleanup()).not.toThrow()
+        it('pre-empts the no-undo auto-end on a simultaneous win and lockout', async () => {
+            const handle = await mount()
+            startRun(handle, 0)
+            setBoard(handle.game, WIN_STUCK_FINAL)
+
+            handle.game.move('left')
+
+            expect(handle.game.getState()).toMatchObject({
+                won: true,
+                stuck: true,
+                isPaused: true,
+                isActive: true,
+                isGameOver: false,
+            })
+            expect(handle.getDecision()).toBe('win')
+            expect(handle.acknowledgeWin()).toBeNull()
+            expect(handle.game.getState().isPaused).toBe(true)
+            expect(handle.game.getState().isGameOver).toBe(false)
+            expect(submitScore).not.toHaveBeenCalled()
+
+            await handle.endGame()
+            expect(handle.game.getState().isGameOver).toBe(true)
+            expect(submitScore).toHaveBeenCalledTimes(1)
+        })
+
+        it('auto-ends a stuck run without undo or win and reports no decision', async () => {
+            const handle = await mount()
+            startRun(handle, 0)
+            setBoard(handle.game, STUCK_FINAL)
+
+            handle.game.move('left')
+            await flush()
+
+            expect(handle.getDecision()).toBeNull()
+            expect(handle.game.getState().isGameOver).toBe(true)
+            expect(submitScore).toHaveBeenCalledTimes(1)
+        })
+
+        it('win -> continue -> stuck -> undo -> finish submits only at finish', async () => {
+            const handle = await mount()
+            startRun(handle)
+            setBoard(handle.game, WIN_PAIR)
+            handle.game.move('left')
+            expect(handle.getDecision()).toBe('win')
+            expect(submitScore).not.toHaveBeenCalled()
+
+            expect(handle.acknowledgeWin()).toBeNull()
+            handle.game.resume()
+            expect(handle.game.getState().isPaused).toBe(false)
+
+            // Continue to a stuck position with a legal undo.
+            setBoard(handle.game, STUCK_FINAL)
+            handle.game.move('left')
+            expect(handle.getDecision()).toBe('stuck')
+            expect(handle.game.getState().isPaused).toBe(true)
+            expect(submitScore).not.toHaveBeenCalled()
+
+            expect(handle.undoFromDecision()).toBeNull()
+            expect(handle.game.getState()).toMatchObject({
+                stuck: false,
+                isPaused: false,
+                isActive: true,
+                won: true,
+            })
+            expect(handle.getDecision()).toBeNull()
+            expect(submitScore).not.toHaveBeenCalled()
+
+            await handle.endGame()
+            expect(submitScore).toHaveBeenCalledTimes(1)
+        })
+
+        it('simultaneous win + stuck with undo: ack shows stuck, guarded resume+undo runs once', async () => {
+            const handle = await mount()
+            startRun(handle)
+            setBoard(handle.game, WIN_STUCK_FINAL)
+
+            handle.game.move('left')
+            expect(handle.getDecision()).toBe('win')
+            expect(handle.game.getState().stuck).toBe(true)
+            expect(handle.game.canUndo()).toBe(true)
+
+            expect(handle.acknowledgeWin()).toBe('stuck')
+            expect(handle.getDecision()).toBe('stuck')
+            expect(handle.game.getState().isPaused).toBe(true)
+            expect(submitScore).not.toHaveBeenCalled()
+
+            const pauseSpy = vi.spyOn(handle.game, 'pause')
+            const resumeSpy = vi.spyOn(handle.game, 'resume')
+            const undoSpy = vi.spyOn(handle.game, 'undo')
+            let reentrant: unknown
+            const onResume = () => {
+                // An intermediate resume notification re-enters the action:
+                // the single guard must not resume/undo a second time or
+                // reopen the decision.
+                reentrant = handle.undoFromDecision()
+            }
+            handle.game.on('resume', onResume)
+
+            expect(handle.undoFromDecision()).toBeNull()
+            handle.game.off('resume', onResume)
+            expect(reentrant).toBe('stuck')
+            expect(resumeSpy).toHaveBeenCalledTimes(1)
+            expect(undoSpy).toHaveBeenCalledTimes(1)
+            expect(pauseSpy).not.toHaveBeenCalled()
+            expect(handle.game.getState()).toMatchObject({
+                stuck: false,
+                isPaused: false,
+                isActive: true,
+                won: true,
+            })
+            expect(handle.getDecision()).toBeNull()
+            expect(submitScore).not.toHaveBeenCalled()
+
+            // A second undo-from-decision call is a no-op once recovered.
+            expect(handle.undoFromDecision()).toBeNull()
+            expect(resumeSpy).toHaveBeenCalledTimes(1)
+            expect(undoSpy).toHaveBeenCalledTimes(1)
+
+            await handle.endGame()
+            expect(submitScore).toHaveBeenCalledTimes(1)
+        })
+
+        it('re-pauses on a recoverable rejected undo and finishes an irrecoverable lockout', async () => {
+            const handle = await mount()
+            startRun(handle)
+            setBoard(handle.game, STUCK_FINAL)
+            handle.game.move('left')
+            expect(handle.getDecision()).toBe('stuck')
+            expect(handle.game.getState().isPaused).toBe(true)
+
+            const pauseSpy = vi.spyOn(handle.game, 'pause')
+            const undoSpy = vi
+                .spyOn(handle.game, 'undo')
+                .mockReturnValueOnce(false)
+
+            expect(handle.undoFromDecision()).toBe('stuck')
+            expect(undoSpy).toHaveBeenCalledTimes(1)
+            expect(handle.game.getState().isPaused).toBe(true)
+            expect(pauseSpy).toHaveBeenCalledTimes(1)
+            expect(submitScore).not.toHaveBeenCalled()
+
+            // Next attempt fails and leaves no legal undo: finish once.
+            const internal = handle.game as unknown as {
+                state: { undosLeft: number }
+            }
+            undoSpy.mockImplementationOnce(() => {
+                internal.state.undosLeft = 0
+                return false
+            })
+            expect(handle.undoFromDecision()).toBeNull()
+            expect(undoSpy).toHaveBeenCalledTimes(2)
+            await flush()
+            expect(handle.game.getState().isGameOver).toBe(true)
+            expect(submitScore).toHaveBeenCalledTimes(1)
+        })
+
+        it('reset starts a fresh decision scope and re-arms the win decision', async () => {
+            const handle = await mount()
+            startRun(handle)
+            const firstRun = handle.game.getRunId()
+            setBoard(handle.game, WIN_PAIR)
+            handle.game.move('left')
+            expect(handle.acknowledgeWin()).toBeNull()
+            handle.game.resume()
+
+            handle.restart()
+            expect(handle.game.getRunId()).not.toBe(firstRun)
+            setBoard(handle.game, WIN_PAIR)
+            handle.game.move('left')
+
+            expect(handle.getDecision()).toBe('win')
+            expect(handle.game.getState().isPaused).toBe(true)
+        })
+
+        it('applies a selected undo budget on the next run only', async () => {
+            const handle = await mount()
+            startRun(handle)
+            expect(handle.game.getState().undosLeft).toBe(1)
+            handle.game.setUndos(3)
+            expect(handle.game.getState().undosLeft).toBe(1)
+
+            handle.restart()
+            expect(handle.game.getState().undosLeft).toBe(3)
+
+            handle.game.setUndos(0)
+            handle.restart()
+            expect(handle.game.getState().undosLeft).toBe(0)
+        })
+    })
+
+    describe('end, rewards and replay', () => {
+        it('fires onEnd once before saving and delivers a late save after replay', async () => {
+            let resolveSave!: (value: {
+                success: boolean
+                newAchievements: unknown[]
+            }) => void
+            submitScore.mockImplementationOnce(
+                () =>
+                    new Promise(resolve => {
+                        resolveSave = resolve
+                    })
+            )
+            const onEnd = vi.fn()
+            const showAchievementAward = vi.fn()
+            vi.stubGlobal('showAchievementAward', showAchievementAward)
+            const handle = await mount({}, { onEnd })
+            startRun(handle)
+            handle.game.addScore(32)
+
+            const saving = handle.endGame()
+            expect(onEnd).toHaveBeenCalledExactlyOnceWith(
+                32,
+                expect.objectContaining({ finalScore: 32, gameCompleted: true })
+            )
+            // Second finish call is a no-op for the same run.
+            await handle.endGame()
+            expect(onEnd).toHaveBeenCalledTimes(1)
+
+            handle.restart()
+            resolveSave({
+                success: true,
+                newAchievements: [{ id: 'late-award' }],
+            })
+            await saving
+            expect(onEnd).toHaveBeenCalledTimes(1)
+            expect(showAchievementAward).toHaveBeenCalledWith([
+                { id: 'late-award' },
+            ])
+            expect(handle.getState()).toMatchObject({
+                score: 0,
+                isActive: true,
+                isGameOver: false,
+            })
+        })
+
+        it('submits through the injected score transport on finish', async () => {
+            const handle = await mount()
+            startRun(handle)
+            await handle.endGame()
+            await flush()
+            expect(submitScore).toHaveBeenCalledTimes(1)
+            expect(submitScore).toHaveBeenCalledWith(
+                expect.objectContaining({ gameId: '2048' })
+            )
+        })
+
+        it('announces dive start, new high tiles, undo and dive over in game-status', async () => {
+            const handle = await mount()
+            startRun(handle)
+            const status = document.getElementById('game-status')!
+            expect(status.textContent).toBe(
+                'Dive started. Use arrow keys or swipe to slide.'
+            )
+            setBoard(handle.game, [
+                [32, 32, 0, 0],
+                [0, 0, 0, 0],
+                [0, 0, 0, 0],
+                [0, 0, 0, 0],
+            ])
+            handle.game.move('left')
+            expect(document.getElementById('merge-feedback')!.textContent).toBe(
+                '+64'
+            )
+            expect(status.textContent).toContain('New highest tile: 64')
+            expect(handle.undo()).toBe(true)
+            expect(status.textContent).toBe('Move undone. 0 undos left.')
+            await handle.endGame()
+            expect(status.textContent).toContain('Dive over. Score 0')
+        })
+
+        it('updates the board warning and clears it on inactive state', async () => {
+            const handle = await mount()
+            startRun(handle)
+            const warning = document.getElementById('board-warning')!
+            const legalDirections = vi.spyOn(handle.game, 'legalDirections')
+            const emitState = () =>
+                (
+                    handle.game as unknown as { emitStateChange: () => void }
+                ).emitStateChange()
+
+            legalDirections.mockReturnValue(['left', 'right'])
+            const internal = handle.game as unknown as {
+                state: { board: unknown[][] }
+            }
+            internal.state.board = boardWith(1)
+            emitState()
+            expect(warning.textContent).toBe('1 cell free')
+            expect(warning.classList).not.toContain('urgent')
+
+            legalDirections.mockReturnValue(['left'])
+            internal.state.board = boardWith(4)
+            emitState()
+            expect(warning.textContent).toBe('One way out ◂')
+            expect(warning.classList).toContain('urgent')
+
+            legalDirections.mockReturnValue(['left', 'right'])
+            internal.state.board = boardWith(6)
+            emitState()
+            expect(warning.textContent).toBe('')
+            expect(warning.classList).not.toContain('urgent')
+
+            internal.state.board = boardWith(1)
+            ;(internal.state as unknown as { isActive: boolean }).isActive =
+                false
+            emitState()
+            expect(warning.textContent).toBe('')
+        })
+
+        it('calls showAchievementAward for structured end rewards', async () => {
+            const showAchievementAward = vi.fn()
+            vi.stubGlobal('showAchievementAward', showAchievementAward)
+            submitScore.mockResolvedValueOnce({
+                success: true,
+                newAchievements: [
+                    {
+                        id: 'tile_master',
+                        name: 'Tile Master',
+                        description: 'Reach 2048',
+                        icon: 'trophy',
+                        rarity: 'epic',
+                    },
+                ],
+            })
+            const handle = await mount()
+            startRun(handle)
+            await handle.endGame()
+            await flush()
+            expect(showAchievementAward).toHaveBeenCalled()
+        })
+    })
+
+    describe('preferences and cleanup', () => {
+        it('gates score blips on sound and closes audio on cleanup', async () => {
+            const audio = new FakeAudioContext()
+            const AudioContextMock = vi.fn(function () {
+                return audio
+            })
+            vi.stubGlobal('AudioContext', AudioContextMock)
+            const handle = await mount()
+            startRun(handle)
+            setBoard(handle.game, [
+                [2, 2, 0, 0],
+                [0, 0, 0, 0],
+                [0, 0, 0, 0],
+                [0, 0, 0, 0],
+            ])
+            handle.setSound(false)
+            handle.game.move('left')
+            expect(AudioContextMock).not.toHaveBeenCalled()
+
+            handle.game.move('right')
+            handle.setSound(true)
+            setBoard(handle.game, [
+                [2, 2, 0, 0],
+                [0, 0, 0, 0],
+                [0, 0, 0, 0],
+                [0, 0, 0, 0],
+            ])
+            handle.game.move('left')
+            expect(AudioContextMock).toHaveBeenCalledTimes(1)
+            handle.cleanup()
             result = undefined
+            expect(audio.close).toHaveBeenCalledTimes(1)
+        })
+
+        it('uses reduced-motion keyframes for merge feedback', async () => {
+            const handle = await mount()
+            startRun(handle)
+            handle.setReducedMotion(true)
+            const animate = vi.spyOn(
+                document.getElementById('merge-feedback')!,
+                'animate'
+            )
+            setBoard(handle.game, [
+                [2, 2, 0, 0],
+                [0, 0, 0, 0],
+                [0, 0, 0, 0],
+                [0, 0, 0, 0],
+            ])
+            handle.game.move('left')
+            expect(animate).toHaveBeenCalledWith(
+                [{ opacity: 1 }, { opacity: 1 }],
+                { duration: 900 }
+            )
+        })
+
+        it('runs every cleanup step even when renderer cleanup throws', async () => {
+            const audio = new FakeAudioContext()
+            vi.stubGlobal(
+                'AudioContext',
+                vi.fn(function () {
+                    return audio
+                })
+            )
+            const handle = await mount()
+            startRun(handle)
+            setBoard(handle.game, [
+                [2, 2, 0, 0],
+                [0, 0, 0, 0],
+                [0, 0, 0, 0],
+                [0, 0, 0, 0],
+            ])
+            handle.game.move('left')
+            expect(audio.close).not.toHaveBeenCalled()
+
+            vi.spyOn(handle.renderer, 'cleanup').mockImplementationOnce(() => {
+                throw new Error('renderer cleanup failed')
+            })
+            const destroySpy = vi.spyOn(handle.game, 'destroy')
+            const moveSpy = vi.spyOn(handle.game, 'move')
+
+            expect(() => handle.cleanup()).toThrow('renderer cleanup failed')
+            expect(destroySpy).toHaveBeenCalledTimes(1)
+            expect(audio.close).toHaveBeenCalledTimes(1)
+            expect(handle.game.listenerCount('end')).toBe(0)
+            document.dispatchEvent(
+                new KeyboardEvent('keydown', {
+                    key: 'ArrowLeft',
+                    bubbles: true,
+                })
+            )
+            expect(moveSpy).not.toHaveBeenCalled()
+            expect(() => handle.cleanup()).not.toThrow()
+            expect(handle.game.destroy).toHaveBeenCalledTimes(1)
+            result = undefined
+        })
+
+        it('cleans partial initialization and rethrows when the initial render fails', async () => {
+            const renderSpy = vi
+                .spyOn(Game2048Renderer.prototype, 'render')
+                .mockImplementationOnce(() => {
+                    throw new Error('initial render failed')
+                })
+            const moveSpy = vi.spyOn(Game2048.prototype, 'move')
+
+            await expect(
+                init2048GameFramework({
+                    submitScore: submitScore as unknown as ScoreSubmitter,
+                })
+            ).rejects.toThrow('initial render failed')
+            expect(
+                document.querySelectorAll('#game-2048-container canvas')
+            ).toHaveLength(0)
+            document.dispatchEvent(
+                new KeyboardEvent('keydown', {
+                    key: 'ArrowLeft',
+                    bubbles: true,
+                })
+            )
+            expect(moveSpy).not.toHaveBeenCalled()
+
+            renderSpy.mockRestore()
+            moveSpy.mockRestore()
+            const handle = await mount()
+            expect(
+                document.querySelectorAll('#game-2048-container canvas')
+            ).toHaveLength(1)
+            expect(handle.getState().isActive).toBe(false)
         })
     })
 
     describe('beforeunload warning', () => {
-        it('calls preventDefault when a game is in progress', async () => {
-            result = await init2048GameFramework()
-            result!.game.start()
+        it('calls preventDefault when a game is in progress and not otherwise', async () => {
+            const handle = await mount()
+            const idleEvent = new Event('beforeunload', { cancelable: true })
+            const idleSpy = vi.spyOn(idleEvent, 'preventDefault')
+            window.dispatchEvent(idleEvent)
+            expect(idleSpy).not.toHaveBeenCalled()
+
+            startRun(handle)
             const event = new Event('beforeunload', { cancelable: true })
             const preventDefaultSpy = vi.spyOn(event, 'preventDefault')
             window.dispatchEvent(event)
             expect(preventDefaultSpy).toHaveBeenCalled()
         })
-
-        it('does not call preventDefault when no game is in progress', async () => {
-            // Clean up any prior instance's window listeners before this test.
-            if (result) {
-                try {
-                    result.cleanup()
-                } catch {
-                    // ignore
-                }
-                result = undefined
-            }
-            result = await init2048GameFramework()
-            // A fresh game has not started, so the beforeunload handler should
-            // skip preventDefault. Verify the guard condition directly.
-            expect(result!.game.getState().gameStarted).toBe(false)
-        })
     })
 
-    describe('button handlers', () => {
-        it('end button calls game.end', async () => {
-            result = await init2048GameFramework()
-            result!.game.start()
-            const endSpy = vi.spyOn(result!.game, 'end')
-            document
-                .getElementById('end-btn')!
-                .dispatchEvent(new MouseEvent('click', { bubbles: true }))
-            await Promise.resolve()
-            expect(endSpy).toHaveBeenCalled()
-        })
+    describe('restart', () => {
+        it('resets and starts a fresh run with a new run id', async () => {
+            const handle = await mount()
+            startRun(handle)
+            setBoard(handle.game, [
+                [2, 2, 0, 0],
+                [0, 0, 0, 0],
+                [0, 0, 0, 0],
+                [0, 0, 0, 0],
+            ])
+            handle.game.move('left')
+            const before = handle.game.getRunId()
 
-        it('reset button resets the game and hides the overlay', async () => {
-            result = await init2048GameFramework()
-            result!.game.start()
-            const overlay = document.getElementById('game-over-overlay')!
-            overlay.classList.remove('hidden')
-            document
-                .getElementById('reset-btn')!
-                .dispatchEvent(new MouseEvent('click', { bubbles: true }))
-            expect(result!.game.getState().gameStarted).toBe(true)
-            expect(overlay.classList.contains('hidden')).toBe(true)
-        })
+            handle.restart()
 
-        it('restart button resets the game and hides the overlay', async () => {
-            result = await init2048GameFramework()
-            result!.game.start()
-            const overlay = document.getElementById('game-over-overlay')!
-            overlay.classList.remove('hidden')
-            document
-                .getElementById('restart-btn')!
-                .dispatchEvent(new MouseEvent('click', { bubbles: true }))
-            expect(result!.game.getState().gameStarted).toBe(true)
-            expect(overlay.classList.contains('hidden')).toBe(true)
-        })
-    })
-
-    describe('showGameOver overlay title', () => {
-        it('shows "You Win!" when the game was won', async () => {
-            result = await init2048GameFramework()
-            result!.game.start()
-            // Force the won state on the internal state so getGameStats reports won.
-            const internal = result!.game as unknown as {
-                state: { won: boolean }
-            }
-            internal.state.won = true
-            await result!.endGame()
-            await Promise.resolve()
-            await Promise.resolve()
-            const title = document.getElementById('game-over-title')!
-            expect(title.textContent).toContain('Win')
+            const state = handle.game.getState()
+            expect(handle.game.getRunId()).not.toBe(before)
+            expect(state.gameStarted).toBe(true)
+            expect(state.score).toBe(0)
+            expect(state.moveCount).toBe(0)
+            const tiles = state.board
+                .flat()
+                .filter((t): t is Tile => t !== null)
+            expect(tiles.length).toBe(2)
         })
     })
 })
