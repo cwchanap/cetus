@@ -379,6 +379,26 @@ describe('StandardGameShell', () => {
     expect(document.querySelector('.std-dock')).toBeNull()
   })
 
+  it('applies dockClassName to the dock wrapper (touch-only dock)', () => {
+    render(
+      <StandardGameShell
+        {...props({
+          dock: <button type="button">Dock button</button>,
+          dockClassName: 'std-dock-touch-only',
+        })}
+      />
+    )
+    expect(
+      document.querySelector('.std-dock.std-dock-touch-only')
+    ).not.toBeNull()
+    // The modifier hides the WRAPPER row on fine pointers (no flex item,
+    // no phantom gap/reserve) and restores it on coarse/hover-none.
+    expect(shellCss).toContain('.std-dock.std-dock-touch-only')
+    expect(shellCss).toMatch(
+      /@media \(pointer: coarse\), \(hover: none\) \{\s*\.std-dock\.std-dock-touch-only \{\s*display: flex/
+    )
+  })
+
   it('measures the non-board chrome into --std-chrome when container units are unsupported (S4)', () => {
     mockVisibleLayout()
     vi.stubGlobal('ResizeObserver', FakeResizeObserver)

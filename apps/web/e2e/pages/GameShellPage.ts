@@ -123,8 +123,10 @@ export class GameShellPage {
      * Geometry gate: the bar is exactly `barHeight` tall; the board is
      * square, fully inside the viewport, and clear of the HUD above and
      * the dock below. Games without a dock (Circuit Hacker is purely
-     * click-driven) pass `requireDock: false` — the dock-related boxes
-     * and constraints are then skipped instead of failing on a null box.
+     * click-driven) — and Snake on fine pointers, whose touch-only dock
+     * wrapper is display:none — pass `requireDock: false`; the
+     * dock-related boxes and constraints are then skipped instead of
+     * failing on a null box.
      * V2/V7: the hint (desktop) and dock are column rows directly under
      * the board — each ~14px below the previous box (never the old
      * stage-bottom pinning), which also keeps the dock inside the

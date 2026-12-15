@@ -56,6 +56,8 @@ export interface StandardGameShellProps {
   hint?: ReactNode
   /** Optional control dock under the board. */
   dock?: ReactNode
+  /** Extra class on the dock wrapper (e.g. a touch-only visibility modifier). */
+  dockClassName?: string
   /** Natural board size in px that caps the host (Snake passes 500). */
   boardMaxPx?: number
   /** The active <GameSheet>…</GameSheet> (or null). */
@@ -93,6 +95,7 @@ export function StandardGameShell({
   boardId = 'game-board',
   hint,
   dock,
+  dockClassName,
   boardMaxPx: boardMaxPxProp,
   children,
 }: StandardGameShellProps): JSX.Element {
@@ -389,7 +392,10 @@ export function StandardGameShell({
           </div>
         )}
         {hasDock && (
-          <div ref={dockRef} className="std-dock">
+          <div
+            ref={dockRef}
+            className={dockClassName ? `std-dock ${dockClassName}` : 'std-dock'}
+          >
             {dock}
           </div>
         )}
