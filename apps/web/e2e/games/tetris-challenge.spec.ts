@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Locator, type Page } from '@playwright/test'
 import type { TetrisInitResult } from '@/lib/games/tetris/initFramework'
 
 const readState = (page: Page) =>
@@ -8,74 +8,118 @@ const readState = (page: Page) =>
         ).tetrisGame.getState()
     )
 
-test.describe('Tetris Challenge', () => {
-    test.beforeEach(async ({ page }) => {
-        await page.goto('/tetris')
-        await expect(page.locator('#start-btn')).toBeEnabled({ timeout: 10000 })
-    })
+const sheetFor = (page: Page) => page.locator('dialog[data-game-sheet]')
 
+const statValue = (sheet: Locator, label: string) =>
+    sheet.locator('.std-rows > div').filter({ hasText: label }).locator('dd')
+
+async function gotoReady(page: Page) {
+    await page.goto('/tetris')
+    await expect(page.locator('#start-btn')).toBeEnabled({ timeout: 15000 })
+}
+
+test.describe('Tetris Challenge', () => {
     test('keyboard play, hold, results, and replay use the live game', async ({
         page,
     }, testInfo) => {
         await page.setViewportSize({ width: 1280, height: 900 })
+        await gotoReady(page)
+        const sheet = sheetFor(page)
         await expect(page).toHaveTitle('Tetris Challenge — Cetus')
-        await expect(page.locator('#intro-title')).toBeFocused()
+        await expect(sheet).toBeVisible()
+        await expect(sheet).toHaveAttribute('data-sheet', 'start')
+        await expect(sheet.locator('.std-sheet-title')).toHaveText(
+            'Tetris Challenge'
+        )
+        await expect(sheet.locator('.std-sheet-title')).toBeFocused()
         await page.screenshot({ path: testInfo.outputPath('tetris-intro.png') })
-        await page.getByRole('button', { name: '? Method' }).click()
+
+        await sheet
+            .getByRole('button', { name: 'How to play', exact: true })
+            .click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'help')
         await expect(
-            page.getByRole('button', { name: 'Close help' })
+            sheet.getByRole('button', { name: 'Got it' })
         ).toBeVisible()
         await page.keyboard.press('Escape')
-        await expect(page.locator('#intro-title')).toBeFocused()
+        await expect(sheet).toHaveAttribute('data-sheet', 'start')
+        await expect(sheet.locator('.std-sheet-title')).toBeFocused()
+
         await page.locator('#start-btn').click()
+        await expect(sheet).toBeHidden()
+        await expect
+            .poll(() => page.evaluate(() => document.activeElement?.id ?? null))
+            .toBe('tetris-board')
         const canvas = page.locator('#tetris-container canvas')
-        await expect(canvas).toBeFocused()
         const initial = await readState(page)
         expect(initial.queue).toHaveLength(3)
         expect(initial.stats.pieces).toBe(0)
-        await canvas.press('ArrowLeft')
+        await page.keyboard.press('ArrowLeft')
         expect((await readState(page)).currentPiece?.x).toBe(
             (initial.currentPiece?.x ?? 0) - 1
         )
-        await canvas.press('c')
+        await page.keyboard.press('c')
         const held = await readState(page)
         expect(held.heldPiece?.type).toBe(initial.currentPiece?.type)
         expect(held.currentPiece?.type).toBe(initial.queue[0].type)
         await expect(page.locator('#hold-btn')).toBeDisabled()
-        await canvas.press('c')
+        await expect(page.locator('#hold-state')).toHaveText('Used')
+        await page.keyboard.press('c')
         expect((await readState(page)).queue).toEqual(held.queue)
-        await canvas.press('Space')
+        await page.keyboard.press('Space')
         await expect
             .poll(async () => (await readState(page)).stats.pieces)
             .toBe(1)
         await expect(page.locator('#hold-btn')).toBeEnabled()
+        await expect(page.locator('#hold-state')).toHaveText('Ready')
         await page.locator('#hold-btn').click()
         expect((await readState(page)).currentPiece?.type).toBe(
             initial.currentPiece?.type
         )
         await expect(canvas).toBeFocused()
         await page.screenshot({ path: testInfo.outputPath('tetris-board.png') })
-        await page.getByRole('button', { name: 'How it plays' }).click()
+
+        // Help from play auto-pauses and closes back to the focused board.
+        await page.getByRole('button', { name: 'How to play' }).click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'help')
         expect((await readState(page)).isPaused).toBe(true)
-        await page.getByRole('button', { name: 'Close help' }).click()
+        await page.getByRole('button', { name: 'Got it' }).click()
+        await expect(sheet).toBeHidden()
         expect((await readState(page)).isPaused).toBe(false)
-        await expect(canvas).toBeFocused()
+        await expect
+            .poll(() => page.evaluate(() => document.activeElement?.id ?? null))
+            .toBe('tetris-board')
+
         await page.locator('#pause-btn').click()
-        await page.locator('#end-btn').click()
-        await expect(page.locator('#game-over-overlay')).toBeVisible()
-        await expect(page.locator('#final-pieces')).toHaveText('1')
-        await expect(page.locator('#personal-best')).toBeVisible()
+        await expect(sheet).toHaveAttribute('data-sheet', 'pause')
+        await sheet
+            .getByRole('button', { name: 'End Game', exact: true })
+            .click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'results')
+        await expect(sheet).toBeVisible()
+        await expect(statValue(sheet, 'Lines cleared')).toHaveText('0')
+        await expect(statValue(sheet, 'Level reached')).toHaveText('1')
+        await expect(statValue(sheet, 'Longest clear streak')).toHaveText('×0')
+        await expect(
+            sheet.getByRole('button', { name: 'Play again' })
+        ).toBeVisible()
         await page.screenshot({
             path: testInfo.outputPath('tetris-results.png'),
         })
-        await page.locator('#play-again-btn').click()
-        await expect(canvas).toBeFocused()
-        await expect(page.locator('#score')).toHaveText('0')
+
+        await page.getByRole('button', { name: 'Play again' }).click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'start')
+        await expect(page.locator('#start-btn')).toBeEnabled()
         expect((await readState(page)).heldPiece).toBeNull()
         expect((await readState(page)).stats.pieces).toBe(0)
+        expect((await readState(page)).isActive).toBe(false)
+        await expect(page.locator('#score')).toHaveText('0')
+        await expect(
+            page.getByRole('button', { name: 'Pause', exact: true })
+        ).toHaveCount(0)
     })
 
-    test('P resumes once, settings apply, and restart uses the selected starting level', async ({
+    test('starting level applies before play, settings apply, and restart uses it', async ({
         page,
     }) => {
         const errors: string[] = []
@@ -93,35 +137,74 @@ test.describe('Tetris Challenge', () => {
                 errors.push(message.text())
             }
         })
+        await gotoReady(page)
+        const sheet = sheetFor(page)
+        await expect(
+            sheet.getByRole('radio', { name: '1', exact: true })
+        ).toBeChecked()
+        await sheet.locator('.std-seg-item').filter({ hasText: /^5$/ }).click()
+        await expect(
+            sheet.getByRole('radio', { name: '5', exact: true })
+        ).toBeChecked()
         await page.locator('#start-btn').click()
-        const canvas = page.locator('#tetris-container canvas')
-        await canvas.press('p')
-        await expect(page.locator('#pause-panel')).toBeVisible()
-        await page.locator('[data-level="5"]').click()
-        await expect(page.locator('#level')).toHaveText('1')
-        await page.locator('#glyphs-btn').click()
-        await page.locator('#ghost-btn').click()
-        await page.locator('#sound-btn').click()
-        await page.locator('#motion-btn').click()
-        await expect(page.locator('#glyphs-btn')).toHaveAttribute(
-            'aria-pressed',
-            'true'
-        )
-        await expect(page.locator('#ghost-btn')).toHaveAttribute(
-            'aria-pressed',
-            'false'
-        )
-        await expect(page.locator('.field-plate')).toHaveClass(/reduced-motion/)
-        await page.keyboard.press('p')
-        await expect(page.locator('#field-sheet')).not.toBeVisible()
-        await expect(canvas).toBeFocused()
-        expect((await readState(page)).isPaused).toBe(false)
-        await page.locator('#pause-btn').click()
-        await page.locator('#reset-btn').click()
-        await expect(page.locator('#field-sheet')).not.toBeVisible()
+        await expect(sheet).toBeHidden()
         await expect(page.locator('#level')).toHaveText('5')
-        await expect(page.locator('#drop-rate')).toHaveText('0.80 s')
-        await canvas.press('Space')
+        expect((await readState(page)).level).toBe(5)
+        expect((await readState(page)).dropInterval).toBe(800)
+
+        // P opens Pause; settings apply and persist.
+        await page.keyboard.press('p')
+        await expect(sheet).toHaveAttribute('data-sheet', 'pause')
+        await expect(page.locator('#level')).toHaveText('5')
+        await sheet.getByRole('button', { name: /Form letters/ }).click()
+        await sheet.getByRole('button', { name: /Landing outline/ }).click()
+        await sheet.getByRole('button', { name: /Sound/ }).click()
+        await sheet.getByRole('button', { name: /Reduced motion/ }).click()
+        await expect(
+            sheet.getByRole('button', { name: /Form letters/ })
+        ).toHaveAttribute('aria-pressed', 'true')
+        await expect(
+            sheet.getByRole('button', { name: /Landing outline/ })
+        ).toHaveAttribute('aria-pressed', 'false')
+        await expect(
+            sheet.getByRole('button', { name: /Sound/ })
+        ).toHaveAttribute('aria-pressed', 'false')
+        await expect(
+            sheet.getByRole('button', { name: /Reduced motion/ })
+        ).toHaveAttribute('aria-pressed', 'true')
+
+        await sheet.locator('.std-sheet-title').focus()
+        await page.keyboard.press('p')
+        await expect(sheet).toBeHidden()
+        await expect
+            .poll(() => page.evaluate(() => document.activeElement?.id ?? null))
+            .toBe('tetris-board')
+        expect((await readState(page)).isPaused).toBe(false)
+
+        // P toggles back into Pause, then Restart returns to Start without autoplay.
+        await page.keyboard.press('p')
+        await expect(sheet).toHaveAttribute('data-sheet', 'pause')
+        await sheet
+            .getByRole('button', { name: 'Restart', exact: true })
+            .click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'start')
+        await expect(sheet).toBeVisible()
+        await expect(
+            sheet.getByRole('radio', { name: '5', exact: true })
+        ).toBeChecked()
+        await expect(page.locator('#level')).toHaveText('5')
+        expect((await readState(page)).isActive).toBe(false)
+        await expect(
+            page.getByRole('button', { name: 'Pause', exact: true })
+        ).toHaveCount(0)
+
+        await page.locator('#start-btn').click()
+        await expect(sheet).toBeHidden()
+        await expect(page.locator('#level')).toHaveText('5')
+        expect((await readState(page)).level).toBe(5)
+        expect((await readState(page)).dropInterval).toBe(800)
+        await page.locator('#tetris-container canvas').focus()
+        await page.keyboard.press('Space')
         await expect
             .poll(async () => (await readState(page)).stats.pieces)
             .toBe(1)
@@ -129,15 +212,16 @@ test.describe('Tetris Challenge', () => {
     })
 
     for (const reducedMotion of [false, true]) {
-        test(`a four-row clear updates feedback, longest streak, and result breakdown (reduced motion: ${reducedMotion})`, async ({
+        test(`a four-row clear updates feedback, longest streak, and results (reduced motion: ${reducedMotion})`, async ({
             page,
         }, testInfo) => {
             if (reducedMotion) {
                 await page.emulateMedia({ reducedMotion: 'reduce' })
-                await page.reload()
-                await expect(page.locator('#start-btn')).toBeEnabled()
             }
+            await gotoReady(page)
+            const sheet = sheetFor(page)
             await page.locator('#start-btn').click()
+            await expect(sheet).toBeHidden()
             // Arrange a vertical I over a four-row well, then use the real drop input.
             await page.evaluate(() => {
                 const game = (
@@ -159,7 +243,9 @@ test.describe('Tetris Challenge', () => {
                     color: 0x00ffff,
                 })
             })
-            await page.locator('#tetris-container canvas').press('Space')
+            const canvas = page.locator('#tetris-container canvas')
+            await canvas.focus()
+            await canvas.press('Space')
             await expect(page.locator('#lines')).toHaveText('4')
             const feedback = page.locator('#line-feedback')
             await expect(feedback).toHaveText('Tetris +1200')
@@ -181,18 +267,27 @@ test.describe('Tetris Challenge', () => {
                 })
             }
             await expect(feedback).toHaveCSS('opacity', '0')
-            await expect(page.locator('#clear-streak')).toHaveText('×1')
+            const afterClear = await readState(page)
+            expect(afterClear.stats.consecutiveLineClears).toBe(1)
+            expect(afterClear.stats.maxConsecutiveLineClears).toBe(1)
+
             // A blank placement resets the current streak, preserving the best one.
-            await page.locator('#tetris-container canvas').press('Space')
-            await expect(page.locator('#clear-streak')).toHaveText('×0')
+            await canvas.press('Space')
+            await expect
+                .poll(async () => (await readState(page)).stats.pieces)
+                .toBe(2)
+            const afterBlank = await readState(page)
+            expect(afterBlank.stats.consecutiveLineClears).toBe(0)
+            expect(afterBlank.stats.maxConsecutiveLineClears).toBe(1)
             await page.locator('#pause-btn').click()
-            await page.locator('#end-btn').click()
-            await expect(page.locator('#final-lines')).toHaveText('4')
-            await expect(page.locator('#final-pieces')).toHaveText('2')
-            await expect(page.locator('#final-streak')).toHaveText('×1')
-            await expect(page.locator('[data-clear-count="3"]')).toHaveText('1')
-            await expect(page.locator('#results-title')).toHaveText(
-                'A clean four'
+            await sheet
+                .getByRole('button', { name: 'End Game', exact: true })
+                .click()
+            await expect(sheet).toHaveAttribute('data-sheet', 'results')
+            await expect(statValue(sheet, 'Lines cleared')).toHaveText('4')
+            await expect(statValue(sheet, 'Level reached')).toHaveText('1')
+            await expect(statValue(sheet, 'Longest clear streak')).toHaveText(
+                '×1'
             )
         })
     }
@@ -201,7 +296,10 @@ test.describe('Tetris Challenge', () => {
         page,
     }) => {
         await page.setViewportSize({ width: 390, height: 844 })
+        await gotoReady(page)
+        const sheet = sheetFor(page)
         await page.locator('#start-btn').click()
+        await expect(sheet).toBeHidden()
         // A T makes unintended rotation observable, unlike a square form.
         const shape = [
             [0, 1, 0],
@@ -281,13 +379,179 @@ test.describe('Tetris Challenge', () => {
         expect(Math.min(...occupiedColumns)).toBe(short.currentPiece!.x)
     })
 
+    for (const { width, height } of [
+        { width: 1280, height: 800 },
+        { width: 390, height: 844 },
+    ]) {
+        test(`standard shell fits the full well-plus-trays board and keeps key and pointer input after sheets at ${width}x${height}`, async ({
+            page,
+        }) => {
+            // shortcut: canvas-heavy flow runs ~20-30s locally
+            test.setTimeout(90_000)
+            await page.setViewportSize({ width, height })
+            await gotoReady(page)
+            const sheet = sheetFor(page)
+            await expect(sheet).toBeVisible()
+            await expect(sheet).toHaveAttribute('data-sheet', 'start')
+            const startBox = await page.locator('#start-btn').boundingBox()
+            expect(startBox).not.toBeNull()
+            expect(startBox!.y + startBox!.height).toBeLessThanOrEqual(height)
+            expect(
+                await page.evaluate(() => document.documentElement.scrollWidth)
+            ).toBeLessThanOrEqual(width)
+
+            // Records and Help from Start return to Start without starting.
+            await sheet
+                .getByRole('button', { name: 'Records', exact: true })
+                .click()
+            await expect(sheet).toHaveAttribute('data-sheet', 'records')
+            await expect(page.locator('#empty-log')).toBeVisible()
+            await expect(sheet).toContainText(
+                'Sign in to track daily commissions and earn XP.'
+            )
+            await page.keyboard.press('Escape')
+            await expect(sheet).toHaveAttribute('data-sheet', 'start')
+            await sheet
+                .getByRole('button', { name: 'How to play', exact: true })
+                .click()
+            await expect(sheet).toHaveAttribute('data-sheet', 'help')
+            await expect(sheet).toContainText('Clear four rows')
+            await page.keyboard.press('Escape')
+            await expect(sheet).toHaveAttribute('data-sheet', 'start')
+
+            await page.locator('#start-btn').click()
+            await expect(sheet).toBeHidden()
+            await expect
+                .poll(() =>
+                    page.evaluate(() => document.activeElement?.id ?? null)
+                )
+                .toBe('tetris-board')
+
+            // Full well + side trays as one bounding rectangle, side by side,
+            // inside the viewport with no sideways scroll.
+            const hostBox = await page.locator('#tetris-board').boundingBox()
+            const frameBox = await page.locator('.plate-frame').boundingBox()
+            const wellBox = await page
+                .locator('#tetris-container')
+                .boundingBox()
+            const traysBox = await page.locator('.piece-trays').boundingBox()
+            expect(hostBox).not.toBeNull()
+            expect(frameBox).not.toBeNull()
+            expect(wellBox).not.toBeNull()
+            expect(traysBox).not.toBeNull()
+            expect(hostBox!.width / hostBox!.height).toBeCloseTo(0.76, 2)
+            expect(wellBox!.width / wellBox!.height).toBeCloseTo(0.5, 2)
+            expect(frameBox!.x).toBeGreaterThanOrEqual(hostBox!.x - 1)
+            expect(traysBox!.x).toBeGreaterThanOrEqual(
+                frameBox!.x + frameBox!.width - 1
+            )
+            expect(traysBox!.x + traysBox!.width).toBeLessThanOrEqual(
+                hostBox!.x + hostBox!.width + 1
+            )
+            expect(wellBox!.y).toBeGreaterThanOrEqual(hostBox!.y - 1)
+            expect(wellBox!.y + wellBox!.height).toBeLessThanOrEqual(
+                hostBox!.y + hostBox!.height + 1
+            )
+            expect(traysBox!.y).toBeGreaterThanOrEqual(hostBox!.y - 1)
+            expect(traysBox!.y + traysBox!.height).toBeLessThanOrEqual(
+                hostBox!.y + hostBox!.height + 1
+            )
+            expect(hostBox!.y + hostBox!.height).toBeLessThanOrEqual(height)
+            expect(
+                await page.evaluate(() => document.documentElement.scrollWidth)
+            ).toBeLessThanOrEqual(width)
+            await expect(page.locator('.piece-trays')).toBeVisible()
+            await expect(page.locator('#hold-btn')).toBeVisible()
+            await expect(page.locator('.std-dock-touch-only')).toHaveCount(0)
+            if (width > 640) {
+                const hintBox = await page.locator('.std-hint').boundingBox()
+                expect(hintBox).not.toBeNull()
+                expect(hintBox!.y).toBeGreaterThanOrEqual(
+                    hostBox!.y + hostBox!.height
+                )
+                expect(hintBox!.y + hintBox!.height).toBeLessThanOrEqual(height)
+            } else {
+                await expect(page.locator('.std-hint')).toBeHidden()
+            }
+
+            // Keyboard input works with the board focused after Start closed
+            // the sheet, after Help dismisses, and after Pause resumes.
+            const beforeKey = await readState(page)
+            await page.keyboard.press('ArrowLeft')
+            expect((await readState(page)).currentPiece?.x).toBe(
+                (beforeKey.currentPiece?.x ?? 0) - 1
+            )
+            await page.getByRole('button', { name: 'How to play' }).click()
+            await expect(sheet).toHaveAttribute('data-sheet', 'help')
+            expect((await readState(page)).isPaused).toBe(true)
+            await page.getByRole('button', { name: 'Got it' }).click()
+            await expect(sheet).toBeHidden()
+            await expect(page.locator('#tetris-board')).toBeFocused()
+            expect((await readState(page)).isPaused).toBe(false)
+            await page.keyboard.press('p')
+            await expect(sheet).toHaveAttribute('data-sheet', 'pause')
+            await sheet
+                .getByRole('button', { name: 'Resume', exact: true })
+                .click()
+            await expect(sheet).toBeHidden()
+            await expect(page.locator('#tetris-board')).toBeFocused()
+            expect((await readState(page)).isPaused).toBe(false)
+
+            // Pointer/touch gestures still map the resized board: drag moves
+            // columns and a stationary tap rotates.
+            const shape = [
+                [0, 1, 0],
+                [1, 1, 1],
+            ]
+            await page.evaluate(shape => {
+                const game = (
+                    window as unknown as Window & {
+                        tetrisGame: TetrisInitResult
+                    }
+                ).tetrisGame
+                Object.assign(game.getState().currentPiece!, {
+                    type: 'T',
+                    shape,
+                    color: 0x800080,
+                    x: 3,
+                    y: 0,
+                })
+            }, shape)
+            const canvas = page.locator('#tetris-container canvas')
+            const canvasBox = await canvas.boundingBox()
+            expect(canvasBox).not.toBeNull()
+            const x = canvasBox!.x + canvasBox!.width / 2
+            const y = canvasBox!.y + canvasBox!.height / 2
+            await page.mouse.move(x, y)
+            await page.mouse.down()
+            await page.mouse.move(x + canvasBox!.width * 0.22, y, {
+                steps: 4,
+            })
+            await page.mouse.up()
+            const dragged = await readState(page)
+            expect(dragged.currentPiece?.x).toBe(5)
+            expect(dragged.currentPiece?.shape).toEqual(shape)
+            await page.mouse.click(x, y)
+            expect((await readState(page)).currentPiece?.shape).toEqual([
+                [1, 0],
+                [1, 1],
+                [1, 0],
+            ])
+        })
+    }
+
     for (const width of [320, 390]) {
         test(`mobile ${width}px keeps square cells and supports swipe, hold, and empty results`, async ({
             page,
         }, testInfo) => {
             await page.setViewportSize({ width, height: 844 })
-            await expect(page.locator('#intro-title')).toBeInViewport()
+            await gotoReady(page)
+            const sheet = sheetFor(page)
+            const startBox = await page.locator('#start-btn').boundingBox()
+            expect(startBox).not.toBeNull()
+            expect(startBox!.y + startBox!.height).toBeLessThanOrEqual(844)
             await page.locator('#start-btn').click()
+            await expect(sheet).toBeHidden()
             const canvas = page.locator('#tetris-container canvas')
             const box = await canvas.boundingBox()
             expect(box).not.toBeNull()
@@ -295,12 +559,36 @@ test.describe('Tetris Challenge', () => {
             expect(
                 await page.evaluate(() => document.documentElement.scrollWidth)
             ).toBe(width)
+
+            // Well and side column stay side by side on the phone.
+            const wellBox = await page
+                .locator('#tetris-container')
+                .boundingBox()
+            const traysBox = await page.locator('.piece-trays').boundingBox()
+            expect(wellBox).not.toBeNull()
+            expect(traysBox).not.toBeNull()
+            expect(traysBox!.x).toBeGreaterThanOrEqual(
+                wellBox!.x + wellBox!.width - 1
+            )
+            expect(traysBox!.x + traysBox!.width).toBeLessThanOrEqual(width)
+            await expect(page.locator('#next-canvas')).toBeVisible()
+            await expect(page.locator('#hold-btn')).toBeVisible()
+
             await page.locator('#pause-btn').click()
-            await page.locator('#end-btn').click()
-            await expect(page.locator('#final-pieces')).toHaveText('0')
-            await expect(page.locator('#per-form')).toHaveText('—')
-            await expect(page.locator('#personal-best')).toBeHidden()
-            await page.locator('#play-again-btn').click()
+            await expect(sheet).toHaveAttribute('data-sheet', 'pause')
+            await sheet
+                .getByRole('button', { name: 'End Game', exact: true })
+                .click()
+            await expect(sheet).toHaveAttribute('data-sheet', 'results')
+            await expect(statValue(sheet, 'Lines cleared')).toHaveText('0')
+            await expect(statValue(sheet, 'Level reached')).toHaveText('1')
+            await expect(statValue(sheet, 'Longest clear streak')).toHaveText(
+                '×0'
+            )
+            await page.getByRole('button', { name: 'Play again' }).click()
+            await expect(sheet).toHaveAttribute('data-sheet', 'start')
+            await page.locator('#start-btn').click()
+            await expect(sheet).toBeHidden()
             await canvas.scrollIntoViewIfNeeded()
             const visibleBox = await canvas.boundingBox()
             const x = visibleBox!.x + visibleBox!.width / 2
@@ -308,7 +596,9 @@ test.describe('Tetris Challenge', () => {
             const beforeSwipe = await readState(page)
             await page.mouse.move(x, y)
             await page.mouse.down()
-            await page.mouse.move(x + visibleBox!.width * 0.22, y, { steps: 4 })
+            await page.mouse.move(x + visibleBox!.width * 0.22, y, {
+                steps: 4,
+            })
             await page.mouse.up()
             expect((await readState(page)).currentPiece?.x).toBe(
                 (beforeSwipe.currentPiece?.x ?? 0) + 2

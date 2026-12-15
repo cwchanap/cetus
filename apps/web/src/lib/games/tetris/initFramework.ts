@@ -2,27 +2,22 @@
 import {
     TetrisGame,
     DEFAULT_TETRIS_CONFIG,
+    LINE_CLEAR_BASE_SCORE,
 } from '@cetus/games/tetris/TetrisGame'
 import { TetrisRenderer, createTetrisRendererConfig } from './TetrisRenderer'
 import { drawNextPiece } from './drawing'
 import type {
     TetrisConfig,
-    TetrisStats,
+    TetrisState,
     Piece,
 } from '@cetus/games/tetris/types'
-import type {
-    BaseGameCallbacks,
-    BaseGameState,
-    BaseGameStats,
-    ChallengeUpdates,
-} from '@cetus/games/core/types'
+import type { BaseGameCallbacks, BaseGameState } from '@cetus/games/core/types'
 import {
     DOMElementNotFoundError,
     handleGameError,
 } from '@cetus/games/core/errors'
-import { isEditableTarget } from '@/lib/keyboard'
-
-import { type AchievementNotification } from '@cetus/shared/achievements'
+import { isGameKeyBlocked } from '@/lib/keyboard'
+import { forwardBaseGameResults } from '@/lib/games/core/notificationForwarder'
 import { submitScore } from '@/lib/services/scoreService'
 
 export interface TetrisInitResult {
@@ -32,7 +27,12 @@ export interface TetrisInitResult {
     restart: () => void
     getState: () => ReturnType<TetrisGame['getState']>
     endGame: () => Promise<void>
-    setPreferences: (ghost: boolean, glyphs: boolean) => void
+    setPreferences: (
+        ghost: boolean,
+        glyphs: boolean,
+        reducedMotion?: boolean
+    ) => void
+    setSound: (enabled: boolean) => void
 }
 
 export async function initTetrisGameFramework(
@@ -52,6 +52,12 @@ export async function initTetrisGameFramework(
         'next-canvas'
     ) as HTMLCanvasElement | null
     const nextCtx = nextCanvas?.getContext('2d') ?? null
+    const holdCanvas = document.getElementById(
+        'hold-canvas'
+    ) as HTMLCanvasElement | null
+    const holdCtx = holdCanvas?.getContext('2d') ?? null
+    const lineFeedback = document.getElementById('line-feedback')
+    const clearFlash = document.getElementById('clear-flash')
 
     const config: TetrisConfig = {
         ...DEFAULT_TETRIS_CONFIG,
@@ -63,139 +69,178 @@ export async function initTetrisGameFramework(
         '#tetris-container'
     )
 
-    // Initialize renderer with error handling
     const renderer = new TetrisRenderer(rendererConfig)
+
+    let game: TetrisGame | undefined
+    let removeForwarder: (() => void) | undefined
+    let cleanupKeyboardControls: (() => void) | undefined
+    let cleanupPointerControls: (() => void) | undefined
+    let cleanupUnloadWarning: (() => void) | undefined
+    let cleanupRenderLoop: (() => void) | undefined
+    let sound = true
+    let glyphs = false
+    let reducedMotion = false
+    let audio: AudioContext | undefined
+    let cleaned = false
+
+    const cleanup = (): void => {
+        if (cleaned) {
+            return
+        }
+        cleaned = true
+        cleanupRenderLoop?.()
+        cleanupPointerControls?.()
+        cleanupKeyboardControls?.()
+        cleanupUnloadWarning?.()
+        removeForwarder?.()
+        renderer.cleanup()
+        game?.destroy()
+        void audio?.close()
+        audio = undefined
+    }
+
     try {
         await renderer.initialize()
-    } catch (error) {
-        handleGameError(
-            error instanceof Error ? error : new Error(String(error)),
-            'TetrisGame'
-        )
-        try {
-            const app = renderer.getApp()
-            if (app?.canvas?.parentNode) {
-                app.canvas.parentNode.removeChild(app.canvas)
-            }
-            renderer.cleanup()
-        } catch (cleanupError) {
-            console.error('Error during renderer cleanup:', cleanupError)
-        }
-        return undefined
-    }
 
-    const canvas = renderer.getApp()?.canvas
-    if (canvas) {
-        canvas.tabIndex = 0
-        canvas.setAttribute('role', 'application')
-        canvas.setAttribute(
-            'aria-label',
-            'Tetris board, 10 by 20. Arrow keys to move and rotate, Space to hard drop, C to hold.'
-        )
-    }
-    const holdCanvas = document.getElementById(
-        'hold-canvas'
-    ) as HTMLCanvasElement | null
-    const holdCtx = holdCanvas?.getContext('2d') ?? null
-    let lastQueue: Piece[] | null = null
-    let lastHeld: Piece | null | undefined
-    let glyphs = false
-    const drawPreviews = (state: ReturnType<TetrisGame['getState']>) => {
-        if (nextCtx && nextCanvas && state.queue !== lastQueue) {
-            drawNextPiece(state.queue, nextCtx, nextCanvas, glyphs)
-            lastQueue = state.queue
+        const canvas = renderer.getApp()?.canvas
+        if (canvas) {
+            canvas.tabIndex = 0
+            canvas.setAttribute('role', 'application')
+            canvas.setAttribute(
+                'aria-label',
+                'Tetris board, 10 by 20. Arrow keys to move and rotate, Space to hard drop, C to hold.'
+            )
         }
-        if (holdCtx && holdCanvas && state.heldPiece !== lastHeld) {
-            drawNextPiece(state.heldPiece, holdCtx, holdCanvas, glyphs)
-            lastHeld = state.heldPiece
-        }
-    }
 
-    // Enhanced callbacks with UI updates
-    const enhancedCallbacks: BaseGameCallbacks = {
-        ...customCallbacks,
-        onStateChange: (state: BaseGameState) => {
-            const tetrisState = state as ReturnType<TetrisGame['getState']>
-            updateUI(tetrisState)
-            drawPreviews(tetrisState)
-            customCallbacks?.onStateChange?.(state)
-        },
-        onScoreUpdate: (score: number) => {
-            const scoreEl = document.getElementById('score')
-            if (scoreEl) {
-                scoreEl.textContent = String(score)
+        let lastQueue: Piece[] | null = null
+        let lastHeld: Piece | null | undefined
+        const drawPreviews = (state: TetrisState) => {
+            if (nextCtx && nextCanvas && state.queue !== lastQueue) {
+                drawNextPiece(state.queue, nextCtx, nextCanvas, glyphs)
+                lastQueue = state.queue
             }
-            customCallbacks?.onScoreUpdate?.(score)
-        },
-        onStart: () => {
-            const startBtn = document.getElementById(
-                'start-btn'
-            ) as HTMLButtonElement | null
-            const endBtn = document.getElementById(
-                'end-btn'
-            ) as HTMLButtonElement | null
-            if (startBtn) {
-                startBtn.style.display = 'none'
-            }
-            if (endBtn) {
-                endBtn.style.display = 'inline-flex'
-            }
-            const overlay = document.getElementById('game-over-overlay')
-            if (overlay) {
-                overlay.classList.add('hidden')
-            }
-            customCallbacks?.onStart?.()
-        },
-        onEnd: (finalScore: number, stats: BaseGameStats) => {
-            const tetrisStats = stats as TetrisStats
-            showGameOver(finalScore, tetrisStats)
-            customCallbacks?.onEnd?.(finalScore, stats)
-        },
-    }
-
-    // Create game instance
-    const game = new TetrisGame(config, enhancedCallbacks)
-
-    // Handle achievement notifications
-    const onGameEnd = (event: unknown) => {
-        const data = (event as { data: unknown }).data as {
-            newAchievements?: AchievementNotification[]
-            challengeUpdates?: ChallengeUpdates
-        }
-        if (data?.newAchievements && data.newAchievements.length > 0) {
-            if (
-                typeof window !== 'undefined' &&
-                typeof window.showAchievementAward === 'function'
-            ) {
-                window.showAchievementAward(data.newAchievements)
+            if (holdCtx && holdCanvas && state.heldPiece !== lastHeld) {
+                drawNextPiece(state.heldPiece, holdCtx, holdCanvas, glyphs)
+                lastHeld = state.heldPiece
             }
         }
-        if (data?.challengeUpdates?.completedChallenges?.length) {
-            if (
-                typeof window !== 'undefined' &&
-                typeof window.showChallengeComplete === 'function'
-            ) {
-                window.showChallengeComplete(data.challengeUpdates)
+
+        let lastLines = 0
+        const clearLineFeedback = () => {
+            if (lineFeedback) {
+                lineFeedback.textContent = ''
+                lineFeedback.classList.remove('amber')
+            }
+            clearFlash
+                ?.querySelectorAll<HTMLElement>('span')
+                .forEach(el => el.classList.remove('flash'))
+        }
+
+        const blip = () => {
+            if (!sound) {
+                return
+            }
+            try {
+                audio ??= new AudioContext()
+                void audio.resume().catch(() => {})
+                const oscillator = audio.createOscillator(),
+                    gain = audio.createGain()
+                oscillator.type = 'triangle'
+                oscillator.frequency.value = 540
+                gain.gain.setValueAtTime(0.035, audio.currentTime)
+                gain.gain.exponentialRampToValueAtTime(
+                    0.0001,
+                    audio.currentTime + 0.14
+                )
+                oscillator.connect(gain)
+                gain.connect(audio.destination)
+                oscillator.start()
+                oscillator.stop(audio.currentTime + 0.14)
+            } catch {
+                /* Audio may be unavailable in the browser. */
             }
         }
-    }
-    game.on('end', onGameEnd)
 
-    // Set up button handlers
-    const cleanupButtonHandlers = setupButtonHandlers(game)
+        // Enhanced callbacks keep board wiring (previews, line feedback,
+        // sound); React owns the HUD, sheets and controls (no chrome DOM
+        // writes here).
+        const enhancedCallbacks: BaseGameCallbacks = {
+            ...customCallbacks,
+            onStateChange: (state: BaseGameState) => {
+                const tetrisState = state as TetrisState
+                drawPreviews(tetrisState)
+                const count = tetrisState.lines - lastLines
+                if (count > 0 && lineFeedback) {
+                    lineFeedback.textContent = `${['', 'Single', 'Double', 'Triple', 'Tetris'][count]} +${(LINE_CLEAR_BASE_SCORE[count] ?? 0) * tetrisState.level}`
+                    lineFeedback.classList.toggle('amber', count === 4)
+                    lineFeedback.getAnimations().forEach(a => a.cancel())
+                    lineFeedback.animate(
+                        reducedMotion
+                            ? [{ opacity: 1 }, { opacity: 1 }]
+                            : [
+                                  {
+                                      opacity: 1,
+                                      transform: 'translate(-50%, 0)',
+                                  },
+                                  {
+                                      opacity: 0,
+                                      transform: 'translate(-50%, -60px)',
+                                  },
+                              ],
+                        { duration: 900 }
+                    )
+                    clearFlash
+                        ?.querySelectorAll<HTMLElement>('span')
+                        .forEach((el, row) => {
+                            el.classList.remove('flash')
+                            void el.offsetWidth
+                            if (
+                                !reducedMotion &&
+                                tetrisState.clearedRows.includes(row)
+                            ) {
+                                el.classList.add('flash')
+                            }
+                        })
+                }
+                lastLines = tetrisState.lines
+                customCallbacks?.onStateChange?.(state)
+            },
+            onScoreUpdate: (score: number) => {
+                if (score > 0) {
+                    blip()
+                }
+                customCallbacks?.onScoreUpdate?.(score)
+            },
+            onStart: () => {
+                lastLines = 0
+                clearLineFeedback()
+                customCallbacks?.onStart?.()
+            },
+            onEnd: (finalScore: number, stats) => {
+                customCallbacks?.onEnd?.(finalScore, stats)
+            },
+        }
 
-    // Set up keyboard controls
-    const cleanupKeyboardControls = setupKeyboardControls(game)
+        const createdGame = new TetrisGame(config, enhancedCallbacks)
+        game = createdGame
 
-    // Set up page unload warning
-    const cleanupUnloadWarning = setupUnloadWarning(game)
+        // One shared 'end' listener forwards structured results to the global
+        // toasts (the AppNotifications bridge).
+        removeForwarder = forwardBaseGameResults(createdGame)
 
-    // Set up framework-level render loop (single rAF path)
-    let renderLoopId: number | null = null
-    let lastFrame = 0
-    const startRenderLoop = () => {
-        if (renderLoopId !== null) {
-            return
+        // Board interaction: pointer/touch gestures, keyboard, unload guard.
+        cleanupPointerControls = setupPointerControls(createdGame, renderer)
+        cleanupKeyboardControls = setupKeyboardControls(createdGame)
+        cleanupUnloadWarning = setupUnloadWarning(createdGame)
+
+        // Framework-level render loop (single rAF path)
+        let renderLoopId: number | null = null
+        let lastFrame = 0
+        cleanupRenderLoop = () => {
+            if (renderLoopId !== null) {
+                cancelAnimationFrame(renderLoopId)
+                renderLoopId = null
+            }
         }
         const renderLoop = () => {
             const now = performance.now()
@@ -205,179 +250,167 @@ export async function initTetrisGameFramework(
             const dt = now - lastFrame
             lastFrame = now
             // Drive game logic from the single rAF loop (no dual-RAF).
-            game.update(dt)
-            const state = game.getState()
+            createdGame.update(dt)
+            const state = createdGame.getState()
             if (state.needsRedraw) {
                 renderer.render(state)
-                game.markRendered()
+                createdGame.markRendered()
             }
             renderLoopId = requestAnimationFrame(renderLoop)
         }
         renderLoopId = requestAnimationFrame(renderLoop)
-    }
-    startRenderLoop()
 
-    const cleanupRenderLoop = () => {
-        if (renderLoopId !== null) {
-            cancelAnimationFrame(renderLoopId)
-            renderLoopId = null
+        // Initial render + next piece preview
+        renderer.render(createdGame.getState())
+        drawPreviews(createdGame.getState())
+
+        return {
+            game: createdGame,
+            renderer,
+            cleanup,
+            restart: () => {
+                lastQueue = null
+                createdGame.reset()
+            },
+            getState: () => createdGame.getState(),
+            endGame: () => createdGame.end(),
+            setPreferences: (ghost, showGlyphs, motion = false) => {
+                glyphs = showGlyphs
+                reducedMotion = motion
+                renderer.setPreferences(ghost, glyphs)
+                renderer.render({
+                    ...createdGame.getState(),
+                    needsRedraw: true,
+                })
+                lastQueue = null
+                lastHeld = undefined
+                drawPreviews(createdGame.getState())
+            },
+            setSound: enabled => {
+                sound = enabled
+            },
         }
-    }
-
-    // Initial render + next piece preview
-    renderer.render(game.getState())
-    drawPreviews(game.getState())
-
-    return {
-        game,
-        renderer,
-        cleanup: () => {
-            cleanupRenderLoop()
-            cleanupButtonHandlers()
-            cleanupKeyboardControls()
-            cleanupUnloadWarning()
-            game.off('end', onGameEnd)
-            renderer.cleanup()
-            game.destroy()
-        },
-        restart: () => {
-            lastQueue = null
-            game.reset()
-        },
-        getState: () => game.getState(),
-        endGame: () => game.end(),
-        setPreferences: (ghost, showGlyphs) => {
-            glyphs = showGlyphs
-            renderer.setPreferences(ghost, glyphs)
-            renderer.render({ ...game.getState(), needsRedraw: true })
-            lastQueue = null
-            lastHeld = undefined
-            drawPreviews(game.getState())
-        },
+    } catch (error) {
+        handleGameError(
+            error instanceof Error ? error : new Error(String(error)),
+            'TetrisGame'
+        )
+        try {
+            cleanup()
+        } catch {
+            // Preserve the original initialization failure.
+        }
+        throw error
     }
 }
 
-function updateUI(state: ReturnType<TetrisGame['getState']>): void {
-    const setText = (id: string, value: string) => {
-        const el = document.getElementById(id)
-        if (el) {
-            el.textContent = value
+function setupPointerControls(
+    game: TetrisGame,
+    renderer: TetrisRenderer
+): () => void {
+    const canvas = renderer.getApp()?.canvas
+    if (!canvas) {
+        return () => {}
+    }
+
+    let touch:
+        | {
+              x: number
+              y: number
+              id: number
+              moved: boolean
+              columns: number
+          }
+        | undefined
+
+    const pointerDownHandler = (event: PointerEvent) => {
+        const state = game.getState()
+        if (!state.isActive || state.isPaused) {
+            return
+        }
+        canvas.focus()
+        canvas.setPointerCapture?.(event.pointerId)
+        touch = {
+            x: event.clientX,
+            y: event.clientY,
+            id: event.pointerId,
+            moved: false,
+            columns: 0,
         }
     }
 
-    setText('score', state.score.toString())
-    setText('level', state.level.toString())
-    setText('lines', state.lines.toString())
-    setText('pieces-count', state.stats.pieces.toString())
-    setText('singles-count', state.stats.singles.toString())
-    setText('doubles-count', state.stats.doubles.toString())
-    setText('triples-count', state.stats.triples.toString())
-    setText('tetrises-count', state.stats.tetrises.toString())
-}
-
-function showGameOver(finalScore: number, stats: TetrisStats): void {
-    const startBtn = document.getElementById(
-        'start-btn'
-    ) as HTMLButtonElement | null
-    const endBtn = document.getElementById(
-        'end-btn'
-    ) as HTMLButtonElement | null
-
-    if (startBtn) {
-        startBtn.style.display = 'inline-flex'
-        startBtn.textContent = 'Begin the dive'
-    }
-    if (endBtn) {
-        endBtn.style.display = 'none'
-    }
-
-    // Update overlay stats
-    const setText = (id: string, value: string) => {
-        const el = document.getElementById(id)
-        if (el) {
-            el.textContent = value
+    const pointerMoveHandler = (event: PointerEvent) => {
+        if (!touch || event.pointerId !== touch.id) {
+            return
+        }
+        const size = canvas.getBoundingClientRect().width / 10
+        const dx = event.clientX - touch.x
+        const dy = event.clientY - touch.y
+        touch.moved ||= Math.abs(dx) > 8 || Math.abs(dy) > 8
+        if (Math.abs(dx) >= Math.abs(dy)) {
+            const columns = Math.round(dx / size)
+            const steps = columns - touch.columns
+            for (let i = 0; i < Math.abs(steps); i++) {
+                if (steps > 0) {
+                    game.moveRight()
+                } else {
+                    game.moveLeft()
+                }
+            }
+            touch.columns = columns
         }
     }
 
-    setText('final-score', finalScore.toString())
-    setText('final-level', stats.level?.toString() || '1')
-    setText('final-lines', stats.lines?.toString() || '0')
-    setText('final-pieces', stats.pieces?.toString() || '0')
-    setText('final-tetrises', stats.tetrises?.toString() || '0')
-
-    // Show overlay
-    const overlay = document.getElementById('game-over-overlay')
-    if (overlay) {
-        overlay.classList.remove('hidden')
-    }
-}
-
-function setupButtonHandlers(game: TetrisGame): () => void {
-    const startBtn = document.getElementById('start-btn')
-    const endBtn = document.getElementById('end-btn')
-    const pauseBtn = document.getElementById('pause-btn')
-    const resetBtn = document.getElementById('reset-btn')
-    const restartBtn = document.getElementById('restart-btn')
-    const playAgainBtn = document.getElementById('play-again-btn')
-
-    const startHandler = () => game.start()
-    const endHandler = () => game.end()
-
-    const pauseHandler = () => {
-        if (game.getState().isPaused) {
-            game.resume()
-        } else {
-            game.pause()
+    const pointerUpHandler = (event: PointerEvent) => {
+        if (!touch || event.pointerId !== touch.id) {
+            return
         }
+        const dx = event.clientX - touch.x
+        const dy = event.clientY - touch.y
+        if (dy > 36 && dy > Math.abs(dx)) {
+            game.hardDrop()
+        } else if (!touch.moved && Math.abs(dx) <= 8 && Math.abs(dy) <= 8) {
+            game.rotate()
+        }
+        touch = undefined
     }
-    const resetHandler = () => {
-        game.reset()
-        game.start()
-    }
-    const restartHandler = resetHandler
-    const playAgainHandler = resetHandler
 
-    startBtn?.addEventListener('click', startHandler)
-    endBtn?.addEventListener('click', endHandler)
-    pauseBtn?.addEventListener('click', pauseHandler)
-    resetBtn?.addEventListener('click', resetHandler)
-    restartBtn?.addEventListener('click', restartHandler)
-    playAgainBtn?.addEventListener('click', playAgainHandler)
+    const pointerCancelHandler = () => {
+        touch = undefined
+    }
+
+    canvas.addEventListener('pointerdown', pointerDownHandler)
+    canvas.addEventListener('pointermove', pointerMoveHandler)
+    canvas.addEventListener('pointerup', pointerUpHandler)
+    canvas.addEventListener('pointercancel', pointerCancelHandler)
 
     return () => {
-        startBtn?.removeEventListener('click', startHandler)
-        endBtn?.removeEventListener('click', endHandler)
-        pauseBtn?.removeEventListener('click', pauseHandler)
-        resetBtn?.removeEventListener('click', resetHandler)
-        restartBtn?.removeEventListener('click', restartHandler)
-        playAgainBtn?.removeEventListener('click', playAgainHandler)
+        touch = undefined
+        canvas.removeEventListener('pointerdown', pointerDownHandler)
+        canvas.removeEventListener('pointermove', pointerMoveHandler)
+        canvas.removeEventListener('pointerup', pointerUpHandler)
+        canvas.removeEventListener('pointercancel', pointerCancelHandler)
     }
 }
 
 function setupKeyboardControls(game: TetrisGame): () => void {
     const keydownHandler = (e: KeyboardEvent) => {
-        if (e.defaultPrevented) {
+        // Any open dialog (sheet or reward), editable targets, control
+        // descendants and already-handled keys own the keyboard.
+        if (isGameKeyBlocked(e)) {
             return
         }
         const state = game.getState()
-        if (!state.gameStarted || state.isGameOver) {
+        if (!state.gameStarted || !state.isActive || state.isGameOver) {
             return
         }
-
-        if (
-            isEditableTarget(e.target) ||
-            e.target instanceof HTMLButtonElement ||
-            e.target instanceof HTMLAnchorElement
-        ) {
-            return
-        }
-        const dialog = document.querySelector<HTMLDialogElement>('dialog[open]')
-        if (dialog) {
-            return
-        }
-        if (e.key.toLowerCase() === 'p') {
+        if ((e.key === 'p' || e.key === 'P') && !e.repeat) {
             e.preventDefault()
-            game.pause()
+            if (state.isPaused) {
+                game.resume()
+            } else {
+                game.pause()
+            }
             return
         }
         const actions: Record<string, () => void> = {

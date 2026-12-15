@@ -29,9 +29,9 @@ export class GamePage {
 }
 
 export class TetrisPage extends GamePage {
-    // Field plate chrome: the intro sheet carries the title, the dive is
-    // gated behind #start-btn, and the header links home via "← Catalogue"
-    // instead of a Home nav link.
+    // Standard-shell route: the Start sheet carries the heading and gates
+    // the run behind #start-btn; sheets share one dialog and the GameBar
+    // wordmark links home.
     readonly gameTitle: Locator
     readonly fieldSheet: Locator
     readonly pausePanel: Locator
@@ -40,19 +40,28 @@ export class TetrisPage extends GamePage {
     readonly resumeButton: Locator
     readonly endGameButton: Locator
     readonly resetButton: Locator
-    readonly catalogueLink: Locator
 
     constructor(page: Page) {
         super(page)
-        this.gameTitle = page.locator('#intro-title')
-        this.fieldSheet = page.locator('#field-sheet')
-        this.pausePanel = page.locator('#pause-panel')
+        this.gameTitle = page.locator('.std-title')
+        this.fieldSheet = page.locator('dialog[data-game-sheet]')
+        this.pausePanel = page.locator(
+            'dialog[data-game-sheet][data-sheet="pause"]'
+        )
         this.startButton = page.locator('#start-btn')
         this.pauseButton = page.locator('#pause-btn')
-        this.resumeButton = page.locator('#resume-btn')
-        this.endGameButton = page.locator('#end-btn')
-        this.resetButton = page.locator('#reset-btn')
-        this.catalogueLink = page.getByRole('link', { name: '← Catalogue' })
+        this.resumeButton = page.getByRole('button', {
+            name: 'Resume',
+            exact: true,
+        })
+        this.endGameButton = page.getByRole('button', {
+            name: 'End Game',
+            exact: true,
+        })
+        this.resetButton = page.getByRole('button', {
+            name: 'Restart',
+            exact: true,
+        })
     }
 
     async goto() {
@@ -80,7 +89,7 @@ export class TetrisPage extends GamePage {
     }
 
     async navigateToHome() {
-        await this.catalogueLink.click()
+        await this.logo.click()
     }
 }
 

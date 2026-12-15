@@ -7,10 +7,9 @@ const NAV_TARGETS = GAMES.filter(g => g.isActive).map(g => ({
     id: g.id,
 }))
 
-// Remaining field-plate pages (tetris, 2048) swap the shared
-// GamePage chrome for a bespoke header whose home link is the
-// "← Catalogue" anchor (href="/#games").
-const FIELD_PLATE_GAMES = new Set(['tetris', '2048'])
+// Remaining field-plate page (2048) swaps the shared GamePage chrome for
+// a bespoke header whose home link is the "← Catalogue" anchor (href="/#games").
+const FIELD_PLATE_GAMES = new Set(['2048'])
 
 // Standard game shell routes render the GameBar: no "Home" nav link — the
 // CETUS wordmark is the way home (href="/"). Their mandatory Start sheet
@@ -22,6 +21,7 @@ const SHELL_GAMES = new Set([
     'circuit_hacker',
     'bubble_shooter',
     'bejeweled',
+    'tetris',
 ])
 
 // Games whose live run actually registers a beforeunload guard (verified
@@ -119,10 +119,9 @@ test.describe('Game catalog navigation', () => {
                 await page.locator('#start-btn').click()
                 await expect(page.locator('#field-sheet')).toBeHidden()
                 // Arm the narrow window: the live run's beforeunload guard
-                // (tetris/2048/bubble shooter register one) may be
-                // confirmed ONLY during this catalogue-link step. The URL
-                // only settles after the dialog is accepted, so the flag
-                // cannot reset too early.
+                // (2048 registers one) may be confirmed ONLY during this
+                // catalogue-link step. The URL only settles after the dialog
+                // is accepted, so the flag cannot reset too early.
                 expectingBeforeUnload = true
                 await page.getByRole('link', { name: '← Catalogue' }).click()
                 await expect(page).toHaveURL('/#games')

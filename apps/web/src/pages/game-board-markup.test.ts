@@ -100,7 +100,7 @@ const chromaticTideRouteMarkup = readFileSync(
     'utf-8'
 )
 
-const fieldPlateGames = ['tetris', '2048']
+const fieldPlateGames = ['2048']
 
 describe('Game board page markup', () => {
     it('keeps Reflex and Evader default boards visible before start', () => {
@@ -142,16 +142,28 @@ describe('Bubble Shooter standard-shell route and copy', () => {
     })
 })
 
-describe('Tetris island markup', () => {
-    it('keeps the plate body ids in the island and the route thin', () => {
-        // The plate body (title row, HUD, trays, board, clear feedback)
-        // moved into the island (HPA-393 Stage 4); the route keeps only
-        // AppLayout chrome, the retained field sheet and the style block.
+describe('Tetris standard-shell route and markup', () => {
+    it('is the thin standard-shell page with no legacy panels or fonts', () => {
         expect(tetrisRouteMarkup).toContain(
             "import TetrisScreen from '@/components/islands/games/TetrisScreen'"
         )
         expect(tetrisRouteMarkup).toContain('client:load')
         expect(tetrisRouteMarkup).not.toMatch(/<script[^>]*>/)
+        expect(tetrisRouteMarkup).toContain('rewardModal')
+        expect(tetrisRouteMarkup).toContain('GameBar')
+        expect(tetrisRouteMarkup).not.toContain('data-field-plate')
+        expect(tetrisRouteMarkup).not.toContain('#field-sheet')
+        expect(tetrisRouteMarkup).not.toContain('slot="notifications"')
+        expect(tetrisRouteMarkup).not.toContain('@font-face')
+        expect(tetrisRouteMarkup).not.toContain('intro-panel')
+    })
+
+    it('keeps the well, trays, feedback and Start level option in the island', () => {
+        expect(tetrisIslandMarkup).toContain('<StandardGameShell')
+        expect(tetrisIslandMarkup).toContain('boardId="tetris-board"')
+        expect(tetrisIslandMarkup).toContain(
+            'boardAspect={TETRIS_BOARD_ASPECT}'
+        )
         for (const id of [
             'tetris-container',
             'clear-flash',
@@ -161,16 +173,17 @@ describe('Tetris island markup', () => {
             'hold-btn',
             'hold-state',
             'pause-btn',
-            'score',
-            'lines',
-            'clear-streak',
-            'level',
-            'drop-rate',
-            'rate-fill',
-            'next-level',
         ]) {
             expect(tetrisIslandMarkup).toContain(`id="${id}"`)
         }
+        for (const id of ['score', 'lines', 'level', 'tetris-best']) {
+            expect(tetrisIslandMarkup).toContain(`id: '${id}'`)
+        }
+        expect(tetrisIslandMarkup).toContain('SegmentedOption')
+        expect(tetrisIslandMarkup).toContain('tetris-starting-level')
+        expect(tetrisIslandMarkup).toContain('CommissionSection')
+        expect(tetrisIslandMarkup).not.toContain('plate-width field-plate')
+        expect(tetrisIslandMarkup).not.toContain('data-sheet')
     })
 })
 
@@ -233,57 +246,6 @@ describe('Bejeweled standard-shell route and markup', () => {
         }
         expect(bejeweledIslandMarkup).not.toContain('cascade-pips')
         expect(bejeweledIslandMarkup).toContain('CommissionSection')
-    })
-})
-
-describe('Field plate style template (fix round 1)', () => {
-    // Fix round 1 of the T15 review: tetris ships an id-only sheet dialog
-    // (<dialog id="field-sheet">, no class), so every sheet coverage list
-    // must name BOTH `.field-sheet` and `#field-sheet`; and the sheet
-    // button legs must exclude the notifications astro-island subtree
-    // (AppNotifications renders inside the sheet dialog) so
-    // #challenge-continue does not inherit the plate button
-    // border/Field Mono/focus outline. Every wrapper stays :where() —
-    // all rules remain (0,0,1), identical to the pre-migration bare
-    // element selectors, so class rules keep winning on plate nodes.
-    for (const [game, markup] of [['tetris', tetrisRouteMarkup]] as const) {
-        it(`${game}: sheet coverage lists the id and button legs exclude the notification island`, () => {
-            // The class-only template is gone (its sheet leg matched
-            // nothing on tetris's id-only dialog).
-            expect(markup).not.toContain(':where(.plate-width, .field-sheet)')
-            expect(markup).not.toMatch(/:where\(\.field-sheet\)[\s,]/)
-            // Sheet coverage lists carry the id alongside the class.
-            expect(markup).toContain(':where(.field-sheet, #field-sheet)')
-            // Exactly six sheet button legs (font, border base, cursor,
-            // disabled, hover, focus-visible), each excluding the
-            // notifications astro-island subtree.
-            expect(
-                markup.match(
-                    /:where\(\.field-sheet, #field-sheet\)\s*button:where\(:not\(astro-island \*\)\)/g
-                )
-            ).toHaveLength(6)
-            // Plate-body button legs stay plain: the island body itself
-            // is an astro-island (TetrisScreen), so a blanket exclusion
-            // on the .plate-width leg would strip its base styles.
-            expect(
-                markup.match(/:where\(\.plate-width\) button/g)
-            ).toHaveLength(6)
-            expect(markup).not.toContain(
-                ':where(.plate-width) button:where(:not('
-            )
-        })
-    }
-
-    it('tetris covers h2, progress, and anchor rules for the id-only sheet', () => {
-        expect(tetrisRouteMarkup).toMatch(
-            /:where\(\.field-sheet, #field-sheet\) h2/
-        )
-        expect(tetrisRouteMarkup).toMatch(
-            /:where\(\.plate-width, \.field-sheet, #field-sheet\) progress/
-        )
-        expect(tetrisRouteMarkup).toMatch(
-            /:where\(\.plate-width, \.field-sheet, #field-sheet\) a\b/
-        )
     })
 })
 

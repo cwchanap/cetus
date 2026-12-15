@@ -131,7 +131,7 @@ test.describe('Authentication System', () => {
         for (const gamePage of gamePages) {
             await page.goto(gamePage)
 
-            if (gamePage === '/bubble-shooter') {
+            if (gamePage === '/bubble-shooter' || gamePage === '/tetris') {
                 // Standard-shell route: the Start sheet's Records view
                 // carries the guest sign-in prompt (the GameBar sits behind
                 // the modal sheet).
@@ -144,17 +144,6 @@ test.describe('Authentication System', () => {
                         name: 'Sign in to track your personal best',
                         exact: true,
                     })
-                    .click()
-            } else if (gamePage === '/tetris') {
-                // Field plate headers sit behind the intro sheet; sign in
-                // from the field log panel instead
-                await page
-                    .locator('#intro-panel')
-                    .getByRole('button', { name: 'Field log', exact: true })
-                    .click()
-                await page
-                    .locator('[data-panel="log"]')
-                    .getByRole('link', { name: /sign in/i })
                     .click()
             } else {
                 await page
@@ -196,8 +185,9 @@ test.describe('Authentication System', () => {
 
             // Login entry should be present (indicating user is not logged in)
             if (pagePath === '/tetris') {
-                // Field plate pages show signed-out state via the header
-                // account link
+                // Standard-shell GameBar carries the signed-out sign-in link
+                // behind the Start sheet (still visible in the layout while
+                // the modal sheet is open).
                 await expect(
                     page.getByRole('link', { name: 'Sign in', exact: true })
                 ).toBeVisible()
