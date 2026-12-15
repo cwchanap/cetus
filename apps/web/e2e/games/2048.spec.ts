@@ -532,6 +532,77 @@ test.describe('2048 standard shell', () => {
         })
     }
 
+    test('system reduced motion defaults board and rewards; toggling it off animates both', async ({
+        page,
+    }) => {
+        await page.emulateMedia({ reducedMotion: 'reduce' })
+        await page.route('**/api/scores', route =>
+            route.fulfill({
+                json: {
+                    success: true,
+                    newAchievements: [
+                        {
+                            id: 'tile_2048',
+                            name: 'Tile Master',
+                            description: 'Reach 2048',
+                            icon: '🏆',
+                            rarity: 'epic',
+                        },
+                    ],
+                },
+            })
+        )
+        await gotoReady(page)
+        const sheet = sheetFor(page)
+        await startRun(page)
+        const rendererReduced = () =>
+            page.evaluate(
+                () =>
+                    (
+                        window as unknown as {
+                            game2048: {
+                                renderer: { reducedMotion: boolean }
+                            }
+                        }
+                    ).game2048.renderer.reducedMotion
+            )
+        await expect.poll(rendererReduced).toBe(true)
+        await page.locator('#pause-btn').click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'pause')
+        const motionBtn = sheet.getByRole('button', { name: /Reduced motion/ })
+        await expect(motionBtn).toHaveAttribute('aria-pressed', 'true')
+        await motionBtn.click()
+        await expect(motionBtn).toHaveAttribute('aria-pressed', 'false')
+        await expect.poll(rendererReduced).toBe(false)
+        await sheet
+            .getByRole('button', { name: 'End Game', exact: true })
+            .click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'results')
+
+        const rewardDialog = page.locator('dialog[data-cetus-reward-dialog]')
+        await expect(rewardDialog).toBeVisible({ timeout: 15000 })
+        await expect(rewardDialog).not.toHaveAttribute(
+            'data-reduced-motion',
+            'true'
+        )
+        await expect(rewardDialog).not.toHaveClass(/reward-reduced-motion/)
+        await expect
+            .poll(() =>
+                rewardDialog.evaluate(
+                    el => el.getAnimations({ subtree: true }).length
+                )
+            )
+            .toBeGreaterThan(0)
+        await rewardDialog
+            .getByRole('button', { name: 'Continue', exact: true })
+            .click()
+        await expect(rewardDialog).not.toBeVisible({ timeout: 5000 })
+        await expect(sheet).toHaveAttribute('data-sheet', 'results')
+        expect(
+            await page.evaluate(() => localStorage.getItem('cetus_preferences'))
+        ).toBeNull()
+    })
+
     test('settings apply next dive and selected preferences survive restart', async ({
         page,
     }) => {

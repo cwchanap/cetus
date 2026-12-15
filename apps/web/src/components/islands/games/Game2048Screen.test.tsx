@@ -22,9 +22,9 @@ import { GameID } from '@cetus/shared/games'
 import type { Game2048InitResult } from '@/lib/games/2048/initFramework'
 import type { Game2048State } from '@cetus/games/2048/frameworkTypes'
 import {
-  getClientPreferences,
-  updateDisplayPreference,
-} from '@/lib/preferences'
+  getRewardReducedMotion,
+  setRewardReducedMotion,
+} from '@/lib/reducedMotion'
 import { installDialogStubs } from '@/test/dialog-stubs'
 
 // Mock pixi.js so the real Game2048Renderer can initialize under jsdom.
@@ -249,6 +249,44 @@ function moveLeft(): void {
   })
 }
 
+function installReducedMotionMedia(initial: boolean) {
+  const listeners = new Set<() => void>()
+  const media = {
+    matches: initial,
+    media: '(prefers-reduced-motion: reduce)',
+    onchange: null,
+    addEventListener: vi.fn((type: string, listener: () => void) => {
+      if (type === 'change') {
+        listeners.add(listener)
+      }
+    }),
+    removeEventListener: vi.fn((type: string, listener: () => void) => {
+      if (type === 'change') {
+        listeners.delete(listener)
+      }
+    }),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  }
+  const matchMedia = vi.fn(() => media)
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    writable: true,
+    value: matchMedia,
+  })
+  return {
+    media,
+    matchMedia,
+    setMatches(value: boolean) {
+      media.matches = value
+      for (const listener of [...listeners]) {
+        listener()
+      }
+    },
+  }
+}
+
 async function renderReady(signedIn = false) {
   const view = render(<Game2048Screen signedIn={signedIn} />)
   await waitFor(() => {
@@ -273,6 +311,8 @@ describe('Game2048Screen', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     localStorage.clear()
+    setRewardReducedMotion(null)
+    Reflect.deleteProperty(window, 'matchMedia')
     submitScoreMock.mockReset()
     submitScoreMock.mockResolvedValue({ success: true })
     recordsClient.getBestScore.mockReset()
@@ -320,6 +360,8 @@ describe('Game2048Screen', () => {
     vi.restoreAllMocks()
     restoreDialogStubs()
     localStorage.clear()
+    setRewardReducedMotion(null)
+    Reflect.deleteProperty(window, 'matchMedia')
     delete (window as Window & { game2048?: unknown }).game2048
     document.body.innerHTML = ''
   })
@@ -898,39 +940,119 @@ describe('Game2048Screen', () => {
     expect(document.getElementById('undo-btn')?.style.visibility).toBe('hidden')
   })
 
-  it('propagates the Pause Reduced motion toggle to the shared preference for rewards', async () => {
+  it('system-on toggle-off: board and rewards both animate, without site-wide persistence', async () => {
+    const media = installReducedMotionMedia(true)
     await renderStarted()
+    expect(getRewardReducedMotion()).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')
+    })
+    const motionBtn = screen.getByRole('button', { name: /Reduced motion/ })
+    expect(motionBtn).toHaveAttribute('aria-pressed', 'true')
+    const setReducedSpy = vi.spyOn(handle().renderer, 'setReducedMotion')
+    fireEvent.click(motionBtn)
+    await waitFor(() => {
+      expect(motionBtn).toHaveAttribute('aria-pressed', 'false')
+    })
+    await waitFor(() => {
+      expect(setReducedSpy).toHaveBeenLastCalledWith(false)
+    })
+    expect(getRewardReducedMotion()).toBe(false)
+    expect(localStorage.getItem('cetus_preferences')).toBeNull()
+    // Explicit toggle wins over later system changes for this mount.
+    act(() => {
+      media.setMatches(false)
+      media.setMatches(true)
+    })
+    expect(motionBtn).toHaveAttribute('aria-pressed', 'false')
+    expect(getRewardReducedMotion()).toBe(false)
+  })
+
+  it('system-off toggle-on: board and rewards both reduced, without site-wide persistence', async () => {
+    installReducedMotionMedia(false)
+    await renderStarted()
+    expect(getRewardReducedMotion()).toBe(false)
     fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')
     })
     const motionBtn = screen.getByRole('button', { name: /Reduced motion/ })
     expect(motionBtn).toHaveAttribute('aria-pressed', 'false')
-    const listener = vi.fn()
-    window.addEventListener('preferences-updated', listener)
+    const setReducedSpy = vi.spyOn(handle().renderer, 'setReducedMotion')
     fireEvent.click(motionBtn)
     await waitFor(() => {
       expect(motionBtn).toHaveAttribute('aria-pressed', 'true')
     })
-    expect(listener).toHaveBeenCalled()
-    expect(getClientPreferences().display.reducedMotion).toBe(true)
-    const event = listener.mock.calls[0][0] as CustomEvent<{
-      display: { reducedMotion: boolean }
-    }>
-    expect(event.detail.display.reducedMotion).toBe(true)
-    window.removeEventListener('preferences-updated', listener)
+    await waitFor(() => {
+      expect(setReducedSpy).toHaveBeenLastCalledWith(true)
+    })
+    expect(getRewardReducedMotion()).toBe(true)
+    expect(localStorage.getItem('cetus_preferences')).toBeNull()
   })
 
-  it('syncs the Pause Reduced motion toggle from the shared preference on mount', async () => {
-    updateDisplayPreference('reducedMotion', true)
+  it('live system changes before an explicit toggle sync board, rewards and toggle UI', async () => {
+    const media = installReducedMotionMedia(false)
     await renderStarted()
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')
+    })
+    const motionBtn = screen.getByRole('button', { name: /Reduced motion/ })
+    const setReducedSpy = vi.spyOn(handle().renderer, 'setReducedMotion')
+    expect(motionBtn).toHaveAttribute('aria-pressed', 'false')
+    expect(getRewardReducedMotion()).toBe(false)
+
+    act(() => {
+      media.setMatches(true)
+    })
+    await waitFor(() => {
+      expect(motionBtn).toHaveAttribute('aria-pressed', 'true')
+      expect(getRewardReducedMotion()).toBe(true)
+      expect(setReducedSpy).toHaveBeenLastCalledWith(true)
+    })
+
+    act(() => {
+      media.setMatches(false)
+    })
+    await waitFor(() => {
+      expect(motionBtn).toHaveAttribute('aria-pressed', 'false')
+      expect(getRewardReducedMotion()).toBe(false)
+      expect(setReducedSpy).toHaveBeenLastCalledWith(false)
+    })
+  })
+
+  it('remount does not resurrect a stale site-wide reduced-motion choice', async () => {
+    installReducedMotionMedia(false)
+    const first = await renderStarted()
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Reduced motion/ }))
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: /Reduced motion/ })
+      ).toHaveAttribute('aria-pressed', 'true')
+    })
+    expect(getRewardReducedMotion()).toBe(true)
+    expect(localStorage.getItem('cetus_preferences')).toBeNull()
+    first.unmount()
+    expect(getRewardReducedMotion()).toBeNull()
+
+    const second = await renderStarted()
+    await waitFor(() => {
+      expect(getRewardReducedMotion()).toBe(false)
+    })
     fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')
     })
     expect(
       screen.getByRole('button', { name: /Reduced motion/ })
-    ).toHaveAttribute('aria-pressed', 'true')
+    ).toHaveAttribute('aria-pressed', 'false')
+    expect(localStorage.getItem('cetus_preferences')).toBeNull()
+    second.unmount()
   })
 
   it('replay while a move animation is pending cancels it and renders the empty reset state', async () => {

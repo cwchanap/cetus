@@ -9,6 +9,7 @@ import {
 import type { ChallengeUpdatesPayload } from '@cetus/shared/api-dto'
 import { installDialogStubs } from '@/test/dialog-stubs'
 import { updateDisplayPreference } from '@/lib/preferences'
+import { setRewardReducedMotion } from '@/lib/reducedMotion'
 import { AppNotifications } from './AppNotifications'
 
 const achievement = (
@@ -41,10 +42,12 @@ const challengeUpdate = (
 
 beforeEach(() => {
   localStorage.clear()
+  setRewardReducedMotion(null)
   vi.useFakeTimers()
 })
 
 afterEach(() => {
+  setRewardReducedMotion(null)
   vi.useRealTimers()
 })
 
@@ -497,10 +500,10 @@ describe('AppNotifications modal reward presentation', () => {
     expect(document.querySelector('div#achievement-award-overlay')).toBeNull()
   })
 
-  it('uses static reduced-motion rewards after the shared preference is enabled', async () => {
+  it('uses static reduced-motion rewards after a route scopes reduced motion', async () => {
     render(<AppNotifications modal />)
     act(() => {
-      updateDisplayPreference('reducedMotion', true)
+      setRewardReducedMotion(true)
     })
     act(() => {
       bridge()([achievement()])
@@ -542,7 +545,7 @@ describe('AppNotifications modal reward presentation', () => {
   it('applies the static reduced-motion class to legacy overlays too', () => {
     render(<AppNotifications />)
     act(() => {
-      updateDisplayPreference('reducedMotion', true)
+      setRewardReducedMotion(true)
     })
     act(() => {
       window.showAchievementAward!([achievement()])
@@ -553,6 +556,32 @@ describe('AppNotifications modal reward presentation', () => {
     expect(
       document.getElementById('achievement-award-overlay')
     ).toHaveAttribute('data-reduced-motion', 'true')
+  })
+
+  it('keeps baseline rewards for site-wide preferences without a route-scoped value', () => {
+    updateDisplayPreference('reducedMotion', true)
+    render(<AppNotifications modal />)
+    act(() => {
+      bridge()([achievement()])
+    })
+    const dialog = rewardDialog()
+    expect(dialog).not.toHaveAttribute('data-reduced-motion')
+    expect(dialog).not.toHaveClass('reward-reduced-motion')
+  })
+
+  it('returns to baseline rewards when a route clears its scoped value', () => {
+    render(<AppNotifications modal />)
+    act(() => {
+      setRewardReducedMotion(true)
+    })
+    act(() => {
+      setRewardReducedMotion(null)
+    })
+    act(() => {
+      bridge()([achievement()])
+    })
+    expect(rewardDialog()).not.toHaveAttribute('data-reduced-motion')
+    expect(rewardDialog()).not.toHaveClass('reward-reduced-motion')
   })
 
   it('modal challenge presentation carries the challenge-complete-overlay id', () => {
