@@ -12,7 +12,10 @@ import { cn } from '@cetus/ui'
 // through the barrel would attach that CSS to every barrel consumer.
 import { AchievementAwardCard } from '@cetus/ui/components/achievement-award'
 import { ChallengeCompleteCard } from '@cetus/ui/components/challenge-complete'
-import { onPreferencesChanged, prefersReducedMotion } from '@/lib/preferences'
+import {
+  getRewardReducedMotion,
+  onRewardReducedMotionChange,
+} from '@/lib/reducedMotion'
 import './AppNotifications.css'
 
 /**
@@ -58,25 +61,13 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
   const rewardDialogRef = useRef<HTMLDialogElement | null>(null)
   const rewardContainerRef = useRef<HTMLDivElement | null>(null)
 
-  // Shared reduced-motion preference (settings/localStorage + system media
-  // query + game Pause toggles that write updateDisplayPreference). Rewards
-  // stay static when enabled: no entrance/exit ramp or card animations.
+  // Route-scoped reduced motion announced by the mounted game island (2048
+  // forwards its effective in-mount value; other routes keep baseline).
+  // Rewards stay static while the scoped value is true.
   useEffect(() => {
-    const sync = () => setReducedMotion(prefersReducedMotion())
-    sync()
-    const offPreferences = onPreferencesChanged(sync)
-    let media: MediaQueryList | null = null
-    if (
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function'
-    ) {
-      media = window.matchMedia('(prefers-reduced-motion: reduce)')
-      media.addEventListener?.('change', sync)
-    }
-    return () => {
-      offPreferences()
-      media?.removeEventListener?.('change', sync)
-    }
+    const sync = (value: boolean | null) => setReducedMotion(value === true)
+    sync(getRewardReducedMotion())
+    return onRewardReducedMotionChange(sync)
   }, [])
 
   useEffect(() => {

@@ -48,10 +48,7 @@ import {
 } from '@/components/games/standard/useVisitHistory'
 import type { Game2048Decision } from '@/lib/games/2048/decision'
 import type { Game2048InitResult } from '@/lib/games/2048/initFramework'
-import {
-  prefersReducedMotion,
-  updateDisplayPreference,
-} from '@/lib/preferences'
+import { setRewardReducedMotion } from '@/lib/reducedMotion'
 
 const useIsomorphicLayoutEffect =
   typeof window !== 'undefined' ? useLayoutEffect : useEffect
@@ -432,17 +429,44 @@ export default function Game2048Screen({ signedIn }: { signedIn: boolean }) {
     initRef.current?.game.setUndos(Number(undos))
   }, [session, undos])
 
+  // Effective reduced motion: before an explicit in-mount toggle, follow the
+  // live system media query (with listener); once toggled, the explicit value
+  // wins for this mount. Never writes site-wide preferences.
+  const explicitReducedMotionRef = useRef(false)
   useEffect(() => {
-    if (typeof window !== 'undefined' && prefersReducedMotion()) {
-      setReducedMotion(true)
+    if (typeof window === 'undefined') {
+      return
+    }
+    const media =
+      typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-reduced-motion: reduce)')
+        : null
+    const syncSystem = () => {
+      if (!explicitReducedMotionRef.current) {
+        setReducedMotion(media?.matches ?? false)
+      }
+    }
+    syncSystem()
+    media?.addEventListener('change', syncSystem)
+    return () => {
+      media?.removeEventListener('change', syncSystem)
     }
   }, [])
 
-  // Reduced motion is also the shared display preference: persist it so
-  // shared rewards (AppNotifications) honor the in-game Pause toggle too.
+  useEffect(() => {
+    setRewardReducedMotion(reducedMotion)
+  }, [reducedMotion])
+
+  useEffect(
+    () => () => {
+      setRewardReducedMotion(null)
+    },
+    []
+  )
+
   const handleReducedMotionChange = (enabled: boolean) => {
+    explicitReducedMotionRef.current = true
     setReducedMotion(enabled)
-    updateDisplayPreference('reducedMotion', enabled)
   }
 
   // A foreign dialog (the modal reward) owns the top layer while visible;
