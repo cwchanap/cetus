@@ -13,18 +13,25 @@ import {
     type SoundSettings,
 } from '@cetus/shared/preferences'
 
+function clonePreferences(prefs: ClientPreferences): ClientPreferences {
+    return {
+        sound: { ...prefs.sound },
+        display: { ...prefs.display },
+    }
+}
+
 /**
  * Get client preferences from localStorage
  */
 export function getClientPreferences(): ClientPreferences {
     if (typeof window === 'undefined') {
-        return DEFAULT_CLIENT_PREFERENCES
+        return clonePreferences(DEFAULT_CLIENT_PREFERENCES)
     }
 
     try {
         const stored = localStorage.getItem(PREFERENCES_STORAGE_KEY)
         if (!stored) {
-            return DEFAULT_CLIENT_PREFERENCES
+            return clonePreferences(DEFAULT_CLIENT_PREFERENCES)
         }
 
         const parsed = JSON.parse(stored)
@@ -45,7 +52,7 @@ export function getClientPreferences(): ClientPreferences {
 
         if (!isValid) {
             console.warn('Invalid preferences format, using defaults')
-            return DEFAULT_CLIENT_PREFERENCES
+            return clonePreferences(DEFAULT_CLIENT_PREFERENCES)
         }
 
         // Get sound section or use defaults
@@ -96,7 +103,7 @@ export function getClientPreferences(): ClientPreferences {
         }
     } catch (error) {
         console.error('Failed to load preferences:', error)
-        return DEFAULT_CLIENT_PREFERENCES
+        return clonePreferences(DEFAULT_CLIENT_PREFERENCES)
     }
 }
 
@@ -186,7 +193,10 @@ export function prefersReducedMotion(): boolean {
         return true
     }
 
-    // Fall back to system preference
+    // Fall back to system preference (jsdom/SSR environments may lack it)
+    if (typeof window.matchMedia !== 'function') {
+        return false
+    }
     return window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 

@@ -8,6 +8,7 @@ import {
 } from '@cetus/shared/achievements'
 import type { ChallengeUpdatesPayload } from '@cetus/shared/api-dto'
 import { installDialogStubs } from '@/test/dialog-stubs'
+import { updateDisplayPreference } from '@/lib/preferences'
 import { AppNotifications } from './AppNotifications'
 
 const achievement = (
@@ -39,6 +40,7 @@ const challengeUpdate = (
 })
 
 beforeEach(() => {
+  localStorage.clear()
   vi.useFakeTimers()
 })
 
@@ -493,6 +495,64 @@ describe('AppNotifications modal reward presentation', () => {
     expect(document.getElementById('achievement-award-backdrop')).not.toBeNull()
     expect(document.getElementById('challenge-complete-overlay')).toBeNull()
     expect(document.querySelector('div#achievement-award-overlay')).toBeNull()
+  })
+
+  it('uses static reduced-motion rewards after the shared preference is enabled', async () => {
+    render(<AppNotifications modal />)
+    act(() => {
+      updateDisplayPreference('reducedMotion', true)
+    })
+    act(() => {
+      bridge()([achievement()])
+    })
+
+    const dialog = rewardDialog()
+    expect(dialog).toHaveAttribute('data-reduced-motion', 'true')
+    expect(dialog).toHaveClass('reward-reduced-motion')
+    const container = dialog.querySelector<HTMLElement>(
+      '#achievement-award-container'
+    )
+    expect(container).not.toHaveClass('transition-all')
+    expect(container).not.toHaveClass('scale-75')
+    // Only the auto-dismiss timer remains: no entrance/exit ramps.
+    expect(vi.getTimerCount()).toBe(1)
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    })
+    await advance(0)
+    expect(dialog.open).toBe(false)
+
+    act(() => {
+      window.showChallengeComplete?.(challengeUpdate())
+    })
+    expect(rewardDialog()).toHaveAttribute('data-reduced-motion', 'true')
+    expect(rewardDialog()).toHaveClass('reward-reduced-motion')
+    expect(
+      rewardDialog().querySelector('#challenge-complete-card')
+    ).not.toBeNull()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    })
+    await advance(0)
+    expect(rewardDialog().open).toBe(false)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('applies the static reduced-motion class to legacy overlays too', () => {
+    render(<AppNotifications />)
+    act(() => {
+      updateDisplayPreference('reducedMotion', true)
+    })
+    act(() => {
+      window.showAchievementAward!([achievement()])
+    })
+    expect(document.getElementById('achievement-award-overlay')).toHaveClass(
+      'reward-reduced-motion'
+    )
+    expect(
+      document.getElementById('achievement-award-overlay')
+    ).toHaveAttribute('data-reduced-motion', 'true')
   })
 
   it('modal challenge presentation carries the challenge-complete-overlay id', () => {

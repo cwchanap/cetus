@@ -134,6 +134,13 @@ describe('getClientPreferences', () => {
             DEFAULT_CLIENT_PREFERENCES.display.reducedMotion
         )
     })
+
+    it('does not mutate the defaults when updating empty storage', () => {
+        updateDisplayPreference('reducedMotion', true)
+        expect(DEFAULT_CLIENT_PREFERENCES.display.reducedMotion).toBe(false)
+        localStorageMock.clear()
+        expect(getClientPreferences().display.reducedMotion).toBe(false)
+    })
 })
 
 describe('saveClientPreferences', () => {

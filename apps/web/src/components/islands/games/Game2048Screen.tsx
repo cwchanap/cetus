@@ -48,6 +48,10 @@ import {
 } from '@/components/games/standard/useVisitHistory'
 import type { Game2048Decision } from '@/lib/games/2048/decision'
 import type { Game2048InitResult } from '@/lib/games/2048/initFramework'
+import {
+  prefersReducedMotion,
+  updateDisplayPreference,
+} from '@/lib/preferences'
 
 const useIsomorphicLayoutEffect =
   typeof window !== 'undefined' ? useLayoutEffect : useEffect
@@ -429,14 +433,17 @@ export default function Game2048Screen({ signedIn }: { signedIn: boolean }) {
   }, [session, undos])
 
   useEffect(() => {
-    if (
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    ) {
+    if (typeof window !== 'undefined' && prefersReducedMotion()) {
       setReducedMotion(true)
     }
   }, [])
+
+  // Reduced motion is also the shared display preference: persist it so
+  // shared rewards (AppNotifications) honor the in-game Pause toggle too.
+  const handleReducedMotionChange = (enabled: boolean) => {
+    setReducedMotion(enabled)
+    updateDisplayPreference('reducedMotion', enabled)
+  }
 
   // A foreign dialog (the modal reward) owns the top layer while visible;
   // pause a live run so input cannot resolve behind it.
@@ -519,6 +526,16 @@ export default function Game2048Screen({ signedIn }: { signedIn: boolean }) {
     heading?.focus({ preventScroll: true })
   }, [decision, decisionRevision])
 
+  const resetCurrentRun = () => {
+    const current = initRef.current
+    if (current) {
+      // Resets cancel any in-flight move animation and render the reset
+      // board synchronously before the Start sheet shows.
+      current.reset()
+    } else {
+      actions.reset()
+    }
+  }
   const handleStart = () => {
     if (startAcceptedRef.current) {
       return
@@ -526,11 +543,11 @@ export default function Game2048Screen({ signedIn }: { signedIn: boolean }) {
     captureBaseline()
     try {
       initRef.current?.game.setUndos(Number(undos))
-      actions.reset()
+      resetCurrentRun()
       actions.start()
     } catch {
       try {
-        actions.reset()
+        resetCurrentRun()
       } catch {
         // Best-effort only — the next attempt leads with reset.
       }
@@ -555,7 +572,7 @@ export default function Game2048Screen({ signedIn }: { signedIn: boolean }) {
     setStartError(false)
     trackPendingSave()
     initRef.current?.game.setUndos(Number(undos))
-    actions.reset()
+    resetCurrentRun()
     send({ type: 'playAgain' })
   }
   const finishRun = () => {
@@ -688,7 +705,7 @@ export default function Game2048Screen({ signedIn }: { signedIn: boolean }) {
                     id="motion-btn"
                     label="Reduced motion"
                     pressed={reducedMotion}
-                    onChange={setReducedMotion}
+                    onChange={handleReducedMotionChange}
                   />
                 </div>
               </div>
