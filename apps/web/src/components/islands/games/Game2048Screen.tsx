@@ -441,15 +441,34 @@ export default function Game2048Screen({ signedIn }: { signedIn: boolean }) {
       typeof window.matchMedia === 'function'
         ? window.matchMedia('(prefers-reduced-motion: reduce)')
         : null
+    const supportsEventListener =
+      typeof media?.addEventListener === 'function' &&
+      typeof media.removeEventListener === 'function'
+    const supportsLegacyListener =
+      typeof media?.addListener === 'function' &&
+      typeof media.removeListener === 'function'
     const syncSystem = () => {
       if (!explicitReducedMotionRef.current) {
         setReducedMotion(media?.matches ?? false)
       }
     }
     syncSystem()
-    media?.addEventListener('change', syncSystem)
+    if (media) {
+      if (supportsEventListener) {
+        media.addEventListener('change', syncSystem)
+      } else if (supportsLegacyListener) {
+        media.addListener(syncSystem)
+      }
+    }
     return () => {
-      media?.removeEventListener('change', syncSystem)
+      if (!media) {
+        return
+      }
+      if (supportsEventListener) {
+        media.removeEventListener('change', syncSystem)
+      } else if (supportsLegacyListener) {
+        media.removeListener(syncSystem)
+      }
     }
   }, [])
 

@@ -558,6 +558,78 @@ describe('AppNotifications modal reward presentation', () => {
     ).toHaveAttribute('data-reduced-motion', 'true')
   })
 
+  it('keeps an open static reward visible when reduced motion flips both directions', async () => {
+    render(<AppNotifications modal />)
+    act(() => {
+      setRewardReducedMotion(true)
+    })
+    act(() => {
+      bridge()([achievement()])
+    })
+    const dialog = rewardDialog()
+    const container = () =>
+      dialog.querySelector<HTMLElement>('#achievement-award-container')!
+    expect(container()).not.toHaveClass('opacity-0')
+    expect(container()).not.toHaveClass('scale-75')
+
+    act(() => {
+      setRewardReducedMotion(false)
+    })
+    expect(dialog.open).toBe(true)
+    expect(container()).not.toHaveClass('opacity-0')
+    expect(container()).not.toHaveClass('scale-75')
+    expect(container().style.opacity).not.toBe('0')
+    expect(container().style.transform).not.toContain('scale(0.75)')
+    expect(container()).toContainElement(
+      screen.getByRole('button', { name: 'Continue' })
+    )
+
+    act(() => {
+      setRewardReducedMotion(true)
+    })
+    expect(dialog.open).toBe(true)
+    expect(container()).not.toHaveClass('opacity-0')
+    expect(container()).not.toHaveClass('scale-75')
+    expect(container()).toContainElement(
+      screen.getByRole('button', { name: 'Continue' })
+    )
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    })
+    await advance(0)
+    expect(dialog.open).toBe(false)
+  })
+
+  it('keeps an open animated reward visible when reduced motion turns on then off', async () => {
+    render(<AppNotifications modal />)
+    act(() => {
+      bridge()([achievement()])
+    })
+    const dialog = rewardDialog()
+    const container = () =>
+      dialog.querySelector<HTMLElement>('#achievement-award-container')!
+    await advance(16)
+    expect(container().style.opacity).toBe('1')
+
+    act(() => {
+      setRewardReducedMotion(true)
+    })
+    expect(dialog.open).toBe(true)
+    expect(container().style.opacity).toBe('1')
+    expect(container()).not.toHaveClass('opacity-0')
+
+    act(() => {
+      setRewardReducedMotion(false)
+    })
+    expect(dialog.open).toBe(true)
+    expect(container().style.opacity).toBe('1')
+    expect(container()).not.toHaveClass('opacity-0')
+    expect(container()).not.toHaveClass('scale-75')
+    expect(container()).toContainElement(
+      screen.getByRole('button', { name: 'Continue' })
+    )
+  })
+
   it('keeps baseline rewards for site-wide preferences without a route-scoped value', () => {
     updateDisplayPreference('reducedMotion', true)
     render(<AppNotifications modal />)

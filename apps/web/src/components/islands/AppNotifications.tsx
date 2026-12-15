@@ -58,6 +58,7 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
   const [modalReward, setModalReward] = useState<ModalReward | null>(null)
   const [reducedMotion, setReducedMotion] = useState(false)
   const reducedMotionRef = useRef(reducedMotion)
+  const enteredModalRewardRef = useRef<ModalReward | null>(null)
   const rewardDialogRef = useRef<HTMLDialogElement | null>(null)
   const rewardContainerRef = useRef<HTMLDivElement | null>(null)
 
@@ -283,6 +284,9 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
     }
     const container = rewardContainerRef.current
     const skipMotion = reducedMotionRef.current
+    // Once this card's presentation lifecycle starts, later effective
+    // reduced-motion flips must never re-apply the hidden entrance classes.
+    enteredModalRewardRef.current = modalReward
 
     let cancelled = false
     let autoDismissTimer: number | undefined
@@ -716,6 +720,8 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
       ? modalReward.achievement.name
       : modalReward.view.challenge.name
     : undefined
+  const modalCardEntered =
+    modalReward !== null && enteredModalRewardRef.current === modalReward
 
   // Window bridge: take over from the AppLayout inline stubs, replay any
   // calls that arrived before hydration (the backlog the stubs fill), and
@@ -852,8 +858,10 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
                 id="achievement-award-container"
                 className={cn(
                   'relative mx-4 pointer-events-auto flex flex-col items-center justify-center',
+                  !reducedMotion && 'transition-all duration-700 ease-out',
                   !reducedMotion &&
-                    'transform scale-75 opacity-0 transition-all duration-700 ease-out'
+                    !modalCardEntered &&
+                    'transform scale-75 opacity-0'
                 )}
               >
                 <AchievementAwardCard

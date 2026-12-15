@@ -1022,6 +1022,75 @@ describe('Game2048Screen', () => {
     })
   })
 
+  it('supports older matchMedia addListener/removeListener implementations', async () => {
+    const listeners = new Set<() => void>()
+    const media = {
+      matches: true,
+      media: '(prefers-reduced-motion: reduce)',
+      onchange: null,
+      addListener: vi.fn((listener: () => void) => {
+        listeners.add(listener)
+      }),
+      removeListener: vi.fn((listener: () => void) => {
+        listeners.delete(listener)
+      }),
+    }
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(() => media),
+    })
+    const view = await renderStarted()
+    expect(getRewardReducedMotion()).toBe(true)
+    act(() => {
+      media.matches = false
+      for (const listener of [...listeners]) {
+        listener()
+      }
+    })
+    await waitFor(() => {
+      expect(getRewardReducedMotion()).toBe(false)
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')
+    })
+    expect(
+      screen.getByRole('button', { name: /Reduced motion/ })
+    ).toHaveAttribute('aria-pressed', 'false')
+    view.unmount()
+    expect(media.removeListener).toHaveBeenCalled()
+    expect(listeners.size).toBe(0)
+  })
+
+  it('mounts when matchMedia lacks listener methods', async () => {
+    const media = {
+      matches: true,
+      media: '(prefers-reduced-motion: reduce)',
+      onchange: null,
+    }
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(() => media),
+    })
+    const view = await renderStarted()
+    expect(getRewardReducedMotion()).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')
+    })
+    const motionBtn = screen.getByRole('button', { name: /Reduced motion/ })
+    expect(motionBtn).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(motionBtn)
+    await waitFor(() => {
+      expect(motionBtn).toHaveAttribute('aria-pressed', 'false')
+    })
+    expect(getRewardReducedMotion()).toBe(false)
+    view.unmount()
+    expect(getRewardReducedMotion()).toBeNull()
+  })
+
   it('remount does not resurrect a stale site-wide reduced-motion choice', async () => {
     installReducedMotionMedia(false)
     const first = await renderStarted()

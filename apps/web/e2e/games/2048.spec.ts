@@ -603,6 +603,76 @@ test.describe('2048 standard shell', () => {
         ).toBeNull()
     })
 
+    test('live system reduced-motion change keeps an open reward visible in both directions', async ({
+        page,
+    }) => {
+        await page.emulateMedia({ reducedMotion: 'reduce' })
+        await page.route('**/api/scores', route =>
+            route.fulfill({
+                json: {
+                    success: true,
+                    newAchievements: [
+                        {
+                            id: 'tile_2048',
+                            name: 'Tile Master',
+                            description: 'Reach 2048',
+                            icon: '🏆',
+                            rarity: 'epic',
+                        },
+                    ],
+                },
+            })
+        )
+        await gotoReady(page)
+        const sheet = sheetFor(page)
+        await startRun(page)
+        await page.locator('#pause-btn').click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'pause')
+        await sheet
+            .getByRole('button', { name: 'End Game', exact: true })
+            .click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'results')
+        const rewardDialog = page.locator('dialog[data-cetus-reward-dialog]')
+        await expect(rewardDialog).toBeVisible({ timeout: 15000 })
+        await expect(rewardDialog).toHaveAttribute(
+            'data-reduced-motion',
+            'true'
+        )
+        const container = rewardDialog.locator('#achievement-award-container')
+        await expect(container).toBeVisible()
+        await expect(container).toHaveCSS('opacity', '1')
+        await expect(
+            rewardDialog.getByRole('button', { name: 'Continue', exact: true })
+        ).toBeVisible()
+
+        // System off while the reward is open: card must stay visible.
+        await page.emulateMedia({ reducedMotion: 'no-preference' })
+        await expect(rewardDialog).not.toHaveAttribute(
+            'data-reduced-motion',
+            'true'
+        )
+        await expect(rewardDialog).toBeVisible()
+        await expect(container).toBeVisible()
+        await expect(container).toHaveCSS('opacity', '1')
+        await expect(
+            rewardDialog.getByRole('button', { name: 'Continue', exact: true })
+        ).toBeVisible()
+
+        // System back on while still open: stays visible and static.
+        await page.emulateMedia({ reducedMotion: 'reduce' })
+        await expect(rewardDialog).toHaveAttribute(
+            'data-reduced-motion',
+            'true'
+        )
+        await expect(container).toBeVisible()
+        await expect(container).toHaveCSS('opacity', '1')
+        await rewardDialog
+            .getByRole('button', { name: 'Continue', exact: true })
+            .click()
+        await expect(rewardDialog).not.toBeVisible()
+        await expect(sheet).toHaveAttribute('data-sheet', 'results')
+    })
+
     test('settings apply next dive and selected preferences survive restart', async ({
         page,
     }) => {
