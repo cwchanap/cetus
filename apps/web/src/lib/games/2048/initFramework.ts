@@ -75,6 +75,17 @@ export async function init2048GameFramework(
     let cleanupUnloadWarning: (() => void) | undefined
     let audio: AudioContext | undefined
     let cleaned = false
+    // Animation queue state lives before cleanup so teardown can invalidate
+    // the generation and clear a queued direction even mid-animation.
+    let isAnimating = false
+    let pendingDirection: Direction | null = null
+    let generation = 0
+    const resetMotion = () => {
+        generation++
+        renderer.cancelAnimations()
+        isAnimating = false
+        pendingDirection = null
+    }
 
     const cleanup = (): void => {
         if (cleaned) {
@@ -94,7 +105,7 @@ export async function init2048GameFramework(
                 firstError ??= error
             }
         }
-        runStep(() => renderer.cancelAnimations())
+        runStep(resetMotion)
         runStep(cleanupKeyboardControls)
         runStep(cleanupPointerControls)
         runStep(cleanupUnloadWarning)
@@ -167,18 +178,6 @@ export async function init2048GameFramework(
             } catch {
                 /* Audio may be unavailable. */
             }
-        }
-
-        // Animation queue state (declared before callbacks so the
-        // onStateChange closure can guard against rendering during moves).
-        let isAnimating = false
-        let pendingDirection: Direction | null = null
-        let generation = 0
-        const resetMotion = () => {
-            generation++
-            renderer.cancelAnimations()
-            isAnimating = false
-            pendingDirection = null
         }
 
         // Decision state lives only in this web host; the shared game state
@@ -323,6 +322,9 @@ export async function init2048GameFramework(
 
         // Event-driven move handler with animation orchestration
         const handleMove = async (direction: Direction): Promise<void> => {
+            if (cleaned) {
+                return
+            }
             const state = createdGame.getState()
             if (!state.isActive || state.isPaused || state.isGameOver) {
                 return
@@ -349,7 +351,7 @@ export async function init2048GameFramework(
             } catch (err) {
                 console.error('handleMove error', err)
             } finally {
-                if (moveGeneration === generation) {
+                if (!cleaned && moveGeneration === generation) {
                     isAnimating = false
                     const nextDirection = pendingDirection
                     pendingDirection = null

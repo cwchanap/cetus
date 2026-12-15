@@ -28,15 +28,17 @@ const user = Astro.locals.user
     width: 100%;
     height: 100%;
     box-sizing: border-box;
-    container-type: size;
   }
   .plate-frame {
     position: relative;
     flex: none;
     box-sizing: border-box;
-    width: 52cqh;
+    /* Fallback (no CQ units): the host is a fixed 0.76 aspect (width W,
+       height H = W / 0.76), so x cqh maps exactly to x / 0.76% of the host
+       width. Mirrors standard-shell.css's base fallback + @supports split. */
+    width: 68.4211%;
     height: 100%;
-    padding: 2cqh;
+    padding: 2.6316%;
     border: 0;
     box-shadow: inset 0 0 0 1px #2e3e49;
     background: #0a1219;
@@ -92,7 +94,7 @@ const user = Astro.locals.user
   }
   #clear-flash {
     position: absolute;
-    inset: 2cqh;
+    inset: 2% 3.8462%;
     display: grid;
     grid-template-rows: repeat(20, 1fr);
     pointer-events: none;
@@ -131,20 +133,22 @@ const user = Astro.locals.user
     flex: none;
     display: flex;
     flex-direction: column;
-    gap: 1.5cqh;
-    width: 22cqh;
-    margin-left: 2cqh;
+    width: 28.9474%;
+    margin-left: 2.6316%;
     min-width: 0;
   }
   .piece-tray {
     box-sizing: border-box;
     width: 100%;
-    padding: 0.9cqh;
+    padding: 4.0909%;
     border: 1px solid #26333d;
     background: #0a1219;
     color: var(--cetus-ink);
     text-align: left;
     font: inherit;
+  }
+  .piece-tray + .piece-tray {
+    margin-top: 6.8182%;
   }
   #hold-btn {
     cursor: pointer;
@@ -178,8 +182,33 @@ const user = Astro.locals.user
     display: block;
     width: 100%;
     height: auto;
-    margin-top: 0.8cqh;
+    margin-top: 3.9604%;
     background: #070b16;
+  }
+  @supports (width: 1cqw) {
+    .tetris-board {
+      container-type: size;
+    }
+    .plate-frame {
+      width: 52cqh;
+      padding: 2cqh;
+    }
+    #clear-flash {
+      inset: 2cqh;
+    }
+    .piece-trays {
+      width: 22cqh;
+      margin-left: 2cqh;
+    }
+    .piece-tray {
+      padding: 0.9cqh;
+    }
+    .piece-tray + .piece-tray {
+      margin-top: 1.5cqh;
+    }
+    .piece-tray canvas {
+      margin-top: 0.8cqh;
+    }
   }
   .tetris-visits {
     list-style: none;

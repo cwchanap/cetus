@@ -663,6 +663,52 @@ describe('init2048GameFramework', () => {
             expect(moveSpy).toHaveBeenLastCalledWith('right')
         })
 
+        it('drops a queued direction and saves when cleanup aborts a pending animation', async () => {
+            const handle = await mount()
+            startRun(handle)
+            setBoard(handle.game, [
+                [2, 2, 0, 0],
+                [0, 0, 0, 0],
+                [0, 0, 0, 0],
+                [0, 0, 0, 0],
+            ])
+            const moveSpy = vi.spyOn(handle.game, 'move')
+            const endSpy = vi.spyOn(handle.game, 'end')
+            let resolveAnimation!: () => void
+            const pending = new Promise<void>(resolve => {
+                resolveAnimation = resolve
+            })
+            vi.spyOn(handle.renderer, 'playAnimations').mockReturnValue(pending)
+
+            document.dispatchEvent(
+                new KeyboardEvent('keydown', {
+                    key: 'ArrowLeft',
+                    bubbles: true,
+                })
+            )
+            await flush()
+            expect(moveSpy).toHaveBeenCalledTimes(1)
+
+            document.dispatchEvent(
+                new KeyboardEvent('keydown', {
+                    key: 'ArrowRight',
+                    bubbles: true,
+                })
+            )
+            expect(moveSpy).toHaveBeenCalledTimes(1)
+            submitScore.mockClear()
+
+            handle.cleanup()
+            result = undefined
+            resolveAnimation()
+            await flush()
+            await flush()
+
+            expect(moveSpy).toHaveBeenCalledTimes(1)
+            expect(endSpy).not.toHaveBeenCalled()
+            expect(submitScore).not.toHaveBeenCalled()
+        })
+
         it('does not move when the game is over', async () => {
             const handle = await mount()
             startRun(handle)

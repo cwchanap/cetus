@@ -187,6 +187,60 @@ describe('Tetris standard-shell route and markup', () => {
         expect(tetrisIslandMarkup).not.toContain('plate-width field-plate')
         expect(tetrisIslandMarkup).not.toContain('data-sheet')
     })
+
+    it('keeps a proportional non-CQ fallback for the full well-plus-trays composition', () => {
+        const cqStart = tetrisRouteMarkup.indexOf('@supports (width: 1cqw)')
+        expect(cqStart).toBeGreaterThan(0)
+        const fallback = tetrisRouteMarkup.slice(0, cqStart)
+        const containerQuery = tetrisRouteMarkup.slice(cqStart)
+        expect(fallback).not.toMatch(/\d+(?:\.\d+)?cqh\b/)
+
+        const rule = (css: string, selector: string) => {
+            const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+            return (
+                css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`))?.[1] ?? ''
+            )
+        }
+        expect(rule(fallback, '.tetris-board')).toMatch(/width:\s*100%/)
+        expect(rule(fallback, '.tetris-board')).toMatch(/height:\s*100%/)
+        const frame = rule(fallback, '.plate-frame')
+        expect(frame).toContain('width: 68.4211%')
+        expect(frame).toContain('height: 100%')
+        expect(frame).toContain('padding: 2.6316%')
+        const trays = rule(fallback, '.piece-trays')
+        expect(trays).toContain('width: 28.9474%')
+        expect(trays).toContain('margin-left: 2.6316%')
+        expect(rule(fallback, '.piece-tray')).toContain('padding: 4.0909%')
+        expect(rule(fallback, '.piece-tray + .piece-tray')).toContain(
+            'margin-top: 6.8182%'
+        )
+        expect(rule(fallback, '.piece-tray canvas')).toContain(
+            'margin-top: 3.9604%'
+        )
+        expect(rule(fallback, '#clear-flash')).toContain('inset: 2% 3.8462%')
+
+        // Deterministic geometry: host height H = W / 0.76, so the frame is
+        // 52/76 W wide with 2/76 W padding on every side and the remaining
+        // 22/76 W plus 2/76 W gap hold both trays inside the host width.
+        const frameWidth = 68.4211 / 100
+        const framePadding = 2.6316 / 100
+        const trayWidth = 28.9474 / 100
+        const frameHeight = 1 / 0.76
+        const wellWidth = frameWidth - 2 * framePadding
+        const wellHeight = frameHeight - 2 * framePadding
+        expect(wellWidth / wellHeight).toBeCloseTo(0.5, 3)
+        expect(frameWidth + framePadding + trayWidth).toBeCloseTo(1, 4)
+
+        expect(containerQuery).toContain('container-type: size')
+        expect(containerQuery).toContain('width: 52cqh')
+        expect(containerQuery).toContain('padding: 2cqh')
+        expect(containerQuery).toContain('width: 22cqh')
+        expect(containerQuery).toContain('margin-left: 2cqh')
+        expect(containerQuery).toContain('inset: 2cqh')
+        expect(containerQuery).toContain('padding: 0.9cqh')
+        expect(containerQuery).toContain('margin-top: 1.5cqh')
+        expect(containerQuery).toContain('margin-top: 0.8cqh')
+    })
 })
 
 describe('2048 standard-shell route and markup', () => {
@@ -238,6 +292,17 @@ describe('2048 standard-shell route and markup', () => {
         expect(game2048IslandMarkup).not.toContain('plate-width field-plate')
         expect(game2048IslandMarkup).not.toContain('data-sheet')
     })
+
+    it('draws the canvas keyboard focus ring inside the clipped board host', () => {
+        const focusRule = game2048RouteMarkup.match(
+            /#game-2048-container canvas:focus-visible\s*\{([^}]*)\}/
+        )?.[1]
+        expect(focusRule).toContain('outline: none')
+        expect(focusRule).toContain(
+            'box-shadow: inset 0 0 0 2px var(--cetus-accent)'
+        )
+        expect(focusRule).not.toContain('outline-offset')
+    })
 })
 
 describe('Bejeweled standard-shell route and markup', () => {
@@ -268,6 +333,17 @@ describe('Bejeweled standard-shell route and markup', () => {
         expect(bejeweledIslandMarkup).not.toContain('plate-width field-plate')
         expect(bejeweledIslandMarkup).not.toContain('#field-sheet')
         expect(bejeweledIslandMarkup).toContain('CommissionSection')
+    })
+
+    it('draws the canvas keyboard focus ring inside the clipped board host', () => {
+        const focusRule = bejeweledRouteMarkup.match(
+            /#bejeweled-container canvas:focus-visible\s*\{([^}]*)\}/
+        )?.[1]
+        expect(focusRule).toContain('outline: none')
+        expect(focusRule).toContain(
+            'box-shadow: inset 0 0 0 2px var(--cetus-accent)'
+        )
+        expect(focusRule).not.toContain('outline-offset')
     })
 })
 
