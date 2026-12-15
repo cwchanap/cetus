@@ -191,14 +191,103 @@ async function waitForLayout(page: Page) {
     )
 }
 
+async function expectSiteFontFacesLoaded(page: Page) {
+    await page.evaluate(async () => {
+        await document.fonts.ready
+    })
+    const report = await page.evaluate(() => {
+        const normalizeFamily = (value: string) =>
+            value.replace(/["']/g, '').split(',')[0].trim()
+        const numericWeight = (value: string) =>
+            value === 'normal' ? '400' : value === 'bold' ? '700' : value
+        const sample = (selector: string) => {
+            const element =
+                selector === 'body'
+                    ? document.body
+                    : document.querySelector(selector)
+            if (!element) {
+                throw new Error(`font sample missing: ${selector}`)
+            }
+            const style = getComputedStyle(element)
+            return {
+                selector,
+                family: normalizeFamily(style.fontFamily),
+                weight: numericWeight(style.fontWeight),
+                style: style.fontStyle,
+            }
+        }
+        const samples = [
+            sample('.std-title'),
+            sample('body'),
+            sample('.std-trow .std-kicker'),
+            sample('.std-hud .std-stat-label'),
+            sample('.std-hud .std-stat-value:not(.std-stat-big)'),
+        ]
+        const faces = [...document.fonts].map(face => ({
+            family: normalizeFamily(face.family),
+            weight: face.weight,
+            style: face.style,
+            status: face.status,
+        }))
+        const missing: string[] = []
+        const checks: Record<string, boolean> = {}
+        for (const role of samples) {
+            const key = `${role.selector}:${role.family}:${role.weight}:${role.style}`
+            const loaded = faces.some(
+                face =>
+                    face.family === role.family &&
+                    face.weight === role.weight &&
+                    face.style === role.style &&
+                    face.status === 'loaded'
+            )
+            if (!loaded) {
+                const candidates = faces
+                    .filter(face => face.family === role.family)
+                    .map(face => `${face.weight}/${face.style}:${face.status}`)
+                missing.push(
+                    `${key} (faces: ${candidates.join(', ') || 'none'})`
+                )
+            }
+            checks[key] = document.fonts.check(
+                `${role.style} ${role.weight} 16px "${role.family}"`
+            )
+        }
+        const errors = faces
+            .filter(face => face.status === 'error')
+            .map(face => `${face.family} ${face.weight} ${face.style}`)
+        return {
+            status: document.fonts.status,
+            samples,
+            missing,
+            checks,
+            errors,
+        }
+    })
+    expect(report.samples.map(sample => sample.family)).toEqual([
+        'Fraunces',
+        'Inter',
+        'JetBrains Mono',
+        'JetBrains Mono',
+        'JetBrains Mono',
+    ])
+    expect(
+        report.missing,
+        'required font faces are present and loaded'
+    ).toEqual([])
+    expect(report.errors, 'no font faces failed to load').toEqual([])
+    expect(report.status).toBe('loaded')
+    expect(
+        Object.values(report.checks).filter(ok => !ok),
+        'document.fonts.check reports the required loaded faces'
+    ).toEqual([])
+}
+
 async function expectShellReady(
     page: Page,
     shell: GameShellPage,
     route: FieldPlateRoute
 ) {
-    await page.evaluate(async () => {
-        await document.fonts.ready
-    })
+    await expectSiteFontFacesLoaded(page)
     await expect(page.locator('.std-trow .std-kicker')).toHaveCount(1)
     await expect(page.locator('h1.std-title')).toHaveCount(1)
     await shell.expectShell({ kicker: route.kicker, title: route.title })
