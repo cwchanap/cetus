@@ -88,15 +88,34 @@ export async function initTetrisGameFramework(
             return
         }
         cleaned = true
-        cleanupRenderLoop?.()
-        cleanupPointerControls?.()
-        cleanupKeyboardControls?.()
-        cleanupUnloadWarning?.()
-        removeForwarder?.()
-        renderer.cleanup()
-        game?.destroy()
-        void audio?.close()
-        audio = undefined
+        // Every step runs even if an earlier one throws, so one failed
+        // disposal cannot leak the remaining listeners, game or audio.
+        let firstError: unknown
+        const runStep = (step?: () => void): void => {
+            if (!step) {
+                return
+            }
+            try {
+                step()
+            } catch (error) {
+                firstError ??= error
+            }
+        }
+        runStep(cleanupRenderLoop)
+        runStep(cleanupPointerControls)
+        runStep(cleanupKeyboardControls)
+        runStep(cleanupUnloadWarning)
+        runStep(removeForwarder)
+        runStep(() => renderer.cleanup())
+        runStep(() => game?.destroy())
+        runStep(() => {
+            const current = audio
+            audio = undefined
+            void current?.close()
+        })
+        if (firstError !== undefined) {
+            throw firstError
+        }
     }
 
     try {
