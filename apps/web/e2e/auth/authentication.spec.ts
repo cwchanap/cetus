@@ -126,12 +126,23 @@ test.describe('Authentication System', () => {
     })
 
     test('should navigate to login from game pages', async ({ page }) => {
-        const gamePages = ['/tetris', '/quick-math', '/bubble-shooter']
+        const gamePages = [
+            '/tetris',
+            '/quick-math',
+            '/bubble-shooter',
+            '/bejeweled',
+            '/2048',
+        ]
 
         for (const gamePage of gamePages) {
             await page.goto(gamePage)
 
-            if (gamePage === '/bubble-shooter' || gamePage === '/tetris') {
+            if (
+                gamePage === '/bubble-shooter' ||
+                gamePage === '/tetris' ||
+                gamePage === '/bejeweled' ||
+                gamePage === '/2048'
+            ) {
                 // Standard-shell route: the Start sheet's Records view
                 // carries the guest sign-in prompt (the GameBar sits behind
                 // the modal sheet).

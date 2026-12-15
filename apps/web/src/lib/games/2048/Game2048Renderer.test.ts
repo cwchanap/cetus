@@ -88,7 +88,7 @@ import { Game2048, DEFAULT_GAME2048_CONFIG } from '@cetus/games/2048/Game2048'
 import type { Game2048State } from '@cetus/games/2048/frameworkTypes'
 import type { Animation } from '@cetus/games/2048/types'
 import { createEmptyBoard } from '@cetus/games/2048/utils'
-import { Application, Graphics } from 'pixi.js'
+import { Application, Graphics, Text } from 'pixi.js'
 import { PixiJSRenderer } from '@/lib/games/renderers/PixiJSRenderer'
 
 function makeConfig() {
@@ -209,6 +209,13 @@ describe('Game2048Renderer', () => {
             renderer.render(makeState(board))
 
             expect(tilesContainer.addChild).toHaveBeenCalled()
+            expect(vi.mocked(Text)).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    style: expect.objectContaining({
+                        fontFamily: 'Fraunces, Georgia, serif',
+                    }),
+                })
+            )
             renderer.cleanup()
         })
 

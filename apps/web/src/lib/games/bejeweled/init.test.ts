@@ -273,6 +273,69 @@ describe('initBejeweledGame', () => {
             expect(cleanupFn).toHaveBeenCalledTimes(1)
             keydown({ key: 'ArrowUp' })
         })
+
+        it('runs every cleanup step even when renderer cleanup throws', async () => {
+            const audioClose = vi.fn()
+            vi.stubGlobal(
+                'AudioContext',
+                vi.fn().mockImplementation(function () {
+                    return {
+                        currentTime: 0,
+                        destination: {},
+                        resume: vi.fn().mockResolvedValue(undefined),
+                        close: audioClose,
+                        createOscillator: vi.fn(() => ({
+                            type: '',
+                            frequency: { value: 0 },
+                            connect: vi.fn(),
+                            start: vi.fn(),
+                            stop: vi.fn(),
+                        })),
+                        createGain: vi.fn(() => ({
+                            gain: {
+                                setValueAtTime: vi.fn(),
+                                exponentialRampToValueAtTime: vi.fn(),
+                            },
+                            connect: vi.fn(),
+                        })),
+                    }
+                })
+            )
+            const { BejeweledGame } =
+                await import('@cetus/games/bejeweled/game')
+            const { BejeweledRenderer } = await import('./renderer')
+            const result = await initBejeweledGame()
+            cleanup = result.cleanup
+            const gameInstance = vi.mocked(BejeweledGame).mock.results[0].value
+            const rendererInstance =
+                vi.mocked(BejeweledRenderer).mock.results[0].value
+            rendererInstance.cleanup.mockImplementationOnce(() => {
+                throw new Error('renderer cleanup failed')
+            })
+            const callbacksArg = vi.mocked(BejeweledGame).mock
+                .calls[0][2] as any
+            callbacksArg.onScoreUpdate(10)
+
+            expect(() => result.cleanup()).toThrow('renderer cleanup failed')
+            cleanup = undefined
+            expect(rendererInstance.cleanup).toHaveBeenCalledTimes(1)
+            expect(gameInstance.destroy).toHaveBeenCalledTimes(1)
+            const endHandler = vi
+                .mocked(gameInstance.on)
+                .mock.calls.find((call: unknown[]) => call[0] === 'end')?.[1]
+            expect(endHandler).toBeDefined()
+            expect(gameInstance.off).toHaveBeenCalledWith('end', endHandler)
+            expect(audioClose).toHaveBeenCalledTimes(1)
+            const upCursor = rendererInstance.moveCursor
+            vi.mocked(upCursor).mockClear()
+            keydown({ key: 'ArrowUp' })
+            expect(upCursor).not.toHaveBeenCalled()
+
+            // A second cleanup is an idempotent no-op.
+            expect(() => result.cleanup()).not.toThrow()
+            expect(rendererInstance.cleanup).toHaveBeenCalledTimes(1)
+            expect(gameInstance.destroy).toHaveBeenCalledTimes(1)
+        })
     })
 
     describe('board announcements and callbacks (no shell chrome writes)', () => {

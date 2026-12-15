@@ -180,7 +180,7 @@ export class TetrisRenderer extends PixiJSRenderer {
                 .stroke({ width: 1, color: 0x04060a, alpha: 0.55 })
             if (this.glyphs && type) {
                 const label = this.createText(type, {
-                    fontFamily: 'Field Mono, monospace',
+                    fontFamily: 'JetBrains Mono, monospace',
                     fontSize: blockSize * 0.5,
                     fill: 0x04060a,
                 })

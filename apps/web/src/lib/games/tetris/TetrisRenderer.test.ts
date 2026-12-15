@@ -183,6 +183,13 @@ describe('TetrisRenderer', () => {
                 .mocked(Text)
                 .mock.results.map(result => result.value)
             expect(labels).toHaveLength(4)
+            expect(Text).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    style: expect.objectContaining({
+                        fontFamily: 'JetBrains Mono, monospace',
+                    }),
+                })
+            )
             const board = vi.mocked(Container).mock.results[0].value
             for (const label of labels) {
                 expect(board.addChild).toHaveBeenCalledWith(label)

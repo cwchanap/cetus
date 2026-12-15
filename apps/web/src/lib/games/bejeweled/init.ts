@@ -69,12 +69,31 @@ export async function initBejeweledGame(
             return
         }
         cleaned = true
-        cleanupKeyboardControls?.()
-        removeForwarder?.()
-        renderer.cleanup()
-        game?.destroy()
-        void audio?.close()
-        audio = undefined
+        // Every step runs even if an earlier one throws, so one failed
+        // disposal cannot leak the remaining listener, game or audio.
+        let firstError: unknown
+        const runStep = (step?: () => void): void => {
+            if (!step) {
+                return
+            }
+            try {
+                step()
+            } catch (error) {
+                firstError ??= error
+            }
+        }
+        runStep(cleanupKeyboardControls)
+        runStep(removeForwarder)
+        runStep(() => renderer.cleanup())
+        runStep(() => game?.destroy())
+        runStep(() => {
+            const current = audio
+            audio = undefined
+            void current?.close()
+        })
+        if (firstError !== undefined) {
+            throw firstError
+        }
     }
 
     try {

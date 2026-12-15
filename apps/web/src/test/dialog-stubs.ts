@@ -1,8 +1,7 @@
 // Shared jsdom <dialog> stubs (HPA-1293). jsdom ships a bare
 // HTMLDialogElement (only the `open` attribute reflector — no
 // showModal/show/close); these stubs toggle the attribute and emit 'close'
-// like the spec. Extracted from the field-plate polyfills so the standard
-// shell tests can install ONLY the dialog behavior.
+// like the spec, so route/island tests can install ONLY the dialog behavior.
 export function installDialogStubs(): () => void {
     HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
         this.open = true

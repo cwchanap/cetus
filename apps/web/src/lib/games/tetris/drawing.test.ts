@@ -27,6 +27,22 @@ describe('drawNextPiece', () => {
 
         expect(mockContext.fillRect).toHaveBeenCalledWith(0, 0, 120, 120)
         expect(mockContext.fillText).toHaveBeenCalledWith('—', 60, 60)
+        expect(mockContext.font).toBe('500 15px "JetBrains Mono", monospace')
+    })
+
+    it('draws glyphs with the site mono font', () => {
+        const piece: Piece = {
+            type: 'O',
+            x: 0,
+            y: 0,
+            shape: [[1]],
+            color: 0xff0000,
+        }
+
+        drawNextPiece(piece, mockContext, mockCanvas, true)
+
+        expect(mockContext.font).toBe('600 13px "JetBrains Mono", monospace')
+        expect(mockContext.fillText).toHaveBeenCalledWith('O', 60, 61)
     })
 
     it('should draw piece on canvas', () => {
