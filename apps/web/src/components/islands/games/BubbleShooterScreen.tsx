@@ -246,6 +246,39 @@ export default function BubbleShooterScreen({
     }
   }, [initAttempt])
 
+  // A foreign dialog (the modal reward) owns the top layer while visible;
+  // pause a live run so a projectile cannot resolve behind it. Native
+  // dialog toggle events replace the legacy overlay MutationObserver; the
+  // session/sheet reconcile keeps the run paused after the reward closes.
+  useEffect(() => {
+    const onDialogToggle = (event: Event) => {
+      const target = event.target
+      if (!(target instanceof HTMLDialogElement)) {
+        return
+      }
+      if (target.hasAttribute('data-game-sheet')) {
+        return
+      }
+      const isOpening =
+        event.type === 'beforetoggle'
+          ? (event as Event & { newState?: string }).newState === 'open'
+          : target.open
+      if (!isOpening) {
+        return
+      }
+      const state = initRef.current?.getState()
+      if (state?.isActive && !state.isPaused && !state.isGameOver) {
+        actions.pause()
+      }
+    }
+    document.addEventListener('beforetoggle', onDialogToggle, true)
+    document.addEventListener('toggle', onDialogToggle, true)
+    return () => {
+      document.removeEventListener('beforetoggle', onDialogToggle, true)
+      document.removeEventListener('toggle', onDialogToggle, true)
+    }
+  }, [actions])
+
   const { state: sheetState, send } = useGameSheets({
     status: snapshot.status,
     pausable: capabilities.pausable,
