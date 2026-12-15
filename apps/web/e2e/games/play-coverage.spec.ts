@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Locator, type Page } from '@playwright/test'
 import { signInTestUser } from '../helpers/test-auth'
 import { ASTEROID_DRIFT_RULES } from '@cetus/games/asteroid-drift/types'
 import { selectGreedyChromaticTideColor } from '@cetus/games/chromatic-tide/test-fixtures'
@@ -181,6 +181,35 @@ async function clickGameSurface(page: Page, selector: string): Promise<void> {
     )
 }
 
+/** Complete one modal reward's exit ramp under a paused fake clock. Polling
+ * the inline exit opacity first proves React committed the exit stage (and
+ * registered its 500ms timer) before the clock advances. */
+async function dismissRewardCard(page: Page, reward: Locator): Promise<void> {
+    await reward.getByRole('button', { name: 'Continue', exact: true }).click()
+    await expect
+        .poll(async () =>
+            reward
+                .locator('#achievement-award-container')
+                .evaluate(el => (el as HTMLElement).style.opacity)
+                .catch(() => null)
+        )
+        .toBe('0')
+    await page.clock.runFor(600)
+}
+
+async function expectInsetCanvasRing(canvas: Locator): Promise<void> {
+    const style = await canvas.evaluate(el => {
+        const computed = getComputedStyle(el)
+        return {
+            boxShadow: computed.boxShadow,
+            outlineStyle: computed.outlineStyle,
+        }
+    })
+    expect(style.boxShadow).toContain('inset')
+    expect(style.boxShadow).not.toBe('none')
+    expect(style.outlineStyle).toBe('none')
+}
+
 /* eslint-disable curly */
 type RhythmInputKind = 'click' | 'keyboard'
 
@@ -359,20 +388,20 @@ test.describe('Bubble Shooter', () => {
         await expect(sheet).toHaveAttribute('data-sheet', 'results')
 
         // First dismissal runs the exit ramp, then the queued second card
-        // presents in the same dialog.
-        await reward
-            .getByRole('button', { name: 'Continue', exact: true })
-            .click()
-        await page.clock.runFor(1300)
+        // presents in the same dialog; advance the clock only once that
+        // card is actually activated so its entrance timers exist.
+        const firstSeq = await reward.getAttribute('data-seq')
+        await dismissRewardCard(page, reward)
+        await expect
+            .poll(() => reward.getAttribute('data-seq'))
+            .not.toBe(firstSeq)
+        await page.clock.runFor(1000)
         await expect(
             reward.locator('#achievement-award-container')
         ).toContainText('Second specimen')
         await expect(reward).toBeVisible()
 
-        await reward
-            .getByRole('button', { name: 'Continue', exact: true })
-            .click()
-        await page.clock.runFor(1300)
+        await dismissRewardCard(page, reward)
         await expect(reward).not.toBeVisible({ timeout: 15000 })
         await expect(sheet).toHaveAttribute('data-sheet', 'results')
 
@@ -801,6 +830,25 @@ test.describe('Bejeweled', () => {
         await page.mouse.up()
     }
 
+    test('keyboard navigation shows an inset focus ring on the board canvas', async ({
+        page,
+    }) => {
+        await page.goto('/bejeweled')
+        await expectVisibleGameSurface(page, '#bejeweled-container canvas')
+        const sheet = page.locator('dialog[data-game-sheet]')
+        await expect(sheet).toBeVisible()
+        await expect(page.locator('#start-btn')).toBeEnabled({
+            timeout: 15000,
+        })
+        await page.locator('#start-btn').click()
+        await expect(sheet).toBeHidden()
+        await expect(page.locator('#bejeweled-container')).toBeFocused()
+        await page.keyboard.press('Tab')
+        const canvas = page.locator('#bejeweled-container canvas')
+        await expect(canvas).toBeFocused()
+        await expectInsetCanvasRing(canvas)
+    })
+
     test('countdown ticks the HUD and bar, freezes behind Pause, and time-up ends into Results', async ({
         page,
     }) => {
@@ -889,19 +937,18 @@ test.describe('Bejeweled', () => {
         await page.keyboard.press('p')
         await expect(sheet).toHaveAttribute('data-sheet', 'results')
 
-        await reward
-            .getByRole('button', { name: 'Continue', exact: true })
-            .click()
-        await page.clock.runFor(1300)
+        const firstSeq = await reward.getAttribute('data-seq')
+        await dismissRewardCard(page, reward)
+        await expect
+            .poll(() => reward.getAttribute('data-seq'))
+            .not.toBe(firstSeq)
+        await page.clock.runFor(1000)
         await expect(
             reward.locator('#achievement-award-container')
         ).toContainText('Second specimen')
         await expect(reward).toBeVisible()
 
-        await reward
-            .getByRole('button', { name: 'Continue', exact: true })
-            .click()
-        await page.clock.runFor(1300)
+        await dismissRewardCard(page, reward)
         await expect(reward).not.toBeVisible({ timeout: 15000 })
         await expect(sheet).toHaveAttribute('data-sheet', 'results')
 

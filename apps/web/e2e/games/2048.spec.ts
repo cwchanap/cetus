@@ -68,6 +68,19 @@ const sheetFor = (page: Page) => page.locator('dialog[data-game-sheet]')
 const statValue = (sheet: Locator, label: string) =>
     sheet.locator('.std-rows > div').filter({ hasText: label }).locator('dd')
 
+async function expectInsetCanvasRing(canvas: Locator) {
+    const style = await canvas.evaluate(el => {
+        const computed = getComputedStyle(el)
+        return {
+            boxShadow: computed.boxShadow,
+            outlineStyle: computed.outlineStyle,
+        }
+    })
+    expect(style.boxShadow).toContain('inset')
+    expect(style.boxShadow).not.toBe('none')
+    expect(style.outlineStyle).toBe('none')
+}
+
 async function gotoReady(page: Page) {
     await page.goto('/2048')
     await expect(sheetFor(page)).toBeVisible()
@@ -189,6 +202,25 @@ test.describe('2048 standard shell', () => {
         await expect(
             page.getByRole('button', { name: 'Pause', exact: true })
         ).toHaveCount(0)
+    })
+
+    test('keyboard navigation shows an inset focus ring on the canvas, including return from Undo', async ({
+        page,
+    }) => {
+        await gotoReady(page)
+        await startRun(page)
+        const canvas = page.locator('#game-2048-container canvas')
+        await page.keyboard.press('Tab')
+        await expect(canvas).toBeFocused()
+        await expectInsetCanvasRing(canvas)
+
+        await setBoard(page, pair)
+        await canvas.press('ArrowLeft')
+        await expect(page.locator('#undo-btn')).toBeEnabled()
+        await page.locator('#undo-btn').focus()
+        await page.keyboard.press('Enter')
+        await expect(canvas).toBeFocused()
+        await expectInsetCanvasRing(canvas)
     })
 
     test('win with moves left pauses into a blocked decision, Keep playing resumes, and results submit at finish', async ({
