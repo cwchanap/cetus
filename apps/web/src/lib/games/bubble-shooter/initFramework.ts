@@ -61,191 +61,221 @@ export async function initBubbleShooterGameFramework(
         '#game-container'
     )
 
-    // Initialize renderer with error handling
     const renderer = new BubbleShooterRenderer(rendererConfig)
-    try {
-        await renderer.initialize()
-    } catch (error) {
-        handleGameError(
-            error instanceof Error ? error : new Error(String(error)),
-            'BubbleShooterGame'
-        )
-        try {
+
+    let game: BubbleShooterGame | undefined
+    let removeForwarder: (() => void) | undefined
+    let cleanupCanvasControls: (() => void) | undefined
+    let cleanupKeyboardControls: (() => void) | undefined
+    let cleanupUnloadWarning: (() => void) | undefined
+    let cleanupRenderLoop: (() => void) | undefined
+    let cleaned = false
+
+    const cleanup = (): void => {
+        if (cleaned) {
+            return
+        }
+        cleaned = true
+        // Every step runs even if an earlier one throws, so one failed
+        // disposal cannot leak the remaining listeners, game or renderer.
+        let firstError: unknown
+        const runStep = (step?: () => void): void => {
+            if (!step) {
+                return
+            }
+            try {
+                step()
+            } catch (error) {
+                firstError ??= error
+            }
+        }
+        runStep(cleanupRenderLoop)
+        runStep(cleanupCanvasControls)
+        runStep(cleanupKeyboardControls)
+        runStep(cleanupUnloadWarning)
+        runStep(removeForwarder)
+        runStep(() => {
             const app = renderer.getApp()
             if (app?.canvas?.parentNode) {
                 app.canvas.parentNode.removeChild(app.canvas)
             }
-            renderer.cleanup()
-        } catch (cleanupError) {
-            console.error('Error during renderer cleanup:', cleanupError)
+        })
+        runStep(() => renderer.cleanup())
+        runStep(() => game?.destroy())
+        if (firstError !== undefined) {
+            throw firstError
         }
-        return undefined
     }
 
-    // Style the canvas only after successful initialization: the portrait
-    // shell host owns the frame, the canvas scales uniformly inside it.
-    const app = renderer.getApp()
-    if (app) {
-        app.canvas.style.display = 'block'
-        app.canvas.style.width = '100%'
-        app.canvas.style.height = 'auto'
-        app.canvas.tabIndex = 0
-        app.canvas.setAttribute(
-            'aria-label',
-            'Aim and fire bubbles at matching clusters'
-        )
-    }
+    try {
+        await renderer.initialize()
 
-    // Unified helper for the current/next bubble preview canvases.
-    // A null/undefined color CLEARS the canvas via clearRect (a translucent
-    // fillRect would only composite over the previous bubble, leaving a
-    // ghost). A defined color paints the translucent background then draws
-    // the bubble on top.
-    const drawBubblePreview = (
-        canvas: HTMLCanvasElement,
-        context: CanvasRenderingContext2D | null,
-        color: number | undefined
-    ): void => {
-        if (!context) {
-            return
+        // Style the canvas only after successful initialization: the portrait
+        // shell host owns the frame, the canvas scales uniformly inside it.
+        const app = renderer.getApp()
+        if (app) {
+            app.canvas.style.display = 'block'
+            app.canvas.style.width = '100%'
+            app.canvas.style.height = 'auto'
+            app.canvas.tabIndex = 0
+            app.canvas.setAttribute(
+                'aria-label',
+                'Aim and fire bubbles at matching clusters'
+            )
         }
 
-        if (color === undefined) {
-            context.clearRect(0, 0, canvas.width, canvas.height)
-            return
-        }
-
-        context.fillStyle = 'rgba(0, 0, 0, 0.1)'
-        context.fillRect(0, 0, canvas.width, canvas.height)
-
-        const centerX = canvas.width / 2
-        const centerY = canvas.height / 2
-        const radius = Math.min(centerX, centerY) - 4
-        drawBubbleOnCanvas(
-            context,
-            centerX,
-            centerY,
-            radius,
-            pixiColorToHex(color)
-        )
-    }
-
-    // Track last-drawn preview colors as `number | undefined` so a transition
-    // from a color to undefined (null bubble) is detected as a change and
-    // triggers a clear via drawBubblePreview(... undefined).
-    let lastCurrentColor: number | undefined
-    let lastNextColor: number | undefined
-
-    const clearPreviews = () => {
-        lastCurrentColor = undefined
-        lastNextColor = undefined
-        drawBubblePreview(currentBubbleCanvas, currentBubbleCtx, undefined)
-        drawBubblePreview(nextBubbleCanvas, nextBubbleCtx, undefined)
-    }
-
-    // Preview drawing is board wiring; all HUD/sheet rendering is React's.
-    const enhancedCallbacks: BaseGameCallbacks = {
-        ...customCallbacks,
-        onStateChange: (state: BaseGameState) => {
-            const bsState = state as ReturnType<BubbleShooterGame['getState']>
-
-            const currentColor = bsState.currentBubble?.color
-            if (currentColor !== lastCurrentColor) {
-                lastCurrentColor = currentColor
-                drawBubblePreview(
-                    currentBubbleCanvas,
-                    currentBubbleCtx,
-                    currentColor
-                )
-            }
-            const nextColor = bsState.nextBubble?.color
-            if (nextColor !== lastNextColor) {
-                lastNextColor = nextColor
-                drawBubblePreview(nextBubbleCanvas, nextBubbleCtx, nextColor)
+        // Unified helper for the current/next bubble preview canvases.
+        // A null/undefined color CLEARS the canvas via clearRect (a translucent
+        // fillRect would only composite over the previous bubble, leaving a
+        // ghost). A defined color paints the translucent background then draws
+        // the bubble on top.
+        const drawBubblePreview = (
+            canvas: HTMLCanvasElement,
+            context: CanvasRenderingContext2D | null,
+            color: number | undefined
+        ): void => {
+            if (!context) {
+                return
             }
 
-            customCallbacks?.onStateChange?.(state)
-        },
-    }
+            if (color === undefined) {
+                context.clearRect(0, 0, canvas.width, canvas.height)
+                return
+            }
 
-    // Create game instance
-    const game = new BubbleShooterGame(config, enhancedCallbacks)
+            context.fillStyle = 'rgba(0, 0, 0, 0.1)'
+            context.fillRect(0, 0, canvas.width, canvas.height)
 
-    // One shared 'end' listener forwards structured results to the global
-    // toasts (the AppNotifications bridge).
-    const removeForwarder = forwardBaseGameResults(game)
-
-    // Set up canvas aim/shoot handlers
-    const cleanupCanvasControls = setupCanvasControls(game, renderer)
-
-    // Set up keyboard controls (aim, fire, pause)
-    const cleanupKeyboardControls = setupKeyboardControls(game)
-
-    // Set up page unload warning
-    const cleanupUnloadWarning = setupUnloadWarning(game)
-
-    // Set up framework-level render loop (single rAF path)
-    let renderLoopId: number | null = null
-    let lastFrame = 0
-    const startRenderLoop = () => {
-        if (renderLoopId !== null) {
-            return
+            const centerX = canvas.width / 2
+            const centerY = canvas.height / 2
+            const radius = Math.min(centerX, centerY) - 4
+            drawBubbleOnCanvas(
+                context,
+                centerX,
+                centerY,
+                radius,
+                pixiColorToHex(color)
+            )
         }
-        const renderLoop = () => {
-            const now = performance.now()
-            if (lastFrame === 0) {
+
+        // Track last-drawn preview colors as `number | undefined` so a transition
+        // from a color to undefined (null bubble) is detected as a change and
+        // triggers a clear via drawBubblePreview(... undefined).
+        let lastCurrentColor: number | undefined
+        let lastNextColor: number | undefined
+
+        const clearPreviews = () => {
+            lastCurrentColor = undefined
+            lastNextColor = undefined
+            drawBubblePreview(currentBubbleCanvas, currentBubbleCtx, undefined)
+            drawBubblePreview(nextBubbleCanvas, nextBubbleCtx, undefined)
+        }
+
+        // Preview drawing is board wiring; all HUD/sheet rendering is React's.
+        const enhancedCallbacks: BaseGameCallbacks = {
+            ...customCallbacks,
+            onStateChange: (state: BaseGameState) => {
+                const bsState = state as ReturnType<
+                    BubbleShooterGame['getState']
+                >
+
+                const currentColor = bsState.currentBubble?.color
+                if (currentColor !== lastCurrentColor) {
+                    lastCurrentColor = currentColor
+                    drawBubblePreview(
+                        currentBubbleCanvas,
+                        currentBubbleCtx,
+                        currentColor
+                    )
+                }
+                const nextColor = bsState.nextBubble?.color
+                if (nextColor !== lastNextColor) {
+                    lastNextColor = nextColor
+                    drawBubblePreview(
+                        nextBubbleCanvas,
+                        nextBubbleCtx,
+                        nextColor
+                    )
+                }
+
+                customCallbacks?.onStateChange?.(state)
+            },
+        }
+
+        // Create game instance
+        const createdGame = new BubbleShooterGame(config, enhancedCallbacks)
+        game = createdGame
+
+        // One shared 'end' listener forwards structured results to the global
+        // toasts (the AppNotifications bridge).
+        removeForwarder = forwardBaseGameResults(createdGame)
+
+        // Set up canvas aim/shoot handlers
+        cleanupCanvasControls = setupCanvasControls(createdGame, renderer)
+
+        // Set up keyboard controls (aim, fire, pause)
+        cleanupKeyboardControls = setupKeyboardControls(createdGame)
+
+        // Set up page unload warning
+        cleanupUnloadWarning = setupUnloadWarning(createdGame)
+
+        // Set up framework-level render loop (single rAF path)
+        let renderLoopId: number | null = null
+        let lastFrame = 0
+        const startRenderLoop = () => {
+            if (renderLoopId !== null) {
+                return
+            }
+            const renderLoop = () => {
+                const now = performance.now()
+                if (lastFrame === 0) {
+                    lastFrame = now
+                }
+                // Convert the RAF millisecond delta to seconds — BaseGame.update
+                // advances by elapsed seconds. The game owns the per-frame clamp.
+                const deltaTimeSeconds = (now - lastFrame) / 1_000
                 lastFrame = now
-            }
-            // Convert the RAF millisecond delta to seconds — BaseGame.update
-            // advances by elapsed seconds. The game owns the per-frame clamp.
-            const deltaTimeSeconds = (now - lastFrame) / 1_000
-            lastFrame = now
-            // Drive game logic from the single rAF loop (no dual-RAF).
-            game.update(deltaTimeSeconds)
-            const state = game.getState()
-            if (state.needsRedraw) {
-                renderer.render(state)
-                game.markRendered()
+                // Drive game logic from the single rAF loop (no dual-RAF).
+                createdGame.update(deltaTimeSeconds)
+                const state = createdGame.getState()
+                if (state.needsRedraw) {
+                    renderer.render(state)
+                    createdGame.markRendered()
+                }
+                renderLoopId = requestAnimationFrame(renderLoop)
             }
             renderLoopId = requestAnimationFrame(renderLoop)
         }
-        renderLoopId = requestAnimationFrame(renderLoop)
-    }
-    startRenderLoop()
+        startRenderLoop()
 
-    const cleanupRenderLoop = () => {
-        if (renderLoopId !== null) {
-            cancelAnimationFrame(renderLoopId)
-            renderLoopId = null
-        }
-    }
-
-    // Initial render
-    renderer.render(game.getState())
-
-    let cleaned = false
-    return {
-        game,
-        renderer,
-        cleanup: () => {
-            if (cleaned) {
-                return
+        cleanupRenderLoop = () => {
+            if (renderLoopId !== null) {
+                cancelAnimationFrame(renderLoopId)
+                renderLoopId = null
             }
-            cleaned = true
-            cleanupRenderLoop()
-            cleanupCanvasControls()
-            cleanupKeyboardControls()
-            cleanupUnloadWarning()
-            removeForwarder()
-            renderer.cleanup()
-            game.destroy()
-        },
-        restart: () => {
-            clearPreviews()
-            game.reset()
-        },
-        getState: () => game.getState(),
-        endGame: () => game.end(),
+        }
+
+        // Initial render
+        renderer.render(createdGame.getState())
+
+        return {
+            game: createdGame,
+            renderer,
+            cleanup,
+            restart: () => {
+                clearPreviews()
+                createdGame.reset()
+            },
+            getState: () => createdGame.getState(),
+            endGame: () => createdGame.end(),
+        }
+    } catch (error) {
+        try {
+            cleanup()
+        } catch (cleanupError) {
+            console.error('Error during renderer cleanup:', cleanupError)
+        }
+        throw error
     }
 }
 

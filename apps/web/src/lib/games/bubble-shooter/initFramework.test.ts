@@ -332,9 +332,10 @@ describe('initBubbleShooterGameFramework', () => {
             expect(res).toBeUndefined()
         })
 
-        it('returns undefined when renderer initialization fails', async () => {
+        it('rejects and cleans up when renderer initialization fails', async () => {
             const { BubbleShooterRenderer } =
                 await import('./BubbleShooterRenderer')
+            const cleanupFn = vi.fn()
             vi.mocked(BubbleShooterRenderer).mockImplementationOnce(
                 function () {
                     return {
@@ -342,13 +343,15 @@ describe('initBubbleShooterGameFramework', () => {
                             .fn()
                             .mockRejectedValue(new Error('PixiJS failed')),
                         render: vi.fn(),
-                        cleanup: vi.fn(),
+                        cleanup: cleanupFn,
                         getApp: vi.fn(() => null),
                     } as any
                 }
             )
-            const res = await initBubbleShooterGameFramework()
-            expect(res).toBeUndefined()
+            await expect(initBubbleShooterGameFramework()).rejects.toThrow(
+                'PixiJS failed'
+            )
+            expect(cleanupFn).toHaveBeenCalledTimes(1)
         })
 
         it('returns an object with game, renderer, cleanup, restart, getState, endGame', async () => {
@@ -1002,6 +1005,7 @@ describe('initBubbleShooterGameFramework', () => {
             const parent = document.createElement('div')
             const canvas = document.createElement('canvas')
             parent.appendChild(canvas)
+            const cleanupFn = vi.fn()
             vi.mocked(BubbleShooterRenderer).mockImplementationOnce(
                 function () {
                     return {
@@ -1009,17 +1013,19 @@ describe('initBubbleShooterGameFramework', () => {
                             .fn()
                             .mockRejectedValue(new Error('PixiJS failed')),
                         render: vi.fn(),
-                        cleanup: vi.fn(),
+                        cleanup: cleanupFn,
                         getApp: vi.fn(() => ({ canvas })),
                     } as any
                 }
             )
-            const res = await initBubbleShooterGameFramework()
-            expect(res).toBeUndefined()
+            await expect(initBubbleShooterGameFramework()).rejects.toThrow(
+                'PixiJS failed'
+            )
+            expect(cleanupFn).toHaveBeenCalledTimes(1)
             expect(canvas.parentNode).toBeNull()
         })
 
-        it('swallows errors thrown during renderer cleanup after init failure', async () => {
+        it('logs cleanup errors but rejects with the original init failure', async () => {
             const { BubbleShooterRenderer } =
                 await import('./BubbleShooterRenderer')
             const parent = document.createElement('div')
@@ -1042,10 +1048,66 @@ describe('initBubbleShooterGameFramework', () => {
             const consoleSpy = vi
                 .spyOn(console, 'error')
                 .mockImplementation(() => {})
-            const res = await initBubbleShooterGameFramework()
-            expect(res).toBeUndefined()
+            await expect(initBubbleShooterGameFramework()).rejects.toThrow(
+                'PixiJS failed'
+            )
             expect(consoleSpy).toHaveBeenCalled()
             consoleSpy.mockRestore()
+        })
+
+        it('cleans partial initialization and rethrows when the initial render fails', async () => {
+            const { BubbleShooterGame } =
+                await import('@cetus/games/bubble-shooter/BubbleShooterGame')
+            const { BubbleShooterRenderer } =
+                await import('./BubbleShooterRenderer')
+            const canvas = document.createElement('canvas')
+            const cleanupFn = vi.fn(() => canvas.remove())
+            vi.mocked(BubbleShooterRenderer).mockImplementationOnce(
+                function () {
+                    return {
+                        initialize: vi.fn(async () => {
+                            document
+                                .getElementById('game-container')!
+                                .appendChild(canvas)
+                        }),
+                        render: vi.fn(() => {
+                            throw new Error('render failed')
+                        }),
+                        cleanup: cleanupFn,
+                        getApp: vi.fn(() => ({ canvas })),
+                    } as any
+                }
+            )
+
+            await expect(initBubbleShooterGameFramework()).rejects.toThrow(
+                'render failed'
+            )
+
+            const gameMock = vi.mocked(BubbleShooterGame).mock.results[0].value
+            expect(cleanupFn).toHaveBeenCalledTimes(1)
+            expect(canvas.isConnected).toBe(false)
+            expect(gameMock.destroy).toHaveBeenCalledTimes(1)
+            const endHandler = vi
+                .mocked(gameMock.on)
+                .mock.calls.find((call: unknown[]) => call[0] === 'end')?.[1]
+            expect(endHandler).toBeDefined()
+            expect(gameMock.off).toHaveBeenCalledWith('end', endHandler)
+
+            // Keyboard, canvas and unload listeners were detached too.
+            vi.mocked(gameMock.getState).mockReturnValue({
+                ...gameMock.getState(),
+                isActive: true,
+                isPaused: false,
+                isGameOver: false,
+            } as any)
+            document.dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'p', bubbles: true })
+            )
+            expect(gameMock.pause).not.toHaveBeenCalled()
+            canvas.dispatchEvent(
+                new MouseEvent('pointerdown', { clientX: 10, clientY: 10 })
+            )
+            expect(gameMock.shoot).not.toHaveBeenCalled()
         })
     })
 
@@ -1195,6 +1257,47 @@ describe('initBubbleShooterGameFramework', () => {
             const preventDefaultSpy = vi.spyOn(event, 'preventDefault')
             window.dispatchEvent(event)
             expect(preventDefaultSpy).not.toHaveBeenCalled()
+        })
+
+        it('runs every cleanup step even when renderer cleanup throws', async () => {
+            const { BubbleShooterGame } =
+                await import('@cetus/games/bubble-shooter/BubbleShooterGame')
+            const { BubbleShooterRenderer } =
+                await import('./BubbleShooterRenderer')
+            result = await initBubbleShooterGameFramework()
+            const handle = result!
+            const gameMock = vi.mocked(BubbleShooterGame).mock.results[0].value
+            const rendererInstance = vi.mocked(BubbleShooterRenderer).mock
+                .results[0].value
+            rendererInstance.cleanup.mockImplementationOnce(() => {
+                throw new Error('renderer cleanup failed')
+            })
+            const endHandler = vi
+                .mocked(gameMock.on)
+                .mock.calls.find((call: unknown[]) => call[0] === 'end')?.[1]
+            vi.mocked(gameMock.getState).mockReturnValue({
+                ...gameMock.getState(),
+                isActive: true,
+                isPaused: false,
+                isGameOver: false,
+            } as any)
+
+            expect(() => handle.cleanup()).toThrow('renderer cleanup failed')
+            result = undefined
+            expect(rendererInstance.cleanup).toHaveBeenCalledTimes(1)
+            expect(gameMock.destroy).toHaveBeenCalledTimes(1)
+            expect(gameMock.off).toHaveBeenCalledWith('end', endHandler)
+            expect(canvasListenerCount(rendererInstance, 'pointerdown')).toBe(0)
+            expect(canvasListenerCount(rendererInstance, 'pointermove')).toBe(0)
+            document.dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'p', bubbles: true })
+            )
+            expect(gameMock.pause).not.toHaveBeenCalled()
+
+            // A second cleanup is an idempotent no-op.
+            expect(() => handle.cleanup()).not.toThrow()
+            expect(rendererInstance.cleanup).toHaveBeenCalledTimes(1)
+            expect(gameMock.destroy).toHaveBeenCalledTimes(1)
         })
 
         it('handles a renderer with no canvas', async () => {

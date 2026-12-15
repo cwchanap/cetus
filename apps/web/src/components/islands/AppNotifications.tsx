@@ -42,7 +42,7 @@ export interface AppNotificationsProps {
    * Present rewards in ONE native modal dialog instead of the legacy
    * fixed overlays (standard-shell routes, opt-in via AppLayout's
    * `rewardModal`). Default false keeps the legacy div presentation
-   * byte-identical — the field-plate controllers observe its ids,
+   * byte-identical for the remaining legacy routes that observe its ids,
    * classes and styles.
    */
   modal?: boolean

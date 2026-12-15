@@ -53,8 +53,8 @@ const PAD_BUTTON_NAMES: Record<PadDirection, string> = {
 
 /**
  * Shared page object for games on the standard shell (HPA-1293): 56px
- * GameBar, title row (kicker + title), HUD + timer, square board host,
- * hint/dock and ONE persistent sheet dialog (Start / Pause / Results …).
+ * GameBar, title row (kicker + title), HUD + timer, board host (square by
+ * default), hint/dock and ONE persistent sheet dialog (Start / Pause / Results …).
  * Actions cover the sheets' shared buttons; game-specific input and state
  * reads stay in the specs. Sheet truth is the native dialog's `open`
  * property — the closed dialog stays mounted.
@@ -120,13 +120,13 @@ export class GameShellPage {
     }
 
     /**
-     * Geometry gate: the bar is exactly `barHeight` tall; the board is
-     * square, fully inside the viewport, and clear of the HUD above and
-     * the dock below. Games without a dock (Circuit Hacker is purely
-     * click-driven) — and Snake on fine pointers, whose touch-only dock
-     * wrapper is display:none — pass `requireDock: false`; the
-     * dock-related boxes and constraints are then skipped instead of
-     * failing on a null box.
+     * Geometry gate: the bar is exactly `barHeight` tall; the board matches
+     * its expected aspect (square by default), is fully inside the viewport,
+     * and clears the HUD above and the dock below. Games without a dock
+     * (Circuit Hacker is purely click-driven) — and Snake on fine pointers,
+     * whose touch-only dock wrapper is display:none — pass
+     * `requireDock: false`; the dock-related boxes and constraints are then
+     * skipped instead of failing on a null box.
      * V2/V7: the hint (desktop) and dock are column rows directly under
      * the board — each ~14px below the previous box (never the old
      * stage-bottom pinning), which also keeps the dock inside the
@@ -135,9 +135,15 @@ export class GameShellPage {
     async expectGeometry({
         barHeight,
         requireDock = true,
+        boardAspect = 1,
+        hintLast = false,
     }: {
         barHeight: number
         requireDock?: boolean
+        /** Natural width / height; default 1 keeps the strict square gate. */
+        boardAspect?: number
+        /** Routes whose dock sits attached under the board and hint last. */
+        hintLast?: boolean
     }) {
         const viewport = this.page.viewportSize()
         requireViewport(viewport)
@@ -154,51 +160,72 @@ export class GameShellPage {
             requireBox(dock, 'dock is rendered')
         }
         expect(bar.height, 'GameBar height').toBe(barHeight)
-        expect(
-            Math.abs(board.width - board.height),
-            'board is square'
-        ).toBeLessThanOrEqual(1)
+        if (boardAspect === 1) {
+            expect(
+                Math.abs(board.width - board.height),
+                'board is square'
+            ).toBeLessThanOrEqual(1)
+        } else {
+            expect(
+                board.width / board.height,
+                'board aspect ratio'
+            ).toBeCloseTo(boardAspect, 2)
+        }
         expect(board.x).toBeGreaterThanOrEqual(0)
         expect(board.y).toBeGreaterThanOrEqual(bar.height)
         expect(board.x + board.width).toBeLessThanOrEqual(viewport.width)
         expect(board.y + board.height).toBeLessThanOrEqual(viewport.height)
         expect(board.y).toBeGreaterThanOrEqual(hud.y + hud.height)
+        const expectHug = (box: Box, previous: Box, what: string): void => {
+            expect(
+                box.y - (previous.y + previous.height),
+                `${what} sits ~14px under the previous row`
+            ).toBeGreaterThanOrEqual(12)
+            expect(
+                box.y - (previous.y + previous.height),
+                `${what} hugs the previous row (no stage-bottom pinning)`
+            ).toBeLessThanOrEqual(18)
+        }
         // Column rows hug the board: hint and dock sit ~14px (12–18px
         // measured) below the previous box — V2/V7's centered column.
-        if (hint) {
-            expect(
-                hint.y - (board.y + board.height),
-                'hint sits ~14px under the board'
-            ).toBeGreaterThanOrEqual(12)
-            expect(
-                hint.y - (board.y + board.height),
-                'hint hugs the board (no stage-bottom pinning)'
-            ).toBeLessThanOrEqual(18)
+        // Pilot routes render hint then dock; hintLast routes (the
+        // controller-owned boards) keep the dock attached under the board
+        // and order the desktop hint last.
+        if (hintLast) {
+            let previous = board
             if (dock) {
-                expect(
-                    dock.y - (hint.y + hint.height),
-                    'dock sits ~14px under the hint'
-                ).toBeGreaterThanOrEqual(12)
-                expect(
-                    dock.y - (hint.y + hint.height),
-                    'dock hugs the hint'
-                ).toBeLessThanOrEqual(18)
+                expectHug(dock, previous, 'dock')
+                previous = dock
+            }
+            if (hint) {
+                expectHug(hint, previous, 'hint')
+            }
+        } else if (hint) {
+            expectHug(hint, board, 'hint')
+            if (dock) {
+                expectHug(dock, hint, 'dock')
             }
         } else if (dock) {
-            expect(
-                dock.y - (board.y + board.height),
-                'dock sits ~14px under the board'
-            ).toBeGreaterThanOrEqual(12)
-            expect(
-                dock.y - (board.y + board.height),
-                'dock hugs the board (no stage-bottom pinning)'
-            ).toBeLessThanOrEqual(18)
+            expectHug(dock, board, 'dock')
         }
         // `dock` is non-null exactly when requireDock held (asserted above);
         // a dock-less shell (Circuit Hacker) skips the constraint.
         if (dock) {
             expect(board.y + board.height).toBeLessThanOrEqual(dock.y)
         }
+    }
+
+    /** HUD labels in order (also asserts the exact HUD stat count). */
+    async expectHudLabels(labels: string[]) {
+        await expect(this.hud.locator('.std-stat-label')).toHaveText(labels)
+    }
+
+    /** Standard shell pages render no D-pad or touch-only dock controls. */
+    async expectNoTouchControls() {
+        await expect(
+            this.page.getByRole('group', { name: 'Direction pad' })
+        ).toHaveCount(0)
+        await expect(this.page.locator('.std-dock-touch-only')).toHaveCount(0)
     }
 
     /**

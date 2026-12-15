@@ -375,7 +375,7 @@ export class BejeweledRenderer
             const pop = this.createText(
                 `+${points}${state.combo > 1 ? `  ×${state.combo}` : ''}`,
                 {
-                    fontFamily: 'Field Mono, monospace',
+                    fontFamily: 'JetBrains Mono, monospace',
                     fontWeight: '600',
                     fontSize: state.combo > 1 ? 26 : 19,
                     fill: state.combo > 1 ? 0xffc24a : 0xeaf6ff,

@@ -421,7 +421,12 @@ describe('BejeweledRenderer', () => {
                 90
             )
             expect(Text).toHaveBeenCalledWith(
-                expect.objectContaining({ text: '+90  ×3' })
+                expect.objectContaining({
+                    text: '+90  ×3',
+                    style: expect.objectContaining({
+                        fontFamily: 'JetBrains Mono, monospace',
+                    }),
+                })
             )
             const pop = vi.mocked(Text).mock.results.at(-1)!.value
             frame(60)

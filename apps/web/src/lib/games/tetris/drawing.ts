@@ -16,7 +16,7 @@ export function drawNextPiece(
     ctx.fillRect(0, 0, canvas.width, canvas.height)
     if (!pieces.length) {
         ctx.fillStyle = '#eaf6ff2e'
-        ctx.font = '500 15px "Field Mono", monospace'
+        ctx.font = '500 15px "JetBrains Mono", monospace'
         ctx.textAlign = 'center'
         ctx.textBaseline = 'middle'
         ctx.fillText('—', canvas.width / 2, canvas.height / 2)
@@ -50,7 +50,7 @@ export function drawNextPiece(
                 ctx.strokeRect(x + 0.5, y + 0.5, size - 3, size - 3)
                 if (glyphs) {
                     ctx.fillStyle = '#04060acc'
-                    ctx.font = `600 ${Math.round(size * 0.5)}px "Field Mono", monospace`
+                    ctx.font = `600 ${Math.round(size * 0.5)}px "JetBrains Mono", monospace`
                     ctx.textAlign = 'center'
                     ctx.textBaseline = 'middle'
                     ctx.fillText(p.type, x + size / 2 - 1, y + size / 2)

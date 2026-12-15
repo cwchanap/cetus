@@ -11,8 +11,8 @@ export interface Props {
   navigation?: Array<{ href: string; label: string }>
   theme?: 'default' | 'abyssal'
   /** Present reward notifications in ONE native modal dialog instead of
-   * the legacy fixed overlays (standard-shell routes only; the field
-   * plates keep the default div presentation their controllers
+   * the legacy fixed overlays (standard-shell routes only; remaining
+   * legacy routes keep the default div presentation their controllers
    * observe). */
   rewardModal?: boolean
 }

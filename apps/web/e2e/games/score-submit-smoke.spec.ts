@@ -560,8 +560,13 @@ test.describe('Authenticated score submit smoke', () => {
         page,
     }) => {
         await signInTestUser(page)
-        await page.goto('/tetris')
-        await expect(page.locator('#start-btn')).toBeEnabled({
+        const shell = new GameShellPage(page, {
+            path: '/tetris',
+            boardId: 'tetris-board',
+            debugHandle: 'tetrisGame',
+        })
+        await shell.goto()
+        await expect(shell.startButton).toBeEnabled({
             timeout: 10_000,
         })
 

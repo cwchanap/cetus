@@ -128,7 +128,7 @@ describe('Bubble Shooter standard-shell route and copy', () => {
         )
         // The migrated route is the thin standard-shell page: AppLayout +
         // GameBar + one island + rewardModal, with no legacy panels or
-        // field-plate chrome/fonts.
+        // field-plate-era chrome/fonts.
         expect(bubbleShooterMarkup).toContain('rewardModal')
         expect(bubbleShooterMarkup).toContain('GameBar')
         expect(bubbleShooterMarkup).toContain('BubbleShooterScreen')
@@ -137,6 +137,10 @@ describe('Bubble Shooter standard-shell route and copy', () => {
         expect(bubbleShooterMarkup).not.toContain('slot="notifications"')
         expect(bubbleShooterMarkup).not.toContain('@font-face')
         expect(bubbleShooterMarkup).not.toContain('intro-panel')
+        expect(bubbleShooterIslandMarkup).not.toContain(
+            'plate-width field-plate'
+        )
+        expect(bubbleShooterIslandMarkup).not.toContain('#field-sheet')
     })
 })
 
@@ -261,6 +265,8 @@ describe('Bejeweled standard-shell route and markup', () => {
             expect(bejeweledIslandMarkup).toContain(`id="${id}"`)
         }
         expect(bejeweledIslandMarkup).not.toContain('cascade-pips')
+        expect(bejeweledIslandMarkup).not.toContain('plate-width field-plate')
+        expect(bejeweledIslandMarkup).not.toContain('#field-sheet')
         expect(bejeweledIslandMarkup).toContain('CommissionSection')
     })
 })
