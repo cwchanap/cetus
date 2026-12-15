@@ -339,11 +339,9 @@ describe('Bejeweled standard-shell route and markup', () => {
         const focusRule = bejeweledRouteMarkup.match(
             /#bejeweled-container canvas:focus-visible\s*\{([^}]*)\}/
         )?.[1]
-        expect(focusRule).toContain('outline: none')
-        expect(focusRule).toContain(
-            'box-shadow: inset 0 0 0 2px var(--cetus-accent)'
-        )
-        expect(focusRule).not.toContain('outline-offset')
+        expect(focusRule).toContain('outline: 2px solid var(--cetus-accent)')
+        expect(focusRule).toContain('outline-offset: -2px')
+        expect(focusRule).not.toContain('box-shadow')
     })
 })
 

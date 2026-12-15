@@ -197,17 +197,20 @@ async function dismissRewardCard(page: Page, reward: Locator): Promise<void> {
     await page.clock.runFor(600)
 }
 
-async function expectInsetCanvasRing(canvas: Locator): Promise<void> {
+async function expectCanvasOutlineRing(canvas: Locator): Promise<void> {
     const style = await canvas.evaluate(el => {
         const computed = getComputedStyle(el)
         return {
             boxShadow: computed.boxShadow,
             outlineStyle: computed.outlineStyle,
+            outlineWidth: computed.outlineWidth,
+            outlineOffset: computed.outlineOffset,
         }
     })
-    expect(style.boxShadow).toContain('inset')
-    expect(style.boxShadow).not.toBe('none')
-    expect(style.outlineStyle).toBe('none')
+    expect(style.outlineStyle).toBe('solid')
+    expect(style.outlineWidth).toBe('2px')
+    expect(style.outlineOffset).toBe('-2px')
+    expect(style.boxShadow).toBe('none')
 }
 
 /* eslint-disable curly */
@@ -830,7 +833,7 @@ test.describe('Bejeweled', () => {
         await page.mouse.up()
     }
 
-    test('keyboard navigation shows an inset focus ring on the board canvas', async ({
+    test('keyboard navigation shows an inside focus outline on the board canvas', async ({
         page,
     }) => {
         await page.goto('/bejeweled')
@@ -846,7 +849,7 @@ test.describe('Bejeweled', () => {
         await page.keyboard.press('Tab')
         const canvas = page.locator('#bejeweled-container canvas')
         await expect(canvas).toBeFocused()
-        await expectInsetCanvasRing(canvas)
+        await expectCanvasOutlineRing(canvas)
     })
 
     test('countdown ticks the HUD and bar, freezes behind Pause, and time-up ends into Results', async ({
