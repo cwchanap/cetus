@@ -132,12 +132,18 @@ test.describe('Authentication System', () => {
             await page.goto(gamePage)
 
             if (gamePage === '/bubble-shooter') {
+                // Standard-shell route: the Start sheet's Records view
+                // carries the guest sign-in prompt (the GameBar sits behind
+                // the modal sheet).
                 await page
-                    .locator('#intro-panel')
-                    .getByRole('button', { name: 'Field log', exact: true })
+                    .locator('dialog[data-game-sheet]')
+                    .getByRole('button', { name: 'Records', exact: true })
                     .click()
                 await page
-                    .getByRole('link', { name: 'Sign in ↗', exact: true })
+                    .getByRole('link', {
+                        name: 'Sign in to track your personal best',
+                        exact: true,
+                    })
                     .click()
             } else if (gamePage === '/tetris') {
                 // Field plate headers sit behind the intro sheet; sign in

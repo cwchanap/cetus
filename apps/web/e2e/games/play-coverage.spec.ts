@@ -310,9 +310,10 @@ async function performPerfectRhythmInput(
 /* eslint-enable curly */
 
 test.describe('Bubble Shooter', () => {
-    test('keeps queued rewards visible when a new dive starts between awards', async ({
+    test('queues rewards above Results and Play again returns to Start without autoplay', async ({
         page,
     }) => {
+        test.setTimeout(60_000)
         await page.clock.install()
         await page.route('**/api/scores', route =>
             route.fulfill({
@@ -331,128 +332,214 @@ test.describe('Bubble Shooter', () => {
             })
         )
         await page.goto('/bubble-shooter')
-        await startGameWhenReady(page)
+        await expectVisibleGameSurface(page, '#game-container canvas')
+        const sheet = page.locator('dialog[data-game-sheet]')
+        await expect(page.locator('#start-btn')).toBeEnabled({ timeout: 10000 })
+        await page.locator('#start-btn').click()
+        await expect(sheet).toBeHidden()
+        await expect(page.locator('#end-btn')).toBeVisible()
+
         await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000))
         await page.locator('#end-btn').click()
-        const award = page.locator('#achievement-award-overlay')
-        const card = award.getByRole('button', { name: 'Dismiss achievement' })
-        await expect(card).toContainText('First specimen')
-        await expect(page.locator('#game-over-overlay')).toHaveJSProperty(
-            'inert',
-            true
-        )
-        // Control the entrance, exit and queue delays so replay happens in the
-        // gap between awards, even when the browser worker is busy.
-        await page.clock.runFor(1000)
-        await card.press('Enter')
-        await page.clock.runFor(500)
-        await expect(award).toBeHidden()
+        await expect(sheet).toHaveAttribute('data-sheet', 'results')
+        await expect(sheet).toBeVisible()
 
-        await page.locator('#restart-btn').click()
-        await expect(page.locator('#field-sheet')).toBeHidden()
+        const reward = page.locator('dialog[data-cetus-reward-dialog]')
+        await expect(reward).toBeVisible({ timeout: 15000 })
         await page.clock.runFor(1000)
-        await expect(card).toContainText('Second specimen')
-        await expect(card).toBeVisible()
-        await expect(page.locator('#pause-overlay')).toHaveJSProperty(
-            'inert',
-            true
-        )
+        await expect(
+            reward.locator('#achievement-award-container')
+        ).toContainText('First specimen')
+        await expect(reward).toHaveAttribute('id', 'achievement-award-overlay')
+        // The Results sheet stays open under the top-layer reward dialog;
+        // gameplay keys cannot reach the board behind any dialog.
+        await expect(sheet).toHaveAttribute('data-sheet', 'results')
         await page.keyboard.press('p')
-        await page.keyboard.press('Escape')
-        await expect(page.locator('#field-sheet')).toBeVisible()
-        await expect(card).toBeVisible()
-        await page.clock.runFor(1000)
-        await card.press('Enter')
-        await page.clock.runFor(500)
-        await expect(award).toBeHidden()
-        await expect(page.locator('#pause-overlay')).toHaveJSProperty(
-            'inert',
-            false
-        )
-        await page.locator('#resume-btn').click()
-        await expect(page.locator('#field-sheet')).toBeHidden()
+        await expect(sheet).toHaveAttribute('data-sheet', 'results')
+
+        // First dismissal runs the exit ramp, then the queued second card
+        // presents in the same dialog.
+        await reward
+            .getByRole('button', { name: 'Continue', exact: true })
+            .click()
+        await page.clock.runFor(1300)
+        await expect(
+            reward.locator('#achievement-award-container')
+        ).toContainText('Second specimen')
+        await expect(reward).toBeVisible()
+
+        await reward
+            .getByRole('button', { name: 'Continue', exact: true })
+            .click()
+        await page.clock.runFor(1300)
+        await expect(reward).not.toBeVisible({ timeout: 15000 })
+        await expect(sheet).toHaveAttribute('data-sheet', 'results')
+
+        // Replay returns to Start — never a silent auto-start.
+        await page.getByRole('button', { name: 'Play again' }).click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'start')
+        await expect(page.locator('#score')).toHaveText('0')
+        await expect(page.locator('#start-btn')).toBeEnabled()
+        await expect(page.locator('#end-btn')).toHaveCount(0)
+
+        // One fresh run starts cleanly after the queue drained.
+        await page.locator('#start-btn').click()
+        await expect(sheet).toBeHidden()
+        await expect(page.locator('#end-btn')).toBeVisible()
         await expect(page.locator('#score')).toHaveText('0')
     })
 
-    for (const width of [1000, 390]) {
-        test(`field plate plays, pauses, logs and replays at ${width}px`, async ({
+    for (const { width, height, resized } of [
+        { width: 1280, height: 800, resized: { width: 390, height: 844 } },
+        { width: 390, height: 844, resized: { width: 1280, height: 800 } },
+    ]) {
+        test(`standard shell plays, pauses, logs and replays at ${width}x${height}`, async ({
             page,
         }) => {
-            await page.setViewportSize({ width, height: 1000 })
+            await page.setViewportSize({ width, height })
             await page.goto('/bubble-shooter')
             await expectVisibleGameSurface(page, '#game-container canvas')
-            const sheet = page.locator('#field-sheet')
+            const sheet = page.locator('dialog[data-game-sheet]')
             await expect(sheet).toBeVisible()
+            await expect(sheet).toHaveAttribute('data-sheet', 'start')
             await expect(page.locator('#start-btn')).toBeEnabled()
-            await expect(page.locator('#intro-panel')).toContainText('5 shots')
-            await page.locator('#intro-panel [data-sheet="log"]').click()
+            await expect(sheet).toContainText('5 shots')
+            const startBox = await page.locator('#start-btn').boundingBox()
+            expect(startBox).not.toBeNull()
+            expect(startBox!.y + startBox!.height).toBeLessThanOrEqual(height)
+
+            // Records and Help from Start return to Start without starting.
+            await sheet
+                .getByRole('button', { name: 'Records', exact: true })
+                .click()
+            await expect(sheet).toHaveAttribute('data-sheet', 'records')
             await expect(page.locator('#empty-log')).toBeVisible()
             await page.keyboard.press('Escape')
-            await expect(page.locator('#intro-panel')).toBeVisible()
+            await expect(sheet).toHaveAttribute('data-sheet', 'start')
+            await sheet
+                .getByRole('button', { name: 'How to play', exact: true })
+                .click()
+            await expect(sheet).toHaveAttribute('data-sheet', 'help')
+            await page.keyboard.press('Escape')
+            await expect(sheet).toHaveAttribute('data-sheet', 'start')
 
-            await startGameWhenReady(page)
-            await expect(sheet).not.toBeVisible()
+            await page.locator('#start-btn').click()
+            await expect(sheet).toBeHidden()
             await expect(page.locator('#end-btn')).toBeVisible()
             const canvas = page.locator('#game-container canvas')
             const box = await canvas.boundingBox()
             expect(box!.width).toBeLessThan(width)
             expect(box!.width / box!.height).toBeCloseTo(3 / 4, 2)
+            // Fit the whole board and its dock/hint rows inside the viewport.
+            const boardBox = await page.locator('#game-container').boundingBox()
+            const dockBox = await page.locator('.std-dock').boundingBox()
+            expect(boardBox).not.toBeNull()
+            expect(dockBox).not.toBeNull()
+            let bottomMost = Math.max(
+                boardBox!.y + boardBox!.height,
+                dockBox!.y + dockBox!.height
+            )
+            if (width > 640) {
+                // Desktop hint row (hidden on phone), ordered last.
+                const hintBox = await page.locator('.std-hint').boundingBox()
+                expect(hintBox).not.toBeNull()
+                bottomMost = Math.max(bottomMost, hintBox!.y + hintBox!.height)
+            }
+            expect(bottomMost).toBeLessThanOrEqual(height)
             expect(
                 await page.evaluate(() => document.documentElement.scrollWidth)
             ).toBeLessThanOrEqual(width)
 
+            // Pause tool opens the Pause sheet; P resumes from the focused
+            // heading, then Tab stays trapped inside and Escape closes.
             await page
                 .getByRole('button', { name: 'Pause', exact: true })
                 .click()
-            await expect(page.locator('#pause-overlay')).toBeVisible()
+            await expect(sheet).toHaveAttribute('data-sheet', 'pause')
+            await expect(sheet).toBeVisible()
+            await page.keyboard.press('p')
+            await expect(sheet).toBeHidden()
+            await page
+                .getByRole('button', { name: 'Pause', exact: true })
+                .click()
+            await expect(sheet).toHaveAttribute('data-sheet', 'pause')
             await page.keyboard.press('Tab')
             expect(
                 await sheet.evaluate(element =>
                     element.contains(document.activeElement)
                 )
             ).toBe(true)
-            await page.keyboard.press('p')
-            await expect(sheet).not.toBeVisible()
-            await page
-                .getByRole('button', { name: 'Pause', exact: true })
-                .click()
             await page.keyboard.press('Escape')
-            await expect(sheet).not.toBeVisible()
+            await expect(sheet).toBeHidden()
             await expect(
                 page.getByRole('button', { name: 'Pause', exact: true })
             ).toBeVisible()
-            await page.getByRole('button', { name: 'How it plays' }).click()
-            await expect(page.locator('[data-panel="help"]')).toBeVisible()
-            await page.keyboard.press('p')
-            await expect(sheet).toBeVisible()
-            await page.keyboard.press('Escape')
-            await expect(sheet).not.toBeVisible()
 
+            // Help from play auto-pauses; p does not dismiss Help; Escape
+            // returns to the board and resumes.
+            await page.getByRole('button', { name: 'How to play' }).click()
+            await expect(sheet).toHaveAttribute('data-sheet', 'help')
+            await page.keyboard.press('p')
+            await expect(sheet).toHaveAttribute('data-sheet', 'help')
+            await page.keyboard.press('Escape')
+            await expect(sheet).toBeHidden()
+
+            // Resize the play surface, then fire a single aim/fire click at
+            // the new geometry.
+            await page.setViewportSize(resized)
+            await expectVisibleGameSurface(page, '#game-container canvas')
             await clickGameSurface(page, '#game-container canvas')
+
+            // Pause → Restart returns to Start (no autoplay); a fresh Start
+            // fires one shot and End shows Results with rounded accuracy.
             await page
                 .getByRole('button', { name: 'Pause', exact: true })
                 .click()
-            await page
-                .getByRole('button', { name: 'Abandon & restart' })
+            await expect(sheet).toHaveAttribute('data-sheet', 'pause')
+            await sheet
+                .getByRole('button', { name: 'Restart', exact: true })
                 .click()
-            await expect(sheet).not.toBeVisible()
+            await expect(sheet).toHaveAttribute('data-sheet', 'start')
+            await expect(sheet).toBeVisible()
             await expect(page.locator('#score')).toHaveText('0')
+
+            await page.locator('#start-btn').click()
+            await expect(sheet).toBeHidden()
             await clickGameSurface(page, '#game-container canvas')
             await page.locator('#end-btn').click()
-            await expect(page.locator('#game-over-overlay')).toBeVisible()
-            await expect(page.locator('#final-shots')).toHaveText('1')
-            await page.locator('#game-over-overlay [data-sheet="log"]').click()
+            await expect(sheet).toHaveAttribute('data-sheet', 'results')
+            await expect(sheet).toBeVisible()
+            const accuracy = sheet
+                .locator('.std-rows > div')
+                .filter({ hasText: 'Accuracy' })
+                .locator('dd')
+            await expect(accuracy).toHaveText(/^(0|100)%$/)
+
+            // Results → Records lists exactly one visit for the run; Escape
+            // returns to Results.
+            await sheet
+                .getByRole('button', { name: 'Records', exact: true })
+                .click()
+            await expect(sheet).toHaveAttribute('data-sheet', 'records')
             await expect(page.locator('#recent-dives li')).toHaveCount(1)
             await page.keyboard.press('Escape')
-            await expect(page.locator('#game-over-overlay')).toBeVisible()
-            await page.locator('#restart-btn').click()
-            await expect(sheet).not.toBeVisible()
-            await expect(canvas).toHaveCount(1)
+            await expect(sheet).toHaveAttribute('data-sheet', 'results')
+
+            // Play again → Start; canvas stays one and score resets. One
+            // more keyboard-driven run posts a fresh result.
+            await page.getByRole('button', { name: 'Play again' }).click()
+            await expect(sheet).toHaveAttribute('data-sheet', 'start')
+            await expect(page.locator('#game-container canvas')).toHaveCount(1)
             await expect(page.locator('#score')).toHaveText('0')
+
+            await page.locator('#start-btn').click()
+            await expect(sheet).toBeHidden()
             await page.keyboard.press('ArrowLeft')
             await page.keyboard.press('Space')
             await page.locator('#end-btn').click()
-            await expect(page.locator('#final-shots')).toHaveText('1')
+            await expect(sheet).toHaveAttribute('data-sheet', 'results')
+            await expect(sheet).toBeVisible()
+            await expect(sheet).toContainText('Accuracy')
         })
     }
 })

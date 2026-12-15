@@ -189,7 +189,7 @@ describe('StandardGameShell', () => {
       throw new Error('.std-board-host fallback rule missing')
     }
     expect(fallback).toContain('var(--std-board-max')
-    expect(fallback).toContain('aspect-ratio: 1')
+    expect(fallback).toContain('aspect-ratio: var(--std-board-aspect, 1)')
     // S4 fix: the --std-chrome viewport caps live ONLY in the non-CQ
     // @supports not block — the base rule must not leak them into
     // container-unit browsers (where the CQ sizing already fits the
@@ -207,12 +207,19 @@ describe('StandardGameShell', () => {
     if (!nonCq) {
       throw new Error('@supports not (width: 1cqw) block missing')
     }
-    for (const axis of ['max-height', 'max-width']) {
-      expect(nonCq).toContain(
-        `${axis}: max(288px, calc(100vh - 56px - var(--std-chrome, 0px)))`
+    // The height cap is unchanged; the width cap multiplies the same
+    // height budget by the board aspect (width / height) so a portrait
+    // board never overflows vertically.
+    const normalizedNonCq = nonCq
+      .replace(/\s+/g, ' ')
+      .replace(/\(\s+/g, '(')
+      .replace(/\s+\)/g, ')')
+    for (const unit of ['vh', 'dvh']) {
+      expect(normalizedNonCq).toContain(
+        `max-height: max(288px, calc(100${unit} - 56px - var(--std-chrome, 0px)))`
       )
-      expect(nonCq).toContain(
-        `${axis}: max(288px, calc(100dvh - 56px - var(--std-chrome, 0px)))`
+      expect(normalizedNonCq).toContain(
+        `max-width: max(calc(288px * var(--std-board-aspect, 1)), calc((100${unit} - 56px - var(--std-chrome, 0px)) * var(--std-board-aspect, 1)))`
       )
     }
     // Exclusivity: strip ONLY the fallback block (same exact condition)
@@ -267,6 +274,83 @@ describe('StandardGameShell', () => {
     expect(containerQuery).toContain(
       'min-height: calc(288px + var(--std-below, 0px))'
     )
+    expect(containerQuery).toContain(
+      'calc((100cqh - var(--std-below, 0px)) * var(--std-board-aspect, 1))'
+    )
+  })
+
+  it('sizes the board with boardAspect, defaulting to a square', () => {
+    const { rerender } = render(
+      <StandardGameShell {...props({ boardAspect: 0.75 })} />
+    )
+    const host = document.getElementById('game-board')
+    expect(host?.style.getPropertyValue('--std-board-aspect')).toBe('0.75')
+
+    // Square pilots: no prop (default 1) and an explicit 1 both stay square.
+    rerender(<StandardGameShell {...props()} />)
+    expect(host?.style.getPropertyValue('--std-board-aspect')).toBe('1')
+    rerender(<StandardGameShell {...props({ boardAspect: 1 })} />)
+    expect(host?.style.getPropertyValue('--std-board-aspect')).toBe('1')
+  })
+
+  it('falls back to a square for non-finite or non-positive boardAspect', () => {
+    const { rerender } = render(
+      <StandardGameShell {...props({ boardAspect: 0 })} />
+    )
+    const host = document.getElementById('game-board')
+    expect(host?.style.getPropertyValue('--std-board-aspect')).toBe('1')
+    for (const invalid of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      rerender(<StandardGameShell {...props({ boardAspect: invalid })} />)
+      expect(host?.style.getPropertyValue('--std-board-aspect')).toBe('1')
+    }
+  })
+
+  it('applies the portrait width cap in the container-unit path', () => {
+    const containerQuery = shellCss.match(
+      /@supports\s*\(width:\s*1cqw\)\s*\{[\s\S]*?\n\}/
+    )?.[0]
+    if (!containerQuery) {
+      throw new Error('@supports (width: 1cqw) block missing')
+    }
+    // Subtract --std-below from 100cqh BEFORE multiplying by the aspect.
+    expect(containerQuery).toContain(
+      'calc((100cqh - var(--std-below, 0px)) * var(--std-board-aspect, 1))'
+    )
+    expect(containerQuery).toContain('100cqw')
+    expect(containerQuery).toContain('var(--std-board-max')
+  })
+
+  it('renders the desktop hint last when hintLast is set', () => {
+    mockVisibleLayout()
+    render(
+      <StandardGameShell
+        {...props({
+          hint: <span>hint text</span>,
+          dock: <button type="button">Dock button</button>,
+          hintLast: true,
+        })}
+      />
+    )
+    const host = document.getElementById('game-board')
+    const hint = document.querySelector('.std-hint')
+    const dock = document.querySelector('.std-dock')
+    expect(hint?.previousElementSibling).toBe(dock)
+    expect(dock?.previousElementSibling).toBe(host)
+  })
+
+  it('keeps the pilot hint-before-dock order by default', () => {
+    mockVisibleLayout()
+    render(
+      <StandardGameShell
+        {...props({
+          hint: <span>hint text</span>,
+          dock: <button type="button">Dock button</button>,
+        })}
+      />
+    )
+    const hint = document.querySelector('.std-hint')
+    const dock = document.querySelector('.std-dock')
+    expect(dock?.previousElementSibling).toBe(hint)
   })
 
   it('keeps the board host from flex-shrinking out of square', () => {
@@ -305,7 +389,9 @@ describe('StandardGameShell', () => {
     if (!containerQuery) {
       throw new Error('@supports (width: 1cqw) block missing')
     }
-    expect(containerQuery).toContain('calc(100cqh - var(--std-below, 0px))')
+    expect(containerQuery).toContain(
+      'calc((100cqh - var(--std-below, 0px)) * var(--std-board-aspect, 1))'
+    )
     // V1: the dock centers its content — the D-pad is not left-aligned.
     const dock = shellCss.match(/\.std-dock\s*\{[^}]*\}/)?.[0]
     if (!dock) {

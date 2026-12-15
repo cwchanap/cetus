@@ -7,21 +7,21 @@ const NAV_TARGETS = GAMES.filter(g => g.isActive).map(g => ({
     id: g.id,
 }))
 
-// Field plate pages (tetris, bubble-shooter, bejeweled, 2048) swap the
-// shared GamePage chrome for a bespoke header whose home link is the
+// Remaining field-plate pages (tetris, bejeweled, 2048) swap the shared
+// GamePage chrome for a bespoke header whose home link is the
 // "← Catalogue" anchor (href="/#games").
-const FIELD_PLATE_GAMES = new Set([
-    'tetris',
-    'bubble_shooter',
-    'bejeweled',
-    '2048',
-])
+const FIELD_PLATE_GAMES = new Set(['tetris', 'bejeweled', '2048'])
 
-// Standard game shell pilots render the GameBar: no "Home" nav link — the
+// Standard game shell routes render the GameBar: no "Home" nav link — the
 // CETUS wordmark is the way home (href="/"). Their mandatory Start sheet
 // (showModal) gates the bar until a run starts, so the loop below starts a
 // run before clicking the wordmark for these games.
-const SHELL_GAMES = new Set(['snake', 'mine_grid', 'circuit_hacker'])
+const SHELL_GAMES = new Set([
+    'snake',
+    'mine_grid',
+    'circuit_hacker',
+    'bubble_shooter',
+])
 
 // Games whose live run actually registers a beforeunload guard (verified
 // against each initializer): only these may prompt during the loop's own

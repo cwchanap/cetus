@@ -159,7 +159,7 @@
      ONLY in the @supports not block below — here they would also bind in
      container-unit browsers and collapse the board on short viewports. */
   width: min(100%, var(--std-board-max, 560px));
-  aspect-ratio: 1;
+  aspect-ratio: var(--std-board-aspect, 1);
   flex-shrink: 0;
   border: 1px solid var(--cetus-hairline);
   border-radius: 6px;
@@ -192,8 +192,16 @@
   .std-board-host {
     max-height: max(288px, calc(100vh - 56px - var(--std-chrome, 0px)));
     max-height: max(288px, calc(100dvh - 56px - var(--std-chrome, 0px)));
-    max-width: max(288px, calc(100vh - 56px - var(--std-chrome, 0px)));
-    max-width: max(288px, calc(100dvh - 56px - var(--std-chrome, 0px)));
+    max-width: max(
+      calc(288px * var(--std-board-aspect, 1)),
+      calc((100vh - 56px - var(--std-chrome, 0px)) * var(--std-board-aspect, 1))
+    );
+    max-width: max(
+      calc(288px * var(--std-board-aspect, 1)),
+      calc(
+        (100dvh - 56px - var(--std-chrome, 0px)) * var(--std-board-aspect, 1)
+      )
+    );
   }
 }
 
@@ -218,7 +226,7 @@
   .std-board-host {
     width: min(
       100cqw,
-      calc(100cqh - var(--std-below, 0px)),
+      calc((100cqh - var(--std-below, 0px)) * var(--std-board-aspect, 1)),
       var(--std-board-max, 560px)
     );
   }

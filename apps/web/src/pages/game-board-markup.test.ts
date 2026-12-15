@@ -100,7 +100,7 @@ const chromaticTideRouteMarkup = readFileSync(
     'utf-8'
 )
 
-const fieldPlateGames = ['tetris', 'bubble-shooter', 'bejeweled', '2048']
+const fieldPlateGames = ['tetris', 'bejeweled', '2048']
 
 describe('Game board page markup', () => {
     it('keeps Reflex and Evader default boards visible before start', () => {
@@ -117,24 +117,28 @@ describe('Game board page markup', () => {
     })
 })
 
-describe('Bubble Shooter rules copy', () => {
-    it('sources rowAddInterval from config and reflects Tasks 4-6 mechanics', () => {
-        // The plate body (growth note + collection limit) moved into the
-        // island (HPA-393 Stage 4); both files destructure rowAddInterval
-        // from the shared config — the island for the body markup, the
-        // route for the retained intro/help sheet panels.
+describe('Bubble Shooter standard-shell route and copy', () => {
+    it('sources rowAddInterval from config in the island and keeps Help copy there', () => {
         expect(bubbleShooterIslandMarkup).toMatch(
             /\{\s*rowAddInterval[^}]*\}\s*=\s*DEFAULT_BUBBLE_SHOOTER_CONFIG/
         )
-        expect(bubbleShooterMarkup).toMatch(
-            /\{\s*rowAddInterval[^}]*\}\s*=\s*DEFAULT_BUBBLE_SHOOTER_CONFIG/
-        )
-        expect(bubbleShooterMarkup).toContain(
+        expect(bubbleShooterIslandMarkup).toContain(
             'connection to the ceiling fall too'
         )
-        expect(bubbleShooterMarkup).not.toContain(
+        expect(bubbleShooterIslandMarkup).not.toContain(
             'New row appears after each shot'
         )
+        // The migrated route is the thin standard-shell page: AppLayout +
+        // GameBar + one island + rewardModal, with no legacy panels or
+        // field-plate chrome/fonts.
+        expect(bubbleShooterMarkup).toContain('rewardModal')
+        expect(bubbleShooterMarkup).toContain('GameBar')
+        expect(bubbleShooterMarkup).toContain('BubbleShooterScreen')
+        expect(bubbleShooterMarkup).not.toContain('data-field-plate')
+        expect(bubbleShooterMarkup).not.toContain('#field-sheet')
+        expect(bubbleShooterMarkup).not.toContain('slot="notifications"')
+        expect(bubbleShooterMarkup).not.toContain('@font-face')
+        expect(bubbleShooterMarkup).not.toContain('intro-panel')
     })
 })
 
@@ -244,10 +248,7 @@ describe('Field plate style template (fix round 1)', () => {
     // border/Field Mono/focus outline. Every wrapper stays :where() —
     // all rules remain (0,0,1), identical to the pre-migration bare
     // element selectors, so class rules keep winning on plate nodes.
-    for (const [game, markup] of [
-        ['bubble-shooter', bubbleShooterMarkup],
-        ['tetris', tetrisRouteMarkup],
-    ] as const) {
+    for (const [game, markup] of [['tetris', tetrisRouteMarkup]] as const) {
         it(`${game}: sheet coverage lists the id and button legs exclude the notification island`, () => {
             // The class-only template is gone (its sheet leg matched
             // nothing on tetris's id-only dialog).
