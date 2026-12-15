@@ -357,6 +357,115 @@ describe('BubbleShooterScreen', () => {
     expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
   })
 
+  it('pauses a live run when a reward dialog opens over it, and keeps it paused after dismissal', async () => {
+    await renderStarted()
+    const reward = document.createElement('dialog')
+    reward.setAttribute('data-cetus-reward-dialog', '')
+    reward.setAttribute('open', '')
+    document.body.appendChild(reward)
+
+    act(() => {
+      const before = new Event('beforetoggle')
+      Object.defineProperty(before, 'newState', { value: 'open' })
+      reward.dispatchEvent(before)
+      reward.dispatchEvent(new Event('toggle'))
+    })
+    await waitFor(() => {
+      expect(stubGame.getState().isPaused).toBe(true)
+    })
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')
+    })
+    // The reward owns the top layer, so the Pause sheet defers behind it.
+    expect(sheetDialog().open).toBe(false)
+
+    act(() => {
+      reward.close()
+    })
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(true)
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')
+    })
+    expect(stubGame.getState().isPaused).toBe(true)
+    reward.remove()
+  })
+
+  it('delayed save after replay: reward opening over the next run pauses it without stale results', async () => {
+    let resolveSave!: (value: { success: boolean }) => void
+    submitScoreMock.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveSave = resolve
+        })
+    )
+    render(<BubbleShooterScreen signedIn={false} />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    act(() => {
+      stubGame.addScore(40, 'run-1')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'End dive' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    expect(document.getElementById('final-score')?.textContent).toBe('40')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    act(() => {
+      stubGame.addScore(10, 'run-2')
+    })
+    await waitFor(() => {
+      expect(document.getElementById('score')?.textContent).toBe('10')
+    })
+
+    // Run 1's save settles while run 2 is live: the stale structured end must
+    // not replace run 2's result or open Results.
+    await act(async () => {
+      resolveSave({ success: true })
+    })
+    await waitFor(() => {
+      expect(document.getElementById('score')?.textContent).toBe('10')
+    })
+    expect(sheetDialog().open).toBe(false)
+    expect(stubGame.getState().isActive).toBe(true)
+    expect(stubGame.getState().isPaused).toBe(false)
+
+    // When the delayed reward dialog actually opens over the live run, the
+    // run pauses and stays paused after the reward closes.
+    const reward = document.createElement('dialog')
+    reward.setAttribute('data-cetus-reward-dialog', '')
+    reward.setAttribute('open', '')
+    document.body.appendChild(reward)
+    act(() => {
+      reward.dispatchEvent(new Event('toggle'))
+    })
+    await waitFor(() => {
+      expect(stubGame.getState().isPaused).toBe(true)
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')
+    })
+    act(() => {
+      reward.close()
+    })
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(true)
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')
+    })
+    expect(stubGame.getState().isPaused).toBe(true)
+    reward.remove()
+  })
+
   it('Pause tool pauses; Resume resumes; P inside Pause resumes; Restart returns to Start without autoplay', async () => {
     await renderStarted()
     fireEvent.click(screen.getByRole('button', { name: 'Pause' }))

@@ -389,6 +389,88 @@ test.describe('Bubble Shooter', () => {
         await expect(page.locator('#score')).toHaveText('0')
     })
 
+    test('delayed save after Play again queues its reward until the next run pauses, then keeps the run paused', async ({
+        page,
+    }) => {
+        test.setTimeout(60_000)
+        await page.clock.install()
+        let releaseSave!: () => void
+        const saveGate = new Promise<void>(resolve => {
+            releaseSave = resolve
+        })
+        await page.route('**/api/scores', async route => {
+            await saveGate
+            await route.fulfill({
+                json: {
+                    success: true,
+                    newAchievements: [
+                        {
+                            id: 'late-award',
+                            name: 'Late specimen',
+                            description: 'Delayed save regression check',
+                            icon: '🫧',
+                            rarity: 'common',
+                        },
+                    ],
+                },
+            })
+        })
+        await page.goto('/bubble-shooter')
+        await expectVisibleGameSurface(page, '#game-container canvas')
+        const sheet = page.locator('dialog[data-game-sheet]')
+        await expect(page.locator('#start-btn')).toBeEnabled({ timeout: 10000 })
+        await page.locator('#start-btn').click()
+        await expect(sheet).toBeHidden()
+
+        const saveResponse = page.waitForResponse(
+            response =>
+                response.url().includes('/api/scores') &&
+                response.request().method() === 'POST'
+        )
+        await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000))
+        await page.locator('#end-btn').click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'results')
+        await expect(sheet).toBeVisible()
+
+        // Play again and start the next run while save 1 is still in flight.
+        await page.getByRole('button', { name: 'Play again' }).click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'start')
+        await page.locator('#start-btn').click()
+        await expect(sheet).toBeHidden()
+        await expect(page.locator('#end-btn')).toBeVisible()
+
+        // Release save 1 while run 2 is live: its reward must queue, not
+        // open a modal over (or replace) the live run.
+        releaseSave()
+        await saveResponse
+        await page.clock.runFor(100)
+        const reward = page.locator('dialog[data-cetus-reward-dialog]')
+        await expect(reward).not.toBeVisible()
+        await expect(sheet).toBeHidden()
+        await expect(page.locator('#end-btn')).toBeVisible()
+
+        // Pausing opens the sheet (game already paused): the queued reward
+        // now presents above Pause.
+        await page.getByRole('button', { name: 'Pause', exact: true }).click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'pause')
+        await expect(reward).toBeVisible({ timeout: 15000 })
+        await page.clock.runFor(1000)
+        await expect(
+            reward.locator('#achievement-award-container')
+        ).toContainText('Late specimen')
+
+        await reward
+            .getByRole('button', { name: 'Continue', exact: true })
+            .click()
+        await page.clock.runFor(1300)
+        await expect(reward).not.toBeVisible()
+        await expect(sheet).toBeVisible()
+        await expect(sheet).toHaveAttribute('data-sheet', 'pause')
+        await sheet.getByRole('button', { name: 'Resume', exact: true }).click()
+        await expect(sheet).toBeHidden()
+        await expect(page.locator('#end-btn')).toBeVisible()
+    })
+
     for (const { width, height, resized } of [
         { width: 1280, height: 800, resized: { width: 390, height: 844 } },
         { width: 390, height: 844, resized: { width: 1280, height: 800 } },
@@ -423,6 +505,20 @@ test.describe('Bubble Shooter', () => {
             await page.keyboard.press('Escape')
             await expect(sheet).toHaveAttribute('data-sheet', 'start')
 
+            // Deterministic grid/bubble colors (mulberry32 seed 2) seeded
+            // immediately before Start consumes the game's random draws: one
+            // shot at the relative canvas point (0.25, 0.05) pops exactly 3
+            // orbs (chain 3, score 30) at any canvas size.
+            await page.evaluate(() => {
+                let a = 2
+                Math.random = () => {
+                    a |= 0
+                    a = (a + 0x6d2b79f5) | 0
+                    let t = Math.imul(a ^ (a >>> 15), 1 | a)
+                    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+                    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+                }
+            })
             await page.locator('#start-btn').click()
             await expect(sheet).toBeHidden()
             await expect(page.locator('#end-btn')).toBeVisible()
@@ -484,36 +580,36 @@ test.describe('Bubble Shooter', () => {
             await page.keyboard.press('Escape')
             await expect(sheet).toBeHidden()
 
-            // Resize the play surface, then fire a single aim/fire click at
-            // the new geometry.
+            // Resize the play surface, then fire one shot at the resized
+            // geometry. The real BubbleShooterGame resolves that shot to the
+            // deterministic seed-2 outcome: one launch, 3 released, chain 3,
+            // score 30; the HUD and Results follow the live stats.
             await page.setViewportSize(resized)
             await expectVisibleGameSurface(page, '#game-container canvas')
-            await clickGameSurface(page, '#game-container canvas')
-
-            // Pause → Restart returns to Start (no autoplay); a fresh Start
-            // fires one shot and End shows Results with rounded accuracy.
-            await page
-                .getByRole('button', { name: 'Pause', exact: true })
-                .click()
-            await expect(sheet).toHaveAttribute('data-sheet', 'pause')
-            await sheet
-                .getByRole('button', { name: 'Restart', exact: true })
-                .click()
-            await expect(sheet).toHaveAttribute('data-sheet', 'start')
-            await expect(sheet).toBeVisible()
-            await expect(page.locator('#score')).toHaveText('0')
-
-            await page.locator('#start-btn').click()
-            await expect(sheet).toBeHidden()
-            await clickGameSurface(page, '#game-container canvas')
+            const resizedCanvas = page.locator('#game-container canvas')
+            const resizedBox = await resizedCanvas.boundingBox()
+            expect(resizedBox).not.toBeNull()
+            await page.mouse.click(
+                resizedBox!.x + resizedBox!.width * 0.25,
+                resizedBox!.y + resizedBox!.height * 0.05
+            )
+            await expect(page.locator('#bubbles-popped')).toHaveText('3', {
+                timeout: 10000,
+            })
+            await expect(page.locator('#largest-combo')).toHaveText('×3')
+            await expect(page.locator('#score')).toHaveText('30')
             await page.locator('#end-btn').click()
             await expect(sheet).toHaveAttribute('data-sheet', 'results')
             await expect(sheet).toBeVisible()
-            const accuracy = sheet
-                .locator('.std-rows > div')
-                .filter({ hasText: 'Accuracy' })
-                .locator('dd')
-            await expect(accuracy).toHaveText(/^(0|100)%$/)
+            await expect(sheet.locator('#final-score')).toHaveText('30')
+            const statValue = (label: string) =>
+                sheet
+                    .locator('.std-rows > div')
+                    .filter({ hasText: label })
+                    .locator('dd')
+            await expect(statValue('Orbs released')).toHaveText('3')
+            await expect(statValue('Largest chain')).toHaveText('×3')
+            await expect(statValue('Accuracy')).toHaveText('100%')
 
             // Results → Records lists exactly one visit for the run; Escape
             // returns to Results.
@@ -525,13 +621,29 @@ test.describe('Bubble Shooter', () => {
             await page.keyboard.press('Escape')
             await expect(sheet).toHaveAttribute('data-sheet', 'results')
 
-            // Play again → Start; canvas stays one and score resets. One
-            // more keyboard-driven run posts a fresh result.
+            // Play again → Start; canvas stays one and score resets.
             await page.getByRole('button', { name: 'Play again' }).click()
             await expect(sheet).toHaveAttribute('data-sheet', 'start')
             await expect(page.locator('#game-container canvas')).toHaveCount(1)
             await expect(page.locator('#score')).toHaveText('0')
 
+            // Start → Pause → Restart returns to Start without autoplay.
+            await page.locator('#start-btn').click()
+            await expect(sheet).toBeHidden()
+            await page
+                .getByRole('button', { name: 'Pause', exact: true })
+                .click()
+            await expect(sheet).toHaveAttribute('data-sheet', 'pause')
+            await sheet
+                .getByRole('button', { name: 'Restart', exact: true })
+                .click()
+            await expect(sheet).toHaveAttribute('data-sheet', 'start')
+            await expect(sheet).toBeVisible()
+            await expect(page.locator('#end-btn')).toHaveCount(0)
+            await expect(page.locator('#score')).toHaveText('0')
+
+            // A fresh Start after restart fires one keyboard-driven shot and
+            // ends with a corresponding rounded accuracy (0% or 100%).
             await page.locator('#start-btn').click()
             await expect(sheet).toBeHidden()
             await page.keyboard.press('ArrowLeft')
@@ -539,7 +651,7 @@ test.describe('Bubble Shooter', () => {
             await page.locator('#end-btn').click()
             await expect(sheet).toHaveAttribute('data-sheet', 'results')
             await expect(sheet).toBeVisible()
-            await expect(sheet).toContainText('Accuracy')
+            await expect(statValue('Accuracy')).toHaveText(/^(0|100)%$/)
         })
     }
 })
