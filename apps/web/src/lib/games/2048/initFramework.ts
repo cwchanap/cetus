@@ -1,4 +1,4 @@
-// 2048 game initialization using BaseGame framework
+// 2048 game initialization using BaseGame framework (HPA-1291)
 import { Game2048, DEFAULT_GAME2048_CONFIG } from '@cetus/games/2048/Game2048'
 import {
     Game2048Renderer,
@@ -7,22 +7,22 @@ import {
 import type {
     Game2048Config,
     Game2048Stats,
+    Game2048State,
 } from '@cetus/games/2048/frameworkTypes'
 import { type Direction } from '@cetus/games/2048/types'
 import type {
     BaseGameCallbacks,
     BaseGameState,
     BaseGameStats,
-    ChallengeUpdates,
 } from '@cetus/games/core/types'
 import {
     DOMElementNotFoundError,
     handleGameError,
 } from '@cetus/games/core/errors'
-import { isEditableTarget } from '@/lib/keyboard'
-
-import { type AchievementNotification } from '@cetus/shared/achievements'
+import { isGameKeyBlocked } from '@/lib/keyboard'
+import { forwardBaseGameResults } from '@/lib/games/core/notificationForwarder'
 import { submitScore } from '@/lib/services/scoreService'
+import { select2048Decision, type Game2048Decision } from './decision'
 
 export interface Game2048InitResult {
     game: Game2048
@@ -32,6 +32,14 @@ export interface Game2048InitResult {
     getState: () => ReturnType<Game2048['getState']>
     endGame: () => Promise<void>
     undo: () => boolean
+    /** Live decision selector result (unacknowledged win, recoverable stuck, none). */
+    getDecision: () => Game2048Decision
+    /** Acknowledge this run's win; returns the recomputed live decision. */
+    acknowledgeWin: () => Game2048Decision
+    /** Guarded resume + undo once for a stuck decision; rechecks and finishes if irrecoverable. */
+    undoFromDecision: () => Game2048Decision
+    setSound: (enabled: boolean) => void
+    setReducedMotion: (enabled: boolean) => void
 }
 
 export async function init2048GameFramework(
@@ -56,348 +64,425 @@ export async function init2048GameFramework(
         config,
         '#game-2048-container'
     )
-
-    // Initialize renderer with error handling
     const renderer = new Game2048Renderer(rendererConfig)
-    try {
-        await renderer.initialize()
-    } catch (error) {
-        handleGameError(
-            error instanceof Error ? error : new Error(String(error)),
-            'Game2048'
-        )
-        try {
+
+    let game: Game2048 | undefined
+    let removeForwarder: (() => void) | undefined
+    let cleanupKeyboardControls: (() => void) | undefined
+    let cleanupPointerControls: (() => void) | undefined
+    let cleanupUnloadWarning: (() => void) | undefined
+    let audio: AudioContext | undefined
+    let cleaned = false
+
+    const cleanup = (): void => {
+        if (cleaned) {
+            return
+        }
+        cleaned = true
+        // Every step runs even if an earlier one throws, so one failed
+        // disposal cannot leak the remaining listeners, game or audio.
+        let firstError: unknown
+        const runStep = (step?: () => void): void => {
+            if (!step) {
+                return
+            }
+            try {
+                step()
+            } catch (error) {
+                firstError ??= error
+            }
+        }
+        runStep(() => renderer.cancelAnimations())
+        runStep(cleanupKeyboardControls)
+        runStep(cleanupPointerControls)
+        runStep(cleanupUnloadWarning)
+        runStep(removeForwarder)
+        runStep(() => {
             const app = renderer.getApp()
             if (app?.canvas?.parentNode) {
                 app.canvas.parentNode.removeChild(app.canvas)
             }
-            renderer.cleanup()
-        } catch (cleanupError) {
-            console.error('Error during renderer cleanup:', cleanupError)
+        })
+        runStep(() => renderer.cleanup())
+        runStep(() => game?.destroy())
+        runStep(() => {
+            const current = audio
+            audio = undefined
+            void current?.close()
+        })
+        if (firstError !== undefined) {
+            throw firstError
         }
-        return undefined
     }
 
-    // Style the canvas only after successful initialization
-    const app = renderer.getApp()
-    if (app) {
-        app.canvas.style.display = 'block'
-        app.canvas.style.width = '100%'
-        app.canvas.style.height = 'auto'
-        app.canvas.tabIndex = 0
-        app.canvas.setAttribute('role', 'application')
-        app.canvas.setAttribute(
-            'aria-label',
-            '2048 board, 4 by 4. Arrow keys or swipe to slide all tiles.'
-        )
-    }
+    try {
+        await renderer.initialize()
 
-    // Track whether the player has already been notified of reaching 2048 so
-    // we only show the win notification once (on the false -> true transition).
-    let prevWon = false
-
-    // Animation queue state (declared before callbacks so the onStateChange
-    // closure can guard against rendering during move animations).
-    let isAnimating = false
-    let pendingDirection: Direction | null = null
-    let generation = 0
-    const resetMotion = () => {
-        generation++
-        renderer.cancelAnimations()
-        isAnimating = false
-        pendingDirection = null
-    }
-
-    // Enhanced callbacks with UI updates
-    const enhancedCallbacks: BaseGameCallbacks = {
-        ...customCallbacks,
-        onStateChange: (state: BaseGameState) => {
-            const gameState = state as ReturnType<Game2048['getState']>
-            updateMaxTileDisplay(gameState.maxTile)
-            if (gameState.won && !prevWon) {
-                showWinNotification()
-            }
-            prevWon = gameState.won
-            // Render for state changes not driven by a move (e.g. the
-            // initial tile spawn on start). Move-driven renders are handled
-            // by handleMove's animation path, so skip while animating.
-            if (!isAnimating) {
-                renderer.render(game.getState())
-            }
-            customCallbacks?.onStateChange?.(state)
-        },
-        onScoreUpdate: (score: number) => {
-            updateScoreDisplay(score)
-            customCallbacks?.onScoreUpdate?.(score)
-        },
-        onStart: () => {
-            resetMotion()
-            swapStartEndButtons(true)
-            hideOverlay()
-            app?.canvas.focus({ preventScroll: true })
-            customCallbacks?.onStart?.()
-        },
-        // Fires the moment the run ends, before the score save resolves —
-        // save-dependent work belongs on the structured 'end' event.
-        onEnd: (finalScore: number, stats: BaseGameStats) => {
-            showGameOver(finalScore, stats as Game2048Stats)
-            customCallbacks?.onEnd?.(finalScore, stats)
-        },
-    }
-
-    // Create game instance
-    const game = new Game2048(config, enhancedCallbacks)
-
-    // Handle achievement notifications
-    const onGameEnd = (event: unknown) => {
-        const data = (event as { data: unknown }).data as {
-            newAchievements?: AchievementNotification[]
-            challengeUpdates?: ChallengeUpdates
+        const app = renderer.getApp()
+        if (app) {
+            app.canvas.style.display = 'block'
+            app.canvas.style.width = '100%'
+            app.canvas.style.height = 'auto'
+            app.canvas.tabIndex = 0
+            app.canvas.setAttribute('role', 'application')
+            app.canvas.setAttribute(
+                'aria-label',
+                '2048 board, 4 by 4. Arrow keys or swipe to slide all tiles.'
+            )
         }
-        if (data?.newAchievements && data.newAchievements.length > 0) {
-            if (
-                typeof window !== 'undefined' &&
-                typeof window.showAchievementAward === 'function'
-            ) {
-                window.showAchievementAward(data.newAchievements)
+
+        const mergeFeedback = document.getElementById('merge-feedback')
+        const boardWarning = document.getElementById('board-warning')
+        const gameStatus = document.getElementById('game-status')
+        const setStatus = (message: string): void => {
+            if (gameStatus) {
+                gameStatus.textContent = message
             }
         }
-        if (data?.challengeUpdates?.completedChallenges?.length) {
-            if (
-                typeof window !== 'undefined' &&
-                typeof window.showChallengeComplete === 'function'
-            ) {
-                window.showChallengeComplete(data.challengeUpdates)
+
+        let sound = true
+        let reducedMotion = false
+        const blip = (): void => {
+            if (!sound) {
+                return
+            }
+            try {
+                audio ??= new AudioContext()
+                void audio.resume().catch(() => {})
+                const oscillator = audio.createOscillator(),
+                    gain = audio.createGain()
+                oscillator.type = 'triangle'
+                oscillator.frequency.value = 420
+                gain.gain.setValueAtTime(0.035, audio.currentTime)
+                gain.gain.exponentialRampToValueAtTime(
+                    0.0001,
+                    audio.currentTime + 0.12
+                )
+                oscillator.connect(gain)
+                gain.connect(audio.destination)
+                oscillator.start()
+                oscillator.stop(audio.currentTime + 0.12)
+            } catch {
+                /* Audio may be unavailable. */
             }
         }
-    }
-    game.on('end', onGameEnd)
 
-    // Event-driven move handler with animation orchestration
-    const handleMove = async (direction: Direction): Promise<void> => {
-        const state = game.getState()
-        if (!state.isActive || state.isPaused || state.isGameOver) {
-            return
+        // Animation queue state (declared before callbacks so the
+        // onStateChange closure can guard against rendering during moves).
+        let isAnimating = false
+        let pendingDirection: Direction | null = null
+        let generation = 0
+        const resetMotion = () => {
+            generation++
+            renderer.cancelAnimations()
+            isAnimating = false
+            pendingDirection = null
         }
 
-        if (isAnimating) {
-            pendingDirection = direction
-            return
+        // Decision state lives only in this web host; the shared game state
+        // is untouched. Acknowledgment is the run ID whose win was accepted.
+        let acknowledgedRunId: number | null = null
+        let decisionGuard = false
+        let finishing = false
+        let previousScore = 0
+        let previousMax = 0
+        let previousUndosUsed = 0
+
+        const readDecision = (): Game2048Decision => {
+            if (!game) {
+                return null
+            }
+            return select2048Decision(
+                game.getState(),
+                game.canUndo(),
+                acknowledgedRunId === game.getRunId()
+            )
+        }
+        const ensureDecisionPaused = (): void => {
+            if (!game || decisionGuard) {
+                return
+            }
+            const state = game.getState()
+            if (!state.isActive || state.isGameOver || state.isPaused) {
+                return
+            }
+            if (!readDecision()) {
+                return
+            }
+            // Synchronous pause inside the state-change callback: move()
+            // checks its no-undo auto-end only after the callback returns.
+            decisionGuard = true
+            try {
+                game.pause()
+            } finally {
+                decisionGuard = false
+            }
         }
 
-        isAnimating = true
-        const moveGeneration = generation
-
-        try {
-            const result = game.move(direction)
-            if (result.moved) {
-                if (result.animations.length > 0) {
-                    await renderer.playAnimations(
-                        result.animations,
-                        game.getState(),
-                        state
-                    )
-                } else {
+        const enhancedCallbacks: BaseGameCallbacks = {
+            ...customCallbacks,
+            onStateChange: (state: BaseGameState) => {
+                const s = state as Game2048State
+                if (!isAnimating && game) {
                     renderer.render(game.getState())
                 }
-            }
-        } catch (err) {
-            console.error('handleMove error', err)
-        } finally {
-            if (moveGeneration === generation) {
-                isAnimating = false
+                const gain = s.score - previousScore
+                if (gain > 0) {
+                    if (mergeFeedback) {
+                        mergeFeedback.textContent = `+${gain}`
+                        mergeFeedback
+                            .getAnimations()
+                            .forEach(animation => animation.cancel())
+                        mergeFeedback.animate(
+                            reducedMotion
+                                ? [{ opacity: 1 }, { opacity: 1 }]
+                                : [
+                                      {
+                                          opacity: 1,
+                                          transform: 'translate(-50%,0)',
+                                      },
+                                      {
+                                          opacity: 0,
+                                          transform: 'translate(-50%,-50px)',
+                                      },
+                                  ],
+                            { duration: 900 }
+                        )
+                    }
+                    blip()
+                }
+                if (boardWarning) {
+                    const free = s.board.flat().filter(value => !value).length
+                    const directions = game?.legalDirections() ?? []
+                    const arrow: Record<Direction, string> = {
+                        left: '◂',
+                        right: '▸',
+                        up: '▴',
+                        down: '▾',
+                    }
+                    const oneWay = s.isActive && directions.length === 1
+                    boardWarning.textContent = !s.isActive
+                        ? ''
+                        : oneWay
+                          ? `One way out ${arrow[directions[0]]}`
+                          : free <= 2
+                            ? `${free} cell${free === 1 ? '' : 's'} free`
+                            : ''
+                    boardWarning.classList.toggle('urgent', oneWay)
+                }
+                if (s.maxTile >= 64 && s.maxTile > previousMax) {
+                    setStatus(
+                        `New highest tile: ${s.maxTile}. Score ${s.score}.`
+                    )
+                }
+                if (s.undosUsed > previousUndosUsed) {
+                    setStatus(
+                        `Move undone. ${s.undosLeft} undo${s.undosLeft === 1 ? '' : 's'} left.`
+                    )
+                }
+                previousUndosUsed = s.undosUsed
+                previousScore = s.score
+                previousMax = s.maxTile
+                ensureDecisionPaused()
+                customCallbacks?.onStateChange?.(state)
+            },
+            onScoreUpdate: (score: number) => {
+                customCallbacks?.onScoreUpdate?.(score)
+            },
+            onStart: () => {
+                resetMotion()
+                previousScore = 0
+                previousMax = 0
+                previousUndosUsed = 0
+                finishing = false
+                if (mergeFeedback) {
+                    mergeFeedback.textContent = ''
+                }
+                setStatus('Dive started. Use arrow keys or swipe to slide.')
+                customCallbacks?.onStart?.()
+            },
+            onPause: () => {
+                customCallbacks?.onPause?.()
+            },
+            onResume: () => {
+                customCallbacks?.onResume?.()
+            },
+            onEnd: (finalScore: number, stats: BaseGameStats) => {
+                const s = stats as Game2048Stats
+                setStatus(
+                    `Dive over. Score ${finalScore}, highest tile ${s.maxTile}.`
+                )
+                customCallbacks?.onEnd?.(finalScore, stats)
+            },
+        }
 
-                const nextDirection = pendingDirection
-                pendingDirection = null
-                const currentState = game.getState()
-                if (
-                    nextDirection &&
-                    currentState.gameStarted &&
-                    !currentState.isPaused &&
-                    !currentState.isGameOver
-                ) {
-                    void handleMove(nextDirection)
+        const createdGame = new Game2048(config, enhancedCallbacks)
+        game = createdGame
+
+        // Event-driven move handler with animation orchestration
+        const handleMove = async (direction: Direction): Promise<void> => {
+            const state = createdGame.getState()
+            if (!state.isActive || state.isPaused || state.isGameOver) {
+                return
+            }
+            if (isAnimating) {
+                pendingDirection = direction
+                return
+            }
+            isAnimating = true
+            const moveGeneration = generation
+            try {
+                const result = createdGame.move(direction)
+                if (result.moved) {
+                    if (result.animations.length > 0) {
+                        await renderer.playAnimations(
+                            result.animations,
+                            createdGame.getState(),
+                            state
+                        )
+                    } else {
+                        renderer.render(createdGame.getState())
+                    }
+                }
+            } catch (err) {
+                console.error('handleMove error', err)
+            } finally {
+                if (moveGeneration === generation) {
+                    isAnimating = false
+                    const nextDirection = pendingDirection
+                    pendingDirection = null
+                    const currentState = createdGame.getState()
+                    if (
+                        nextDirection &&
+                        currentState.gameStarted &&
+                        !currentState.isPaused &&
+                        !currentState.isGameOver
+                    ) {
+                        void handleMove(nextDirection)
+                    }
                 }
             }
         }
-    }
 
-    // Set up controls
-    const cleanupButtonHandlers = setupButtonHandlers(game, renderer)
-    const undo = () => {
-        if (!game.canUndo() || game.getState().isPaused) {
-            return false
+        const undo = (): boolean => {
+            if (!createdGame.canUndo() || createdGame.getState().isPaused) {
+                return false
+            }
+            if (isAnimating) {
+                resetMotion()
+            }
+            return createdGame.undo()
         }
-        if (isAnimating) {
-            resetMotion()
+
+        const endGame = (): Promise<void> => {
+            if (finishing || !createdGame.getState().isActive) {
+                return Promise.resolve()
+            }
+            finishing = true
+            return createdGame.end().catch(error => {
+                finishing = false
+                throw error
+            })
         }
-        return game.undo()
-    }
-    const cleanupKeyboardControls = setupKeyboardControls(
-        handleMove,
-        game,
-        undo
-    )
-    const cleanupPointerControls = setupPointerControls(
-        handleMove,
-        config.swipeThreshold
-    )
-    const cleanupUnloadWarning = setupUnloadWarning(game)
 
-    // Initial render
-    renderer.render(game.getState())
+        const getDecision = (): Game2048Decision => readDecision()
 
-    return {
-        game,
-        renderer,
-        cleanup: () => {
-            resetMotion()
-            cleanupButtonHandlers()
-            cleanupKeyboardControls()
-            cleanupPointerControls()
-            cleanupUnloadWarning()
-            game.off('end', onGameEnd)
-            renderer.cleanup()
-            game.destroy()
-        },
-        restart: () => {
-            resetMotion()
-            game.reset()
-            game.start()
-        },
-        getState: () => game.getState(),
-        endGame: () => game.end(),
-        undo,
-    }
-}
-
-function updateScoreDisplay(score: number): void {
-    const scoreElement = document.getElementById('score-display')
-    if (scoreElement) {
-        scoreElement.textContent = score.toString()
-    }
-}
-
-function updateMaxTileDisplay(maxTile: number): void {
-    const maxTileElement = document.getElementById('max-tile-display')
-    if (maxTileElement) {
-        maxTileElement.textContent = maxTile.toString()
-    }
-}
-
-function hideOverlay(): void {
-    const overlay = document.getElementById('game-over-overlay')
-    if (overlay) {
-        overlay.classList.add('hidden')
-    }
-}
-
-function showWinNotification(): void {
-    const winNotification = document.getElementById('win-notification')
-    if (winNotification) {
-        winNotification.classList.remove('hidden')
-        setTimeout(() => {
-            winNotification.classList.add('hidden')
-        }, 3000)
-    }
-}
-
-function swapStartEndButtons(gameStarted: boolean): void {
-    const startBtn = document.getElementById(
-        'start-btn'
-    ) as HTMLButtonElement | null
-    const endBtn = document.getElementById(
-        'end-btn'
-    ) as HTMLButtonElement | null
-    if (gameStarted) {
-        if (startBtn) {
-            startBtn.style.display = 'none'
+        const acknowledgeWin = (): Game2048Decision => {
+            acknowledgedRunId = createdGame.getRunId()
+            ensureDecisionPaused()
+            return readDecision()
         }
-        if (endBtn) {
-            endBtn.style.display = 'inline-flex'
+
+        const undoFromDecision = (): Game2048Decision => {
+            const current = readDecision()
+            if (current !== 'stuck') {
+                return current
+            }
+            if (decisionGuard) {
+                return current
+            }
+            decisionGuard = true
+            try {
+                // Undo rejects paused input: resume and undo once under a
+                // single guard so the intermediate resume notification never
+                // reopens the decision.
+                createdGame.resume()
+                undo()
+            } finally {
+                decisionGuard = false
+            }
+            const decision = readDecision()
+            if (decision) {
+                ensureDecisionPaused()
+                return decision
+            }
+            const state = createdGame.getState()
+            if (
+                state.isActive &&
+                !state.isGameOver &&
+                state.stuck &&
+                !createdGame.canUndo()
+            ) {
+                void endGame().catch(error => {
+                    console.error('Game2048 end failed', error)
+                })
+                return null
+            }
+            return null
         }
-    } else {
-        if (startBtn) {
-            startBtn.style.display = 'inline-flex'
-        }
-        if (endBtn) {
-            endBtn.style.display = 'none'
-        }
-    }
-}
 
-function showGameOver(finalScore: number, stats: Game2048Stats): void {
-    swapStartEndButtons(false)
+        // One shared 'end' listener forwards structured results to the global
+        // toasts (the AppNotifications bridge).
+        removeForwarder = forwardBaseGameResults(createdGame)
 
-    const setText = (id: string, value: string) => {
-        const el = document.getElementById(id)
-        if (el) {
-            el.textContent = value
-        }
-    }
-
-    setText('custom-final-score', finalScore.toString())
-    setText('final-max-tile', stats.maxTile.toString())
-    setText('final-moves', stats.moveCount.toString())
-
-    // Update overlay title based on win state
-    const overlayTitle = document.getElementById('game-over-title')
-    if (overlayTitle) {
-        overlayTitle.textContent = stats.won ? '🎉 You Win!' : 'Game Over'
-    }
-
-    const overlay = document.getElementById('game-over-overlay')
-    if (overlay) {
-        overlay.classList.remove('hidden')
-    }
-}
-
-function setupButtonHandlers(
-    game: Game2048,
-    renderer: Game2048Renderer
-): () => void {
-    const startBtn = document.getElementById('start-btn')
-    const endBtn = document.getElementById('end-btn')
-    const resetBtn = document.getElementById('reset-btn')
-    const restartBtn = document.getElementById('restart-btn')
-
-    const startHandler = () => {
-        // After a game over, BaseGame.start() only flips flags, so reset
-        // explicitly to clear the board/score before a new run.
-        if (game.getState().isGameOver) {
-            game.reset()
-        }
-        game.start()
-    }
-
-    const endHandler = () => {
-        game.end().catch((err: unknown) =>
-            console.error('Game2048 end failed', err)
+        cleanupKeyboardControls = setupKeyboardControls(
+            handleMove,
+            createdGame,
+            undo
         )
-    }
+        cleanupPointerControls = setupPointerControls(
+            container,
+            handleMove,
+            config.swipeThreshold
+        )
+        cleanupUnloadWarning = setupUnloadWarning(createdGame)
 
-    const resetHandler = () => {
-        renderer.cancelAnimations()
-        game.reset()
-        game.start()
-    }
+        // Initial render
+        renderer.render(createdGame.getState())
 
-    const restartHandler = () => {
-        renderer.cancelAnimations()
-        game.reset()
-        game.start()
-    }
-
-    startBtn?.addEventListener('click', startHandler)
-    endBtn?.addEventListener('click', endHandler)
-    resetBtn?.addEventListener('click', resetHandler)
-    restartBtn?.addEventListener('click', restartHandler)
-
-    return () => {
-        startBtn?.removeEventListener('click', startHandler)
-        endBtn?.removeEventListener('click', endHandler)
-        resetBtn?.removeEventListener('click', resetHandler)
-        restartBtn?.removeEventListener('click', restartHandler)
+        return {
+            game: createdGame,
+            renderer,
+            cleanup,
+            restart: () => {
+                resetMotion()
+                createdGame.reset()
+                createdGame.start()
+            },
+            getState: () => createdGame.getState(),
+            endGame,
+            undo,
+            getDecision,
+            acknowledgeWin,
+            undoFromDecision,
+            setSound: (enabled: boolean) => {
+                sound = enabled
+            },
+            setReducedMotion: (enabled: boolean) => {
+                reducedMotion = enabled
+                renderer.setReducedMotion(enabled)
+                if (enabled) {
+                    renderer.render(createdGame.getState())
+                }
+            },
+        }
+    } catch (error) {
+        try {
+            cleanup()
+        } catch {
+            // Preserve the original initialization failure.
+        }
+        throw error
     }
 }
 
@@ -422,16 +507,14 @@ function setupKeyboardControls(
     }
 
     const keydownHandler = (e: KeyboardEvent) => {
-        if (
-            e.defaultPrevented ||
-            document.querySelector('dialog[open]') ||
-            isEditableTarget(e.target) ||
-            e.target instanceof HTMLButtonElement ||
-            e.target instanceof HTMLAnchorElement
-        ) {
+        if (isGameKeyBlocked(e)) {
             return
         }
-        if (e.key.toLowerCase() === 'p' && game.getState().isActive) {
+        if ((e.key === 'p' || e.key === 'P') && !e.repeat) {
+            const state = game.getState()
+            if (!state.isActive || state.isPaused || state.isGameOver) {
+                return
+            }
             e.preventDefault()
             game.pause()
             return
@@ -449,21 +532,16 @@ function setupKeyboardControls(
     }
 
     document.addEventListener('keydown', keydownHandler)
-
     return () => {
         document.removeEventListener('keydown', keydownHandler)
     }
 }
 
 function setupPointerControls(
+    container: HTMLElement,
     handleMove: (direction: Direction) => void,
     swipeThreshold: number
 ): () => void {
-    const container = document.getElementById('game-2048-container')
-    if (!container) {
-        return () => {}
-    }
-
     let gesture: { id: number; x: number; y: number } | null = null
     const pointerDown = (event: PointerEvent) => {
         if (event.button !== 0 || event.isPrimary === false || gesture) {
@@ -526,7 +604,6 @@ function setupUnloadWarning(game: Game2048): () => void {
     }
 
     window.addEventListener('beforeunload', beforeUnloadHandler)
-
     return () => {
         window.removeEventListener('beforeunload', beforeUnloadHandler)
     }
