@@ -9,23 +9,14 @@ import {
 } from './BubbleShooterRenderer'
 import { drawBubbleOnCanvas } from './drawing'
 import { pixiColorToHex } from '@cetus/games/shared/colors'
-import type {
-    BubbleShooterConfig,
-    BubbleShooterStats,
-} from '@cetus/games/bubble-shooter/types'
-import type {
-    BaseGameCallbacks,
-    BaseGameState,
-    BaseGameStats,
-    ChallengeUpdates,
-} from '@cetus/games/core/types'
+import type { BubbleShooterConfig } from '@cetus/games/bubble-shooter/types'
+import type { BaseGameCallbacks, BaseGameState } from '@cetus/games/core/types'
 import {
     DOMElementNotFoundError,
     handleGameError,
 } from '@cetus/games/core/errors'
-import { isEditableTarget } from '@/lib/keyboard'
-
-import { type AchievementNotification } from '@cetus/shared/achievements'
+import { isGameKeyBlocked } from '@/lib/keyboard'
+import { forwardBaseGameResults } from '@/lib/games/core/notificationForwarder'
 import { submitScore } from '@/lib/services/scoreService'
 
 export interface BubbleShooterInitResult {
@@ -91,7 +82,8 @@ export async function initBubbleShooterGameFramework(
         return undefined
     }
 
-    // Style the canvas only after successful initialization
+    // Style the canvas only after successful initialization: the portrait
+    // shell host owns the frame, the canvas scales uniformly inside it.
     const app = renderer.getApp()
     if (app) {
         app.canvas.style.display = 'block'
@@ -151,12 +143,11 @@ export async function initBubbleShooterGameFramework(
         drawBubblePreview(nextBubbleCanvas, nextBubbleCtx, undefined)
     }
 
-    // Enhanced callbacks with UI updates
+    // Preview drawing is board wiring; all HUD/sheet rendering is React's.
     const enhancedCallbacks: BaseGameCallbacks = {
         ...customCallbacks,
         onStateChange: (state: BaseGameState) => {
             const bsState = state as ReturnType<BubbleShooterGame['getState']>
-            updateUI(bsState)
 
             const currentColor = bsState.currentBubble?.color
             if (currentColor !== lastCurrentColor) {
@@ -175,78 +166,19 @@ export async function initBubbleShooterGameFramework(
 
             customCallbacks?.onStateChange?.(state)
         },
-        onScoreUpdate: (score: number) => {
-            const scoreEl = document.getElementById('score')
-            if (scoreEl) {
-                scoreEl.textContent = String(score)
-            }
-            customCallbacks?.onScoreUpdate?.(score)
-        },
-        onStart: () => {
-            const startBtn = document.getElementById(
-                'start-btn'
-            ) as HTMLButtonElement | null
-            const endBtn = document.getElementById(
-                'end-btn'
-            ) as HTMLButtonElement | null
-            if (startBtn) {
-                startBtn.style.display = 'none'
-            }
-            if (endBtn) {
-                endBtn.style.display = 'inline-flex'
-            }
-            const overlay = document.getElementById('game-over-overlay')
-            if (overlay) {
-                overlay.classList.add('hidden')
-            }
-            const pauseOverlay = document.getElementById('pause-overlay')
-            if (pauseOverlay) {
-                pauseOverlay.classList.add('hidden')
-            }
-            customCallbacks?.onStart?.()
-        },
-        onEnd: (finalScore: number, stats: BaseGameStats) => {
-            const bsStats = stats as BubbleShooterStats
-            showGameOver(finalScore, bsStats)
-            customCallbacks?.onEnd?.(finalScore, stats)
-        },
     }
 
     // Create game instance
     const game = new BubbleShooterGame(config, enhancedCallbacks)
 
-    // Handle achievement notifications
-    const onGameEnd = (event: unknown) => {
-        const data = (event as { data: unknown }).data as {
-            newAchievements?: AchievementNotification[]
-            challengeUpdates?: ChallengeUpdates
-        }
-        if (data?.newAchievements && data.newAchievements.length > 0) {
-            if (
-                typeof window !== 'undefined' &&
-                typeof window.showAchievementAward === 'function'
-            ) {
-                window.showAchievementAward(data.newAchievements)
-            }
-        }
-        if (data?.challengeUpdates?.completedChallenges?.length) {
-            if (
-                typeof window !== 'undefined' &&
-                typeof window.showChallengeComplete === 'function'
-            ) {
-                window.showChallengeComplete(data.challengeUpdates)
-            }
-        }
-    }
-    game.on('end', onGameEnd)
+    // One shared 'end' listener forwards structured results to the global
+    // toasts (the AppNotifications bridge).
+    const removeForwarder = forwardBaseGameResults(game)
 
     // Set up canvas aim/shoot handlers
     const cleanupCanvasControls = setupCanvasControls(game, renderer)
 
-    // Set up button handlers
-    const cleanupButtonHandlers = setupButtonHandlers(game, clearPreviews)
-
-    // Set up keyboard controls (pause toggle)
+    // Set up keyboard controls (aim, fire, pause)
     const cleanupKeyboardControls = setupKeyboardControls(game)
 
     // Set up page unload warning
@@ -291,16 +223,20 @@ export async function initBubbleShooterGameFramework(
     // Initial render
     renderer.render(game.getState())
 
+    let cleaned = false
     return {
         game,
         renderer,
         cleanup: () => {
+            if (cleaned) {
+                return
+            }
+            cleaned = true
             cleanupRenderLoop()
             cleanupCanvasControls()
-            cleanupButtonHandlers()
             cleanupKeyboardControls()
             cleanupUnloadWarning()
-            game.off('end', onGameEnd)
+            removeForwarder()
             renderer.cleanup()
             game.destroy()
         },
@@ -310,158 +246,6 @@ export async function initBubbleShooterGameFramework(
         },
         getState: () => game.getState(),
         endGame: () => game.end(),
-    }
-}
-
-function updateUI(state: ReturnType<BubbleShooterGame['getState']>): void {
-    const bubblesElement = document.getElementById('bubbles-remaining')
-    if (bubblesElement) {
-        bubblesElement.textContent = state.bubblesRemaining.toString()
-    }
-}
-
-function showGameOver(finalScore: number, stats: BubbleShooterStats): void {
-    const startBtn = document.getElementById(
-        'start-btn'
-    ) as HTMLButtonElement | null
-    const endBtn = document.getElementById(
-        'end-btn'
-    ) as HTMLButtonElement | null
-
-    if (startBtn) {
-        startBtn.style.display = 'inline-flex'
-        startBtn.textContent = 'Begin the dive'
-    }
-    if (endBtn) {
-        endBtn.style.display = 'none'
-    }
-
-    const setText = (id: string, value: string) => {
-        const el = document.getElementById(id)
-        if (el) {
-            el.textContent = value
-        }
-    }
-
-    setText('final-score', finalScore.toString())
-    setText('final-bubbles-popped', stats.bubblesPopped?.toString() || '0')
-    setText('final-shots', stats.shotsFired?.toString() || '0')
-    setText('final-accuracy', `${Math.round(stats.accuracy || 0)}%`)
-    setText('final-combo', stats.largestCombo?.toString() || '0')
-
-    const overlay = document.getElementById('game-over-overlay')
-    if (overlay) {
-        overlay.classList.remove('hidden')
-    }
-}
-
-function setupButtonHandlers(
-    game: BubbleShooterGame,
-    clearPreviews: () => void
-): () => void {
-    const startBtn = document.getElementById('start-btn')
-    const endBtn = document.getElementById('end-btn')
-    const pauseBtn = document.getElementById('pause-btn')
-    const resetBtn = document.getElementById('reset-btn')
-    const restartBtn = document.getElementById('restart-btn')
-    const resumeBtn = document.getElementById('resume-btn')
-
-    const startHandler = () => game.start()
-    const endHandler = () => {
-        game.end().catch((err: unknown) =>
-            console.error('BubbleShooter end failed', err)
-        )
-    }
-
-    const pauseHandler = () => {
-        const state = game.getState()
-        if (state.isPaused) {
-            game.resume()
-        } else {
-            game.pause()
-        }
-        syncPauseUI(game)
-    }
-
-    const restartHandler = () => {
-        clearPreviews()
-        game.reset()
-        resetButtonVisibility()
-        game.start()
-    }
-
-    const resumeHandler = () => {
-        game.resume()
-        syncPauseUI(game)
-    }
-
-    startBtn?.addEventListener('click', startHandler)
-    endBtn?.addEventListener('click', endHandler)
-    pauseBtn?.addEventListener('click', pauseHandler)
-    resetBtn?.addEventListener('click', restartHandler)
-    restartBtn?.addEventListener('click', restartHandler)
-    resumeBtn?.addEventListener('click', resumeHandler)
-
-    return () => {
-        startBtn?.removeEventListener('click', startHandler)
-        endBtn?.removeEventListener('click', endHandler)
-        pauseBtn?.removeEventListener('click', pauseHandler)
-        resetBtn?.removeEventListener('click', restartHandler)
-        restartBtn?.removeEventListener('click', restartHandler)
-        resumeBtn?.removeEventListener('click', resumeHandler)
-    }
-}
-
-function syncPauseUI(game: BubbleShooterGame): void {
-    const state = game.getState()
-    const pauseBtn = document.getElementById('pause-btn')
-    const pauseOverlay = document.getElementById('pause-overlay')
-
-    if (state.isPaused) {
-        if (pauseBtn) {
-            pauseBtn.textContent = '▶'
-            pauseBtn.setAttribute('aria-label', 'Resume')
-        }
-        if (pauseOverlay) {
-            pauseOverlay.classList.remove('hidden')
-        }
-    } else {
-        if (pauseBtn) {
-            pauseBtn.textContent = 'Ⅱ'
-            pauseBtn.setAttribute('aria-label', 'Pause')
-        }
-        if (pauseOverlay) {
-            pauseOverlay.classList.add('hidden')
-        }
-    }
-}
-
-function resetButtonVisibility(): void {
-    const startBtn = document.getElementById(
-        'start-btn'
-    ) as HTMLButtonElement | null
-    const endBtn = document.getElementById(
-        'end-btn'
-    ) as HTMLButtonElement | null
-    const pauseBtn = document.getElementById('pause-btn')
-    if (startBtn) {
-        startBtn.style.display = 'inline-flex'
-        startBtn.textContent = 'Begin the dive'
-    }
-    if (endBtn) {
-        endBtn.style.display = 'none'
-    }
-    if (pauseBtn) {
-        pauseBtn.textContent = 'Ⅱ'
-        pauseBtn.setAttribute('aria-label', 'Pause')
-    }
-    const overlay = document.getElementById('game-over-overlay')
-    if (overlay) {
-        overlay.classList.add('hidden')
-    }
-    const pauseOverlay = document.getElementById('pause-overlay')
-    if (pauseOverlay) {
-        pauseOverlay.classList.add('hidden')
     }
 }
 
@@ -485,6 +269,8 @@ function setupCanvasControls(
             return
         }
 
+        // Re-read the rect on every event: the shell may resize the canvas
+        // between shots, and the playfield scales uniformly inside it.
         const rect = canvas.getBoundingClientRect()
         const config = game.getConfig()
         const pointerX =
@@ -526,14 +312,9 @@ function setupCanvasControls(
 
 function setupKeyboardControls(game: BubbleShooterGame): () => void {
     const keydownHandler = (e: KeyboardEvent) => {
-        if (isEditableTarget(e.target)) {
-            return
-        }
-        const pausePanel = document.getElementById('pause-overlay')
-        if (
-            document.querySelector('dialog[open]') &&
-            (pausePanel?.classList.contains('hidden') || pausePanel?.inert)
-        ) {
+        // Any open dialog (sheet or reward), editable targets, control
+        // descendants and already-handled keys own the keyboard.
+        if (isGameKeyBlocked(e)) {
             return
         }
         const state = game.getState()
@@ -543,26 +324,22 @@ function setupKeyboardControls(game: BubbleShooterGame): () => void {
                 game.setAimAngle(
                     state.aimAngle + (e.key === 'ArrowLeft' ? -0.06 : 0.06)
                 )
-            } else if (
-                e.code === 'Space' &&
-                !(e.target instanceof HTMLButtonElement)
-            ) {
+            } else if (e.code === 'Space') {
                 e.preventDefault()
                 game.shoot()
             }
         }
-        if (e.key === 'p' || e.key === 'P') {
-            const state = game.getState()
-            if (!state.isActive || state.isGameOver) {
+        if ((e.key === 'p' || e.key === 'P') && !e.repeat) {
+            const latest = game.getState()
+            if (!latest.isActive || latest.isGameOver) {
                 return
             }
             e.preventDefault()
-            if (state.isPaused) {
+            if (latest.isPaused) {
                 game.resume()
             } else {
                 game.pause()
             }
-            syncPauseUI(game)
         }
     }
 

@@ -605,6 +605,9 @@ export interface RecordsSheetProps {
   leaderboard: UseRemoteDataResult<GameLeaderboardResponse>
   /** Prominent note above the content (e.g. a nonpausable-game warning). */
   note?: ReactNode
+  /** Optional game-specific section rendered after the leaderboard and
+   * before Back (e.g. visit history). */
+  children?: ReactNode
   onBack(): void
   signInHref?: string
 }
@@ -637,6 +640,7 @@ export function RecordsSheet(props: RecordsSheetProps): JSX.Element {
     best,
     leaderboard,
     note,
+    children,
     onBack,
     signInHref = '/login',
   } = props
@@ -725,6 +729,8 @@ export function RecordsSheet(props: RecordsSheetProps): JSX.Element {
           ))}
         </dl>
       ) : null}
+
+      {children}
 
       <div className="std-actions">
         <Button

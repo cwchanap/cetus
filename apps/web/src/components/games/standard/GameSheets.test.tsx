@@ -961,6 +961,32 @@ describe('RecordsSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Back' }))
     expect(props.onBack).toHaveBeenCalledTimes(1)
   })
+
+  it('renders the optional content slot before Back while keeping pilot content and order', () => {
+    render(
+      <RecordsSheet {...recordsProps()}>
+        <section aria-label="Visit history">
+          <p>Dive 1 · 88% on target · ×4</p>
+        </section>
+      </RecordsSheet>
+    )
+    const history = screen.getByText('Dive 1 · 88% on target · ×4')
+    const back = screen.getByRole('button', { name: 'Back' })
+    // The slot sits after the pilot Personal best / Leaderboard content and
+    // before Back in DOM (and therefore keyboard) order.
+    expect(screen.getByText('Personal best')).toBeInTheDocument()
+    expect(screen.getAllByRole('term')).toHaveLength(2)
+    expect(
+      history.compareDocumentPosition(back) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+    expect(
+      screen.getByText('Personal best').compareDocumentPosition(history) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+    expect(
+      screen.getAllByRole('button').map(button => button.textContent)
+    ).toEqual(['Back'])
+  })
 })
 
 describe('RecordLine', () => {

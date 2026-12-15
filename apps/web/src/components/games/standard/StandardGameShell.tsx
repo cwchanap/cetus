@@ -60,6 +60,11 @@ export interface StandardGameShellProps {
   dockClassName?: string
   /** Natural board size in px that caps the host (Snake passes 500). */
   boardMaxPx?: number
+  /** Board width / height; finite positive, default 1 (square). */
+  boardAspect?: number
+  /** Render the desktop hint row after the dock row (routes whose dock is
+   * visually attached under the board). */
+  hintLast?: boolean
   /** The active <GameSheet>…</GameSheet> (or null). */
   children?: ReactNode
 }
@@ -97,6 +102,8 @@ export function StandardGameShell({
   dock,
   dockClassName,
   boardMaxPx: boardMaxPxProp,
+  boardAspect: boardAspectProp,
+  hintLast = false,
   children,
 }: StandardGameShellProps): JSX.Element {
   const rootRef = useRef<HTMLDivElement>(null)
@@ -314,6 +321,26 @@ export function StandardGameShell({
   }, [])
 
   const boardMaxPx = boardMaxPxProp ?? 560
+  const boardAspect =
+    typeof boardAspectProp === 'number' &&
+    Number.isFinite(boardAspectProp) &&
+    boardAspectProp > 0
+      ? boardAspectProp
+      : 1
+
+  const hintNode = hasHint ? (
+    <div ref={hintRef} className="std-hint">
+      {hint}
+    </div>
+  ) : null
+  const dockNode = hasDock ? (
+    <div
+      ref={dockRef}
+      className={dockClassName ? `std-dock ${dockClassName}` : 'std-dock'}
+    >
+      {dock}
+    </div>
+  ) : null
 
   const timerPercent =
     timerFraction === null || timerFraction === undefined
@@ -379,25 +406,29 @@ export function StandardGameShell({
           id={boardId}
           tabIndex={-1}
           className="std-board-host"
-          style={{ '--std-board-max': `${boardMaxPx}px` } as CSSProperties}
+          style={
+            {
+              '--std-board-max': `${boardMaxPx}px`,
+              '--std-board-aspect': `${boardAspect}`,
+            } as CSSProperties
+          }
         >
           {board}
         </div>
         {/* V2/V7: hint and dock are the column's next rows — directly
             under the board on BOTH viewports, the whole group centered
-            in the stage's remaining space. */}
-        {hasHint && (
-          <div ref={hintRef} className="std-hint">
-            {hint}
-          </div>
-        )}
-        {hasDock && (
-          <div
-            ref={dockRef}
-            className={dockClassName ? `std-dock ${dockClassName}` : 'std-dock'}
-          >
-            {dock}
-          </div>
+            in the stage's remaining space. Routes with a board-attached
+            dock put the desktop hint last (hintLast). */}
+        {hintLast ? (
+          <>
+            {dockNode}
+            {hintNode}
+          </>
+        ) : (
+          <>
+            {hintNode}
+            {dockNode}
+          </>
         )}
       </div>
       {children}
