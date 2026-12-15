@@ -473,6 +473,74 @@ describe('initTetrisGameFramework', () => {
         expect(game.hardDrop).not.toHaveBeenCalled()
     })
 
+    it('runs every cleanup step even when renderer cleanup throws', async () => {
+        const audioClose = vi.fn()
+        vi.stubGlobal(
+            'AudioContext',
+            vi.fn().mockImplementation(function () {
+                return {
+                    currentTime: 0,
+                    destination: {},
+                    resume: vi.fn().mockResolvedValue(undefined),
+                    close: audioClose,
+                    createOscillator: vi.fn(() => ({
+                        type: '',
+                        frequency: { value: 0 },
+                        connect: vi.fn(),
+                        start: vi.fn(),
+                        stop: vi.fn(),
+                    })),
+                    createGain: vi.fn(() => ({
+                        gain: {
+                            setValueAtTime: vi.fn(),
+                            exponentialRampToValueAtTime: vi.fn(),
+                        },
+                        connect: vi.fn(),
+                    })),
+                }
+            })
+        )
+        result = await initTetrisGameFramework()
+        const handle = result!
+        const game = lastInstance()
+        const rendererInstance = vi.mocked(TetrisRenderer).mock.results[0].value
+        rendererInstance.cleanup.mockImplementationOnce(() => {
+            throw new Error('renderer cleanup failed')
+        })
+        const endCall = vi
+            .mocked(game.on)
+            .mock.calls.find((call: unknown[]) => call[0] === 'end')
+        game.callbacksRef.callbacks.onScoreUpdate!(10)
+
+        expect(() => handle.cleanup()).toThrow('renderer cleanup failed')
+        result = undefined
+        expect(rendererInstance.cleanup).toHaveBeenCalledTimes(1)
+        expect(game.destroy).toHaveBeenCalledTimes(1)
+        expect(game.off).toHaveBeenCalledWith('end', endCall![1])
+        expect(audioClose).toHaveBeenCalledTimes(1)
+
+        // Listeners were detached before the throwing step; a second
+        // cleanup call is an idempotent no-op.
+        game.state.gameStarted = true
+        game.state.isActive = true
+        keydown({ key: 'ArrowLeft' })
+        expect(game.moveLeft).not.toHaveBeenCalled()
+        const canvas = rendererInstance.getApp().canvas as HTMLCanvasElement
+        vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
+            width: 320,
+            height: 640,
+            left: 0,
+            top: 0,
+        } as DOMRect)
+        pointer(canvas, 'pointerdown', 100, 100)
+        pointer(canvas, 'pointerup', 100, 100)
+        expect(game.rotate).not.toHaveBeenCalled()
+        expect(game.hardDrop).not.toHaveBeenCalled()
+        expect(() => handle.cleanup()).not.toThrow()
+        expect(game.destroy).toHaveBeenCalledTimes(1)
+        expect(audioClose).toHaveBeenCalledTimes(1)
+    })
+
     it('forwards callbacks without touching legacy chrome ids or the game-over overlay', async () => {
         const onScoreUpdate = vi.fn()
         const onStart = vi.fn()

@@ -624,3 +624,106 @@ test.describe('Tetris Challenge', () => {
         })
     }
 })
+
+test.describe('Tetris Challenge (phone 390×844 touch)', () => {
+    test.use({
+        viewport: { width: 390, height: 844 },
+        hasTouch: true,
+        isMobile: true,
+    })
+
+    test('real touch tap, swipe and cancellation work after dismissing sheets', async ({
+        page,
+    }) => {
+        await gotoReady(page)
+        const sheet = sheetFor(page)
+        await expect(sheet).toBeVisible()
+
+        // Dismiss Start with a real touch tap, then open and dismiss Help
+        // with touch before interacting with the board.
+        await page.locator('#start-btn').tap()
+        await expect(sheet).toBeHidden()
+        await page.getByRole('button', { name: 'How to play' }).tap()
+        await expect(sheet).toHaveAttribute('data-sheet', 'help')
+        await page.getByRole('button', { name: 'Got it' }).tap()
+        await expect(sheet).toBeHidden()
+        await expect(page.locator('#tetris-board')).toBeFocused()
+
+        const shape = [
+            [0, 1, 0],
+            [1, 1, 1],
+        ]
+        await page.evaluate(shape => {
+            const game = (
+                window as unknown as Window & { tetrisGame: TetrisInitResult }
+            ).tetrisGame
+            Object.assign(game.getState().currentPiece!, {
+                type: 'T',
+                shape,
+                color: 0x800080,
+                x: 3,
+                y: 0,
+            })
+        }, shape)
+        const canvas = page.locator('#tetris-container canvas')
+        const box = await canvas.boundingBox()
+        expect(box).not.toBeNull()
+        const x = box!.x + box!.width / 2
+        const y = box!.y + box!.height / 2
+
+        // Real touch tap delivers pointerdown/pointerup through the canvas
+        // touch-action:none surface and rotates the form.
+        await page.touchscreen.tap(x, y)
+        expect((await readState(page)).currentPiece?.shape).toEqual([
+            [1, 0],
+            [1, 1],
+            [1, 0],
+        ])
+
+        // Genuine touch swipe via CDP: pointer events are delivered with
+        // pointer capture; the horizontal drag moves columns without
+        // rotating or dropping.
+        const client = await page.context().newCDPSession(page)
+        const touchEvent = (
+            type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel',
+            point?: { x: number; y: number }
+        ) =>
+            client.send('Input.dispatchTouchEvent', {
+                type,
+                touchPoints: point ? [point] : [],
+            })
+        await touchEvent('touchStart', { x, y })
+        await touchEvent('touchMove', { x: x + 40, y })
+        await touchEvent('touchMove', { x: x + box!.width * 0.22, y })
+        await touchEvent('touchEnd')
+        const dragged = await readState(page)
+        expect(dragged.currentPiece?.x).toBe(5)
+        expect(dragged.currentPiece?.shape).toEqual([
+            [1, 0],
+            [1, 1],
+            [1, 0],
+        ])
+        expect(dragged.stats.pieces).toBe(0)
+
+        // Cancelling a downward touch gesture clears the tracked gesture:
+        // no hard drop or rotation happens, and a fresh touch works next.
+        await touchEvent('touchStart', { x, y })
+        await touchEvent('touchMove', { x, y: y + 90 })
+        await touchEvent('touchCancel')
+        const cancelled = await readState(page)
+        expect(cancelled.stats.pieces).toBe(0)
+        expect(cancelled.currentPiece?.x).toBe(5)
+        expect(cancelled.currentPiece?.shape).toEqual([
+            [1, 0],
+            [1, 1],
+            [1, 0],
+        ])
+
+        await touchEvent('touchStart', { x, y })
+        await touchEvent('touchMove', { x, y: y + 90 })
+        await touchEvent('touchEnd')
+        await expect
+            .poll(async () => (await readState(page)).stats.pieces)
+            .toBe(1)
+    })
+})
