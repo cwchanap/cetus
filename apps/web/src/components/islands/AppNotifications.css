@@ -1,0 +1,15 @@
+/* Shared reward presentation (AppNotifications) reduced-motion variant:
+   used when the shared reduced-motion preference is enabled (settings,
+   system media query or a game Pause preference). Static card/dialog:
+   no entrance/exit scaling, transitions or looping card animations. */
+.reward-reduced-motion,
+.reward-reduced-motion *,
+.reward-reduced-motion *::before,
+.reward-reduced-motion *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+.reward-reduced-motion .achievement-card:hover {
+  transform: none !important;
+}

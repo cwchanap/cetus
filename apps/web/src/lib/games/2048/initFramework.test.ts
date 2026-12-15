@@ -286,6 +286,7 @@ describe('init2048GameFramework', () => {
             expect(handle.game).toBeInstanceOf(Game2048)
             expect(handle.renderer).toBeInstanceOf(Game2048Renderer)
             expect(typeof handle.cleanup).toBe('function')
+            expect(typeof handle.reset).toBe('function')
             expect(typeof handle.restart).toBe('function')
             expect(typeof handle.getState).toBe('function')
             expect(typeof handle.endGame).toBe('function')
@@ -1185,6 +1186,62 @@ describe('init2048GameFramework', () => {
             const preventDefaultSpy = vi.spyOn(event, 'preventDefault')
             window.dispatchEvent(event)
             expect(preventDefaultSpy).toHaveBeenCalled()
+        })
+    })
+
+    describe('reset motion', () => {
+        it('cancels a pending move animation and renders the reset board', async () => {
+            const handle = await mount()
+            startRun(handle)
+            setBoard(handle.game, [
+                [2, 2, 0, 0],
+                [0, 0, 0, 0],
+                [0, 0, 0, 0],
+                [0, 0, 0, 0],
+            ])
+            let resolveAnimation!: () => void
+            const pending = new Promise<void>(resolve => {
+                resolveAnimation = resolve
+            })
+            const playSpy = vi
+                .spyOn(handle.renderer, 'playAnimations')
+                .mockReturnValue(pending)
+            document.dispatchEvent(
+                new KeyboardEvent('keydown', {
+                    key: 'ArrowLeft',
+                    bubbles: true,
+                })
+            )
+            await flush()
+            expect(playSpy).toHaveBeenCalled()
+
+            const cancelSpy = vi.spyOn(handle.renderer, 'cancelAnimations')
+            const renderSpy = vi.spyOn(handle.renderer, 'render')
+            handle.reset()
+
+            expect(cancelSpy).toHaveBeenCalled()
+            expect(handle.game.getState()).toMatchObject({
+                moveCount: 0,
+                gameStarted: false,
+                isActive: false,
+            })
+            const lastRendered = renderSpy.mock.calls.at(
+                -1
+            )?.[0] as Game2048State
+            expect(lastRendered.board.flat().every(cell => cell === null)).toBe(
+                true
+            )
+            const renderCalls = renderSpy.mock.calls.length
+            resolveAnimation()
+            await flush()
+            expect(renderSpy.mock.calls.length).toBe(renderCalls)
+            expect(
+                (
+                    handle.renderer as unknown as {
+                        tileSprites: Map<string, unknown>
+                    }
+                ).tileSprites.size
+            ).toBe(0)
         })
     })
 

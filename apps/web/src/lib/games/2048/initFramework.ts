@@ -28,6 +28,8 @@ export interface Game2048InitResult {
     game: Game2048
     renderer: Game2048Renderer
     cleanup: () => void
+    /** Cancel in-flight motion and reset to an idle board (no autostart). */
+    reset: () => void
     restart: () => void
     getState: () => ReturnType<Game2048['getState']>
     endGame: () => Promise<void>
@@ -450,13 +452,21 @@ export async function init2048GameFramework(
         // Initial render
         renderer.render(createdGame.getState())
 
+        const reset = (): void => {
+            resetMotion()
+            if (mergeFeedback) {
+                mergeFeedback.textContent = ''
+            }
+            createdGame.reset()
+        }
+
         return {
             game: createdGame,
             renderer,
             cleanup,
+            reset,
             restart: () => {
-                resetMotion()
-                createdGame.reset()
+                reset()
                 createdGame.start()
             },
             getState: () => createdGame.getState(),

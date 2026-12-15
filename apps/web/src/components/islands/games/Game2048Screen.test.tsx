@@ -21,6 +21,10 @@ import type { ChallengesResponse } from '@cetus/shared/api-dto'
 import { GameID } from '@cetus/shared/games'
 import type { Game2048InitResult } from '@/lib/games/2048/initFramework'
 import type { Game2048State } from '@cetus/games/2048/frameworkTypes'
+import {
+  getClientPreferences,
+  updateDisplayPreference,
+} from '@/lib/preferences'
 import { installDialogStubs } from '@/test/dialog-stubs'
 
 // Mock pixi.js so the real Game2048Renderer can initialize under jsdom.
@@ -268,6 +272,7 @@ describe('Game2048Screen', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    localStorage.clear()
     submitScoreMock.mockReset()
     submitScoreMock.mockResolvedValue({ success: true })
     recordsClient.getBestScore.mockReset()
@@ -314,6 +319,7 @@ describe('Game2048Screen', () => {
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
     restoreDialogStubs()
+    localStorage.clear()
     delete (window as Window & { game2048?: unknown }).game2048
     document.body.innerHTML = ''
   })
@@ -890,6 +896,110 @@ describe('Game2048Screen', () => {
     expect(handle().game.getState().undosLeft).toBe(0)
     expect(document.getElementById('undos-left')?.textContent).toBe('0')
     expect(document.getElementById('undo-btn')?.style.visibility).toBe('hidden')
+  })
+
+  it('propagates the Pause Reduced motion toggle to the shared preference for rewards', async () => {
+    await renderStarted()
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')
+    })
+    const motionBtn = screen.getByRole('button', { name: /Reduced motion/ })
+    expect(motionBtn).toHaveAttribute('aria-pressed', 'false')
+    const listener = vi.fn()
+    window.addEventListener('preferences-updated', listener)
+    fireEvent.click(motionBtn)
+    await waitFor(() => {
+      expect(motionBtn).toHaveAttribute('aria-pressed', 'true')
+    })
+    expect(listener).toHaveBeenCalled()
+    expect(getClientPreferences().display.reducedMotion).toBe(true)
+    const event = listener.mock.calls[0][0] as CustomEvent<{
+      display: { reducedMotion: boolean }
+    }>
+    expect(event.detail.display.reducedMotion).toBe(true)
+    window.removeEventListener('preferences-updated', listener)
+  })
+
+  it('syncs the Pause Reduced motion toggle from the shared preference on mount', async () => {
+    updateDisplayPreference('reducedMotion', true)
+    await renderStarted()
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')
+    })
+    expect(
+      screen.getByRole('button', { name: /Reduced motion/ })
+    ).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('replay while a move animation is pending cancels it and renders the empty reset state', async () => {
+    await renderStarted()
+    const h = handle()
+    let resolveAnimation!: () => void
+    const pendingAnimation = new Promise<void>(resolve => {
+      resolveAnimation = resolve
+    })
+    const playSpy = vi
+      .spyOn(h.renderer, 'playAnimations')
+      .mockReturnValue(pendingAnimation)
+    const cancelSpy = vi.spyOn(h.renderer, 'cancelAnimations')
+    setBoard(PAIR)
+    document.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })
+    )
+    await waitFor(() => {
+      expect(playSpy).toHaveBeenCalled()
+    })
+    expect(h.game.getState().moveCount).toBe(1)
+
+    const renderSpy = vi.spyOn(h.renderer, 'render')
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')
+    })
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'End Game' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Play again' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+
+    expect(cancelSpy).toHaveBeenCalled()
+    expect(h.game.getState().moveCount).toBe(0)
+    expect(
+      h.game
+        .getState()
+        .board.flat()
+        .every(cell => cell === null)
+    ).toBe(true)
+    expect(renderSpy).toHaveBeenCalled()
+    const lastRendered = renderSpy.mock.calls.at(-1)?.[0] as Game2048State
+    expect(lastRendered.board.flat().every(cell => cell === null)).toBe(true)
+    expect(
+      (h.renderer as unknown as { tileSprites: Map<string, unknown> })
+        .tileSprites.size
+    ).toBe(0)
+
+    const renderCalls = renderSpy.mock.calls.length
+    resolveAnimation()
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    // The cancelled animation continuation never redraws the previous run.
+    expect(renderSpy.mock.calls.length).toBe(renderCalls)
+    expect(
+      (h.renderer as unknown as { tileSprites: Map<string, unknown> })
+        .tileSprites.size
+    ).toBe(0)
+    expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
   })
 
   it('HUD tracks the next milestone and the terminal fallback; Results reports highest tile, moves and merges', async () => {

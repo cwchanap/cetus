@@ -392,6 +392,146 @@ test.describe('2048 standard shell', () => {
         await expect.poll(() => submissions).toBe(1)
     })
 
+    test('replay while a move animation is pending cancels it and draws the empty reset board', async ({
+        page,
+    }) => {
+        await page.clock.install()
+        await gotoReady(page)
+        const sheet = sheetFor(page)
+        await page.clock.pauseAt(
+            await page.evaluate(() => Date.now() + 600_000)
+        )
+        await startRun(page)
+        await setBoard(page, pair32)
+        const canvas = page.locator('#game-2048-container canvas')
+        await canvas.focus()
+        await canvas.press('ArrowLeft')
+        await expect.poll(async () => (await readState(page)).moveCount).toBe(1)
+        // rAF is frozen: the move is live while its animation is pending.
+        await page.locator('#pause-btn').click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'pause')
+        await sheet
+            .getByRole('button', { name: 'End Game', exact: true })
+            .click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'results')
+        await sheet.getByRole('button', { name: 'Play again' }).click()
+        await expect(sheet).toHaveAttribute('data-sheet', 'start')
+        expect((await readState(page)).moveCount).toBe(0)
+        expect((await readState(page)).isActive).toBe(false)
+        const tileCount = () =>
+            page.evaluate(() => {
+                const renderer = (
+                    window as unknown as {
+                        game2048: {
+                            renderer: { tileSprites: Map<string, unknown> }
+                        }
+                    }
+                ).game2048.renderer
+                return renderer.tileSprites.size
+            })
+        expect(await tileCount()).toBe(0)
+
+        // Let the cancelled move animation run out; it must not redraw the
+        // previous run beneath the Start sheet.
+        await page.clock.runFor(500)
+        expect(await tileCount()).toBe(0)
+        await expect(sheet).toHaveAttribute('data-sheet', 'start')
+        await expect(page.locator('#start-btn')).toBeEnabled()
+    })
+
+    for (const reward of ['achievement', 'challenge'] as const) {
+        test(`Reduced motion makes the ${reward} reward dialog static`, async ({
+            page,
+        }) => {
+            await page.route('**/api/scores', route =>
+                route.fulfill({
+                    json: {
+                        success: true,
+                        newAchievements:
+                            reward === 'achievement'
+                                ? [
+                                      {
+                                          id: 'tile_2048',
+                                          name: 'Tile Master',
+                                          description: 'Reach 2048',
+                                          icon: '🏆',
+                                          rarity: 'epic',
+                                      },
+                                  ]
+                                : [],
+                        challengeUpdates:
+                            reward === 'challenge'
+                                ? {
+                                      completedChallenges: [
+                                          {
+                                              id: 'first_dive',
+                                              name: 'First Dive',
+                                              description: 'Finish a dive',
+                                              icon: '🏆',
+                                              xpReward: 50,
+                                          },
+                                      ],
+                                      xpEarned: 50,
+                                      levelUp: true,
+                                      newLevel: 2,
+                                  }
+                                : undefined,
+                    },
+                })
+            )
+            await gotoReady(page)
+            const sheet = sheetFor(page)
+            await startRun(page)
+            await page.locator('#pause-btn').click()
+            await expect(sheet).toHaveAttribute('data-sheet', 'pause')
+            await sheet.getByRole('button', { name: /Reduced motion/ }).click()
+            await expect(
+                sheet.getByRole('button', { name: /Reduced motion/ })
+            ).toHaveAttribute('aria-pressed', 'true')
+            await sheet
+                .getByRole('button', { name: 'End Game', exact: true })
+                .click()
+            await expect(sheet).toHaveAttribute('data-sheet', 'results')
+
+            const rewardDialog = page.locator(
+                'dialog[data-cetus-reward-dialog]'
+            )
+            await expect(rewardDialog).toBeVisible({ timeout: 15000 })
+            await expect(rewardDialog).toHaveAttribute(
+                'data-reduced-motion',
+                'true'
+            )
+            await expect(rewardDialog).toHaveClass(/reward-reduced-motion/)
+            expect(
+                await rewardDialog.evaluate(
+                    el => el.getAnimations({ subtree: true }).length
+                )
+            ).toBe(0)
+            expect(
+                await rewardDialog.evaluate(el =>
+                    [...el.querySelectorAll('*')].every(child => {
+                        const style = getComputedStyle(child)
+                        return (
+                            style.transitionDuration === '0s' &&
+                            style.animationName === 'none'
+                        )
+                    })
+                )
+            ).toBe(true)
+
+            await rewardDialog
+                .getByRole('button', { name: 'Continue', exact: true })
+                .click()
+            await expect(rewardDialog).not.toBeVisible()
+            await expect(sheet).toHaveAttribute('data-sheet', 'results')
+            await expect(sheet.locator('.std-sheet-title')).toBeFocused()
+            await sheet.getByRole('button', { name: 'Play again' }).click()
+            await expect(sheet).toHaveAttribute('data-sheet', 'start')
+            await startRun(page)
+            await expect(page.locator('#game-2048-container')).toBeFocused()
+        })
+    }
+
     test('settings apply next dive and selected preferences survive restart', async ({
         page,
     }) => {

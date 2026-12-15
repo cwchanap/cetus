@@ -12,6 +12,8 @@ import { cn } from '@cetus/ui'
 // through the barrel would attach that CSS to every barrel consumer.
 import { AchievementAwardCard } from '@cetus/ui/components/achievement-award'
 import { ChallengeCompleteCard } from '@cetus/ui/components/challenge-complete'
+import { onPreferencesChanged, prefersReducedMotion } from '@/lib/preferences'
+import './AppNotifications.css'
 
 /**
  * Web-owned notification island (HPA-379 Stage 4). One mount per page,
@@ -51,8 +53,36 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
   // legacy overlays render (same ids and classes), so styling and
   // identifiers survive the presentation switch.
   const [modalReward, setModalReward] = useState<ModalReward | null>(null)
+  const [reducedMotion, setReducedMotion] = useState(false)
+  const reducedMotionRef = useRef(reducedMotion)
   const rewardDialogRef = useRef<HTMLDialogElement | null>(null)
   const rewardContainerRef = useRef<HTMLDivElement | null>(null)
+
+  // Shared reduced-motion preference (settings/localStorage + system media
+  // query + game Pause toggles that write updateDisplayPreference). Rewards
+  // stay static when enabled: no entrance/exit ramp or card animations.
+  useEffect(() => {
+    const sync = () => setReducedMotion(prefersReducedMotion())
+    sync()
+    const offPreferences = onPreferencesChanged(sync)
+    let media: MediaQueryList | null = null
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function'
+    ) {
+      media = window.matchMedia('(prefers-reduced-motion: reduce)')
+      media.addEventListener?.('change', sync)
+    }
+    return () => {
+      offPreferences()
+      media?.removeEventListener?.('change', sync)
+    }
+  }, [])
+
+  useEffect(() => {
+    reducedMotionRef.current = reducedMotion
+  }, [reducedMotion])
+
   const rewardBusyRef = useRef(false)
   const rewardGenerationRef = useRef(0)
   const dismissRewardRef = useRef<(() => void) | null>(null)
@@ -261,6 +291,7 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
       return
     }
     const container = rewardContainerRef.current
+    const skipMotion = reducedMotionRef.current
 
     let cancelled = false
     let autoDismissTimer: number | undefined
@@ -298,7 +329,7 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
       // the card immediately on Continue), so skip both waits for them
       // instead of holding the dialog open for ramps that never play.
       const isChallenge = modalReward.kind === 'challenge'
-      if (!isChallenge) {
+      if (!isChallenge && !skipMotion) {
         await new Promise<void>(resolve => {
           resolveEntrance = resolve
           entranceFrame = requestAnimationFrame(() => {
@@ -312,12 +343,15 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
             entranceTimer = window.setTimeout(resolve, 700)
           })
         })
+      } else if (!isChallenge && container) {
+        container.style.transform = ''
+        container.style.opacity = ''
       }
       await dismissed
       if (cancelled) {
         return
       }
-      if (!isChallenge) {
+      if (!isChallenge && !skipMotion) {
         if (container) {
           container.style.transform = 'scale(0.9)'
           container.style.opacity = '0'
@@ -443,6 +477,7 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
     }
 
     let cancelled = false
+    const skipMotion = reducedMotionRef.current
     let autoDismissTimer: number | undefined
     overlay.style.display = 'flex'
 
@@ -464,24 +499,32 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
     })
 
     const run = async () => {
-      await new Promise<void>(resolve => {
-        requestAnimationFrame(() => {
-          backdrop.style.opacity = '1'
-          container.style.transform = 'scale(1)'
-          container.style.opacity = '1'
-          setTimeout(resolve, 700)
+      if (skipMotion) {
+        backdrop.style.opacity = '1'
+        container.style.transform = 'scale(1)'
+        container.style.opacity = '1'
+      } else {
+        await new Promise<void>(resolve => {
+          requestAnimationFrame(() => {
+            backdrop.style.opacity = '1'
+            container.style.transform = 'scale(1)'
+            container.style.opacity = '1'
+            setTimeout(resolve, 700)
+          })
         })
-      })
+      }
       await dismissed
       if (cancelled) {
         return
       }
-      backdrop.style.opacity = '0'
-      container.style.transform = 'scale(0.9)'
-      container.style.opacity = '0'
-      await new Promise(resolve => setTimeout(resolve, 500))
-      if (cancelled) {
-        return
+      if (!skipMotion) {
+        backdrop.style.opacity = '0'
+        container.style.transform = 'scale(0.9)'
+        container.style.opacity = '0'
+        await new Promise(resolve => setTimeout(resolve, 500))
+        if (cancelled) {
+          return
+        }
       }
       overlay.style.display = 'none'
       setAchievement(null)
@@ -711,7 +754,11 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
           <div
             ref={awardOverlayRef}
             id="achievement-award-overlay"
-            className="fixed inset-0 z-50 flex items-center justify-center pointer-events-none"
+            className={cn(
+              'fixed inset-0 z-50 flex items-center justify-center pointer-events-none',
+              reducedMotion && 'reward-reduced-motion'
+            )}
+            data-reduced-motion={reducedMotion ? 'true' : undefined}
             style={{ display: 'none' }}
           >
             {/* Backdrop */}
@@ -739,7 +786,12 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
           {/* Challenge Complete Overlay */}
           <div
             id="challenge-complete-overlay"
-            className={cn('fixed inset-0 z-50', !challengeView && 'hidden')}
+            className={cn(
+              'fixed inset-0 z-50',
+              !challengeView && 'hidden',
+              reducedMotion && 'reward-reduced-motion'
+            )}
+            data-reduced-motion={reducedMotion ? 'true' : undefined}
             aria-hidden={!challengeView}
             onClick={handleChallengeOverlayClick}
           >
@@ -789,7 +841,11 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
           }
           aria-label={rewardDialogLabel}
           onClick={handleRewardDialogClick}
-          className="m-auto bg-transparent backdrop:bg-black/70 backdrop:backdrop-blur-sm"
+          data-reduced-motion={reducedMotion ? 'true' : undefined}
+          className={cn(
+            'm-auto bg-transparent backdrop:bg-black/70 backdrop:backdrop-blur-sm',
+            reducedMotion && 'reward-reduced-motion'
+          )}
         >
           {modalReward?.kind === 'achievement' && (
             <>
@@ -803,7 +859,11 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
               <div
                 ref={rewardContainerRef}
                 id="achievement-award-container"
-                className="relative mx-4 transform scale-75 opacity-0 transition-all duration-700 ease-out pointer-events-auto flex flex-col items-center justify-center"
+                className={cn(
+                  'relative mx-4 pointer-events-auto flex flex-col items-center justify-center',
+                  !reducedMotion &&
+                    'transform scale-75 opacity-0 transition-all duration-700 ease-out'
+                )}
               >
                 <AchievementAwardCard
                   achievement={modalReward.achievement}
