@@ -648,6 +648,51 @@ describe('AppNotifications modal reward presentation', () => {
     )
   })
 
+  it('closes a modal reward immediately when reduced motion turns on while it is open', async () => {
+    render(<AppNotifications modal />)
+    act(() => {
+      bridge()([achievement()])
+    })
+    await advance(16)
+    await advance(700)
+
+    act(() => {
+      setRewardReducedMotion(true)
+    })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    })
+    await advance(0)
+
+    expect(rewardDialog().open).toBe(false)
+  })
+
+  it('closes a legacy achievement immediately when reduced motion turns on while it is open', async () => {
+    render(<AppNotifications />)
+    act(() => {
+      bridge()([achievement()])
+    })
+    await advance(16)
+    await advance(700)
+
+    act(() => {
+      setRewardReducedMotion(true)
+    })
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Dismiss achievement' })
+      )
+    })
+    await advance(0)
+
+    expect(
+      screen.queryByRole('button', { name: 'Dismiss achievement' })
+    ).not.toBeInTheDocument()
+    expect(document.getElementById('achievement-award-overlay')).toHaveStyle({
+      display: 'none',
+    })
+  })
+
   it('keeps baseline rewards for site-wide preferences without a route-scoped value', () => {
     updateDisplayPreference('reducedMotion', true)
     render(<AppNotifications modal />)

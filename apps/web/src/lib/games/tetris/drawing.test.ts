@@ -41,7 +41,7 @@ describe('drawNextPiece', () => {
 
         drawNextPiece(piece, mockContext, mockCanvas, true)
 
-        expect(mockContext.font).toBe('600 13px "JetBrains Mono", monospace')
+        expect(mockContext.font).toBe('500 13px "JetBrains Mono", monospace')
         expect(mockContext.fillText).toHaveBeenCalledWith('O', 60, 61)
     })
 

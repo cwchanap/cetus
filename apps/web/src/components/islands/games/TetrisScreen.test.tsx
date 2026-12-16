@@ -942,6 +942,35 @@ describe('TetrisScreen', () => {
     expect(document.getElementById('empty-log')).toBeNull()
   })
 
+  it('singularizes one cleared line in visit history', async () => {
+    await renderStarted()
+    act(() => {
+      stubGame.addScore(40, 'test')
+      stubGame.setProgress({ lines: 1, level: 1 })
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'End Game' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Records' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    })
+
+    expect(document.querySelector('#recent-dives')?.textContent).toContain(
+      '1 line ·'
+    )
+    expect(document.querySelector('#recent-dives')?.textContent).not.toContain(
+      '1 lines'
+    )
+  })
+
   it('captures the pre-run baseline at Start and tracks a pending save before replay', async () => {
     recordsClient.getBestScore
       .mockResolvedValueOnce({ bestScore: 5 })

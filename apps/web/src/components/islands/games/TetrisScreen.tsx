@@ -205,11 +205,12 @@ function VisitHistory({ visits }: { visits: VisitEntry[] }) {
       <ol id="recent-dives" className="tetris-visits">
         {visits.map((visit, index) => {
           const stats = visit.stats as Partial<TetrisStats>
+          const lines = stats.lines ?? 0
           return (
             <li key={visit.runId}>
               <span>
-                Dive {visits.length - index} · {stats.lines ?? 0} lines · lv{' '}
-                {stats.level ?? 1}
+                Dive {visits.length - index} · {lines} line
+                {lines === 1 ? '' : 's'} · lv {stats.level ?? 1}
               </span>
               <span className="tetris-visit-score">
                 {visit.score.toLocaleString()}

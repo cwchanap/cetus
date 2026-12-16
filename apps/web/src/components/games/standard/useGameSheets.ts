@@ -77,7 +77,9 @@ export function useGameSheets({
         const pauseLiveRun = () => {
             // The committed session phase can lag a synchronous start; pause()
             // is a no-op unless the underlying game really is live.
-            pauseRef.current()
+            if (ctxRef.current.pausable) {
+                pauseRef.current()
+            }
         }
         document.addEventListener(REWARD_DIALOG_OPEN_EVENT, pauseLiveRun)
         return () => {

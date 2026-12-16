@@ -348,7 +348,7 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
       if (cancelled) {
         return
       }
-      if (!isChallenge && !skipMotion) {
+      if (!isChallenge && !reducedMotionRef.current) {
         if (container) {
           container.style.transform = 'scale(0.9)'
           container.style.opacity = '0'
@@ -514,7 +514,7 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
       if (cancelled) {
         return
       }
-      if (!skipMotion) {
+      if (!reducedMotionRef.current) {
         backdrop.style.opacity = '0'
         container.style.transform = 'scale(0.9)'
         container.style.opacity = '0'

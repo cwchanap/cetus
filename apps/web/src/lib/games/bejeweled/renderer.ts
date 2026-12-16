@@ -376,7 +376,7 @@ export class BejeweledRenderer
                 `+${points}${state.combo > 1 ? `  ×${state.combo}` : ''}`,
                 {
                     fontFamily: 'JetBrains Mono, monospace',
-                    fontWeight: '600',
+                    fontWeight: '500',
                     fontSize: state.combo > 1 ? 26 : 19,
                     fill: state.combo > 1 ? 0xffc24a : 0xeaf6ff,
                 }

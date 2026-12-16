@@ -652,6 +652,11 @@ describe('BubbleShooterScreen', () => {
     await waitFor(() => {
       expect(document.getElementById('bubble-best')?.textContent).toBe('45')
     })
+    fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+    expect(screen.getByText('Best · 45')).toBeInTheDocument()
     expect(recordsClient.getBestScore).not.toHaveBeenCalled()
   })
 
