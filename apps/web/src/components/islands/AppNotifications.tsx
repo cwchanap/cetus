@@ -16,6 +16,7 @@ import {
   getRewardReducedMotion,
   onRewardReducedMotionChange,
 } from '@/lib/reducedMotion'
+import { REWARD_DIALOG_OPEN_EVENT } from '@/lib/rewardEvents'
 import './AppNotifications.css'
 
 /**
@@ -300,6 +301,7 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
     // every card activation, so E2E can tell a NEW display from the same
     // card still exiting even when both cards share a display name.
     dialog.dataset.seq = String(Number(dialog.dataset.seq ?? '0') + 1)
+    document.dispatchEvent(new CustomEvent(REWARD_DIALOG_OPEN_EVENT))
     dialog.showModal()
 
     const dismissed = new Promise<void>(resolve => {

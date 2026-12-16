@@ -17,6 +17,7 @@ import type {
 } from '@cetus/games/core/types'
 import {
     DOMElementNotFoundError,
+    InvalidConfigError,
     handleGameError,
 } from '@cetus/games/core/errors'
 import { isGameKeyBlocked } from '@/lib/keyboard'
@@ -61,6 +62,11 @@ export async function init2048GameFramework(
         ...DEFAULT_GAME2048_CONFIG,
         ...customConfig,
         submitScore: customConfig?.submitScore ?? submitScore,
+    }
+    if (config.pausable === false) {
+        throw new InvalidConfigError(
+            'Game2048 requires pausable: true for the win/lockout decision flow'
+        )
     }
     const rendererConfig = createGame2048RendererConfig(
         config,
@@ -392,6 +398,9 @@ export async function init2048GameFramework(
         const getDecision = (): Game2048Decision => readDecision()
 
         const acknowledgeWin = (): Game2048Decision => {
+            if (readDecision() !== 'win') {
+                return readDecision()
+            }
             acknowledgedRunId = createdGame.getRunId()
             ensureDecisionPaused()
             return readDecision()
@@ -484,6 +493,9 @@ export async function init2048GameFramework(
                 reducedMotion = enabled
                 renderer.setReducedMotion(enabled)
                 if (enabled) {
+                    mergeFeedback
+                        ?.getAnimations()
+                        .forEach(animation => animation.cancel())
                     renderer.render(createdGame.getState())
                 }
             },

@@ -199,7 +199,7 @@ export async function initBejeweledGame(
             if (state.selected) {
                 createdGame.clickCell(state.selected.row, state.selected.col)
             }
-            const move = findLegalSwap(state.grid)
+            const move = findLegalSwap(state.grid, config.minMatch)
             renderer.showHint(move ?? [])
             setNotice(
                 move

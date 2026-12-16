@@ -264,6 +264,13 @@ describe('init2048GameFramework', () => {
             expect(await init2048GameFramework()).toBeUndefined()
         })
 
+        it('rejects a nonpausable configuration before initializing the renderer', async () => {
+            await expect(
+                init2048GameFramework({ pausable: false })
+            ).rejects.toThrow('pausable')
+            expect(Application).not.toHaveBeenCalled()
+        })
+
         it('cleans up and rejects when the renderer fails to initialize', async () => {
             const parent = document.createElement('div')
             const canvas = document.createElement('canvas')
@@ -758,6 +765,23 @@ describe('init2048GameFramework', () => {
             expect(handle.game.getState().isPaused).toBe(false)
         })
 
+        it('does not consume the win acknowledgment before a win is pending', async () => {
+            const handle = await mount()
+            startRun(handle)
+
+            expect(handle.acknowledgeWin()).toBeNull()
+            expect(handle.game.getState().isPaused).toBe(false)
+
+            setBoard(handle.game, WIN_PAIR)
+            handle.game.move('left')
+            expect(handle.game.getState()).toMatchObject({
+                won: true,
+                isPaused: true,
+                isGameOver: false,
+            })
+            expect(handle.getDecision()).toBe('win')
+        })
+
         it('pre-empts the no-undo auto-end on a simultaneous win and lockout', async () => {
             const handle = await mount()
             startRun(handle, 0)
@@ -1142,6 +1166,33 @@ describe('init2048GameFramework', () => {
                 [{ opacity: 1 }, { opacity: 1 }],
                 { duration: 900 }
             )
+        })
+
+        it('cancels active merge feedback when reduced motion turns on', async () => {
+            const handle = await mount()
+            startRun(handle)
+            const feedback = document.getElementById('merge-feedback')!
+            const activeAnimation = { cancel: vi.fn() }
+            vi.spyOn(feedback, 'animate').mockReturnValue(
+                activeAnimation as unknown as Animation
+            )
+            const getAnimations = vi
+                .spyOn(feedback, 'getAnimations')
+                .mockReturnValue([])
+            setBoard(handle.game, [
+                [2, 2, 0, 0],
+                [0, 0, 0, 0],
+                [0, 0, 0, 0],
+                [0, 0, 0, 0],
+            ])
+            handle.game.move('left')
+            expect(activeAnimation.cancel).not.toHaveBeenCalled()
+
+            getAnimations.mockReturnValue([
+                activeAnimation as unknown as Animation,
+            ])
+            handle.setReducedMotion(true)
+            expect(activeAnimation.cancel).toHaveBeenCalledTimes(1)
         })
 
         it('runs every cleanup step even when renderer cleanup throws', async () => {

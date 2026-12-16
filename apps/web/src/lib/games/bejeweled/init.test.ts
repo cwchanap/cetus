@@ -477,6 +477,13 @@ describe('initBejeweledGame', () => {
             ).toContain('Swap row 1, column 2 with row 1, column 3')
         })
 
+        it('uses the configured minimum match length for the hint search', async () => {
+            const result = await initBejeweledGame({ minMatch: 4 })
+            cleanup = result.cleanup
+            result.hint()
+            expect(findLegalSwapMock).toHaveBeenCalledWith(mockState.grid, 4)
+        })
+
         it('warns when no legal swap exists', async () => {
             const { BejeweledRenderer } = await import('./renderer')
             const result = await initBejeweledGame()

@@ -302,6 +302,9 @@ describe('2048 standard-shell route and markup', () => {
             'box-shadow: inset 0 0 0 2px var(--cetus-accent)'
         )
         expect(focusRule).not.toContain('outline-offset')
+        expect(game2048RouteMarkup).toContain('@media (forced-colors: active)')
+        expect(game2048RouteMarkup).toContain('outline: 2px solid CanvasText')
+        expect(game2048RouteMarkup).toContain('outline-offset: -2px')
     })
 })
 

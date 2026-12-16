@@ -127,7 +127,7 @@ export async function initTetrisGameFramework(
             canvas.setAttribute('role', 'application')
             canvas.setAttribute(
                 'aria-label',
-                'Tetris board, 10 by 20. Arrow keys to move and rotate, Space to hard drop, C to hold.'
+                `Tetris board, ${config.boardWidth} by ${config.boardHeight}. Arrow keys to move and rotate, Space to hard drop, C to hold.`
             )
         }
 
@@ -248,7 +248,11 @@ export async function initTetrisGameFramework(
         removeForwarder = forwardBaseGameResults(createdGame)
 
         // Board interaction: pointer/touch gestures, keyboard, unload guard.
-        cleanupPointerControls = setupPointerControls(createdGame, renderer)
+        cleanupPointerControls = setupPointerControls(
+            createdGame,
+            renderer,
+            config.boardWidth
+        )
         cleanupKeyboardControls = setupKeyboardControls(createdGame)
         cleanupUnloadWarning = setupUnloadWarning(createdGame)
 
@@ -325,7 +329,8 @@ export async function initTetrisGameFramework(
 
 function setupPointerControls(
     game: TetrisGame,
-    renderer: TetrisRenderer
+    renderer: TetrisRenderer,
+    boardWidth: number
 ): () => void {
     const canvas = renderer.getApp()?.canvas
     if (!canvas) {
@@ -362,7 +367,7 @@ function setupPointerControls(
         if (!touch || event.pointerId !== touch.id) {
             return
         }
-        const size = canvas.getBoundingClientRect().width / 10
+        const size = canvas.getBoundingClientRect().width / boardWidth
         const dx = event.clientX - touch.x
         const dy = event.clientY - touch.y
         touch.moved ||= Math.abs(dx) > 8 || Math.abs(dy) > 8

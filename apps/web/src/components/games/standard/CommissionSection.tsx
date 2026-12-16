@@ -1,4 +1,4 @@
-import type { JSX } from 'react'
+import { useRef, type JSX } from 'react'
 import { useRemoteData, type UseRemoteDataResult } from '@cetus/app-core'
 import { createApiClient, type ApiClient } from '@cetus/api-client/api-client'
 import type { UserChallengeProgress } from '@cetus/shared/challenges'
@@ -75,9 +75,36 @@ export function CommissionSection({
   })
   const gameName = GAMES.find(game => game.id === gameId)?.name ?? 'this game'
   const challenges = commission.data
+  const errorRef = useRef<HTMLDivElement>(null)
+
+  const retry = () => {
+    if (
+      document.activeElement instanceof Node &&
+      (errorRef.current?.contains(document.activeElement) ?? false)
+    ) {
+      document
+        .querySelector<HTMLElement>('dialog[data-game-sheet] .std-sheet-title')
+        ?.focus({ preventScroll: true })
+    }
+    commission.refresh()
+  }
+  const commissionStatus = !signedIn
+    ? ''
+    : commission.loading
+      ? challenges === undefined
+        ? 'Loading today’s commissions…'
+        : 'Refreshing today’s commissions…'
+      : challenges !== undefined
+        ? challenges.length === 0
+          ? `No ${gameName} commissions today.`
+          : 'Today’s commissions loaded.'
+        : ''
 
   return (
     <section className="std-commission" aria-label="Today's commission">
+      <div className="sr-only" role="status" aria-live="polite">
+        {commissionStatus}
+      </div>
       <div className="std-sheet-top">
         <span className="std-kicker">Today's commission</span>
         {commission.loading && challenges !== undefined ? (
@@ -96,9 +123,9 @@ export function CommissionSection({
       ) : (
         <>
           {commission.error !== null && (
-            <div className="std-sheet-error" role="status">
+            <div ref={errorRef} className="std-sheet-error" role="status">
               Commissions are unavailable.{' '}
-              <button type="button" onClick={commission.refresh}>
+              <button type="button" onClick={retry}>
                 Retry
               </button>
             </div>

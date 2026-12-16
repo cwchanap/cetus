@@ -491,6 +491,9 @@ describe('Game2048Screen', () => {
     expect(within(sheetDialog()).getByText('Rules')).toBeInTheDocument()
     expect(within(sheetDialog()).getByText('Scoring')).toBeInTheDocument()
     expect(within(sheetDialog()).getByText('Controls')).toBeInTheDocument()
+    expect(sheetDialog()).toHaveTextContent(
+      'If the board locks with an undo left, choose whether to undo or finish.'
+    )
     fireEvent.click(
       within(sheetDialog()).getByRole('button', { name: 'Got it' })
     )
@@ -885,6 +888,8 @@ describe('Game2048Screen', () => {
     const motionBtn = screen.getByRole('button', { name: /Reduced motion/ })
     expect(soundBtn).toHaveAttribute('aria-pressed', 'true')
     expect(motionBtn).toHaveAttribute('aria-pressed', 'false')
+    expect(soundBtn).toHaveAccessibleName('Sound')
+    expect(motionBtn).toHaveAccessibleName('Reduced motion')
     fireEvent.click(soundBtn)
     fireEvent.click(motionBtn)
     await waitFor(() => {
