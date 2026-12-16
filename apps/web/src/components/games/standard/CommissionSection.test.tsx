@@ -58,6 +58,7 @@ describe('CommissionSection', () => {
         gameId={GameID.BEJEWELED}
         signedIn={false}
         recordsOpen
+        saveSettledVersion={0}
         client={client}
       />
     )
@@ -80,6 +81,7 @@ describe('CommissionSection', () => {
         gameId={GameID.BEJEWELED}
         signedIn
         recordsOpen={false}
+        saveSettledVersion={0}
         client={client}
       />
     )
@@ -118,6 +120,7 @@ describe('CommissionSection', () => {
         gameId={GameID.BEJEWELED}
         signedIn
         recordsOpen
+        saveSettledVersion={0}
         client={client}
       />
     )
@@ -150,6 +153,7 @@ describe('CommissionSection', () => {
         gameId={GameID.BEJEWELED}
         signedIn
         recordsOpen
+        saveSettledVersion={0}
         client={client}
       />
     )
@@ -180,6 +184,7 @@ describe('CommissionSection', () => {
         gameId={GameID.BEJEWELED}
         signedIn
         recordsOpen
+        saveSettledVersion={0}
         client={client}
       />
     )
@@ -217,6 +222,7 @@ describe('CommissionSection', () => {
           gameId={GameID.BEJEWELED}
           signedIn
           recordsOpen
+          saveSettledVersion={0}
           client={client}
         />
       </dialog>
@@ -247,6 +253,7 @@ describe('CommissionSection', () => {
         gameId={GameID.BEJEWELED}
         signedIn
         recordsOpen
+        saveSettledVersion={0}
         client={client}
       />
     )
@@ -274,6 +281,7 @@ describe('CommissionSection', () => {
         gameId={GameID.BEJEWELED}
         signedIn
         recordsOpen
+        saveSettledVersion={0}
         client={client}
       />
     )

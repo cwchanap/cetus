@@ -381,6 +381,7 @@ export default function TetrisScreen({ signedIn }: { signedIn: boolean }) {
     startBest,
     captureBaseline,
     recordDisplay,
+    saveSettledVersion,
     trackPendingSave,
   } = useRunRecords({
     gameId: GameID.TETRIS,
@@ -609,6 +610,7 @@ export default function TetrisScreen({ signedIn }: { signedIn: boolean }) {
               gameId={GameID.TETRIS}
               signedIn={signedIn}
               recordsOpen={sheet === 'records'}
+              saveSettledVersion={saveSettledVersion}
             />
           </RecordsSheet>
         )

@@ -211,7 +211,8 @@ export async function initBejeweledGame(
         cleanupKeyboardControls = setupKeyboardControls(
             createdGame,
             renderer,
-            hint
+            hint,
+            setNotice
         )
 
         // Initial render
@@ -243,7 +244,8 @@ export async function initBejeweledGame(
 function setupKeyboardControls(
     game: BejeweledGame,
     renderer: BejeweledRenderer,
-    hint: () => void
+    hint: () => void,
+    setNotice: (text: string) => void
 ): () => void {
     const keydownHandler = (e: KeyboardEvent): void => {
         // Any open dialog (sheet or reward), editable targets, control
@@ -277,7 +279,10 @@ function setupKeyboardControls(
         }[e.key]
         if (delta) {
             e.preventDefault()
-            renderer.moveCursor(delta[0], delta[1])
+            const announcement = renderer.moveCursor(delta[0], delta[1])
+            if (announcement) {
+                setNotice(announcement)
+            }
         } else if (e.key === 'Enter' || e.code === 'Space') {
             e.preventDefault()
             renderer.selectCursor()

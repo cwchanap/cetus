@@ -534,6 +534,7 @@ export default function Game2048Screen({ signedIn }: { signedIn: boolean }) {
     startBest,
     captureBaseline,
     recordDisplay,
+    saveSettledVersion,
     trackPendingSave,
   } = useRunRecords({
     gameId: GameID.GAME_2048,
@@ -849,6 +850,7 @@ export default function Game2048Screen({ signedIn }: { signedIn: boolean }) {
               gameId={GameID.GAME_2048}
               signedIn={signedIn}
               recordsOpen={sheet === 'records'}
+              saveSettledVersion={saveSettledVersion}
             />
           </RecordsSheet>
         )

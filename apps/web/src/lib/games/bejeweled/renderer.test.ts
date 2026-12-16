@@ -947,9 +947,13 @@ describe('BejeweledRenderer keyboard cursor, hints, and preferences', () => {
 
     it('moveCursor moves the cursor, announces the cell, and redraws', async () => {
         await setup()
-        expect(() => renderer.moveCursor(1, 0)).not.toThrow()
+        const announcement = renderer.moveCursor(1, 0)
         const label = renderer.getApp()!.canvas.getAttribute('aria-label')
         expect(label).toContain('Row 2, column 1')
+        expect(announcement).toBe(
+            'Bejeweled board. Row 2, column 1, yellow gem. Enter to select or swap.'
+        )
+        expect(label).toBe(announcement)
         // Cursor stays clamped inside the board.
         renderer.moveCursor(-5, -5)
         expect(renderer.getApp()!.canvas.getAttribute('aria-label')).toContain(

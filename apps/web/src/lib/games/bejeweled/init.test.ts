@@ -650,6 +650,23 @@ describe('initBejeweledGame', () => {
             expect(rendererInstance.selectCursor).toHaveBeenCalledTimes(2)
         })
 
+        it('publishes the cursor description to the polite board notice after an arrow key', async () => {
+            const { BejeweledRenderer } = await import('./renderer')
+            const rendererInstance =
+                vi.mocked(BejeweledRenderer).mock.results[0].value
+            const announcement =
+                'Bejeweled board. Row 1, column 2, blue gem. Enter to select or swap.'
+            vi.mocked(rendererInstance.moveCursor).mockReturnValueOnce(
+                announcement
+            )
+
+            keydown({ key: 'ArrowRight' })
+
+            expect(document.getElementById('board-notice')!.textContent).toBe(
+                announcement
+            )
+        })
+
         it('ignores editable targets, buttons, anchors and handled keys', async () => {
             const { BejeweledRenderer } = await import('./renderer')
             const rendererInstance =

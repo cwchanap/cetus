@@ -59,6 +59,8 @@ export interface UseRunRecordsResult {
     baseline: BestBaseline
     /** Convenience: resolveRecordDisplay(baseline, result). */
     recordDisplay(result: GameSessionResult | null): RecordDisplay
+    /** Increments once for every live or superseded save settlement. */
+    saveSettledVersion: number
     /**
      * Call immediately before resetting/replaying a finished run. Event-time
      * tracking is required because reset changes the live runId before the
@@ -98,6 +100,7 @@ export function useRunRecords(
         leaderboardEnabled: recordsOpen,
         client,
     })
+    const [saveSettledVersion, setSaveSettledVersion] = useState(0)
 
     // Pre-run best snapshot for the Results record line: taken at ACTUAL
     // start from the authoritative fetch — a successful null is a known
@@ -215,6 +218,7 @@ export function useRunRecords(
             (saveStatus === 'saved' || saveStatus === 'unconfirmed') &&
             prev !== saveStatus
         ) {
+            setSaveSettledVersion(version => version + 1)
             refreshAll()
         }
     }, [saveStatus, refreshAll])
@@ -354,6 +358,7 @@ export function useRunRecords(
                     return next
                 })
             }
+            setSaveSettledVersion(version => version + 1)
             refreshAll()
         }
         game.on('end', onGameEnd)
@@ -370,6 +375,7 @@ export function useRunRecords(
         captureBaseline,
         baseline,
         recordDisplay,
+        saveSettledVersion,
         trackPendingSave,
     }
 }
