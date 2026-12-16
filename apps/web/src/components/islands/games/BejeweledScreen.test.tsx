@@ -365,49 +365,65 @@ describe('BejeweledScreen', () => {
   })
 
   it('timer ticks the HUD and bar, freezes behind Pause and Help, and never ticks behind Pause', async () => {
-    await renderStarted()
-    const timer = screen.getByRole('progressbar', { name: 'Timer' })
-    const timeText = () =>
-      document.getElementById('time-remaining')?.textContent ?? ''
-    expect(timeText()).toBe('60s')
-    await waitFor(() => expect(timeText()).not.toBe('60s'), { timeout: 2500 })
-    expect(timer.getAttribute('aria-valuenow')).not.toBe('100')
-
-    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    render(<BejeweledScreen signedIn={false} />)
     await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+
+    vi.useFakeTimers()
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+      await act(async () => {})
+      const timer = screen.getByRole('progressbar', { name: 'Timer' })
+      const timeText = () =>
+        document.getElementById('time-remaining')?.textContent ?? ''
+      expect(timeText()).toBe('60s')
+
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      expect(timeText()).toBe('59s')
+      expect(timer.getAttribute('aria-valuenow')).not.toBe('100')
+
+      fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+      await act(async () => {})
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')
       expect(sheetDialog().open).toBe(true)
-    })
-    expect(stubGame.getState().isPaused).toBe(true)
-    const frozenBehindPause = timeText()
-    const barBehindPause = timer.getAttribute('aria-valuenow')
-    await new Promise(resolve => setTimeout(resolve, 1100))
-    expect(timeText()).toBe(frozenBehindPause)
-    expect(timer.getAttribute('aria-valuenow')).toBe(barBehindPause)
+      expect(stubGame.getState().isPaused).toBe(true)
+      const frozenBehindPause = timeText()
+      const barBehindPause = timer.getAttribute('aria-valuenow')
+      act(() => {
+        vi.advanceTimersByTime(3000)
+      })
+      expect(timeText()).toBe(frozenBehindPause)
+      expect(timer.getAttribute('aria-valuenow')).toBe(barBehindPause)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
-    await waitFor(() => {
+      fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
+      await act(async () => {})
       expect(sheetDialog().open).toBe(false)
       expect(stubGame.getState().isPaused).toBe(false)
-    })
-    await waitFor(() => expect(timeText()).not.toBe(frozenBehindPause), {
-      timeout: 2500,
-    })
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      expect(timeText()).not.toBe(frozenBehindPause)
 
-    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
-    await waitFor(() => {
+      fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+      await act(async () => {})
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
-    })
-    expect(stubGame.getState().isPaused).toBe(true)
-    const frozenBehindHelp = timeText()
-    await new Promise(resolve => setTimeout(resolve, 1100))
-    expect(timeText()).toBe(frozenBehindHelp)
+      expect(stubGame.getState().isPaused).toBe(true)
+      const frozenBehindHelp = timeText()
+      act(() => {
+        vi.advanceTimersByTime(3000)
+      })
+      expect(timeText()).toBe(frozenBehindHelp)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
-    await waitFor(() => {
+      fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
+      await act(async () => {})
       expect(sheetDialog().open).toBe(false)
       expect(stubGame.getState().isPaused).toBe(false)
-    })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('uses the measured dock row for Hint, last under the board, disabled during resolution', async () => {
