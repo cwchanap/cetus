@@ -50,7 +50,7 @@ export function drawNextPiece(
                 ctx.strokeRect(x + 0.5, y + 0.5, size - 3, size - 3)
                 if (glyphs) {
                     ctx.fillStyle = '#04060acc'
-                    ctx.font = `600 ${Math.round(size * 0.5)}px "JetBrains Mono", monospace`
+                    ctx.font = `500 ${Math.round(size * 0.5)}px "JetBrains Mono", monospace`
                     ctx.textAlign = 'center'
                     ctx.textBaseline = 'middle'
                     ctx.fillText(p.type, x + size / 2 - 1, y + size / 2)

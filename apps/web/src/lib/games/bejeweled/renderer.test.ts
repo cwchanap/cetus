@@ -425,6 +425,7 @@ describe('BejeweledRenderer', () => {
                     text: '+90  ×3',
                     style: expect.objectContaining({
                         fontFamily: 'JetBrains Mono, monospace',
+                        fontWeight: '500',
                     }),
                 })
             )

@@ -604,7 +604,7 @@ export default function BubbleShooterScreen({
         title={sheetTitle}
         eyebrow={
           sheet === 'start' ? (
-            <StartEyebrow best={startBest === null ? '—' : String(startBest)} />
+            <StartEyebrow best={hudBest === null ? '—' : String(hudBest)} />
           ) : undefined
         }
         mandatory={sheet === 'start' || sheet === 'results'}

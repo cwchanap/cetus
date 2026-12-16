@@ -207,7 +207,7 @@ export class Game2048Renderer extends PixiJSRenderer {
         const text = this.createText(value.toString(), {
             fontFamily: 'Fraunces, Georgia, serif',
             fontSize: getTileFontSize(value, tileSize),
-            fontWeight: '500',
+            fontWeight: '400',
             fill: getTileTextColor(value),
         })
         text.anchor.set(0.5)

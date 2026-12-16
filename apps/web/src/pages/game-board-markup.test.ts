@@ -142,6 +142,15 @@ describe('Bubble Shooter standard-shell route and copy', () => {
         )
         expect(bubbleShooterIslandMarkup).not.toContain('#field-sheet')
     })
+
+    it('draws the canvas keyboard focus ring inside the clipped board host', () => {
+        const focusRule = bubbleShooterMarkup.match(
+            /#game-container canvas:focus-visible\s*\{([^}]*)\}/
+        )?.[1]
+        expect(focusRule).toContain('outline: 2px solid var(--cetus-accent)')
+        expect(focusRule).toContain('outline-offset: -2px')
+        expect(focusRule).not.toContain('box-shadow')
+    })
 })
 
 describe('Tetris standard-shell route and markup', () => {
@@ -186,6 +195,14 @@ describe('Tetris standard-shell route and markup', () => {
         expect(tetrisIslandMarkup).toContain('CommissionSection')
         expect(tetrisIslandMarkup).not.toContain('plate-width field-plate')
         expect(tetrisIslandMarkup).not.toContain('data-sheet')
+    })
+
+    it('draws the Hold button keyboard focus ring inside the clipped board host', () => {
+        const focusRule = tetrisRouteMarkup.match(
+            /#hold-btn:focus-visible\s*\{([^}]*)\}/
+        )?.[1]
+        expect(focusRule).toContain('outline: 2px solid var(--cetus-accent)')
+        expect(focusRule).toContain('outline-offset: -2px')
     })
 
     it('keeps a proportional non-CQ fallback for the full well-plus-trays composition', () => {

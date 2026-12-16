@@ -51,6 +51,15 @@ describe('useGameSheets', () => {
     expect(first.pause).not.toHaveBeenCalled()
   })
 
+  it('does not pause a non-pausable game when a reward opens', () => {
+    const opts = options({ status: 'running', pausable: false })
+    renderSheets(opts)
+    act(() => {
+      document.dispatchEvent(new CustomEvent('cetus:reward-dialog-open'))
+    })
+    expect(opts.pause).not.toHaveBeenCalled()
+  })
+
   it('started closes Start once the run is actually running', () => {
     const { result } = renderSheets(options({ status: 'running' }))
     act(() => result.current.send({ type: 'started' }))

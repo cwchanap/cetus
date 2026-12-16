@@ -213,6 +213,7 @@ describe('Game2048Renderer', () => {
                 expect.objectContaining({
                     style: expect.objectContaining({
                         fontFamily: 'Fraunces, Georgia, serif',
+                        fontWeight: '400',
                     }),
                 })
             )
