@@ -144,7 +144,8 @@ const GAME2048_HELP_SECTIONS: HelpSection[] = [
         <li>
           <span className="std-rule-no">03</span>
           <span>
-            Reach 2048, then keep going; runs end when the board locks.
+            Reach 2048, then keep going. If the board locks with an undo left,
+            choose whether to undo or finish.
           </span>
         </li>
       </ul>
@@ -183,6 +184,7 @@ function PreferenceToggle({
       type="button"
       id={id}
       className="std-pref-row"
+      aria-label={label}
       aria-pressed={pressed}
       onClick={() => onChange(!pressed)}
     >

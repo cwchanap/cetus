@@ -511,6 +511,18 @@ test.describe('Bubble Shooter', () => {
         test(`standard shell plays, pauses, logs and replays at ${width}x${height}`, async ({
             page,
         }) => {
+            const scorePosts: Array<Record<string, unknown>> = []
+            await page.route('**/api/scores', async route => {
+                scorePosts.push(JSON.parse(route.request().postData() ?? '{}'))
+                await route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        success: true,
+                        newAchievements: [],
+                    }),
+                })
+            })
             await page.setViewportSize({ width, height })
             await page.goto('/bubble-shooter')
             await expectVisibleGameSurface(page, '#game-container canvas')
@@ -685,6 +697,10 @@ test.describe('Bubble Shooter', () => {
             await expect(sheet).toHaveAttribute('data-sheet', 'results')
             await expect(sheet).toBeVisible()
             await expect(statValue('Accuracy')).toHaveText(/^(0|100)%$/)
+            await expect.poll(() => scorePosts.length).toBe(2)
+            expect(scorePosts[1]).toMatchObject({
+                gameData: { shotsFired: 1 },
+            })
         })
     }
 })
@@ -1149,7 +1165,7 @@ test.describe('Bejeweled', () => {
                 .click()
             await expect(sheet).toHaveAttribute('data-sheet', 'records')
             await expect(page.locator('#recent-dives li')).toHaveCount(1)
-            await expect(page.locator('#recent-dives')).toContainText('1 moves')
+            await expect(page.locator('#recent-dives')).toContainText('1 move')
             await page.keyboard.press('Escape')
             await expect(sheet).toHaveAttribute('data-sheet', 'results')
 

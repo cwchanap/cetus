@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { ApiClient } from '@cetus/api-client/api-client'
 import { ChallengeType } from '@cetus/shared/challenges'
@@ -153,6 +153,8 @@ describe('CommissionSection', () => {
         client={client}
       />
     )
+    const status = screen.getByRole('status')
+    expect(status).toHaveAttribute('aria-live', 'polite')
     await waitFor(() => {
       expect(
         screen.getByText(
@@ -160,7 +162,79 @@ describe('CommissionSection', () => {
         )
       ).toBeInTheDocument()
     })
+    expect(status).toHaveTextContent('No Bejeweled commissions today.')
     expect(screen.queryByText('Tetris Starter')).not.toBeInTheDocument()
+  })
+
+  it('announces loading and completion in one persistent polite status without reading the cards', async () => {
+    const client = makeClient()
+    let resolveRequest!: (value: ChallengesResponse) => void
+    client.getChallenges.mockImplementation(
+      () =>
+        new Promise<ChallengesResponse>(resolve => {
+          resolveRequest = resolve
+        })
+    )
+    render(
+      <CommissionSection
+        gameId={GameID.BEJEWELED}
+        signedIn
+        recordsOpen
+        client={client}
+      />
+    )
+    const status = screen.getByRole('status')
+    expect(status).toHaveAttribute('aria-live', 'polite')
+    expect(status).toHaveTextContent('Loading today’s commissions…')
+
+    await act(async () => {
+      resolveRequest(response([challenge()]))
+    })
+    await waitFor(() => {
+      expect(screen.getByText('Gem Hunter')).toBeInTheDocument()
+    })
+    expect(status).toHaveTextContent('Today’s commissions loaded.')
+    expect(status).not.toHaveTextContent('Gem Hunter')
+  })
+
+  it('moves focus to the sheet heading when Retry unmounts and keeps it there after success', async () => {
+    const client = makeClient()
+    let resolveRequest!: (value: ChallengesResponse) => void
+    client.getChallenges
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockImplementationOnce(
+        () =>
+          new Promise<ChallengesResponse>(resolve => {
+            resolveRequest = resolve
+          })
+      )
+    render(
+      <dialog open data-game-sheet="">
+        <h2 className="std-sheet-title" tabIndex={-1}>
+          Records
+        </h2>
+        <CommissionSection
+          gameId={GameID.BEJEWELED}
+          signedIn
+          recordsOpen
+          client={client}
+        />
+      </dialog>
+    )
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+    const heading = screen.getByRole('heading', { name: 'Records' })
+    retry.focus()
+    expect(retry).toHaveFocus()
+
+    fireEvent.click(retry)
+    expect(heading).toHaveFocus()
+    await act(async () => {
+      resolveRequest(response([challenge()]))
+    })
+    await waitFor(() => {
+      expect(screen.getByText('Gem Hunter')).toBeInTheDocument()
+    })
+    expect(heading).toHaveFocus()
   })
 
   it('shows a retryable error and a successful refresh renders the cards', async () => {

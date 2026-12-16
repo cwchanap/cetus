@@ -667,6 +667,10 @@ describe('TetrisScreen', () => {
     expect(glyphs).toHaveAttribute('aria-pressed', 'false')
     expect(sound).toHaveAttribute('aria-pressed', 'true')
     expect(motion).toHaveAttribute('aria-pressed', 'false')
+    expect(ghost).toHaveAccessibleName('Landing outline')
+    expect(glyphs).toHaveAccessibleName('Form letters')
+    expect(sound).toHaveAccessibleName('Sound')
+    expect(motion).toHaveAccessibleName('Reduced motion')
 
     fireEvent.click(glyphs)
     await waitFor(() => {

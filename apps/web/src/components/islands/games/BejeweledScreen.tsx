@@ -166,6 +166,7 @@ function PreferenceToggle({
       type="button"
       id={id}
       className="std-pref-row"
+      aria-label={label}
       aria-pressed={pressed}
       onClick={() => onChange(!pressed)}
     >
@@ -196,11 +197,12 @@ function VisitHistory({ visits }: { visits: VisitEntry[] }) {
       <ol id="recent-dives" className="bejeweled-visits">
         {visits.map((visit, index) => {
           const stats = visit.stats as Partial<BejeweledStats>
+          const moves = stats.movesMade ?? 0
           return (
             <li key={visit.runId}>
               <span>
-                Dive {visits.length - index} · {stats.movesMade ?? 0} moves · ×
-                {stats.maxCombo ?? 0}
+                Dive {visits.length - index} · {moves} move
+                {moves === 1 ? '' : 's'} · ×{stats.maxCombo ?? 0}
               </span>
               <span className="bejeweled-visit-score">
                 {visit.score.toLocaleString()}

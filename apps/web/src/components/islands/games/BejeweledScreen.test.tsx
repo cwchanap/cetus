@@ -563,6 +563,9 @@ describe('BejeweledScreen', () => {
     expect(glyphs).toHaveAttribute('aria-pressed', 'false')
     expect(sound).toHaveAttribute('aria-pressed', 'true')
     expect(motion).toHaveAttribute('aria-pressed', 'false')
+    expect(glyphs).toHaveAccessibleName('Pigment glyphs')
+    expect(sound).toHaveAccessibleName('Sound')
+    expect(motion).toHaveAccessibleName('Reduced motion')
 
     fireEvent.click(screen.getByRole('radio', { name: 'Measured' }))
     await waitFor(() => {
@@ -835,6 +838,31 @@ describe('BejeweledScreen', () => {
       expect(document.querySelectorAll('#recent-dives li')).toHaveLength(1)
     })
     expect(document.getElementById('empty-log')).toBeNull()
+  })
+
+  it('uses the singular move label for a one-move visit', async () => {
+    await renderStarted()
+    act(() => {
+      stubGame.addScore(20, 'test')
+      stubGame.setProgress({ movesMade: 1 })
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'End Game' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Records' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    })
+    const visits = document.querySelector('#recent-dives')?.textContent ?? ''
+    expect(visits).toContain('1 move')
+    expect(visits).not.toContain('1 moves')
   })
 
   it('captures the pre-run baseline at Start and tracks a pending save before replay', async () => {

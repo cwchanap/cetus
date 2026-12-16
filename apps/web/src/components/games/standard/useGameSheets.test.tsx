@@ -39,6 +39,18 @@ describe('useGameSheets', () => {
     expect(result.current.send).toBe(send)
   })
 
+  it('pauses through the latest callback when a reward opens before React observes running', () => {
+    const first = options({ status: 'idle' })
+    const { rerender } = renderSheets(first)
+    const second = options({ status: 'idle' })
+    rerender(second)
+    act(() => {
+      document.dispatchEvent(new CustomEvent('cetus:reward-dialog-open'))
+    })
+    expect(second.pause).toHaveBeenCalledTimes(1)
+    expect(first.pause).not.toHaveBeenCalled()
+  })
+
   it('started closes Start once the run is actually running', () => {
     const { result } = renderSheets(options({ status: 'running' }))
     act(() => result.current.send({ type: 'started' }))

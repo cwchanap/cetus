@@ -359,6 +359,18 @@ describe('initTetrisGameFramework', () => {
         expect(drawNextPiece).toHaveBeenCalledTimes(2)
     })
 
+    it('announces custom board dimensions on the canvas label', async () => {
+        result = await initTetrisGameFramework({
+            boardWidth: 8,
+            boardHeight: 16,
+        })
+        const app = vi.mocked(TetrisRenderer).mock.results[0].value.getApp()
+        const canvas = app.canvas as HTMLCanvasElement
+        expect(canvas.getAttribute('aria-label')).toContain(
+            'Tetris board, 8 by 16.'
+        )
+    })
+
     it('draws previews only when the queue or held piece actually changes', async () => {
         result = await initTetrisGameFramework()
         const game = lastInstance()
@@ -870,6 +882,25 @@ describe('initTetrisGameFramework', () => {
             pointer(canvas, 'pointercancel', 100, 100)
             pointer(canvas, 'pointerup', 100, 100)
             expect(game.rotate).not.toHaveBeenCalled()
+        })
+
+        it('uses the configured column count for horizontal drag movement', async () => {
+            result = await initTetrisGameFramework({ boardWidth: 8 })
+            const game = lastInstance()
+            game.state.gameStarted = true
+            game.state.isActive = true
+            const canvas = document.querySelector(
+                '#tetris-container canvas'
+            ) as HTMLCanvasElement
+            vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
+                width: 256,
+                height: 640,
+                left: 0,
+                top: 0,
+            } as DOMRect)
+            pointer(canvas, 'pointerdown', 100, 100)
+            pointer(canvas, 'pointermove', 140, 100)
+            expect(game.moveRight).toHaveBeenCalledTimes(1)
         })
 
         it('re-reads the canvas width on each move so a resized board keeps its mapping', async () => {

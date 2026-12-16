@@ -14,6 +14,7 @@ import {
     reconcilePhase,
     reduceSheet,
 } from './sheetState'
+import { REWARD_DIALOG_OPEN_EVENT } from '@/lib/rewardEvents'
 
 export interface UseGameSheetsOptions {
     /** Actual session phase (drives reconciliation and event contexts). */
@@ -71,6 +72,18 @@ export function useGameSheets({
         pauseRef.current = pause
         resumeRef.current = resume
     })
+
+    useEffect(() => {
+        const pauseLiveRun = () => {
+            // The committed session phase can lag a synchronous start; pause()
+            // is a no-op unless the underlying game really is live.
+            pauseRef.current()
+        }
+        document.addEventListener(REWARD_DIALOG_OPEN_EVENT, pauseLiveRun)
+        return () => {
+            document.removeEventListener(REWARD_DIALOG_OPEN_EVENT, pauseLiveRun)
+        }
+    }, [])
 
     const send = useCallback((event: SheetEvent) => {
         // Resume/back from Pause while the session is still paused: request

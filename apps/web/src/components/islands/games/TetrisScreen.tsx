@@ -174,6 +174,7 @@ function PreferenceToggle({
       type="button"
       id={id}
       className="std-pref-row"
+      aria-label={label}
       aria-pressed={pressed}
       onClick={() => onChange(!pressed)}
     >

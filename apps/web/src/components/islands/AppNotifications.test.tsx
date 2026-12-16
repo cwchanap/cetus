@@ -500,6 +500,24 @@ describe('AppNotifications modal reward presentation', () => {
     expect(document.querySelector('div#achievement-award-overlay')).toBeNull()
   })
 
+  it('dispatches the reward-open signal before showModal opens the dialog', () => {
+    render(<AppNotifications modal />)
+    const openStates: boolean[] = []
+    const onRewardOpen = () => {
+      openStates.push(rewardDialog().open)
+    }
+    document.addEventListener('cetus:reward-dialog-open', onRewardOpen)
+    try {
+      act(() => {
+        bridge()([achievement()])
+      })
+      expect(openStates).toEqual([false])
+      expect(rewardDialog().open).toBe(true)
+    } finally {
+      document.removeEventListener('cetus:reward-dialog-open', onRewardOpen)
+    }
+  })
+
   it('uses static reduced-motion rewards after a route scopes reduced motion', async () => {
     render(<AppNotifications modal />)
     act(() => {
