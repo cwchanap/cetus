@@ -364,6 +364,7 @@ export default function BejeweledScreen({ signedIn }: { signedIn: boolean }) {
     startBest,
     captureBaseline,
     recordDisplay,
+    saveSettledVersion,
     trackPendingSave,
   } = useRunRecords({
     gameId: GameID.BEJEWELED,
@@ -583,6 +584,7 @@ export default function BejeweledScreen({ signedIn }: { signedIn: boolean }) {
               gameId={GameID.BEJEWELED}
               signedIn={signedIn}
               recordsOpen={sheet === 'records'}
+              saveSettledVersion={saveSettledVersion}
             />
           </RecordsSheet>
         )

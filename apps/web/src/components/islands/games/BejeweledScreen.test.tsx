@@ -228,6 +228,35 @@ const CHALLENGES: ChallengesResponse = {
   date: '2026-12-15',
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+function bejeweledCommission(
+  currentValue: number,
+  completed: boolean
+): ChallengesResponse {
+  return {
+    ...CHALLENGES,
+    challenges: CHALLENGES.challenges.map(challenge =>
+      challenge.challengeId === 'score_bejeweled_200'
+        ? {
+            ...challenge,
+            currentValue,
+            completed,
+            completedAt: completed ? '2026-12-15T12:00:00.000Z' : null,
+          }
+        : challenge
+    ),
+  }
+}
+
 describe('BejeweledScreen', () => {
   let stubGame: StubBejeweledGame
   let handle: FakeHandle
@@ -854,6 +883,70 @@ describe('BejeweledScreen', () => {
       expect(document.querySelectorAll('#recent-dives li')).toHaveLength(1)
     })
     expect(document.getElementById('empty-log')).toBeNull()
+  })
+
+  it('refreshes open Records commissions when the pending score save settles', async () => {
+    recordsClient.getBestScore.mockResolvedValue({ bestScore: 500 })
+    recordsClient.getLeaderboard.mockResolvedValue({
+      gameId: 'bejeweled',
+      gameName: 'Bejeweled',
+      leaderboard: [{ rank: 1, name: 'Abalone', score: 900 }],
+    })
+    const firstChallenges = deferred<ChallengesResponse>()
+    const settledChallenges = deferred<ChallengesResponse>()
+    recordsClient.getChallenges
+      .mockImplementationOnce(() => firstChallenges.promise)
+      .mockImplementationOnce(() => settledChallenges.promise)
+    let resolveSave!: (value: { success: boolean }) => void
+    submitScoreMock.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveSave = resolve
+        })
+    )
+
+    await renderStarted(true)
+    act(() => {
+      stubGame.addScore(200, 'test')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'End Game' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Records' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+      expect(recordsClient.getChallenges).toHaveBeenCalledTimes(1)
+    })
+    await act(async () => {
+      firstChallenges.resolve(bejeweledCommission(50, false))
+    })
+    await waitFor(() => {
+      expect(screen.getByText('50 / 200')).toBeInTheDocument()
+    })
+
+    await act(async () => {
+      resolveSave({ success: true })
+    })
+    await waitFor(() => {
+      expect(recordsClient.getChallenges).toHaveBeenCalledTimes(2)
+    })
+    await act(async () => {
+      settledChallenges.resolve(bejeweledCommission(200, true))
+    })
+    await waitFor(() => {
+      expect(screen.getByText('Completed')).toBeInTheDocument()
+    })
+    expect(screen.queryByText('50 / 200')).not.toBeInTheDocument()
+    expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    expect(sheetDialog().open).toBe(true)
   })
 
   it('uses the singular move label for a one-move visit', async () => {

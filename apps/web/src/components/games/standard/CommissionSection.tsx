@@ -1,4 +1,4 @@
-import { useRef, type JSX } from 'react'
+import { useEffect, useRef, type JSX } from 'react'
 import { useRemoteData, type UseRemoteDataResult } from '@cetus/app-core'
 import { createApiClient, type ApiClient } from '@cetus/api-client/api-client'
 import type { UserChallengeProgress } from '@cetus/shared/challenges'
@@ -10,6 +10,8 @@ export interface UseGameCommissionOptions {
   gameId: GameID
   signedIn: boolean
   recordsOpen: boolean
+  /** Version counter from useRunRecords; a change means a score save settled. */
+  saveSettledVersion: number
   client?: Pick<ApiClient, 'getChallenges'>
 }
 
@@ -28,9 +30,10 @@ export function useGameCommission({
   gameId,
   signedIn,
   recordsOpen,
+  saveSettledVersion,
   client = defaultClient,
 }: UseGameCommissionOptions): UseGameCommissionResult {
-  return useRemoteData<UserChallengeProgress[]>(
+  const commission = useRemoteData<UserChallengeProgress[]>(
     async signal => {
       const data = await client.getChallenges({ signal })
       if (!Array.isArray(data?.challenges)) {
@@ -49,6 +52,20 @@ export function useGameCommission({
     ['records', 'commission', gameId, signedIn],
     signedIn && recordsOpen
   )
+
+  const { refresh } = commission
+  const previousSaveSettledVersion = useRef(saveSettledVersion)
+  useEffect(() => {
+    if (saveSettledVersion === previousSaveSettledVersion.current) {
+      return
+    }
+    previousSaveSettledVersion.current = saveSettledVersion
+    if (signedIn && recordsOpen) {
+      refresh()
+    }
+  }, [refresh, recordsOpen, saveSettledVersion, signedIn])
+
+  return commission
 }
 
 export type CommissionSectionProps = UseGameCommissionOptions
@@ -65,12 +82,14 @@ export function CommissionSection({
   gameId,
   signedIn,
   recordsOpen,
+  saveSettledVersion,
   client,
 }: CommissionSectionProps): JSX.Element {
   const commission = useGameCommission({
     gameId,
     signedIn,
     recordsOpen,
+    saveSettledVersion,
     client,
   })
   const gameName = GAMES.find(game => game.id === gameId)?.name ?? 'this game'

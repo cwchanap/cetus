@@ -213,6 +213,40 @@ describe('useRunRecords', () => {
     })
   })
 
+  it('increments the save-settlement version for live and superseded save settlements', async () => {
+    const client = makeClient()
+    client.getBestScore.mockResolvedValue({ bestScore: 5 })
+    const h = renderRunRecords(client)
+    await waitFor(() => {
+      expect(h.result.current.best.data).toEqual({ bestScore: 5 })
+    })
+    expect(h.result.current.saveSettledVersion).toBe(0)
+
+    h.set({ result: runResult(20, 'pending'), phase: 'finished' })
+    h.set({ result: runResult(20, 'saved'), phase: 'finished' })
+    await waitFor(() => {
+      expect(h.result.current.saveSettledVersion).toBe(1)
+    })
+
+    h.set({ result: null, phase: 'idle' })
+    h.set({ result: runResult(30, 'pending'), phase: 'finished' })
+    const supersededRunId = h.game.getRunId()
+    h.set({ result: null, phase: 'idle' })
+    expect(h.result.current.saveSettledVersion).toBe(1)
+
+    act(() => {
+      h.game.emitEnd({
+        score: 30,
+        stats: { finalScore: 30 },
+        runId: supersededRunId,
+        save: { success: true },
+      })
+    })
+    await waitFor(() => {
+      expect(h.result.current.saveSettledVersion).toBe(2)
+    })
+  })
+
   it('a reset while the save is pending marks best stale, refreshes best-effort and forces the next baseline unknown', async () => {
     const client = makeClient()
     client.getBestScore.mockResolvedValueOnce({ bestScore: 5 }) // initial

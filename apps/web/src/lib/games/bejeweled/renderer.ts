@@ -530,10 +530,10 @@ export class BejeweledRenderer
         }
     }
 
-    moveCursor(rowDelta: number, colDelta: number): void {
+    moveCursor(rowDelta: number, colDelta: number): string | undefined {
         const state = this.lastState
         if (!state || state.isAnimating || this.paused) {
-            return
+            return undefined
         }
         const cursor = this.cursor ?? state.selected ?? { row: 0, col: 0 }
         this.cursor = {
@@ -541,11 +541,10 @@ export class BejeweledRenderer
             col: Math.max(0, Math.min(state.cols - 1, cursor.col + colDelta)),
         }
         const { row, col } = this.cursor
-        this.getApp()?.canvas.setAttribute(
-            'aria-label',
-            `Bejeweled board. Row ${row + 1}, column ${col + 1}, ${state.grid[row][col]} gem. Enter to select or swap.`
-        )
+        const announcement = `Bejeweled board. Row ${row + 1}, column ${col + 1}, ${state.grid[row][col]} gem. Enter to select or swap.`
+        this.getApp()?.canvas.setAttribute('aria-label', announcement)
         this.render(state)
+        return announcement
     }
 
     selectCursor(): void {

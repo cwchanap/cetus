@@ -849,7 +849,7 @@ test.describe('Bejeweled', () => {
         await page.mouse.up()
     }
 
-    test('keyboard navigation shows an inside focus outline on the board canvas', async ({
+    test('keyboard navigation announces cursor moves and shows an inside focus outline on the board canvas', async ({
         page,
     }) => {
         await page.goto('/bejeweled')
@@ -862,6 +862,10 @@ test.describe('Bejeweled', () => {
         await page.locator('#start-btn').click()
         await expect(sheet).toBeHidden()
         await expect(page.locator('#bejeweled-container')).toBeFocused()
+        await page.keyboard.press('ArrowRight')
+        await expect(page.locator('#board-notice')).toHaveText(
+            /Row 1, column 2, \w+ gem/
+        )
         await page.keyboard.press('Tab')
         const canvas = page.locator('#bejeweled-container canvas')
         await expect(canvas).toBeFocused()
