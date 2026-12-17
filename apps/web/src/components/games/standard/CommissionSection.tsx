@@ -84,8 +84,8 @@ export type CommissionSectionProps = UseGameCommissionOptions
  * (Tetris, Bejeweled, 2048) render it after the leaderboard and before Back.
  * Guests get a sign-in prompt without a request; signed-in players see
  * loading, game-related commissions, the empty catalogue hint, or a
- * retryable error that leaves the rest of Records untouched and never
- * moves focus.
+ * retryable error that leaves the rest of Records untouched and keeps
+ * focus inside the sheet when the error unmounts.
  */
 export function CommissionSection({
   gameId,
