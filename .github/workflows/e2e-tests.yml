@@ -68,7 +68,7 @@ jobs:
       # steps were removed as a second, divergent schema initializer.
 
       - name: 🎭 Install Playwright Browsers
-        run: bunx playwright install --with-deps
+        run: bunx playwright install --with-deps chromium
 
       - name: 🏗️ Build project
         run: bun run build
