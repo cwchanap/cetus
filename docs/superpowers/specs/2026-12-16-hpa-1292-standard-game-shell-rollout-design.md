@@ -30,27 +30,33 @@ Seven web games already run on `StandardGameShell` (the 3 HPA-1293 pilots: Snake
 
 - **No pause added to non-pausable games:** Ice Slide and Satellite Sync remain non-pausable (`capabilities.pausable = false`), matching Circuit Hacker's pilot pattern (Help/Records show a non-pausable note; manual stop stays a title-row `End run` tool).
 - **Web only:** no mobile app screens or native renderer changes (only remove deleted `@cetus/ui` web-chrome assertions from mobile's barrel-export tests).
-- **No changes to the 7 already-migrated games** (Snake, Mine Grid, Circuit Hacker, Bejeweled, Tetris Challenge, Bubble Shooter, 2048).
+- **No changes to the 4 field-plate games or Circuit Hacker** (Bejeweled, Tetris Challenge, Bubble Shooter, 2048, Circuit Hacker). Snake and Mine Grid are refactored only to consume the extracted `useBaseGameScreen` hook and `ShellTools` component (behavior unchanged, verified by Snake's existing 59 tests).
 - **No rule, scoring, auth, save-schema, or reward-protocol changes.**
 - **No backward-compatibility shims or feature flags:** legacy `GameScreen` and old `@cetus/ui` chrome are deleted outright; no dual-shell toggles or fallback DOM IDs for retired sidebars/overlays.
-- **No extra hardening or speculative abstractions:** reuse existing `StandardGameShell`, `GameSheet`, `GameSheets`, `DirectionPad`, `useGameSession`, `useGameSheets`, and `useRunRecords` directly.
+- **No config-driven screen wrapper or speculative abstractions:** extract only the proven game-agnostic `BaseGame` lifecycle (`useBaseGameScreen`) and toolbar icons (`ShellTools`); keep dock JSX inline per island and reuse `StandardGameShell`, `GameSheet`, `GameSheets`, `DirectionPad`, `useGameSession`, `useGameSheets`, and `useRunRecords` directly.
 
 ## Architecture and Design Spec
 
 ### Modularity and Ownership Boundaries (KISS / YAGNI)
 
-Every migrated route follows the exact two-layer pattern established by `SnakeScreen` (for the 14 `BaseGame` routes) and `CircuitHackerScreen` (for the 2 handle-based routes: Ice Slide and Satellite Sync):
+Every migrated route follows a clean two-layer boundary — a shared `BaseGame` lifecycle hook for the 14 `BaseGame` routes (plus Snake and Mine Grid), and the `CircuitHackerScreen` handle pattern for the 2 handle-based routes (Ice Slide and Satellite Sync):
 
-1. **Astro page (`apps/web/src/pages/<route>/index.astro`):**
+1. **Shared `BaseGame` screen primitives (`apps/web/src/components/games/standard/`):**
+   - **`useBaseGameScreen` hook:** extracts the game-agnostic lifecycle currently duplicated between `SnakeScreen` and `MineGridScreen` (mount effect + retry counter, debug handle + `getResult`, `useGameSheets` + `useRunRecords`, S2 accepted-start guard, `handleStart` / `handleRestart` / `handleEndGame`). Returns `boardRef`, `snapshot`, `actions`, `capabilities`, `game`, sheet `state`/`send`, `records`, `initError`, `startError`, `retryInit`, `handleStart`, `handleRestart`, and `handleEndGame`.
+   - **`ShellTools` component:** renders the Help, Records, and Pause title-row icon buttons.
+   - Move Snake and Mine Grid onto `useBaseGameScreen` + `ShellTools` first (keeping Snake's 59 tests green) and move the shared lifecycle tests into `useBaseGameScreen.test.tsx`. Leave the 4 controller-owned screens and 3 handle screens untouched.
+2. **Astro page (`apps/web/src/pages/<route>/index.astro`):**
    - Renders `<AppLayout includeFooter={false} rewardModal>` with `<GameBar slot="header" />` and `<XScreen client:load signedIn={Boolean(Astro.locals.user)} />` (Ice Slide keeps passing `initialMode` parsed from `?mode=`).
    - Removes legacy page-scoped `<style>` blocks that only hid/styled old sidebar cards or D-pads, keeping only minimal scoped styles needed by the game board itself.
-2. **React island (`apps/web/src/components/islands/games/<Game>Screen.tsx`):**
-   - Owns `StandardGameShell`, title-row tools (Help, Records, Pause — or End run for non-pausable Ice Slide / Satellite Sync), HUD (max 4 items, Score first), optional `timerFraction`, board host ref (`tabIndex={-1}`), desktop `hint`, optional `dock`, and the single `<GameSheet>` managed by `useGameSheets` + `useRunRecords`.
-   - **14 BaseGame screens:** mount the existing initializer into `boardRef`, adapt `result.game` via `createBaseGameSession(result.game, projector)` with a reference-stable projector for the HUD fields, expose the existing `window.<game>` debug handle with `getResult`, and clean up on unmount.
-   - **2 Handle screens (Ice Slide, Satellite Sync):** adapt the handle via `createHandleSession` + a `GameEventEmitter` `RunRecordsBridge` (exact `CircuitHackerScreen` pattern), with `capabilities: { pausable: false, resettable: false }`.
-3. **Initializers and renderers (`apps/web/src/lib/games/<game>/`):**
+3. **React island (`apps/web/src/components/islands/games/<Game>Screen.tsx`):**
+   - **14 BaseGame screens:** call `useBaseGameScreen` and render `StandardGameShell` + `ShellTools` + per-game projector, HUD (max 4 items, Score first), optional `timerFraction`, desktop `hint`, optional inline `dock`, Help sections, and Results stats. No config-driven `GameScreen` wrapper.
+   - **2 Handle screens (Ice Slide, Satellite Sync):** follow `CircuitHackerScreen` directly via `createHandleSession` + a `GameEventEmitter` `RunRecordsBridge`, with `capabilities: { pausable: false, resettable: false }`.
+4. **Initializers and renderers (`apps/web/src/lib/games/<game>/`):**
    - Keep simulation, PixiJS/DOM board rendering, keyboard/pointer handlers, and score submission intact.
-   - **Modal keyboard guard:** apply `isGameKeyBlocked` (`apps/web/src/lib/keyboard.ts`) before gameplay `keydown` handling across migrated initializers (specifically Ice Slide arrows, Satellite Sync Enter/Space/Arrows/Q, Sudoku `P`/digits/arrows, and other document keydown listeners) so open Help, Records, Pause, Results, or reward dialogs never leak movement, locks, or `P`-resume; keep `keyup` / release cleanup active so held inputs cannot stick.
+   - **Modal keyboard guard (11 named sites):** apply `isGameKeyBlocked` (`apps/web/src/lib/keyboard.ts`) before gameplay `keydown` handling so open Help, Records, Pause, Results, or reward dialogs never leak movement, locks, or `P`-resume; keep `keyup` / release cleanup active so held inputs cannot stick:
+     - *Replace `isEditableTarget` with `isGameKeyBlocked` (6):* `pattern-pulse/initFramework.ts`, `signal-switch/initFramework.ts`, `rhythm-reactor/initFramework.ts`, `asteroid-drift/initFramework.ts`, `gravity-flip/initFramework.ts`, `chromatic-tide/initFramework.ts`.
+     - *Add `isGameKeyBlocked` to unguarded document/window keydown listeners (5):* `evader/initFramework.ts`, `path-navigator/initFramework.ts`, `sudoku/initFramework.ts`, `ice-slide/init.ts`, `satellite-sync/init.ts`.
+     - *Already covered by modal focus containment (2):* Word Scramble (`#answer-input`) and Memory Matrix (card elements).
    - Delete dead DOM writes/listeners targeting retired `GameScreen` chrome (e.g. legacy `#stop-btn`, `#coins-collected` sidebar nodes, `#current-questions` in-board counter strips, `#easy-btn` sidebar difficulty buttons) rather than guarding them with legacy fallbacks.
    - Where React now renders dock buttons (e.g. Sudoku number pad, Path Navigator D-pad, Evader/Asteroid Drift `DirectionPad`, Signal Switch gates, Rhythm Reactor lanes, Gravity Flip button, Chromatic Tide colors, Potion Sorter Undo), call the game instance methods directly (`game.pressKey`, `game.pressDirection`, `game.cycleGate`, `game.hitLane`, `game.flipGravity`, `game.chooseColor`, `game.undo`, `game.placeNumber`, `game.clearSelectedCell`, `game.updatePlayerPosition`) instead of querying DOM buttons from `initFramework.ts`.
 
@@ -74,7 +80,7 @@ All 16 routes follow the ticket's per-game spec table:
 | N°18 Gravity Flip | `/gravity-flip` | BaseGame | Score, Time, Stars, Distance | Yes (60s) | — | Flip gravity button (always visible, `hintLast`) | Distance, Stars, Flips | `boardAspect={5 / 2}`, `boardMaxPx={800}`; call `game.flipGravity()` directly from dock |
 | N°19 Chromatic Tide | `/chromatic-tide` | BaseGame | Score, Time, Moves, Captured | Yes (90s) | — | 5 color buttons (Teal, Amber, Magenta, Ice, Green, always visible, `hintLast`) | Moves, Cells captured, Time left | `boardAspect={1}`, `boardMaxPx={560}`; call `game.chooseColor(c)` directly from dock |
 | N°20 Memory Matrix | `/memory-matrix` | BaseGame | Score, Time, Pairs, Accuracy | Yes (60s) | — | — | Pairs found, Accuracy, Attempts | `boardAspect={4 / 3}`, `boardMaxPx={640}`; remove fixed `640×480` inline style to fix 390px overflow |
-| N°21 Sudoku | `/sudoku` | BaseGame | Score, Time, Filled | — (elapsed clock) | Difficulty: Easy · 40 / Medium · 30 / Hard · 20 (`SegmentedOption`) | 1–9 + Clear number pad (`std-dock-touch-only` or compact always-visible, `hintLast`) | Solved in, Difficulty, Score | `boardAspect={1}`, `boardMaxPx={450}`; remove fixed `450px` container AND `416px` inline board size in `SudokuRenderer.ts` to fix 390px overflow |
+| N°21 Sudoku | `/sudoku` | BaseGame | Score, Time, Filled | — (elapsed clock) | Difficulty: Easy · 40 / Medium · 30 / Hard · 20 (`SegmentedOption`) | 1–9 + Clear number pad (`std-dock-touch-only`) | Solved in, Difficulty, Score | `boardAspect={1}`, `boardMaxPx={450}`; remove fixed `450px` container AND `416px` inline board size in `SudokuRenderer.ts` to fix 390px overflow |
 | N°22 Satellite Sync | `/satellite-sync` | Handle (no pause) | Score, Time, Level, Combo | Yes (active level `timeBudget`) | — | — | Targets locked, Best combo, Level reached | `boardAspect={1}`, `boardMaxPx={520}`; non-pausable (`End run` tool + Help/Records note); divide `timeRemaining` by current level's `timeBudget` |
 
 ### Key Design Decisions & Trade-offs
@@ -83,14 +89,16 @@ All 16 routes follow the ticket's per-game spec table:
    - `DirectionPad` already implements pointer-capture holds, release-on-cancel/blur/disable, and `data-game-key-passthrough`.
    - Evader maps `onPress`/`onRelease` to `game.pressKey(dir, 'touch')` / `releaseKey`.
    - Asteroid Drift maps `onPress`/`onRelease` to `game.pressDirection(dir, 'touch')` / `releaseDirection`.
-   - Path Navigator steps the player (`±25px`, matching keyboard arrows) on `onPress` (and optionally repeats on a short hold interval while held, cleared on `onRelease`/disable/unmount) via `game.updatePlayerPosition(...)` so phones can steer smoothly without modifying `PathNavigatorGame` rules.
+   - Path Navigator steps the player (`±25px`, matching keyboard arrows) on `onPress` and **repeats on an interval while held**, cleared in `onRelease` (`DirectionPad` already releases on cancel, blur, disable, and unmount) via `game.updatePlayerPosition(...)` so phones can clear the 27–55 cardinal steps per level smoothly without modifying `PathNavigatorGame` rules.
 2. **Minimal new shared component — only where needed:**
-   - Do **not** build a generic dock factory. Each game's bespoke dock (4 gate buttons, 4 rhythm lanes, 1 flip button, 5 color swatches, 1 undo button, Sudoku 1–9 + Clear pad) is small JSX directly inside its `*Screen.tsx` island using `.std-dock` styling.
+   - Do **not** build a generic dock factory or config-driven `GameScreen` replacement. Extract only `useBaseGameScreen` + `ShellTools` for the shared `BaseGame` lifecycle; keep each game's bespoke dock (4 gate buttons, 4 rhythm lanes, 1 flip button, 5 color swatches, 1 undo button, Sudoku 1–9 + Clear `std-dock-touch-only` pad) as small inline JSX inside its `*Screen.tsx` island using `.std-dock` styling.
    - Keep `StandardGameShell` unchanged unless a real DOM-card board (Quick Math, Word Scramble, Potion Sorter) actually clips inside `.std-board-host` (`overflow: hidden` in `standard-shell.css`); only if clipping occurs, add a minimal `boardFit?: 'aspect' | 'auto'` prop (default `'aspect'`) so the 7 existing aspect-ratio games remain untouched.
 3. **Live timer budgets & display-only stats (`Asteroid Drift`, `Word Scramble`, `Path Navigator`):**
    - Divide `timerFraction` by the **active** budget (`MineGridScreen.tsx` pattern): Potion Sorter uses the selected preset's duration (`180` / `300` / `480`s from `POTION_SORTER_PRESETS`); Satellite Sync uses the current level's `timeBudget` (`SATELLITE_SYNC_LEVELS[index].timeBudget`). Sudoku keeps its elapsed clock with no countdown timer bar.
-   - Asteroid Drift currently projects instantaneous speed only and omits `Top speed` from `AsteroidDriftStats`; track a per-run `maxSpeed` peak during movement, expose it on display stats for Results (`Top speed`), and reset it on replay without changing scoring or the score wire payload.
-   - For Word Scramble (`Speed bonuses`) and Path Navigator (`Time bonus` / `Time left`), project existing stats/state fields without altering scoring formulas.
+   - Three Results stats need display-only counters tracked in `packages/games` (reset on replay, scoring and score wire payloads unchanged):
+     - **Asteroid Drift** (`AsteroidDriftGame.ts`): track per-run `maxSpeed` peak during movement and expose it on `AsteroidDriftStats` for Results (`Top speed`).
+     - **Word Scramble** (`WordScrambleGame.ts`): track `speedBonuses` count next to the inline `<3s`/`<5s` speed-bonus `addScore` check and expose it on `WordScrambleStats` for Results (`Speed bonuses`).
+     - **Path Navigator** (`PathNavigatorGame.ts`): track `timeBonusTotal` next to `addScore(currentLevel.basePoints + timeBonus, ...)` in `completeLevel()` and expose it on `PathNavigatorStats` for Results (`Time bonus`).
 4. **Ice Slide initialization, Daily Records, and replay identity:**
    - **Decouple startup from Records:** `IceSlideScreen.tsx` currently aborts initialization if any leaderboard ref is absent, whereas `StartSheet` and `RecordsSheet` mount mutually exclusively. Mount `initializeIceSlide` from `boardRef` alone so Start works in every mode.
    - **Records-owned Daily leaderboard:** Render the Daily leaderboard inside `RecordsSheet`'s `children` slot (`GameSheets.tsx`), letting that child component own `createDailyLeaderboardController`, load the active or selected competition key on mount, and call `hide()` on cleanup.
@@ -104,4 +112,4 @@ All 16 routes follow the ticket's per-game spec table:
 6. **Clean retirement of `GameScreen` and `@cetus/ui` legacy chrome:**
    - Delete `apps/web/src/components/games/GameScreen.tsx`, `apps/web/src/components/games/wrappers.test.ts`, and `packages/ui/src/components/game-{breadcrumb,controls,overlay,stats,title}.tsx` (+ their tests).
    - Remove all 5 chrome exports (`GameTitle`, `GameStats`, `GameControls`, `GameOverlay`, `GameBreadcrumb`) from `packages/ui/src/index.ts` and drop their references from `apps/mobile/__tests__/NativeUiExports.test.tsx` and `apps/mobile/__tests__/NativeUiResolution.test.ts`.
-   - Update `AGENTS.md` / `CLAUDE.md` to reflect that all 23 web routes run on `StandardGameShell` and `GameScreen` is retired.
+   - Update `CLAUDE.md` (which `AGENTS.md` symlinks to) to reflect that all 23 web routes run on `StandardGameShell` and `GameScreen` is retired.
