@@ -6,6 +6,14 @@ import { GAMES, type GameID } from '@cetus/shared/games'
 
 const defaultClient: Pick<ApiClient, 'getChallenges'> = createApiClient()
 
+function moveFocusOutOfCommissionError() {
+  document.activeElement
+    ?.closest('.std-commission .std-sheet-error')
+    ?.closest('dialog[data-game-sheet]')
+    ?.querySelector<HTMLElement>('.std-sheet-title')
+    ?.focus({ preventScroll: true })
+}
+
 export interface UseGameCommissionOptions {
   gameId: GameID
   signedIn: boolean
@@ -61,6 +69,7 @@ export function useGameCommission({
     }
     previousSaveSettledVersion.current = saveSettledVersion
     if (signedIn && recordsOpen) {
+      moveFocusOutOfCommissionError()
       refresh()
     }
   }, [refresh, recordsOpen, saveSettledVersion, signedIn])
@@ -94,17 +103,9 @@ export function CommissionSection({
   })
   const gameName = GAMES.find(game => game.id === gameId)?.name ?? 'this game'
   const challenges = commission.data
-  const errorRef = useRef<HTMLDivElement>(null)
 
   const retry = () => {
-    if (
-      document.activeElement instanceof Node &&
-      (errorRef.current?.contains(document.activeElement) ?? false)
-    ) {
-      document
-        .querySelector<HTMLElement>('dialog[data-game-sheet] .std-sheet-title')
-        ?.focus({ preventScroll: true })
-    }
+    moveFocusOutOfCommissionError()
     commission.refresh()
   }
   const commissionStatus = !signedIn
@@ -142,7 +143,7 @@ export function CommissionSection({
       ) : (
         <>
           {commission.error !== null && (
-            <div ref={errorRef} className="std-sheet-error" role="status">
+            <div className="std-sheet-error" role="status">
               Commissions are unavailable.{' '}
               <button type="button" onClick={retry}>
                 Retry

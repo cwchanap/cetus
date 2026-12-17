@@ -540,6 +540,59 @@ test.describe('Tetris Challenge', () => {
         })
     }
 
+    test('landscape keeps the Hold status inside the Hold button before and after holding', async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 844, height: 390 })
+        await gotoReady(page)
+        const sheet = sheetFor(page)
+        await page.locator('#start-btn').click()
+        await expect(sheet).toBeHidden()
+
+        const expectHoldStateInsideButton = async () => {
+            const boxes = await page.evaluate(() => {
+                const button = document
+                    .querySelector('#hold-btn')
+                    ?.getBoundingClientRect()
+                const state = document
+                    .querySelector('#hold-state')
+                    ?.getBoundingClientRect()
+                if (!button || !state) {
+                    throw new Error('Hold button or status is missing')
+                }
+                return {
+                    button: {
+                        left: button.left,
+                        right: button.right,
+                        top: button.top,
+                        bottom: button.bottom,
+                    },
+                    state: {
+                        left: state.left,
+                        right: state.right,
+                        top: state.top,
+                        bottom: state.bottom,
+                    },
+                }
+            })
+            expect(boxes.state.left).toBeGreaterThanOrEqual(
+                boxes.button.left - 1
+            )
+            expect(boxes.state.right).toBeLessThanOrEqual(
+                boxes.button.right + 1
+            )
+            expect(boxes.state.top).toBeGreaterThanOrEqual(boxes.button.top - 1)
+            expect(boxes.state.bottom).toBeLessThanOrEqual(
+                boxes.button.bottom + 1
+            )
+        }
+
+        await expectHoldStateInsideButton()
+        await page.keyboard.press('c')
+        await expect(page.locator('#hold-state')).toHaveText('Used')
+        await expectHoldStateInsideButton()
+    })
+
     for (const width of [320, 390]) {
         test(`mobile ${width}px keeps square cells and supports swipe, hold, and empty results`, async ({
             page,
