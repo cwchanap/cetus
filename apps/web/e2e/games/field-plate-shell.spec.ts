@@ -285,9 +285,12 @@ async function expectSiteFontFacesLoaded(page: Page) {
 async function expectShellReady(
     page: Page,
     shell: GameShellPage,
-    route: FieldPlateRoute
+    route: FieldPlateRoute,
+    options: { strictFonts?: boolean } = {}
 ) {
-    await expectSiteFontFacesLoaded(page)
+    if (options.strictFonts !== false) {
+        await expectSiteFontFacesLoaded(page)
+    }
     await expect(page.locator('.std-trow .std-kicker')).toHaveCount(1)
     await expect(page.locator('h1.std-title')).toHaveCount(1)
     await shell.expectShell({ kicker: route.kicker, title: route.title })
@@ -665,6 +668,11 @@ test.describe('Field-plate standard shell — browser proof (phone 390x844 touch
 
 test.describe('Field-plate standard shell — signed-in score, reward and focus', () => {
     test.use({ viewport: { width: 1280, height: 800 } })
+    test.beforeEach(async ({ page }) => {
+        await page.route(/fonts\.(?:googleapis|gstatic)\.com/, route =>
+            route.abort()
+        )
+    })
 
     for (const route of ROUTES) {
         test(`${route.title}: one signed-in score, top-layer reward, focus returns to Results`, async ({
@@ -687,7 +695,7 @@ test.describe('Field-plate standard shell — signed-in score, reward and focus'
                 boardId: route.boardId,
             })
             await shell.goto()
-            await expectShellReady(page, shell, route)
+            await expectShellReady(page, shell, route, { strictFonts: false })
             await startRun(page, shell, route)
             await scoreNonZero(page, shell, route)
 
@@ -738,6 +746,11 @@ test.describe('Field-plate standard shell — signed-in score, reward and focus'
 
 test.describe('Field-plate standard shell — guest local history', () => {
     test.use({ viewport: { width: 1280, height: 800 } })
+    test.beforeEach(async ({ page }) => {
+        await page.route(/fonts\.(?:googleapis|gstatic)\.com/, route =>
+            route.abort()
+        )
+    })
 
     for (const route of ROUTES) {
         test(`${route.title}: guest finish records one visit and keeps it across Play again`, async ({
@@ -748,7 +761,7 @@ test.describe('Field-plate standard shell — guest local history', () => {
                 boardId: route.boardId,
             })
             await shell.goto()
-            await expectShellReady(page, shell, route)
+            await expectShellReady(page, shell, route, { strictFonts: false })
             await startRun(page, shell, route)
             await finishRun(page, shell, route)
 

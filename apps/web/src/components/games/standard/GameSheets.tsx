@@ -16,6 +16,7 @@ import type {
 import { isEditableTarget } from '@/lib/keyboard'
 import { sheetKeyDownRegistry } from './GameSheet'
 import type { RecordDisplay } from './recordDisplay'
+import { moveFocusOutOfSheetError } from './sheetFocus'
 import './standard-shell.css'
 
 /**
@@ -682,7 +683,13 @@ export function RecordsSheet(props: RecordsSheetProps): JSX.Element {
           {best.error !== null && (
             <div className="std-sheet-error" role="status">
               Could not load your best score.{' '}
-              <button type="button" onClick={best.refresh}>
+              <button
+                type="button"
+                onClick={() => {
+                  moveFocusOutOfSheetError()
+                  best.refresh()
+                }}
+              >
                 Retry
               </button>
             </div>
@@ -705,7 +712,13 @@ export function RecordsSheet(props: RecordsSheetProps): JSX.Element {
       {leaderboard.error !== null && (
         <div className="std-sheet-error" role="status">
           Could not load the leaderboard.{' '}
-          <button type="button" onClick={leaderboard.refresh}>
+          <button
+            type="button"
+            onClick={() => {
+              moveFocusOutOfSheetError()
+              leaderboard.refresh()
+            }}
+          >
             Retry
           </button>
         </div>
