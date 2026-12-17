@@ -843,6 +843,37 @@ describe('RecordsSheet', () => {
     expect(leaderboard.refresh).toHaveBeenCalledTimes(1)
   })
 
+  it.each(['best', 'leaderboard'] as const)(
+    'signed-in: %s Retry moves focus to the sheet heading before refreshing',
+    failing => {
+      const best = remote<BestScoreResponse>({
+        data: { bestScore: 120 },
+        error: failing === 'best' ? new Error('offline') : null,
+      })
+      const leaderboard = remote<GameLeaderboardResponse>({
+        data: BOARD,
+        error: failing === 'leaderboard' ? new Error('offline') : null,
+      })
+      render(
+        <dialog open data-game-sheet="records">
+          <h2 className="std-sheet-title" tabIndex={-1}>
+            Records
+          </h2>
+          <RecordsSheet {...recordsProps({ best, leaderboard })} />
+        </dialog>
+      )
+      const retry = screen.getByRole('button', { name: 'Retry' })
+      retry.focus()
+      expect(retry).toHaveFocus()
+
+      fireEvent.click(retry)
+      expect(screen.getByRole('heading', { name: 'Records' })).toHaveFocus()
+      expect(
+        failing === 'best' ? best.refresh : leaderboard.refresh
+      ).toHaveBeenCalledTimes(1)
+    }
+  )
+
   it('signed-in: loading and empty leaderboard states', () => {
     const { rerender } = render(
       <RecordsSheet

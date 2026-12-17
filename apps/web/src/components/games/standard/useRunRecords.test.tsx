@@ -1,4 +1,10 @@
-import { act, renderHook, waitFor } from '@testing-library/react'
+import {
+  act,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from '@testing-library/react'
 import { describe, expect, it, vi, type Mock } from 'vitest'
 import type { GameSessionResult } from '@cetus/app-core'
 import type { GameEvent, GameEventType } from '@cetus/games'
@@ -13,6 +19,7 @@ import type {
   LeaderboardResponse,
 } from '@cetus/shared/api-dto'
 import { GameID } from '@cetus/shared/games'
+import { RecordsSheet } from './GameSheets'
 import type { GamePhase } from './sheetState'
 import { useRunRecords } from './useRunRecords'
 
@@ -174,6 +181,37 @@ function renderRunRecords(
   return { ...view, set, game }
 }
 
+interface RecordsFocusHarnessProps {
+  client: RecordsClientMocks
+  game: FakeRunGame
+  recordsOpen: boolean
+  result: GameSessionResult | null
+}
+
+function RecordsFocusHarness(props: RecordsFocusHarnessProps) {
+  const records = useRunRecords({
+    gameId: GameID.SNAKE,
+    signedIn: true,
+    recordsOpen: props.recordsOpen,
+    result: props.result,
+    game: props.game,
+    client: props.client,
+  })
+  return (
+    <dialog open data-game-sheet="records">
+      <h2 className="std-sheet-title" tabIndex={-1}>
+        Records
+      </h2>
+      <RecordsSheet
+        signedIn
+        best={records.best}
+        leaderboard={records.leaderboard}
+        onBack={() => {}}
+      />
+    </dialog>
+  )
+}
+
 describe('useRunRecords', () => {
   it('refreshes once when the save settles (saved or unconfirmed), never on a settled reset', async () => {
     const client = makeClient()
@@ -244,6 +282,113 @@ describe('useRunRecords', () => {
     })
     await waitFor(() => {
       expect(h.result.current.saveSettledVersion).toBe(2)
+    })
+  })
+
+  it.each(['best', 'leaderboard'] as const)(
+    'moves focus to the Records heading when a save-triggered refresh clears the %s error',
+    async failing => {
+      const client = makeClient()
+      const bestRetry = deferred<BestScoreResponse>()
+      const boardRetry = deferred<GameLeaderboardResponse>()
+      if (failing === 'best') {
+        client.getBestScore
+          .mockResolvedValueOnce({ bestScore: 5 })
+          .mockRejectedValueOnce(new Error('offline'))
+          .mockImplementationOnce(() => bestRetry.promise)
+          .mockResolvedValue({ bestScore: 20 })
+        client.getLeaderboard.mockResolvedValue(boardResponse())
+      } else {
+        client.getBestScore.mockResolvedValue({ bestScore: 5 })
+        client.getLeaderboard
+          .mockRejectedValueOnce(new Error('offline'))
+          .mockImplementationOnce(() => boardRetry.promise)
+          .mockResolvedValue(boardResponse())
+      }
+      const game = makeGame()
+      const harness = (
+        recordsOpen: boolean,
+        result: GameSessionResult | null = null
+      ) => (
+        <RecordsFocusHarness
+          client={client}
+          game={game}
+          recordsOpen={recordsOpen}
+          result={result}
+        />
+      )
+      const view = render(harness(false))
+      await waitFor(() => {
+        expect(client.getBestScore).toHaveBeenCalledTimes(1)
+      })
+
+      view.rerender(harness(true))
+      const retry = await screen.findByRole('button', { name: 'Retry' })
+      retry.focus()
+      expect(retry).toHaveFocus()
+
+      view.rerender(harness(true, runResult(20, 'pending')))
+      view.rerender(harness(true, runResult(20, 'saved')))
+      await waitFor(() => {
+        expect(
+          screen.queryByRole('button', { name: 'Retry' })
+        ).not.toBeInTheDocument()
+      })
+      expect(screen.getByRole('heading', { name: 'Records' })).toHaveFocus()
+
+      await act(async () => {
+        if (failing === 'best') {
+          bestRetry.resolve({ bestScore: 20 })
+        } else {
+          boardRetry.resolve(boardResponse())
+        }
+      })
+    }
+  )
+
+  it('leaves focus outside the error in place during a save-triggered refresh', async () => {
+    const client = makeClient()
+    const bestRetry = deferred<BestScoreResponse>()
+    client.getBestScore
+      .mockResolvedValueOnce({ bestScore: 5 })
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockImplementationOnce(() => bestRetry.promise)
+      .mockResolvedValue({ bestScore: 20 })
+    client.getLeaderboard.mockResolvedValue(boardResponse())
+    const game = makeGame()
+    const harness = (
+      recordsOpen: boolean,
+      result: GameSessionResult | null = null
+    ) => (
+      <RecordsFocusHarness
+        client={client}
+        game={game}
+        recordsOpen={recordsOpen}
+        result={result}
+      />
+    )
+    const view = render(harness(false))
+    await waitFor(() => {
+      expect(client.getBestScore).toHaveBeenCalledTimes(1)
+    })
+
+    view.rerender(harness(true))
+    await screen.findByRole('button', { name: 'Retry' })
+    const back = screen.getByRole('button', { name: 'Back' })
+    back.focus()
+    expect(back).toHaveFocus()
+
+    view.rerender(harness(true, runResult(20, 'pending')))
+    view.rerender(harness(true, runResult(20, 'saved')))
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('button', { name: 'Retry' })
+      ).not.toBeInTheDocument()
+    })
+    expect(back).toHaveFocus()
+
+    await act(async () => {
+      bestRetry.resolve({ bestScore: 20 })
     })
   })
 

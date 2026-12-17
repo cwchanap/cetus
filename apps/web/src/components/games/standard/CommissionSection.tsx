@@ -3,16 +3,9 @@ import { useRemoteData, type UseRemoteDataResult } from '@cetus/app-core'
 import { createApiClient, type ApiClient } from '@cetus/api-client/api-client'
 import type { UserChallengeProgress } from '@cetus/shared/challenges'
 import { GAMES, type GameID } from '@cetus/shared/games'
+import { moveFocusOutOfSheetError } from './sheetFocus'
 
 const defaultClient: Pick<ApiClient, 'getChallenges'> = createApiClient()
-
-function moveFocusOutOfCommissionError() {
-  document.activeElement
-    ?.closest('.std-commission .std-sheet-error')
-    ?.closest('dialog[data-game-sheet]')
-    ?.querySelector<HTMLElement>('.std-sheet-title')
-    ?.focus({ preventScroll: true })
-}
 
 export interface UseGameCommissionOptions {
   gameId: GameID
@@ -69,7 +62,7 @@ export function useGameCommission({
     }
     previousSaveSettledVersion.current = saveSettledVersion
     if (signedIn && recordsOpen) {
-      moveFocusOutOfCommissionError()
+      moveFocusOutOfSheetError()
       refresh()
     }
   }, [refresh, recordsOpen, saveSettledVersion, signedIn])
@@ -105,7 +98,7 @@ export function CommissionSection({
   const challenges = commission.data
 
   const retry = () => {
-    moveFocusOutOfCommissionError()
+    moveFocusOutOfSheetError()
     commission.refresh()
   }
   const commissionStatus = !signedIn

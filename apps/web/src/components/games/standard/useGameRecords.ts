@@ -7,6 +7,7 @@ import type {
     LeaderboardResponse,
 } from '@cetus/shared/api-dto'
 import type { GameID } from '@cetus/shared/games'
+import { moveFocusOutOfSheetError } from './sheetFocus'
 
 /** Same-origin client for the default (non-injected) records fetches. */
 const defaultClient: Pick<ApiClient, 'getBestScore' | 'getLeaderboard'> =
@@ -97,6 +98,7 @@ export function useGameRecords(
     const { refresh: refreshBest } = best
     const { refresh: refreshLeaderboard } = leaderboard
     const refreshAll = useCallback(() => {
+        moveFocusOutOfSheetError()
         refreshBest()
         refreshLeaderboard()
     }, [refreshBest, refreshLeaderboard])
