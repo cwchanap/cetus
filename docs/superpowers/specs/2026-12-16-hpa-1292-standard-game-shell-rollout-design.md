@@ -1,0 +1,96 @@
+# HPA-1292: Move the remaining 16 shared-screen games to the standard game shell
+
+## Ticket Reference
+
+- **Linear issue:** [HPA-1292 — Move the other 16 shared-screen games to the standard game shell](https://linear.app/cwchanap/issue/HPA-1292/move-the-other-16-shared-screen-games-to-the-standard-game-shell)
+- **Implementation plan:** [2026-12-16-hpa-1292-standard-game-shell-rollout-plan.md](../plans/2026-12-16-hpa-1292-standard-game-shell-rollout-plan.md)
+- **Prior shell specs:** [HPA-1293 pilot design](2026-12-04-hpa-1293-standard-game-shell-design.md) · [HPA-1291 field-plate design](2026-12-15-hpa-1291-field-plate-shell-design.md)
+- **Reference mockups (attached on HPA-1292):** `games-batch-1.png`, `games-batch-2.png`, `per-game-spec-table.png` (where text and mockups differ, ticket text wins).
+
+## Goal and Scope
+
+### Problem
+
+Seven web games already run on `StandardGameShell` (the 3 HPA-1293 pilots: Snake, Mine Grid, Circuit Hacker; and the 4 HPA-1291 field-plate games: Bejeweled, Tetris Challenge, Bubble Shooter, 2048). The remaining 16 web games still use the legacy `GameScreen` layout with uppercase titles, breadcrumbs, info-card sidebars, inconsistent overlays, missing phone touch inputs (Sudoku, Path Navigator), and horizontal overflow on 390px viewports.
+
+### In-Scope Deliverables
+
+1. Migrate all 16 remaining `GameScreen` routes to `StandardGameShell` (`apps/web/src/components/games/standard/`) in one web PR:
+   - **Batch 1:** Quick Math, Word Scramble, Reflex Coin Collection, Evader, Pattern Pulse, Signal Switch, Rhythm Reactor, Asteroid Drift
+   - **Batch 2:** Path Navigator, Ice Slide, Potion Sorter, Gravity Flip, Chromatic Tide, Memory Matrix, Sudoku, Satellite Sync
+2. Fold each game's sidebar cards (rules, scoring, controls, tips, session stats) into its `HelpSheet` (3 collapsible sections: Rules, Scoring, Controls) and its end-of-game panel into `ResultsSheet` (score + 3 stats + uniform `RecordLine` + `SaveStatusLine`).
+3. Close every phone touch gap using the shell's `dock` slot:
+   - **Sudoku:** add a compact 1–9 + Clear touch number pad in the dock calling `game.placeNumber(n)` / `game.clearSelectedCell()`.
+   - **Path Navigator:** reuse `DirectionPad` in the dock calling `game.updatePlayerPosition(...)` and correct its Help copy (arrow keys / D-pad, not mouse).
+   - **Evader, Asteroid Drift, Signal Switch, Rhythm Reactor, Gravity Flip, Chromatic Tide, Potion Sorter:** move existing on-screen buttons (D-pad, thrust pad, lane gates, rhythm lanes, flip button, color buttons, Undo) into the shell's `dock` slot.
+4. Fix phone (390×844) horizontal overflow on **Evader, Path Navigator, Memory Matrix, Reflex, Sudoku, and Word Scramble**, and ensure every board fits its viewport at both 1280×800 and 390×844 using `boardAspect` / `boardMaxPx`.
+5. Retire and delete `GameScreen` (`apps/web/src/components/games/GameScreen.tsx`) and the 5 legacy chrome components in `@cetus/ui` (`GameTitle`, `GameStats`, `GameControls`, `GameOverlay`, `GameBreadcrumb`) once no game imports them.
+
+### Explicit Non-Goals
+
+- **No pause added to non-pausable games:** Ice Slide and Satellite Sync remain non-pausable (`capabilities.pausable = false`), matching Circuit Hacker's pilot pattern (Help/Records show a non-pausable note; manual stop stays a title-row `End run` tool).
+- **Web only:** no mobile app screens or native renderer changes (only remove deleted `@cetus/ui` web-chrome assertions from mobile's barrel-export tests).
+- **No changes to the 7 already-migrated games** (Snake, Mine Grid, Circuit Hacker, Bejeweled, Tetris Challenge, Bubble Shooter, 2048).
+- **No rule, scoring, auth, save-schema, or reward-protocol changes.**
+- **No backward-compatibility shims or feature flags:** legacy `GameScreen` and old `@cetus/ui` chrome are deleted outright; no dual-shell toggles or fallback DOM IDs for retired sidebars/overlays.
+- **No extra hardening or speculative abstractions:** reuse existing `StandardGameShell`, `GameSheet`, `GameSheets`, `DirectionPad`, `useGameSession`, `useGameSheets`, and `useRunRecords` directly.
+
+## Architecture and Design Spec
+
+### Modularity and Ownership Boundaries (KISS / YAGNI)
+
+Every migrated route follows the exact two-layer pattern established by `SnakeScreen` (for the 14 `BaseGame` routes) and `CircuitHackerScreen` (for the 2 handle-based routes: Ice Slide and Satellite Sync):
+
+1. **Astro page (`apps/web/src/pages/<route>/index.astro`):**
+   - Renders `<AppLayout includeFooter={false} rewardModal>` with `<GameBar slot="header" />` and `<XScreen client:load signedIn={Boolean(Astro.locals.user)} />` (Ice Slide keeps passing `initialMode` parsed from `?mode=`).
+   - Removes legacy page-scoped `<style>` blocks that only hid/styled old sidebar cards or D-pads, keeping only minimal scoped styles needed by the game board itself.
+2. **React island (`apps/web/src/components/islands/games/<Game>Screen.tsx`):**
+   - Owns `StandardGameShell`, title-row tools (Help, Records, Pause — or End run for non-pausable Ice Slide / Satellite Sync), HUD (max 4 items, Score first), optional `timerFraction`, board host ref (`tabIndex={-1}`), desktop `hint`, optional `dock`, and the single `<GameSheet>` managed by `useGameSheets` + `useRunRecords`.
+   - **14 BaseGame screens:** mount the existing initializer into `boardRef`, adapt `result.game` via `createBaseGameSession(result.game, projector)` with a reference-stable projector for the HUD fields, expose the existing `window.<game>` debug handle with `getResult`, and clean up on unmount.
+   - **2 Handle screens (Ice Slide, Satellite Sync):** adapt the handle via `createHandleSession` + a `GameEventEmitter` `RunRecordsBridge` (exact `CircuitHackerScreen` pattern), with `capabilities: { pausable: false, resettable: false }`.
+3. **Initializers and renderers (`apps/web/src/lib/games/<game>/`):**
+   - Keep simulation, PixiJS/DOM board rendering, keyboard/pointer handlers, and score submission intact.
+   - Delete dead DOM writes/listeners targeting retired `GameScreen` chrome (e.g. legacy `#stop-btn`, `#coins-collected` sidebar nodes, `#current-questions` in-board counter strips, `#easy-btn` sidebar difficulty buttons) rather than guarding them with legacy fallbacks.
+   - Where React now renders dock buttons (e.g. Sudoku number pad, Path Navigator D-pad, Evader/Asteroid Drift `DirectionPad`, Signal Switch gates, Rhythm Reactor lanes, Gravity Flip button, Chromatic Tide colors, Potion Sorter Undo), call the game instance methods directly (`game.pressKey`, `game.pressDirection`, `game.cycleGate`, `game.hitLane`, `game.flipGravity`, `game.chooseColor`, `game.undo`, `game.placeNumber`, `game.clearSelectedCell`, `game.updatePlayerPosition`) instead of querying DOM buttons from `initFramework.ts`.
+
+### Per-Game Shell Specification
+
+All 16 routes follow the ticket's per-game spec table:
+
+| Game | Route | Session | HUD (max 4, Score first) | Timer bar | Start option | Dock (`dockClassName`) | Results (3 stats) | Board aspect & key migration note |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| N°02 Quick Math | `/quick-math` | BaseGame | Score, Time, Correct, Questions | Yes (60s) | — | — | Questions, Correct, Accuracy | DOM card; remove in-board counters (`#current-*`), keep `#question`, `#answer-input`, `#submit-answer` |
+| N°03 Word Scramble | `/word-scramble` | BaseGame | Score, Time, Correct, Words | Yes (60s) | — | — | Words, Correct, Speed bonuses | DOM card; remove in-board counters; make `#scrambled-word` responsive (`clamp(...)`) to fix 390px overflow |
+| N°04 Reflex Coin Collection | `/reflex` | BaseGame | Score, Time, Coins, Accuracy | Yes (60s) | — | — | Coins, Bombs hit, Accuracy | `boardAspect={1}`, `boardMaxPx={520}`; set Pixi canvas `width: 100%; height: auto` to fix 390px overflow |
+| N°05 Evader | `/evader` | BaseGame | Score, Time, Coins, Bombs | Yes (60s) | — | `DirectionPad` (`std-dock-touch-only`) | Coins, Bombs hit, Net coins | `boardAspect={8 / 3}`, `boardMaxPx={800}`; set Pixi canvas `width: 100%; height: auto` to fix 390px overflow |
+| N°06 Pattern Pulse | `/pattern-pulse` | BaseGame | Score, Time, Length, Mistakes | Yes (60s) | — | — | Rounds, Best streak, Longest pattern | `boardAspect={1}`, `boardMaxPx={520}`; keep 2×2 pads + compact `#pattern-status` |
+| N°07 Signal Switch | `/signal-switch` | BaseGame | Score, Time, Integrity, Combo | Yes | — | 4 gate buttons (Lane 1–4, always visible, `hintLast`) | Safe passes, Best combo, Lanes opened | `boardAspect={20 / 9}`, `boardMaxPx={800}`; call `game.cycleGate(i)` directly from dock |
+| N°08 Rhythm Reactor | `/rhythm-reactor` | BaseGame | Score, Time, Combo, Stability | Yes | — | 4 lane buttons (D, F, J, K, always visible, `hintLast`) | Hits, Best combo, Accuracy | `boardAspect={40 / 21}`, `boardMaxPx={800}`; call `game.hitLane(i)` directly from dock |
+| N°09 Asteroid Drift | `/asteroid-drift` | BaseGame | Score, Time, Orbs, Speed | Yes (90s) | — | `DirectionPad` (`std-dock-touch-only`) | Survived, Orbs, Top speed | `boardAspect={5 / 3}`, `boardMaxPx={800}`; wire `onPress`/`onRelease` to `game.pressDirection`/`releaseDirection` |
+| N°12 Path Navigator | `/path-navigator` | BaseGame | Score, Time, Level | Yes (60s) | — | `DirectionPad` (`std-dock-touch-only`) | Levels cleared, Time bonus, Time left | `boardAspect={4 / 3}`, `boardMaxPx={800}`; remove fixed `800×600` inline container size, set canvas `100%/auto`, fix Help text (arrows/D-pad, not mouse) |
+| N°16 Ice Slide | `/ice-slide` | Handle (no pause) | Score, Level, Moves, Crystals | — | Mode: Campaign / Daily / Expedition (`SegmentedOption`) | — | Levels cleared, Moves vs par, Crystals | Square-ish dynamic board; Daily ranking moves into `RecordsSheet` `children` slot; keep in-board stage-clear & expedition route-choice overlays and expedition Undo/Reset controls |
+| N°17 Potion Sorter | `/potion-sorter` | BaseGame | Score, Time, Moves, Undos | Yes (300s) | Difficulty: Easy / Medium / Hard (`SegmentedOption`) | Undo button (always visible, `hintLast`, preserves `data-dead-end`) | Moves, Undos, Time left | Flexible wrapping tube board; call `game.newGame(difficulty)` on Start and `game.undo()` from dock |
+| N°18 Gravity Flip | `/gravity-flip` | BaseGame | Score, Time, Stars, Distance | Yes (60s) | — | Flip gravity button (always visible, `hintLast`) | Distance, Stars, Flips | `boardAspect={5 / 2}`, `boardMaxPx={800}`; call `game.flipGravity()` directly from dock |
+| N°19 Chromatic Tide | `/chromatic-tide` | BaseGame | Score, Time, Moves, Captured | Yes (90s) | — | 5 color buttons (Teal, Amber, Magenta, Ice, Green, always visible, `hintLast`) | Moves, Cells captured, Time left | `boardAspect={1}`, `boardMaxPx={560}`; call `game.chooseColor(c)` directly from dock |
+| N°20 Memory Matrix | `/memory-matrix` | BaseGame | Score, Time, Pairs, Accuracy | Yes (60s) | — | — | Pairs found, Accuracy, Attempts | `boardAspect={4 / 3}`, `boardMaxPx={640}`; remove fixed `640×480` inline style to fix 390px overflow |
+| N°21 Sudoku | `/sudoku` | BaseGame | Score, Time, Filled | — | Difficulty: Easy · 40 / Medium · 30 / Hard · 20 (`SegmentedOption`) | 1–9 + Clear number pad (`std-dock-touch-only` or compact always-visible, `hintLast`) | Solved in, Difficulty, Score | `boardAspect={1}`, `boardMaxPx={450}`; remove fixed `450px` container AND `416px` inline board size in `SudokuRenderer.ts` to fix 390px overflow |
+| N°22 Satellite Sync | `/satellite-sync` | Handle (no pause) | Score, Time, Level, Combo | Yes (60s) | — | — | Targets locked, Best combo, Level reached | `boardAspect={1}`, `boardMaxPx={520}`; non-pausable (`End run` tool + Help/Records note) |
+
+### Key Design Decisions & Trade-offs
+
+1. **Reuse `DirectionPad` for Evader, Asteroid Drift, and Path Navigator:**
+   - `DirectionPad` already implements pointer-capture holds, release-on-cancel/blur/disable, and `data-game-key-passthrough`.
+   - Evader maps `onPress`/`onRelease` to `game.pressKey(dir, 'touch')` / `releaseKey`.
+   - Asteroid Drift maps `onPress`/`onRelease` to `game.pressDirection(dir, 'touch')` / `releaseDirection`.
+   - Path Navigator steps the player (`±25px`, matching keyboard arrows) on `onPress` (and optionally repeats on a short hold interval while held, cleared on `onRelease`/disable/unmount) via `game.updatePlayerPosition(...)` so phones can steer smoothly without modifying `PathNavigatorGame` rules.
+2. **Minimal new shared component — only where needed:**
+   - Do **not** build a generic dock factory. Each game's bespoke dock (4 gate buttons, 4 rhythm lanes, 1 flip button, 5 color swatches, 1 undo button, Sudoku 1–9 + Clear pad) is small JSX directly inside its `*Screen.tsx` island using `.std-dock` styling.
+   - Keep `StandardGameShell` unchanged unless a DOM text-based board (Quick Math, Word Scramble, Potion Sorter) needs a minor CSS modifier so `.std-board-host` allows natural intrinsic height without clipping inputs; if needed, add a single optional `boardFit?: 'aspect' | 'auto'` prop (default `'aspect'`) so the 7 existing square/aspect games remain untouched.
+3. **Word Scramble "Speed bonuses" & Path Navigator "Time bonus" / "Time left" Results stats:**
+   - Project existing stats fields from `BaseGame` / `getStats()` without changing scoring formulas. Where a game's `Stats` type doesn't expose a display-only counter directly (e.g. `WordScrambleStats` speed bonuses or `PathNavigatorStats` time bonus), read the existing field already computed on state/stats or derive the exact existing value from the finished state without altering score calculation.
+4. **Ice Slide Daily ranking in `RecordsSheet`:**
+   - Use the `children` slot already added to `RecordsSheet` in HPA-1291 (`apps/web/src/components/games/standard/GameSheets.tsx:611`) to render Ice Slide's Daily leaderboard section when mode is Daily (or as a dedicated section inside Records), eliminating the legacy in-page `#daily-leaderboard` card.
+5. **Clean retirement of `GameScreen` and `@cetus/ui` legacy chrome:**
+   - Delete `apps/web/src/components/games/GameScreen.tsx`, `apps/web/src/components/games/wrappers.test.ts`, and `packages/ui/src/components/game-{breadcrumb,controls,overlay,stats,title}.tsx` (+ their tests).
+   - Remove the 5 exports from `packages/ui/src/index.ts` and drop their references from `apps/mobile/__tests__/NativeUiExports.test.tsx` and `apps/mobile/__tests__/NativeUiResolution.test.ts`.
+   - Update `AGENTS.md` / `CLAUDE.md` to reflect that all 23 web routes run on `StandardGameShell` and `GameScreen` is retired.
