@@ -243,6 +243,57 @@ describe('CommissionSection', () => {
     expect(heading).toHaveFocus()
   })
 
+  it('moves focus to the sheet heading when a save-triggered refresh unmounts Retry', async () => {
+    const client = makeClient()
+    let resolveRequest!: (value: ChallengesResponse) => void
+    client.getChallenges
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockImplementationOnce(
+        () =>
+          new Promise<ChallengesResponse>(resolve => {
+            resolveRequest = resolve
+          })
+      )
+    const renderSheet = (saveSettledVersion: number) => (
+      <dialog open data-game-sheet="">
+        <h2 className="std-sheet-title" tabIndex={-1}>
+          Records
+        </h2>
+        <CommissionSection
+          gameId={GameID.BEJEWELED}
+          signedIn
+          recordsOpen
+          saveSettledVersion={saveSettledVersion}
+          client={client}
+        />
+      </dialog>
+    )
+    const { rerender } = render(renderSheet(0))
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+    const heading = screen.getByRole('heading', { name: 'Records' })
+    retry.focus()
+    expect(retry).toHaveFocus()
+
+    rerender(renderSheet(1))
+    await waitFor(() => {
+      expect(client.getChallenges).toHaveBeenCalledTimes(2)
+    })
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('button', { name: 'Retry' })
+      ).not.toBeInTheDocument()
+    })
+    expect(heading).toHaveFocus()
+
+    await act(async () => {
+      resolveRequest(response([challenge()]))
+    })
+    await waitFor(() => {
+      expect(screen.getByText('Gem Hunter')).toBeInTheDocument()
+    })
+    expect(heading).toHaveFocus()
+  })
+
   it('shows a retryable error and a successful refresh renders the cards', async () => {
     const client = makeClient()
     client.getChallenges
