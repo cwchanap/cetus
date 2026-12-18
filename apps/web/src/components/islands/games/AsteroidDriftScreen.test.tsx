@@ -309,12 +309,27 @@ describe('AsteroidDriftScreen', () => {
     fireEvent.pointerUp(up, { pointerId: 1 })
     expect(stubGame.releaseDirection).toHaveBeenCalledWith('up', 'touch')
 
-    // Every direction maps through the same layout the keyboard path uses.
-    const left = thrustButton('left')
-    fireEvent.pointerDown(left, { pointerId: 2 })
-    expect(stubGame.pressDirection).toHaveBeenLastCalledWith('left', 'touch')
-    fireEvent.pointerUp(left, { pointerId: 2 })
-    expect(stubGame.releaseDirection).toHaveBeenLastCalledWith('left', 'touch')
+    // Every direction maps through the same layout the keyboard path uses:
+    // each dock button dispatches its own exact direction on press AND on
+    // release (strings identical to the keyboard map in initFramework).
+    let pointerId = 1
+    for (const direction of ['up', 'down', 'left', 'right'] as const) {
+      const button = thrustButton(direction)
+      fireEvent.pointerDown(button, { pointerId })
+      expect(stubGame.pressDirection).toHaveBeenLastCalledWith(
+        direction,
+        'touch'
+      )
+      fireEvent.pointerUp(button, { pointerId })
+      expect(stubGame.releaseDirection).toHaveBeenLastCalledWith(
+        direction,
+        'touch'
+      )
+      pointerId += 1
+    }
+    // One press + one release per dock button beyond the held 'up' probe.
+    expect(stubGame.pressDirection).toHaveBeenCalledTimes(5)
+    expect(stubGame.releaseDirection).toHaveBeenCalledTimes(5)
   })
 
   it('Space activates a focused dock button exactly once — keyup cannot re-fire', async () => {
