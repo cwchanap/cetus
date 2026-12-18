@@ -619,6 +619,10 @@ describe('Pattern Pulse island markup', () => {
         expect(
             patternPulseIslandMarkup.match(/data-game-key-passthrough/g)
         ).toHaveLength(4)
+        // No JS key path on the pads: their only keyboard activation is the
+        // browser's native click synthesis (one click per Enter/Space); the
+        // numeric routing itself lives in the initializer's document handler.
+        expect(patternPulseIslandMarkup).not.toMatch(/onKeyDown/)
         expect(patternPulseIslandMarkup).toContain('id="pattern-status"')
         // Legacy overlay chrome is gone; the pads are the board, not a
         // dock.
