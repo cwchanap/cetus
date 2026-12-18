@@ -772,29 +772,46 @@ test.describe('Word Scramble', () => {
 })
 
 test.describe('Reflex Coin Collection', () => {
-    test('renders, starts, accepts canvas input, and can be stopped', async ({
+    test('renders, starts, accepts canvas input, and ends via the Pause sheet', async ({
         page,
     }) => {
         await page.goto('/reflex')
         await expectVisibleGameSurface(page, '#game-canvas-container canvas')
-        await expectStatusOverlayHidden(page)
-        await expect(page.locator('#score')).toHaveText('0')
 
-        // Reflex uses #stop-btn as its end button instead of #end-btn.
-        await startGameWhenReady(page)
-        await expect(page.locator('#stop-btn')).toBeVisible()
+        // Standard shell (HPA-1292): the Start sheet gates the run; the HUD
+        // keeps the score id and the End Game action lives in the Pause
+        // sheet (pausable game, Snake precedent).
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
+        )
+        await expect(startSheet).toBeVisible()
+        await expect(page.locator('#reflex-score')).toHaveText('0')
+
+        const start = startSheet.getByRole('button', { name: 'Start' })
+        await expect(start).toBeEnabled({ timeout: 15000 })
+        await start.click()
+        await expect(page.locator('dialog[data-game-sheet]')).not.toBeVisible()
 
         await clickGameSurface(page, '#game-canvas-container canvas')
 
         // Timer must move off its starting value after start.
-        await expect(page.locator('#time-remaining')).not.toHaveText('60', {
+        await expect(page.locator('#reflex-time')).not.toHaveText('60s', {
             timeout: 5000,
         })
 
-        await page.locator('#stop-btn').click()
-        await expect(page.locator('#game-over-overlay')).not.toHaveClass(
-            /hidden/
+        await page.getByRole('button', { name: 'Pause', exact: true }).click()
+        const pauseSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="pause"]'
         )
+        await expect(pauseSheet).toBeVisible()
+        await pauseSheet.getByRole('button', { name: 'End Game' }).click()
+        const results = page.locator(
+            'dialog[data-game-sheet][data-sheet="results"]'
+        )
+        await expect(results).toBeVisible()
+        await expect(
+            results.getByRole('heading', { name: "TIME'S UP!" })
+        ).toBeVisible()
     })
 })
 
