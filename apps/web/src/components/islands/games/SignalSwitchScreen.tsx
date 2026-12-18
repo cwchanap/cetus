@@ -4,6 +4,8 @@ import { GameID } from '@cetus/shared/games'
 import type { BaseGameState } from '@cetus/games'
 import {
   SIGNAL_SWITCH_RULES,
+  SIGNAL_SWITCH_SIGNALS,
+  type SignalSwitchSignal,
   type SignalSwitchState,
   type SignalSwitchStats,
 } from '@cetus/games/signal-switch/types'
@@ -33,6 +35,8 @@ interface SignalSwitchProjected {
   combo: number
   /** Lanes online — drives the dock buttons' per-lane disabled state. */
   activeLaneCount: number
+  /** Current gate signal per lane — drives the dock buttons' aria-labels. */
+  gateSignals: SignalSwitchSignal[]
 }
 
 const INITIAL_TIME = SIGNAL_SWITCH_RULES.duration
@@ -53,6 +57,7 @@ const IDLE_SIGNAL_SWITCH_SNAPSHOT: GameSessionSnapshot<SignalSwitchProjected> =
       integrity: SIGNAL_SWITCH_RULES.startingIntegrity,
       combo: 0,
       activeLaneCount: STARTING_LANES,
+      gateSignals: ['cyan', 'cyan', 'cyan', 'cyan'],
     },
     result: null,
   }
@@ -69,12 +74,16 @@ function createSignalSwitchProjector() {
     if (
       cached.integrity !== signalState.integrity ||
       cached.combo !== signalState.combo ||
-      cached.activeLaneCount !== signalState.activeLaneCount
+      cached.activeLaneCount !== signalState.activeLaneCount ||
+      // cycleGate mutates gateSignals in place — compare by content, not
+      // by reference.
+      cached.gateSignals.join() !== signalState.gateSignals.join()
     ) {
       cached = {
         integrity: signalState.integrity,
         combo: signalState.combo,
         activeLaneCount: signalState.activeLaneCount,
+        gateSignals: signalState.gateSignals,
       }
     }
     return cached
@@ -371,21 +380,44 @@ export default function SignalSwitchScreen({
            disabled until their unlock, mirroring the game's
            activeLaneCount. hintLast puts the desktop hint under the dock. */
         <div role="group" aria-label="Lane gates" className="flex w-full gap-2">
-          {Array.from({ length: TOTAL_LANES }, (_, index) => (
-            <button
-              key={index}
-              type="button"
-              data-signal-lane={index}
-              className={DOCK_BUTTON_CLASSES}
-              disabled={
-                !(running && sheet === null) ||
-                index >= snapshot.projected.activeLaneCount
-              }
-              onClick={() => game?.cycleGate(index)}
-            >
-              {`Lane ${index + 1}`}
-            </button>
-          ))}
+          {Array.from({ length: TOTAL_LANES }, (_, index) => {
+            const signal = snapshot.projected.gateSignals[index]
+            const meta = signal ? SIGNAL_SWITCH_SIGNALS[signal] : undefined
+            const gateDisabled =
+              !(running && sheet === null) ||
+              index >= snapshot.projected.activeLaneCount
+            return (
+              <button
+                key={index}
+                type="button"
+                data-signal-lane={index}
+                /* DirectionPad precedent: clicked or Tab-focused, the gate
+                   buttons must not swallow 1–4 steering; their own keys
+                   (Enter/Space) still block via the keydown preventDefault. */
+                data-game-key-passthrough=""
+                className={DOCK_BUTTON_CLASSES}
+                disabled={gateDisabled}
+                aria-label={
+                  meta
+                    ? `Lane ${index + 1} gate, ${meta.label} ${meta.shapeName}`
+                    : undefined
+                }
+                onClick={() => game?.cycleGate(index)}
+                onKeyDown={event => {
+                  if (event.key !== 'Enter' && event.key !== ' ') {
+                    return
+                  }
+                  event.preventDefault()
+                  if (event.repeat || gateDisabled) {
+                    return
+                  }
+                  game?.cycleGate(index)
+                }}
+              >
+                {`Lane ${index + 1}`}
+              </button>
+            )
+          })}
         </div>
       }
       hintLast

@@ -247,7 +247,9 @@ describe('initRhythmReactorGameFramework', () => {
         const dialog = document.createElement('dialog')
         dialog.setAttribute('open', '')
         const button = document.createElement('button')
-        document.body.append(dialog, button)
+        const passthroughButton = document.createElement('button')
+        passthroughButton.setAttribute('data-game-key-passthrough', '')
+        document.body.append(dialog, button, passthroughButton)
 
         document.dispatchEvent(
             new KeyboardEvent('keydown', { key: 'd', bubbles: true })
@@ -255,11 +257,44 @@ describe('initRhythmReactorGameFramework', () => {
         button.dispatchEvent(
             new KeyboardEvent('keydown', { key: 'd', bubbles: true })
         )
+        // Even the dock-passthrough marker cannot beat a modal: ANY open
+        // dialog blocks first.
+        passthroughButton.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'd', bubbles: true })
+        )
         button.dispatchEvent(
             new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })
         )
 
         expect(hitLane).not.toHaveBeenCalled()
+    })
+
+    it('dock-passthrough buttons (data-game-key-passthrough) pass DFJK through after click-focus', async () => {
+        handle = await initRhythmReactorGameFramework(getContainer())
+        if (!handle) {
+            throw new Error('framework init returned undefined')
+        }
+        const hitLane = vi.spyOn(handle.game, 'hitLane')
+        hitLane.mockReturnValue({ accepted: true, judgment: 'miss', points: 0 })
+        handle.game.start()
+        // The React dock's lane buttons carry this marker (DirectionPad
+        // precedent); click/Tab focus must not swallow D/F/J/K steering.
+        const button = document.createElement('button')
+        button.setAttribute('data-rhythm-lane', '0')
+        button.setAttribute('data-game-key-passthrough', '')
+        document.body.append(button)
+        button.focus()
+        expect(document.activeElement).toBe(button)
+
+        button.dispatchEvent(
+            new KeyboardEvent('keydown', {
+                key: 'd',
+                bubbles: true,
+                cancelable: true,
+            })
+        )
+
+        expect(hitLane).toHaveBeenCalledWith(0)
     })
 
     it('syncs combo, stability, score, and time same-tick', async () => {
