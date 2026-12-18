@@ -614,6 +614,11 @@ describe('Pattern Pulse island markup', () => {
         expect(
             patternPulseIslandMarkup.match(/data-pattern-pad="[0-3]"/g)
         ).toHaveLength(4)
+        // Dock rule 1: the pads are buttons in the board slot — the marker
+        // keeps a clicked/Tab-focused pad from swallowing keys 1–4.
+        expect(
+            patternPulseIslandMarkup.match(/data-game-key-passthrough/g)
+        ).toHaveLength(4)
         expect(patternPulseIslandMarkup).toContain('id="pattern-status"')
         // Legacy overlay chrome is gone; the pads are the board, not a
         // dock.

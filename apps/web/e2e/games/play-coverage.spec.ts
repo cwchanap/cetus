@@ -2543,12 +2543,9 @@ test.describe('Pattern Pulse', () => {
 
         await expect.poll(async () => (await readState()).phase).toBe('input')
         const second = (await readState()).sequence
-        // The pad clicks left focus on a pad button; the modal keyboard
-        // guard correctly bounces game keys aimed at buttons, so blur to
-        // the body before pressing the numeric shortcut.
-        await page.evaluate(() =>
-            (document.activeElement as HTMLElement | null)?.blur()
-        )
+        // The pad clicks leave focus on a pad button; the pad carries the
+        // data-game-key-passthrough marker, so the numeric shortcut must
+        // reach the game WITH the pad still focused (no blurring).
         await page.keyboard.press(String(second[0] + 1))
         await expect.poll(async () => (await readState()).inputIndex).toBe(1)
 
