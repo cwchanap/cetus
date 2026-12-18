@@ -45,6 +45,7 @@ export class ReflexGame extends BaseGame<
     ReflexStats
 > {
     private spawnTimerId: ReturnType<typeof setInterval> | null = null
+    private pausedAtWallClock: number | null = null
 
     constructor(
         config: Partial<ReflexConfig> & Pick<BaseGameConfig, 'submitScore'>,
@@ -96,9 +97,19 @@ export class ReflexGame extends BaseGame<
 
     protected onGamePause(): void {
         this.stopSpawnTimer()
+        this.pausedAtWallClock = Date.now()
     }
 
     protected onGameResume(): void {
+        // Preserve each object's remaining lifetime: shift expiries by the
+        // paused duration so paused wall-clock time never expires objects.
+        if (this.pausedAtWallClock !== null) {
+            const pausedFor = Date.now() - this.pausedAtWallClock
+            this.pausedAtWallClock = null
+            this.state.objects.forEach(obj => {
+                obj.expirationTime += pausedFor
+            })
+        }
         this.startSpawnTimer()
     }
 

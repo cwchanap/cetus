@@ -435,6 +435,64 @@ describe('ReflexGame', () => {
             ).spawnTimerId
             expect(resumedTimerId).not.toBeNull()
         })
+
+        it('re-bases each object expiry by the paused duration so no unfair missed-coin penalty applies', () => {
+            vi.spyOn(Math, 'random').mockReturnValue(0.5) // always coins
+            game.start()
+            vi.advanceTimersByTime(1000)
+
+            const coin = game.getActiveObjects()[0]
+            const originalExpiration = coin.expirationTime
+
+            game.pause()
+            // Wall-clock runs well past the coin's original expiry while paused.
+            vi.advanceTimersByTime(10_000)
+            expect(Date.now()).toBeGreaterThan(originalExpiration)
+
+            game.resume()
+
+            // The coin had its full 2s lifetime remaining at pause, so after
+            // resume it expires 2s + paused-duration from its spawn time.
+            const resumedCoin = game.getActiveObjects()[0]
+            expect(resumedCoin.id).toBe(coin.id)
+            expect(resumedCoin.expirationTime).toBe(originalExpiration + 10_000)
+
+            // It is still clickable right after resume and no penalty applied.
+            game.cleanupExpiredObjects()
+            const result = game.handleCellClick(coin.cell.row, coin.cell.col)
+            expect(result).toEqual({ hit: true, points: 10 })
+            expect(game.getState().missedCoins).toBe(0)
+            expect(game.getState().score).toBe(10)
+        })
+
+        it('expires a resumed coin only after its remaining lifetime elapses', () => {
+            vi.spyOn(Math, 'random').mockReturnValue(0.5) // always coins
+            game.start()
+            vi.advanceTimersByTime(1000)
+            const coin = game.getActiveObjects()[0]
+
+            game.pause()
+            vi.advanceTimersByTime(10_000)
+            game.resume()
+
+            // 1500ms after resume: less than the remaining 2000ms lifetime.
+            vi.advanceTimersByTime(1500)
+            game.cleanupExpiredObjects()
+            expect(
+                game.getActiveObjects().some(obj => obj.id === coin.id)
+            ).toBe(true)
+            expect(game.getState().missedCoins).toBe(0)
+
+            // 2100ms after resume: the remaining lifetime has elapsed.
+            vi.advanceTimersByTime(600)
+            game.cleanupExpiredObjects()
+            expect(
+                game.getActiveObjects().some(obj => obj.id === coin.id)
+            ).toBe(false)
+            expect(game.getState().missedCoins).toBe(1)
+            // ScoreManager clamps at >= 0: only the missed-coin penalty applied.
+            expect(game.getState().score).toBe(0)
+        })
     })
 
     describe('config override', () => {
