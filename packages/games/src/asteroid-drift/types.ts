@@ -128,6 +128,8 @@ export interface AsteroidDriftStats extends BaseGameStats {
     outcome: AsteroidDriftOutcome
     survivalSeconds: number
     orbsCollected: number
+    /** Display-only per-run peak of the ship's achieved speed (px/s). */
+    maxSpeed: number
 }
 
 // Canonical definition in @cetus/shared (consumed by achievement predicates)

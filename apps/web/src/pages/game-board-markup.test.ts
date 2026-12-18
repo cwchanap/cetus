@@ -662,49 +662,55 @@ describe('Gravity Flip island markup', () => {
 })
 
 describe('Asteroid Drift island markup', () => {
-    it('keeps the thin route with the island import and no root script', () => {
+    it('keeps the shell route thin with the board CSS and no D-pad styles', () => {
         expect(asteroidDriftMarkup).toContain(
             "import AsteroidDriftScreen from '@/components/islands/games/AsteroidDriftScreen'"
         )
         expect(asteroidDriftMarkup).toContain('client:load')
+        expect(asteroidDriftMarkup).toContain('GameBar')
+        expect(asteroidDriftMarkup).toContain('rewardModal')
+        expect(asteroidDriftMarkup).toContain('signedIn={Boolean(user)}')
         expect(asteroidDriftMarkup).not.toMatch(/<script[^>]*>/)
+        expect(asteroidDriftMarkup).not.toContain('navigation={[')
+        // The canvas sizing stays; the legacy D-pad CSS is gone (the dock
+        // is the shell's shared DirectionPad, shell-styled).
+        expect(asteroidDriftMarkup).toContain('#asteroid-drift-canvas canvas')
+        expect(asteroidDriftMarkup).not.toContain('dpad-btn')
+        expect(asteroidDriftMarkup).not.toContain('asteroid-drift-dpad')
     })
 
-    it('keeps stable board, D-pad, HUD, and final-stat ids in the island', () => {
-        // Board, HUD badges, D-pad controls and final-stat ids moved into
-        // the island (HPA-393) with the class attribute spelled className
-        // in TSX.
-        for (const id of [
-            'asteroid-drift-container',
-            'asteroid-drift-canvas',
-            'asteroid-drift-status',
-            'orbs-collected',
-            'ship-speed',
-            'asteroid-drift-dpad',
-            'final-outcome',
-            'final-survival',
-            'final-orbs',
-            'start-btn',
-            'reset-btn',
-        ]) {
+    it('renders the standard shell board and DirectionPad dock with no legacy chrome', () => {
+        // Board host + canvas host + live region keep their frozen ids;
+        // HUD stats, D-pad controls and final-stat ids moved onto the
+        // standard shell (HPA-1292).
+        expect(asteroidDriftIslandMarkup).toContain('StandardGameShell')
+        expect(asteroidDriftIslandMarkup).toContain(
+            'boardId="asteroid-drift-container"'
+        )
+        for (const id of ['asteroid-drift-canvas', 'asteroid-drift-status']) {
             expect(asteroidDriftIslandMarkup).toContain(`id="${id}"`)
         }
-        const dpadButtons =
-            asteroidDriftIslandMarkup.match(
-                /<button[^>]*data-direction=[^>]*>/g
-            ) ?? []
-        expect(dpadButtons).toHaveLength(4)
-        for (const direction of ['up', 'left', 'down', 'right']) {
-            expect(dpadButtons.join('\n')).toContain(
-                `data-direction="${direction}"`
-            )
+        for (const id of [
+            "id: 'asteroid-drift-score'",
+            "id: 'asteroid-drift-time'",
+            "id: 'asteroid-drift-orbs'",
+            "id: 'asteroid-drift-speed'",
+        ]) {
+            expect(asteroidDriftIslandMarkup).toContain(id)
         }
-        for (const button of dpadButtons) {
-            expect(button).toContain('type="button"')
-            expect(button).toContain('tabIndex={-1}')
-            expect(button).toContain('aria-label=')
-        }
-        expect(asteroidDriftIslandMarkup).not.toContain('id="end-btn"')
+        expect(asteroidDriftIslandMarkup).toContain('<DirectionPad')
+        expect(asteroidDriftIslandMarkup).toContain('std-dock-touch-only')
+        expect(asteroidDriftIslandMarkup).toContain('pressDirection')
+        expect(asteroidDriftIslandMarkup).toContain('releaseDirection')
+        expect(asteroidDriftIslandMarkup).toContain('boardAspect={5 / 3}')
+        expect(asteroidDriftIslandMarkup).toContain('boardMaxPx={800}')
+        expect(asteroidDriftIslandMarkup).toContain('maxSpeed')
+        // Retired chrome: legacy D-pad, custom control card and overlay.
+        expect(asteroidDriftIslandMarkup).not.toContain('asteroid-drift-dpad')
+        expect(asteroidDriftIslandMarkup).not.toContain('data-direction')
+        expect(asteroidDriftIslandMarkup).not.toContain('dpad-btn')
+        expect(asteroidDriftIslandMarkup).not.toContain('id="reset-btn"')
+        expect(asteroidDriftIslandMarkup).not.toContain('game-over-overlay')
     })
 })
 

@@ -274,6 +274,83 @@ describe('AsteroidDriftGame', () => {
         })
     })
 
+    describe('maxSpeed stat', () => {
+        it('tracks the per-run speed peak while thrusting', () => {
+            const game = createGame()
+            game.start()
+            introAsteroid(game).y = 60
+            game.pressDirection('right')
+
+            let observedPeak = 0
+            for (let i = 0; i < 20; i++) {
+                game.update(0.05)
+                observedPeak = Math.max(
+                    observedPeak,
+                    Math.hypot(
+                        game.getState().player.velocityX,
+                        game.getState().player.velocityY
+                    )
+                )
+            }
+
+            expect(game.getGameStats().maxSpeed).toBeGreaterThan(0)
+            expect(game.getGameStats().maxSpeed).toBeCloseTo(observedPeak, 6)
+            game.destroy()
+        })
+
+        it('keeps the peak when the ship coasts to a stop', () => {
+            const game = createGame()
+            game.start()
+            introAsteroid(game).y = 60
+            game.pressDirection('right')
+            advance(game, 1.2)
+            const peak = game.getGameStats().maxSpeed
+            expect(peak).toBeGreaterThan(0)
+
+            game.releaseDirection('right')
+            advance(game, 0.5)
+            const player = game.getState().player
+            const coasting = Math.hypot(player.velocityX, player.velocityY)
+            expect(coasting).toBeGreaterThan(0)
+            expect(coasting).toBeLessThan(peak)
+            expect(game.getGameStats().maxSpeed).toBeCloseTo(peak, 6)
+            game.destroy()
+        })
+
+        it('reset clears the peak for the next run', () => {
+            const game = createGame()
+            game.start()
+            introAsteroid(game).y = 60
+            game.pressDirection('right')
+            advance(game, 1)
+            expect(game.getGameStats().maxSpeed).toBeGreaterThan(0)
+
+            game.reset()
+            expect(game.getGameStats().maxSpeed).toBe(0)
+            game.destroy()
+        })
+
+        it('does not change scoring for an identical input sequence', async () => {
+            vi.useFakeTimers()
+            const game = createGame({ duration: 2 })
+            game.start()
+            introAsteroid(game).y = 60
+            game.pressDirection('right')
+            advance(game, 1.95)
+            await vi.advanceTimersByTimeAsync(2000)
+            await Promise.resolve()
+
+            // Survival formula only: 2 simulated seconds × 10 points/s
+            // with the ship thrusting the whole run — no orb, no collision;
+            // the speed peak is display-only (matches the pre-change
+            // scoring expectations).
+            expect(game.getState().outcome).toBe('survived')
+            expect(game.getGameStats().finalScore).toBe(20)
+            expect(game.getGameStats().maxSpeed).toBeGreaterThan(0)
+            game.destroy()
+        })
+    })
+
     describe('update guards', () => {
         it('is inert while inactive and for non-finite or non-positive deltas', () => {
             const game = createGame()
