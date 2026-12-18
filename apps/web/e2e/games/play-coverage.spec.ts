@@ -1335,29 +1335,49 @@ test.describe('Path Navigator', () => {
 })
 
 test.describe('Evader', () => {
-    test('renders, starts, accepts WASD input, and can be stopped', async ({
+    test('renders, starts, accepts WASD input, and ends via the Pause sheet', async ({
         page,
     }) => {
         await page.goto('/evader')
         await expectVisibleGameSurface(page, '#game-canvas-container canvas')
-        await expectStatusOverlayHidden(page)
-        await expect(page.locator('#score')).toHaveText('0')
 
-        // Evader uses #stop-btn as its end button.
-        await startGameWhenReady(page)
-        await expect(page.locator('#stop-btn')).toBeVisible()
+        // Standard shell (HPA-1292): the Start sheet gates the run; the HUD
+        // keeps the score id and the End Game action lives in the Pause
+        // sheet (pausable game, Snake precedent). The touch D-pad is the
+        // shell DirectionPad dock — hidden on this fine-pointer viewport.
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
+        )
+        await expect(startSheet).toBeVisible()
+        await expect(page.locator('#evader-score')).toHaveText('0')
+
+        const start = startSheet.getByRole('button', { name: 'Start' })
+        await expect(start).toBeEnabled({ timeout: 15000 })
+        await start.click()
+        await expect(page.locator('dialog[data-game-sheet]')).not.toBeVisible()
+        await expect(page.locator('.std-dock')).toBeHidden()
 
         await page.keyboard.press('d')
         await page.keyboard.press('w')
 
-        await expect(page.locator('#time-remaining')).not.toHaveText('60', {
+        // Timer must move off its starting value after start.
+        await expect(page.locator('#evader-time')).not.toHaveText('60s', {
             timeout: 5000,
         })
 
-        await page.locator('#stop-btn').click()
-        await expect(page.locator('#game-over-overlay')).not.toHaveClass(
-            /hidden/
+        await page.getByRole('button', { name: 'Pause', exact: true }).click()
+        const pauseSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="pause"]'
         )
+        await expect(pauseSheet).toBeVisible()
+        await pauseSheet.getByRole('button', { name: 'End Game' }).click()
+        const results = page.locator(
+            'dialog[data-game-sheet][data-sheet="results"]'
+        )
+        await expect(results).toBeVisible()
+        await expect(
+            results.getByRole('heading', { name: "TIME'S UP!" })
+        ).toBeVisible()
     })
 })
 
