@@ -278,6 +278,60 @@ describe('WordScrambleScreen', () => {
     expect(document.activeElement).toBe(document.getElementById('answer-input'))
   })
 
+  it('wins the focus race when the native close lands after the running-phase commit', async () => {
+    // The finding: browsers queue the dialog's native `close` as a task
+    // AFTER the React commit, so the shell's confirmed-close focus return
+    // can land after a state-transition effect. The fix listens on the
+    // dialog element, so reproduce the exact ordering: hold the close
+    // event back until the shell has fully rendered the running phase.
+    initWordScrambleGameFrameworkMock.mockImplementation(async () => {
+      stubGame.on('start', () => {
+        const input = document.getElementById(
+          'answer-input'
+        ) as HTMLInputElement | null
+        if (input) {
+          input.disabled = false
+          input.focus()
+        }
+      })
+      return { game: stubGame, cleanup: cleanupMock }
+    })
+
+    render(<WordScrambleScreen signedIn={false} />)
+    await waitFor(() => {
+      expect(initWordScrambleGameFrameworkMock).toHaveBeenCalledTimes(1)
+    })
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+
+    // Drop the stub's synchronous close event; deliver it by hand below.
+    const dialog = sheetDialog()
+    dialog.close = function closeWithoutEvent(this: HTMLDialogElement) {
+      this.open = false
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: 'End run' })
+      ).toBeInTheDocument()
+    })
+    expect(dialog.open).toBe(false)
+    // No close delivered yet: the initializer's start-time focus holds.
+    expect(document.activeElement).toBe(document.getElementById('answer-input'))
+
+    // Deliver the queued close: GameSheet reports it, the shell's handler
+    // returns focus to the board host, then the screen's element-phase
+    // listener hands focus to the answer input LAST.
+    dialog.dispatchEvent(new Event('close'))
+    await waitFor(() => {
+      expect(document.activeElement).toBe(
+        document.getElementById('answer-input')
+      )
+    })
+  })
+
   it('shows the Start sheet first: three rules, Start disabled until ready', async () => {
     render(<WordScrambleScreen signedIn={false} />)
 
