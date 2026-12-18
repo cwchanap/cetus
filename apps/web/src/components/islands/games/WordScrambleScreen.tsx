@@ -234,10 +234,10 @@ export default function WordScrambleScreen({
             stats={[
               {
                 label: 'Words',
-                // Solved words — totalWords counts attempts (correct
-                // answers + skips), so a skip-only run would overstate it.
-                value:
-                  resultStats?.correctAnswers ?? snapshot.projected.correct,
+                // Words ATTEMPTED (R9) — totalWords is correct answers +
+                // wrong answers + skips, matching the legacy #current-words
+                // HUD counter; Correct below is the solved count.
+                value: resultStats?.totalWords ?? snapshot.projected.words,
               },
               {
                 label: 'Correct',

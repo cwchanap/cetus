@@ -78,11 +78,10 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
       finalScore: this.state.score,
       timeElapsed: 42,
       gameCompleted: this.state.isGameOver,
-      // 4 correct answers + 1 skip + 1 wrong answer: totalWords counts
-      // attempts (correct + skips), NOT solved words.
+      // 4 solved of 5 attempts (R9: attempts = correct + wrong + skipped).
       totalWords: 5,
       correctAnswers: 4,
-      incorrectAnswers: 2,
+      incorrectAnswers: 1,
       accuracy: 80,
       averageTimePerWord: 5,
       speedBonuses: 2,
@@ -329,24 +328,23 @@ describe('WordScrambleScreen', () => {
     expect(resultsSheet.getByText('Correct')).toBeInTheDocument()
     expect(resultsSheet.getByText('Speed bonuses')).toBeInTheDocument()
     // Terminal stats come from getGameStats (4 solved of 5 attempts, 2
-    // bonuses) — row-scoped, because Words and Correct share the value 4
-    // here, and the attempt count (5) must never show as Words.
+    // bonuses) — row-scoped. Words counts attempts (R9: correct + wrong
+    // + skipped = 5); Correct counts only solved (4).
     const rowValue = (label: string) =>
       resultsSheet.getByText(label, { exact: true }).nextElementSibling
         ?.textContent
-    expect(rowValue('Words')).toBe('4')
+    expect(rowValue('Words')).toBe('5')
     expect(rowValue('Correct')).toBe('4')
     expect(rowValue('Speed bonuses')).toBe('2')
-    expect(resultsSheet.queryByText('5')).not.toBeInTheDocument()
     // The End run tool is gone once the run is over.
     expect(
       screen.queryByRole('button', { name: 'End run' })
     ).not.toBeInTheDocument()
   })
 
-  it('Results Words reports solved words, not attempts (skip-only run)', async () => {
-    // The finding scenario: one skipped word, no correct answers. The
-    // attempt count would report "Words: 1"; the solved count shows 0.
+  it('Results Words reports attempts, Correct solved (skip-only run)', async () => {
+    // One skipped word, no correct answers: Words counts the attempt (1)
+    // and Correct stays at the solved count (0).
     vi.spyOn(stubGame, 'getGameStats').mockReturnValue({
       finalScore: 0,
       timeElapsed: 42,
@@ -367,10 +365,11 @@ describe('WordScrambleScreen', () => {
     })
 
     const resultsSheet = within(sheetDialog())
-    expect(
-      resultsSheet.getByText('Words', { exact: true }).nextElementSibling
+    const rowValue = (label: string) =>
+      resultsSheet.getByText(label, { exact: true }).nextElementSibling
         ?.textContent
-    ).toBe('0')
+    expect(rowValue('Words')).toBe('1')
+    expect(rowValue('Correct')).toBe('0')
   })
 
   it('Play again returns to the Start sheet without auto-starting', async () => {
