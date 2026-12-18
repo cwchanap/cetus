@@ -27,6 +27,7 @@ import {
   type RhythmReactorJudgment,
 } from '@cetus/games/rhythm-reactor/types'
 import { installDialogStubs } from '@/test/dialog-stubs'
+import { isGameKeyBlocked } from '@/lib/keyboard'
 
 const { initRhythmReactorGameFrameworkMock, recordsClient } = vi.hoisted(
   () => ({
@@ -295,7 +296,7 @@ describe('RhythmReactorScreen', () => {
     expect(rows.indexOf('std-hint')).toBeGreaterThan(rows.indexOf('std-dock'))
   })
 
-  it('dock lanes are disabled unless running and enabled lanes call hitLane', async () => {
+  it('dock lanes are disabled unless running and every enabled lane calls hitLane', async () => {
     const hitLane = vi.spyOn(stubGame, 'hitLane')
     const { container } = render(<RhythmReactorScreen signedIn={false} />)
 
@@ -306,12 +307,53 @@ describe('RhythmReactorScreen', () => {
 
     await renderStarted()
     // Running: all four lanes live for the whole run.
-    for (const button of dockButtons(container)) {
+    const buttons = dockButtons(container)
+    for (const button of buttons) {
       expect(button).toBeEnabled()
     }
 
-    fireEvent.click(dockButtons(container)[2])
-    expect(hitLane).toHaveBeenCalledWith(2)
+    // Exercise EVERY lane button → its index so an off-by-one on any
+    // button fails.
+    for (let lane = 0; lane < buttons.length; lane += 1) {
+      fireEvent.click(dockButtons(container)[lane])
+    }
+    expect(hitLane.mock.calls.map(([lane]) => lane)).toEqual([0, 1, 2, 3])
+  })
+
+  it('click-focused dock buttons pass DFJK through; open dialogs still block', async () => {
+    const { container } = await renderStarted()
+
+    // After a click the button keeps focus (jsdom does not move focus on
+    // click, so focus it explicitly like a real browser would); the lane
+    // key must still be accepted as game input via the DirectionPad
+    // passthrough marker.
+    const buttons = dockButtons(container)
+    for (const [index, button] of buttons.entries()) {
+      fireEvent.click(button)
+      button.focus()
+      expect(document.activeElement).toBe(button)
+      const event = new KeyboardEvent('keydown', {
+        key: 'dfjk'.charAt(index),
+        bubbles: true,
+        cancelable: true,
+      })
+      button.dispatchEvent(event)
+      expect(isGameKeyBlocked(event)).toBe(false)
+    }
+
+    // Modal blocking still holds — ANY open dialog blocks, even a key
+    // dispatched from the passthrough dock.
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    const blocked = new KeyboardEvent('keydown', {
+      key: 'd',
+      bubbles: true,
+      cancelable: true,
+    })
+    buttons[0].dispatchEvent(blocked)
+    expect(isGameKeyBlocked(blocked)).toBe(true)
   })
 
   it('disables the dock while a sheet is open over the live run', async () => {

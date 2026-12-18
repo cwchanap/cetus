@@ -266,7 +266,9 @@ describe('initSignalSwitchGameFramework', () => {
         const dialog = document.createElement('dialog')
         dialog.setAttribute('open', '')
         const button = document.createElement('button')
-        document.body.append(dialog, button)
+        const passthroughButton = document.createElement('button')
+        passthroughButton.setAttribute('data-game-key-passthrough', '')
+        document.body.append(dialog, button, passthroughButton)
 
         document.dispatchEvent(
             new KeyboardEvent('keydown', { key: '1', bubbles: true })
@@ -274,8 +276,39 @@ describe('initSignalSwitchGameFramework', () => {
         button.dispatchEvent(
             new KeyboardEvent('keydown', { key: '1', bubbles: true })
         )
+        // Even the dock-passthrough marker cannot beat a modal: ANY open
+        // dialog blocks first.
+        passthroughButton.dispatchEvent(
+            new KeyboardEvent('keydown', { key: '1', bubbles: true })
+        )
 
         expect(handle!.game.getState().gateSignals[0]).toBe('cyan')
+    })
+
+    it('dock-passthrough buttons (data-game-key-passthrough) pass lane keys through after click-focus', async () => {
+        handle = await initSignalSwitchGameFramework(getContainer())
+        if (!handle) {
+            throw new Error('framework init returned undefined')
+        }
+        handle.game.start()
+        // The React dock's gate buttons carry this marker (DirectionPad
+        // precedent); click/Tab focus must not swallow 1–4 steering.
+        const button = document.createElement('button')
+        button.setAttribute('data-signal-lane', '0')
+        button.setAttribute('data-game-key-passthrough', '')
+        document.body.append(button)
+        button.focus()
+        expect(document.activeElement).toBe(button)
+
+        button.dispatchEvent(
+            new KeyboardEvent('keydown', {
+                key: '1',
+                bubbles: true,
+                cancelable: true,
+            })
+        )
+
+        expect(handle.game.getState().gateSignals[0]).toBe('magenta')
     })
 
     it('prevents default only on a successful key cycle', async () => {
