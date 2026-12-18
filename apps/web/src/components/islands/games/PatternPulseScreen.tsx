@@ -356,6 +356,7 @@ export default function PatternPulseScreen({
               type="button"
               className="pattern-pulse-pad"
               data-pattern-pad="0"
+              data-game-key-passthrough=""
               aria-label="Pad 1, triangle"
             >
               <span aria-hidden="true">▲</span>
@@ -365,6 +366,7 @@ export default function PatternPulseScreen({
               type="button"
               className="pattern-pulse-pad"
               data-pattern-pad="1"
+              data-game-key-passthrough=""
               aria-label="Pad 2, circle"
             >
               <span aria-hidden="true">●</span>
@@ -374,6 +376,7 @@ export default function PatternPulseScreen({
               type="button"
               className="pattern-pulse-pad"
               data-pattern-pad="2"
+              data-game-key-passthrough=""
               aria-label="Pad 3, diamond"
             >
               <span aria-hidden="true">◆</span>
@@ -383,6 +386,7 @@ export default function PatternPulseScreen({
               type="button"
               className="pattern-pulse-pad"
               data-pattern-pad="3"
+              data-game-key-passthrough=""
               aria-label="Pad 4, star"
             >
               <span aria-hidden="true">✦</span>
