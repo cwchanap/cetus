@@ -726,23 +726,42 @@ test.describe('Memory Matrix', () => {
 test.describe('Word Scramble', () => {
     test('starts, accepts input, ends', async ({ page }) => {
         await page.goto('/word-scramble')
+        // Standard shell (HPA-1292): the Start sheet gates the run; the HUD
+        // keeps the score/time ids and the End run tool ends the run.
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
+        )
+        await expect(startSheet).toBeVisible()
         const answerInput = page.locator('#answer-input')
         await expect(answerInput).toBeDisabled()
-        await expect(page.locator('#score')).toHaveText('0')
+        await expect(page.locator('#word-scramble-score')).toHaveText('0')
 
-        await startGameWhenReady(page)
-        await expect(page.locator('#end-btn')).toBeVisible()
+        const start = startSheet.getByRole('button', { name: 'Start' })
+        await expect(start).toBeEnabled({ timeout: 15000 })
+        await start.click()
+        // The closed dialog stays mounted — wait for the actual close so
+        // the board (and its answer input) is interactive again.
+        await expect(page.locator('dialog[data-game-sheet]')).not.toBeVisible()
         await expect(answerInput).toBeEnabled()
+        await expect(
+            page.getByRole('button', { name: 'End run' })
+        ).toBeVisible()
 
         // After start the timer should be ticking below the initial 60.
-        await expect(page.locator('#time-remaining')).not.toHaveText('60', {
-            timeout: 5000,
-        })
-
-        await page.locator('#end-btn').click()
-        await expect(page.locator('#game-over-overlay')).not.toHaveClass(
-            /hidden/
+        await expect(page.locator('#word-scramble-time')).not.toHaveText(
+            '60s',
+            { timeout: 5000 }
         )
+
+        await page.getByRole('button', { name: 'End run' }).click()
+        const results = page.locator(
+            'dialog[data-game-sheet][data-sheet="results"]'
+        )
+        await expect(results).toBeVisible()
+        await expect(
+            results.getByRole('heading', { name: "TIME'S UP!" })
+        ).toBeVisible()
+        await expect(answerInput).toBeDisabled()
     })
 })
 

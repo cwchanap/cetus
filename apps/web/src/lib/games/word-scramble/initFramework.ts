@@ -51,35 +51,15 @@ export async function initWordScrambleGameFramework(
     }
 
     const skipButton = document.getElementById('skip-word')
-    const timeRemainingElement = document.getElementById('time-remaining')
-    const currentWordsElement = document.getElementById('current-words')
-    const currentCorrectElement = document.getElementById('current-correct')
-    const currentScoreElement = document.getElementById('current-score')
 
-    // React owns the HUD badges, shared buttons and overlay (HPA-393): the
+    // React owns the HUD, shared buttons and overlay (HPA-1292): the
     // callbacks keep only the bespoke board/input writers — the scrambled
-    // word + difficulty tint, input enable/disable + focus, the
-    // board-embedded session counters and the shared badge's low-time tint.
+    // word + difficulty tint, input enable/disable + focus, and the
+    // input's border feedback. The in-board session counters and the
+    // shared time badge's low-time tint are retired chrome (the shell HUD
+    // owns them now).
     const enhancedCallbacks: WordScrambleCallbacks = {
         ...customCallbacks,
-        onScoreUpdate: (score: number) => {
-            if (currentScoreElement) {
-                currentScoreElement.textContent = score.toString()
-            }
-            customCallbacks?.onScoreUpdate?.(score)
-        },
-        onTimeUpdate: (timeRemaining: number) => {
-            if (timeRemainingElement) {
-                if (timeRemaining <= 10) {
-                    timeRemainingElement.classList.add('text-red-400')
-                    timeRemainingElement.classList.remove('text-cyan-400')
-                } else {
-                    timeRemainingElement.classList.add('text-cyan-400')
-                    timeRemainingElement.classList.remove('text-red-400')
-                }
-            }
-            customCallbacks?.onTimeUpdate?.(timeRemaining)
-        },
         onChallengeUpdate: challenge => {
             if (scrambledWordElement) {
                 scrambledWordElement.textContent =
@@ -118,15 +98,6 @@ export async function initWordScrambleGameFramework(
             if (skipButton) {
                 skipButton.removeAttribute('disabled')
             }
-            if (currentWordsElement) {
-                currentWordsElement.textContent = '0'
-            }
-            if (currentCorrectElement) {
-                currentCorrectElement.textContent = '0'
-            }
-            if (currentScoreElement) {
-                currentScoreElement.textContent = '0'
-            }
             customCallbacks?.onStart?.()
         },
         onEnd: (finalScore: number, stats: BaseGameStats) => {
@@ -142,15 +113,6 @@ export async function initWordScrambleGameFramework(
             customCallbacks?.onEnd?.(finalScore, stats)
         },
         onCorrectAnswer: (_word: string) => {
-            const state = game.getState()
-            if (currentWordsElement) {
-                currentWordsElement.textContent =
-                    state.wordsUnscrambled.toString()
-            }
-            if (currentCorrectElement) {
-                currentCorrectElement.textContent =
-                    state.correctAnswers.toString()
-            }
             if (answerInput) {
                 answerInput.classList.add('border-green-400')
                 setTimeout(() => {
@@ -160,11 +122,6 @@ export async function initWordScrambleGameFramework(
             customCallbacks?.onCorrectAnswer?.(_word)
         },
         onIncorrectAnswer: (_word: string, _userAnswer: string) => {
-            const state = game.getState()
-            if (currentWordsElement) {
-                currentWordsElement.textContent =
-                    state.wordsUnscrambled.toString()
-            }
             if (answerInput) {
                 answerInput.classList.add('border-red-400')
                 setTimeout(() => {
