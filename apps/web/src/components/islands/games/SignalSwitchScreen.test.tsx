@@ -9,6 +9,8 @@ import {
 } from 'vitest'
 import '@testing-library/jest-dom/vitest'
 import {
+  act,
+  createEvent,
   fireEvent,
   render,
   screen,
@@ -22,9 +24,11 @@ import {
   type BaseGameStats,
 } from '@cetus/games'
 import { GameID } from '@cetus/shared/games'
+import { SignalSwitchGame } from '@cetus/games/signal-switch/SignalSwitchGame'
 import {
   SIGNAL_SWITCH_RULES,
   SIGNAL_SWITCH_SIGNAL_ORDER,
+  createSignalSwitchConfig,
   type SignalSwitchSignal,
 } from '@cetus/games/signal-switch/types'
 import { installDialogStubs } from '@/test/dialog-stubs'
@@ -373,37 +377,72 @@ describe('SignalSwitchScreen', () => {
   })
 
   it('gate buttons expose the current signal color and shape in their accessible names', async () => {
-    const cycleGate = vi.spyOn(stubGame, 'cycleGate')
-    const { container } = await renderStarted()
-    const buttons = dockButtons(container)
+    // The REAL portable game, handed to the island through the mocked
+    // initializer exactly like production (no renderer needed: render()
+    // is a no-op).
+    const realGame = new SignalSwitchGame(
+      {
+        ...createSignalSwitchConfig({ rng: () => 0 }),
+        submitScore: vi.fn(async () => ({ success: true })),
+      },
+      {}
+    )
+    initSignalSwitchGameFrameworkMock.mockImplementation(async () => {
+      document.addEventListener('keydown', documentKeyHandler)
+      return {
+        game: realGame,
+        renderer: {},
+        getGame: () => realGame,
+        getState: () => realGame.getState(),
+        cleanup: cleanupMock,
+      }
+    })
 
-    // Idle gates start cyan; the visible label stays "Lane 1".
-    expect(buttons[0]).toHaveAccessibleName('Lane 1 gate, Cyan Circle')
-    expect(buttons[0]).toHaveTextContent('Lane 1')
-
-    // Pause so no timer tick can refresh the snapshot between the cycles:
-    // only the projector's own content compare may propagate the mutation
-    // to the accessible names. The real game is nonpausable; the stub's
-    // config flips here purely to freeze the test clock.
-    ;(
-      stubGame as unknown as { config: { pausable: boolean } }
-    ).config.pausable = true
-    stubGame.pause()
-
-    // Exercise the REAL in-place mutation — the stub cycleGate flips lane
-    // 0's slot in the SHARED array and emits state-change, exactly like
-    // SignalSwitchGame. TWO cycles prove the cache holds a copy: a cache
-    // holding the game's array by reference would mutate both sides of
-    // its compare and stick at Magenta.
-    stubGame.cycleGate(0)
-    expect(cycleGate).toHaveBeenCalledWith(0)
+    const { container } = render(<SignalSwitchScreen signedIn={false} />)
     await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+
+    // Freeze the clock BEFORE the run starts so the real GameTimer's 1s
+    // setInterval becomes a faked, never-advanced timer: the run is then
+    // genuinely RUNNING (isActive, NOT paused — the real game is
+    // nonpausable) yet only cycleGate's own state-change can refresh the
+    // projection.
+    vi.useFakeTimers()
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+      await act(async () => {})
+      expect(sheetDialog().open).toBe(false)
+      expect(realGame.getState().isActive).toBe(true)
+      expect(realGame.getState().isPaused).toBe(false)
+
+      const buttons = dockButtons(container)
+      // Idle gates start cyan; the visible label stays "Lane 1".
+      expect(buttons[0]).toHaveAccessibleName('Lane 1 gate, Cyan Circle')
+      expect(buttons[0]).toHaveTextContent('Lane 1')
+
+      // The game's REAL cycleGate mutates lane 0's slot in the SHARED
+      // gateSignals array in place and emits state-change — no stub in
+      // between. TWO cycles prove the cache holds a copy: a cache holding
+      // the game's array by reference would mutate both sides of its
+      // content compare and freeze the name after the first cycle.
+      const cycleGate = vi.spyOn(realGame, 'cycleGate')
+      // act-wrapped: the real method's synchronous state-change notifies
+      // the session store, so the React update must flush inside act.
+      act(() => {
+        expect(realGame.cycleGate(0)).toBe(true)
+      })
+      expect(cycleGate).toHaveBeenCalledWith(0)
       expect(buttons[0]).toHaveAccessibleName('Lane 1 gate, Magenta Triangle')
-    })
-    stubGame.cycleGate(0)
-    await waitFor(() => {
+      act(() => {
+        expect(realGame.cycleGate(0)).toBe(true)
+      })
       expect(buttons[0]).toHaveAccessibleName('Lane 1 gate, Amber Diamond')
-    })
+    } finally {
+      // Kills the faked timer interval before real timers return.
+      realGame.destroy()
+      vi.useRealTimers()
+    }
   })
 
   it('click-focused dock buttons pass lane keys through to the game; open dialogs still block', async () => {
@@ -465,6 +504,15 @@ describe('SignalSwitchScreen', () => {
     expect(cycleGate).toHaveBeenCalledTimes(1)
     fireEvent.keyUp(button, { key: ' ' })
     expect(cycleGate).toHaveBeenCalledTimes(1)
+
+    // jsdom does not synthesize Firefox's keyup click, so the guard's
+    // preventDefault itself is pinned: a cancelable keyup for Space and
+    // Enter must arrive default-prevented on the dock buttons.
+    for (const key of [' ', 'Enter']) {
+      const up = createEvent.keyUp(button, { key, cancelable: true })
+      fireEvent(button, up)
+      expect(up.defaultPrevented).toBe(true)
+    }
   })
 
   it('disables the dock while a sheet is open over the live run', async () => {
