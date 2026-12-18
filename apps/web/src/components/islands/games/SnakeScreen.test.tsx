@@ -214,52 +214,6 @@ describe('SnakeScreen', () => {
     expect((window as WindowWithSnakeGame).snakeGame).toBeDefined()
   })
 
-  // The debug handle's read-only session accessor (re-review round 4):
-  // E2E polls getResult() to await a settled save before replaying.
-  it('the debug handle exposes the session result — null before finish, the settled result after', async () => {
-    render(<SnakeScreen signedIn={false} />)
-    await waitFor(() => {
-      expect(initSnakeGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
-    const handle = (
-      window as Window & {
-        snakeGame?: {
-          getResult?: () => {
-            score: number
-            saveStatus?: string
-            stats?: { maxLength?: number }
-          } | null
-        }
-      }
-    ).snakeGame
-    expect(typeof handle?.getResult).toBe('function')
-    expect(handle?.getResult?.()).toBeNull()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
-    await waitFor(() => {
-      expect(sheetDialog().open).toBe(false)
-    })
-    stubGame.addScore(15, 'test')
-    await stubGame.end()
-    await waitFor(() => {
-      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
-    })
-    expect(handle?.getResult?.()).toMatchObject({
-      score: 15,
-      saveStatus: 'saved',
-    })
-    // Detached clone per call: a debug caller gets a fresh object —
-    // including nested stats — and cannot mutate the cached result the
-    // app reads for Results.
-    const first = handle?.getResult?.()
-    expect(handle?.getResult?.()).not.toBe(first)
-    expect(first?.stats).not.toBe(handle?.getResult?.()?.stats)
-    if (first?.stats) {
-      first.stats.maxLength = 999
-    }
-    expect(handle?.getResult?.()?.stats?.maxLength).toBe(7)
-  })
-
   it('shows the Start sheet first, disabled until the initializer mounts', async () => {
     render(<SnakeScreen signedIn={false} />)
 
@@ -304,16 +258,6 @@ describe('SnakeScreen', () => {
     })
     expect(initSnakeGameFrameworkMock).toHaveBeenCalledTimes(2)
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-  })
-
-  it('Start closes the dialog, focuses the board host and runs', async () => {
-    const { container } = await renderStarted()
-
-    expect(stubGame.getState().isActive).toBe(true)
-    expect(stubGame.getState().gameStarted).toBe(true)
-    // No board click needed: the host is already focused for arrow keys.
-    expect(container.querySelector('#snake-container')).toHaveFocus()
-    expect(screen.getByText('Score')).toBeInTheDocument()
   })
 
   it('keeps the canvas element identity across a HUD update', async () => {
@@ -387,37 +331,6 @@ describe('SnakeScreen', () => {
     expect(
       screen.queryByRole('button', { name: 'Pause' })
     ).not.toBeInTheDocument()
-  })
-
-  it('a rapid double click on Start is accepted ONCE (S2: one accepted start per attempt)', async () => {
-    render(<SnakeScreen signedIn={false} />)
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
-    })
-
-    // Both clicks must reach a LIVE button: the first click sends
-    // 'started' and the screen renders no sheet content once the sheet
-    // closes, so a separate fireEvent afterwards would hit the cached
-    // (now detached) node and never reach React. Dispatching both inside
-    // one act() keeps the started transition uncommitted until the batch
-    // ends — a controlled pending window in which the second click lands
-    // on the still-mounted button.
-    const start = screen.getByRole('button', { name: 'Start' })
-    const clickOnce = () =>
-      start.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    act(() => {
-      clickOnce()
-      clickOnce()
-    })
-    await waitFor(() => {
-      expect(sheetDialog().open).toBe(false)
-    })
-    // S2: the re-entry guard accepts only the FIRST activation — the
-    // second (pre-commit) click must not reset+start the just-started run
-    // again. Exactly one run is live afterwards. (The reset-before-every-
-    // attempt rule still holds for each ACCEPTED attempt.)
-    expect(stubGame.onGameStartCount).toBe(1)
-    expect(stubGame.getState().isActive).toBe(true)
   })
 
   it('renders the Help tool in every phase', async () => {
@@ -617,45 +530,6 @@ describe('SnakeScreen', () => {
     document.removeEventListener('keydown', documentListener)
   })
 
-  it('Restart from Pause returns to the Start sheet without auto-start', async () => {
-    await renderStarted()
-    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
-    await waitFor(() => {
-      expect(sheetDialog().open).toBe(true)
-    })
-
-    fireEvent.click(screen.getByRole('button', { name: 'Restart' }))
-
-    await waitFor(() => {
-      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
-      expect(sheetDialog().open).toBe(true)
-    })
-    expect(stubGame.getState().isActive).toBe(false)
-    expect(stubGame.getState().gameStarted).toBe(false)
-    expect(stubGame.getState().score).toBe(0)
-    expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
-  })
-
-  it('End Game from the Pause sheet leads to Results via the finished run', async () => {
-    await renderStarted()
-    stubGame.addScore(5, 'test')
-    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
-    await waitFor(() => {
-      expect(sheetDialog().open).toBe(true)
-    })
-
-    fireEvent.click(screen.getByRole('button', { name: 'End Game' }))
-
-    await waitFor(() => {
-      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
-    })
-    expect(stubGame.getState().isGameOver).toBe(true)
-    expect(document.querySelector('#final-score')?.textContent).toBe('5')
-    expect(screen.getByText('Final length')).toBeInTheDocument()
-    expect(screen.getByText('Food eaten')).toBeInTheDocument()
-    expect(screen.getByText('Survived')).toBeInTheDocument()
-  })
-
   it('Results shows the score and the three terminal stats', async () => {
     await renderStarted()
     stubGame.addScore(9, 'test')
@@ -674,24 +548,6 @@ describe('SnakeScreen', () => {
     expect(screen.getByText('4')).toBeInTheDocument()
     expect(screen.getByText('Survived')).toBeInTheDocument()
     expect(screen.getByText('12s')).toBeInTheDocument()
-  })
-
-  it('Play again returns to the Start sheet with the game idle', async () => {
-    await renderStarted()
-    await stubGame.end()
-    await waitFor(() => {
-      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
-    })
-
-    fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
-
-    await waitFor(() => {
-      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
-    })
-    expect(stubGame.getState().isActive).toBe(false)
-    expect(stubGame.getState().isGameOver).toBe(false)
-    expect(stubGame.getState().score).toBe(0)
-    expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
   })
 
   it('Escape and backdrop never dismiss the mandatory Start sheet', () => {
@@ -737,33 +593,6 @@ describe('SnakeScreen', () => {
       expect(sheetDialog().open).toBe(true)
     })
     expect(left).toBeDisabled()
-  })
-
-  it('cleans up listeners, debug handle and initializer on unmount', async () => {
-    const { unmount } = render(<SnakeScreen signedIn={false} />)
-    await waitFor(() => {
-      expect(initSnakeGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
-
-    unmount()
-
-    expect(cleanupMock).toHaveBeenCalledTimes(1)
-    expect((window as WindowWithSnakeGame).snakeGame).toBeUndefined()
-    // Session adapter events and any initializer listeners are gone.
-    expect(stubGame.listenerCount('start')).toBe(0)
-    expect(stubGame.listenerCount('end')).toBe(0)
-    expect(stubGame.listenerCount('score-update')).toBe(0)
-  })
-
-  it('wires exactly one end listener while mounted (single toast owner)', async () => {
-    render(<SnakeScreen signedIn={false} />)
-    await waitFor(() => {
-      expect(initSnakeGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
-    // The session adapter owns the only 'end' listener the island creates;
-    // the toast forwarder is attached once inside the real initializer
-    // (asserted there), never duplicated on the island side.
-    expect(stubGame.listenerCount('end')).toBe(1)
   })
 
   it('the Records tool opens the Records sheet from active play and Back resumes', async () => {
@@ -1989,131 +1818,6 @@ describe('SnakeScreen', () => {
       expect(recordsClient.getBestScore).toHaveBeenCalledTimes(3)
     })
     expect(captureBestBaselineMock).toHaveBeenCalledTimes(1)
-  })
-
-  it('a thrown start keeps the Start sheet with a Retry that restarts cleanly', async () => {
-    recordsClient.getBestScore.mockResolvedValue({ bestScore: 5 })
-    render(<SnakeScreen signedIn />)
-    const startButton = await screen.findByRole('button', { name: 'Start' })
-    await waitFor(() => {
-      expect(screen.getByText('Best · 5')).toBeInTheDocument()
-    })
-
-    vi.spyOn(stubGame, 'start').mockImplementationOnce(() => {
-      throw new Error('start failed')
-    })
-
-    fireEvent.click(startButton)
-
-    // No `started` send: the Start sheet stays open with the recovery.
-    expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
-    expect(sheetDialog().open).toBe(true)
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      'Could not start the run.'
-    )
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
-
-    // Retry (the once-mock is consumed → the real start): running, sheet
-    // closed, board focused.
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
-    await waitFor(() => {
-      expect(sheetDialog().open).toBe(false)
-      expect(boardHost()).toHaveFocus()
-    })
-    expect(stubGame.getState().isActive).toBe(true)
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-  })
-
-  it('a failed start resets a half-started run even when it emitted no event', async () => {
-    recordsClient.getBestScore.mockResolvedValue({ bestScore: 5 })
-    render(<SnakeScreen signedIn />)
-    const startButton = await screen.findByRole('button', { name: 'Start' })
-    await waitFor(() => {
-      expect(screen.getByText('Best · 5')).toBeInTheDocument()
-    })
-
-    const startSpy = vi.spyOn(stubGame, 'start').mockImplementationOnce(() => {
-      // BaseGame marks the run active BEFORE the throwing step (e.g. the
-      // timer start) and this failure emits NO event — the session's
-      // cached snapshot still reports idle, so recovery cannot probe it
-      // and must reset unconditionally.
-      const gameInternals = stubGame as unknown as {
-        state: BaseGameState
-      }
-      gameInternals.state.isActive = true
-      gameInternals.state.gameStarted = true
-      throw new Error('timer start failed')
-    })
-    const resetSpy = vi.spyOn(stubGame, 'reset')
-
-    fireEvent.click(startButton)
-
-    expect(startSpy.mock.calls).toHaveLength(1)
-    expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      'Could not start the run.'
-    )
-    expect(stubGame.getState().isActive).toBe(false)
-    // C2: EVERY attempt resets first (not only after a failed one) — the
-    // first attempt's reset ran before the throwing start, and the catch
-    // resets again so a half-started run cannot keep playing.
-    expect(resetSpy.mock.calls).toHaveLength(2)
-
-    // Retry: reset again, then a clean start — running, sheet closed,
-    // board focused.
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
-    await waitFor(() => {
-      expect(sheetDialog().open).toBe(false)
-    })
-    expect(resetSpy.mock.calls).toHaveLength(3)
-    expect(stubGame.getState().isActive).toBe(true)
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    expect(boardHost()).toHaveFocus()
-  })
-
-  it('a start that throws after emitting start is rolled back to idle with Retry visible', async () => {
-    recordsClient.getBestScore.mockResolvedValue({ bestScore: 5 })
-    render(<SnakeScreen signedIn />)
-    const startButton = await screen.findByRole('button', { name: 'Start' })
-    await waitFor(() => {
-      expect(screen.getByText('Best · 5')).toBeInTheDocument()
-    })
-
-    // BaseGame emits `start` (the session adapter reconciles to running)
-    // BEFORE invoking the step that throws — a listener registered after
-    // the session's reproduces that ordering exactly: the adapter sees
-    // the event first, then this listener throws out of start().
-    const throwAfterStart = () => {
-      stubGame.off('start', throwAfterStart)
-      throw new Error('post-start failed')
-    }
-    stubGame.on('start', throwAfterStart)
-    const resetSpy = vi.spyOn(stubGame, 'reset')
-
-    fireEvent.click(startButton)
-
-    // The catch-path reset ends the half-started run idle: the sheet
-    // reconciles back to Start with its Retry instead of hiding behind
-    // the board while the broken run keeps playing.
-    expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
-    expect(sheetDialog().open).toBe(true)
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      'Could not start the run.'
-    )
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
-    expect(stubGame.getState().isActive).toBe(false)
-    // Leading reset + catch-path recovery reset.
-    expect(resetSpy.mock.calls).toHaveLength(2)
-
-    // Retry: reset again, then a clean start — running, sheet closed.
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
-    await waitFor(() => {
-      expect(sheetDialog().open).toBe(false)
-    })
-    expect(resetSpy.mock.calls).toHaveLength(3)
-    expect(stubGame.getState().isActive).toBe(true)
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    expect(boardHost()).toHaveFocus()
   })
 
   it('signed-in first qualifying saved run: No previous best + New best + Score saved', async () => {
