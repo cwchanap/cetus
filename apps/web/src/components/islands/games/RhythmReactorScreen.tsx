@@ -374,6 +374,15 @@ export default function RhythmReactorScreen({
                   }
                   game?.hitLane(index)
                 }}
+                onKeyUp={event => {
+                  if (event.key !== 'Enter' && event.key !== ' ') {
+                    return
+                  }
+                  // Firefox can synthesize a Space click on keyup even when
+                  // keydown was prevented (DirectionPad.handleKeyUp
+                  // precedent) — stop it or the lane fires twice.
+                  event.preventDefault()
+                }}
               >
                 {laneKey}
               </button>

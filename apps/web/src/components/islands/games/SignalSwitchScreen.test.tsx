@@ -24,6 +24,7 @@ import {
 import { GameID } from '@cetus/shared/games'
 import {
   SIGNAL_SWITCH_RULES,
+  SIGNAL_SWITCH_SIGNAL_ORDER,
   type SignalSwitchSignal,
 } from '@cetus/games/signal-switch/types'
 import { installDialogStubs } from '@/test/dialog-stubs'
@@ -102,8 +103,21 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
 
   cleanup(): void {}
 
-  // Dock input path: the gate buttons call game.cycleGate directly.
-  cycleGate(_laneIndex: number): boolean {
+  // Dock input path: the gate buttons call game.cycleGate directly — this
+  // stub mirrors SignalSwitchGame.cycleGate's real contract: the shared
+  // gateSignals array is mutated IN PLACE (cyan → magenta → amber) and a
+  // state-change is emitted, so tests exercise the projector's content
+  // compare against genuine in-place mutation.
+  cycleGate(laneIndex: number): boolean {
+    const gateSignals = (
+      this.state as unknown as { gateSignals: SignalSwitchSignal[] }
+    ).gateSignals
+    const current = SIGNAL_SWITCH_SIGNAL_ORDER.indexOf(gateSignals[laneIndex])
+    gateSignals[laneIndex] =
+      SIGNAL_SWITCH_SIGNAL_ORDER[
+        (current + 1) % SIGNAL_SWITCH_SIGNAL_ORDER.length
+      ]
+    this.emit('state-change', { state: this.getState() })
     return true
   }
 }
@@ -163,10 +177,36 @@ async function renderStarted() {
   return view
 }
 
+// Mirrors initFramework's KEY_TO_LANE.
+const KEY_TO_LANE: Record<string, number> = { '1': 0, '2': 1, '3': 2, '4': 3 }
+
 describe('SignalSwitchScreen', () => {
   let stubGame: StubGame
   let cleanupMock: Mock
   let restoreDialogStubs: () => void
+
+  // Mirrors initFramework's document keydown routing (real isGameKeyBlocked
+  // guard + KEY_TO_LANE): the mocked initializer installs it on mount so
+  // tests exercise the true passthrough path from the real dock buttons.
+  const documentKeyHandler: EventListener = event => {
+    const keyboardEvent = event as KeyboardEvent
+    if (
+      keyboardEvent.repeat ||
+      keyboardEvent.ctrlKey ||
+      keyboardEvent.metaKey ||
+      keyboardEvent.altKey ||
+      isGameKeyBlocked(keyboardEvent)
+    ) {
+      return
+    }
+    const laneIndex = KEY_TO_LANE[keyboardEvent.key]
+    if (laneIndex === undefined || !stubGame) {
+      return
+    }
+    if (stubGame.cycleGate(laneIndex)) {
+      keyboardEvent.preventDefault()
+    }
+  }
 
   beforeEach(() => {
     vi.clearAllMocks()
@@ -180,18 +220,22 @@ describe('SignalSwitchScreen', () => {
       submitScore: vi.fn(async () => ({ success: true })),
     })
     cleanupMock = vi.fn()
-    initSignalSwitchGameFrameworkMock.mockResolvedValue({
-      game: stubGame,
-      renderer: {},
-      getGame: () => stubGame,
-      getState: () => stubGame.getState(),
-      cleanup: cleanupMock,
+    initSignalSwitchGameFrameworkMock.mockImplementation(async () => {
+      document.addEventListener('keydown', documentKeyHandler)
+      return {
+        game: stubGame,
+        renderer: {},
+        getGame: () => stubGame,
+        getState: () => stubGame.getState(),
+        cleanup: cleanupMock,
+      }
     })
   })
 
   afterEach(() => {
     // Stops any timer interval a test started.
     stubGame?.destroy()
+    document.removeEventListener('keydown', documentKeyHandler)
     restoreDialogStubs()
     document.body.innerHTML = ''
   })
@@ -337,18 +381,33 @@ describe('SignalSwitchScreen', () => {
     expect(buttons[0]).toHaveAccessibleName('Lane 1 gate, Cyan Circle')
     expect(buttons[0]).toHaveTextContent('Lane 1')
 
-    // Clicking cycles the gate; the accessible name tracks the new state.
-    fireEvent.click(buttons[0])
+    // Pause so no timer tick can refresh the snapshot between the cycles:
+    // only the projector's own content compare may propagate the mutation
+    // to the accessible names. The real game is nonpausable; the stub's
+    // config flips here purely to freeze the test clock.
+    ;(
+      stubGame as unknown as { config: { pausable: boolean } }
+    ).config.pausable = true
+    stubGame.pause()
+
+    // Exercise the REAL in-place mutation — the stub cycleGate flips lane
+    // 0's slot in the SHARED array and emits state-change, exactly like
+    // SignalSwitchGame. TWO cycles prove the cache holds a copy: a cache
+    // holding the game's array by reference would mutate both sides of
+    // its compare and stick at Magenta.
+    stubGame.cycleGate(0)
     expect(cycleGate).toHaveBeenCalledWith(0)
-    mutateState(stubGame, { gateSignals: ['magenta', 'amber', 'cyan', 'cyan'] })
     await waitFor(() => {
       expect(buttons[0]).toHaveAccessibleName('Lane 1 gate, Magenta Triangle')
     })
-    expect(buttons[1]).toHaveAccessibleName('Lane 2 gate, Amber Diamond')
-    expect(buttons[3]).toHaveAccessibleName('Lane 4 gate, Cyan Circle')
+    stubGame.cycleGate(0)
+    await waitFor(() => {
+      expect(buttons[0]).toHaveAccessibleName('Lane 1 gate, Amber Diamond')
+    })
   })
 
-  it('click-focused dock buttons pass lane keys through; open dialogs still block', async () => {
+  it('click-focused dock buttons pass lane keys through to the game; open dialogs still block', async () => {
+    const cycleGate = vi.spyOn(stubGame, 'cycleGate')
     const { container } = await renderStarted()
     mutateState(stubGame, { activeLaneCount: 4 })
     await waitFor(() => {
@@ -358,36 +417,54 @@ describe('SignalSwitchScreen', () => {
     })
 
     // After a click the button keeps focus (jsdom does not move focus on
-    // click, so focus it explicitly like a real browser would); the lane
-    // key must still be accepted as game input via the DirectionPad
-    // passthrough marker.
+    // click, so focus it explicitly like a real browser would). The lane
+    // key must bubble from the REAL dock button (target === button) to the
+    // document handler — the DirectionPad passthrough marker keeps the
+    // focused button from swallowing it — and reach the game: exactly one
+    // cycleGate per lane.
     const buttons = dockButtons(container)
     for (const [index, button] of buttons.entries()) {
       fireEvent.click(button)
+      // Clear AFTER the click: the click's own onClick already hit the
+      // game; only the keyboard route counts below.
+      cycleGate.mockClear()
       button.focus()
       expect(document.activeElement).toBe(button)
-      const event = new KeyboardEvent('keydown', {
-        key: String(index + 1),
-        bubbles: true,
-        cancelable: true,
-      })
-      button.dispatchEvent(event)
-      expect(isGameKeyBlocked(event)).toBe(false)
+      fireEvent.keyDown(button, { key: String(index + 1) })
+      expect(cycleGate).toHaveBeenCalledTimes(1)
+      expect(cycleGate).toHaveBeenLastCalledWith(index)
     }
 
     // Modal blocking still holds — ANY open dialog blocks, even a key
-    // dispatched from the passthrough dock.
+    // dispatched from the passthrough dock: the key never reaches the game.
     fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
     })
+    cycleGate.mockClear()
     const blocked = new KeyboardEvent('keydown', {
       key: '1',
       bubbles: true,
       cancelable: true,
     })
     buttons[0].dispatchEvent(blocked)
+    expect(cycleGate).not.toHaveBeenCalled()
     expect(isGameKeyBlocked(blocked)).toBe(true)
+  })
+
+  it('Space activates a focused dock button exactly once — keyup cannot re-fire', async () => {
+    const cycleGate = vi.spyOn(stubGame, 'cycleGate')
+    const { container } = await renderStarted()
+    const button = dockButtons(container)[0]
+
+    button.focus()
+    // Firefox can synthesize a Space click on keyup even when the keydown
+    // default was prevented — the button's keyup guard must keep the
+    // activation at exactly one.
+    fireEvent.keyDown(button, { key: ' ' })
+    expect(cycleGate).toHaveBeenCalledTimes(1)
+    fireEvent.keyUp(button, { key: ' ' })
+    expect(cycleGate).toHaveBeenCalledTimes(1)
   })
 
   it('disables the dock while a sheet is open over the live run', async () => {
