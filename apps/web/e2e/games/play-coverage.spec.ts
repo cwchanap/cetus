@@ -747,6 +747,12 @@ test.describe('Word Scramble', () => {
             page.getByRole('button', { name: 'End run' })
         ).toBeVisible()
 
+        // Focus preservation (HPA-1292 fix): typing right after Start
+        // lands in the focused answer input — no click needed.
+        await expect(answerInput).toBeFocused()
+        await page.keyboard.type('zap')
+        await expect(answerInput).toHaveValue('zap')
+
         // After start the timer should be ticking below the initial 60.
         await expect(page.locator('#word-scramble-time')).not.toHaveText(
             '60s',

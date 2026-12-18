@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import type { GameSessionSnapshot } from '@cetus/app-core'
 import { GameID } from '@cetus/shared/games'
 import type { BaseGameState } from '@cetus/games'
@@ -173,6 +173,22 @@ export default function WordScrambleScreen({
   const running = snapshot.status === 'running'
   const resultStats = snapshot.result?.stats as WordScrambleStats | undefined
   const sheet = sheetState.sheet
+
+  // Focus preservation (HPA-1292 fix): the initializer focuses the answer
+  // input as the run starts — while the mandatory Start sheet still owns
+  // the top layer, so that focus is lost and the shell's confirmed-close
+  // return puts it on the board host instead. Once the start sheet has
+  // actually closed with a run live, hand focus to the input (this
+  // passive effect runs after the shell's close-event focus return) so
+  // typing/Enter works immediately.
+  const prevSheetRef = useRef(sheet)
+  useEffect(() => {
+    const prev = prevSheetRef.current
+    prevSheetRef.current = sheet
+    if (prev === 'start' && sheet === null && snapshot.status === 'running') {
+      document.getElementById('answer-input')?.focus()
+    }
+  }, [sheet, snapshot.status])
   // With no active sheet the dialog stays mounted (open={false}) for close
   // and focus handling, but renders no sheet content and no title.
   let sheetTitle: ReactNode = null
@@ -218,7 +234,10 @@ export default function WordScrambleScreen({
             stats={[
               {
                 label: 'Words',
-                value: resultStats?.totalWords ?? snapshot.projected.words,
+                // Solved words — totalWords counts attempts (correct
+                // answers + skips), so a skip-only run would overstate it.
+                value:
+                  resultStats?.correctAnswers ?? snapshot.projected.correct,
               },
               {
                 label: 'Correct',

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import type { GameSessionSnapshot } from '@cetus/app-core'
 import { GameID } from '@cetus/shared/games'
 import type { BaseGameState } from '@cetus/games'
@@ -165,6 +165,22 @@ export default function QuickMathScreen({ signedIn }: { signedIn: boolean }) {
   const running = snapshot.status === 'running'
   const resultStats = snapshot.result?.stats as QuickMathStats | undefined
   const sheet = sheetState.sheet
+
+  // Focus preservation (HPA-1292 fix): the initializer focuses the answer
+  // input as the run starts — while the mandatory Start sheet still owns
+  // the top layer, so that focus is lost and the shell's confirmed-close
+  // return puts it on the board host instead. Once the start sheet has
+  // actually closed with a run live, hand focus to the input (this
+  // passive effect runs after the shell's close-event focus return) so
+  // typing/Enter works immediately.
+  const prevSheetRef = useRef(sheet)
+  useEffect(() => {
+    const prev = prevSheetRef.current
+    prevSheetRef.current = sheet
+    if (prev === 'start' && sheet === null && snapshot.status === 'running') {
+      document.getElementById('answer-input')?.focus()
+    }
+  }, [sheet, snapshot.status])
   // With no active sheet the dialog stays mounted (open={false}) for close
   // and focus handling, but renders no sheet content and no title.
   let sheetTitle: ReactNode = null
@@ -348,10 +364,11 @@ export default function QuickMathScreen({ signedIn }: { signedIn: boolean }) {
         /* The frozen e2e ids stay initializer-driven: the renderer
            enables/focuses the trio per question and disables on end. The
            in-board counter strip is gone — the HUD shows Questions and
-           Correct now. Tight padding keeps the column inside the square
-           board host (Ruling R1: ~272px column, fits the 288px floor).
-           The question sizes responsively so "999 + 999" never overflows
-           a narrow host. */
+           Correct now. boardFit="auto": the column is ~280px tall, over
+           the shell's ~260px degenerate board floor (Ruling R7), so the
+           host height follows the content instead of a square that
+           overflow-hides it. The question sizes responsively so
+           "999 + 999" never overflows a narrow host. */
         <div className="flex h-full w-full flex-col items-center justify-center gap-4 p-4">
           {/* Question Display */}
           <div className="text-center">
@@ -385,6 +402,9 @@ export default function QuickMathScreen({ signedIn }: { signedIn: boolean }) {
         </div>
       }
       boardHostRef={boardRef}
+      // Ruling R7: ~280px content > the ~260px square floor — let the
+      // host height follow the board content.
+      boardFit="auto"
       // The frozen container id the renderer resolves by (init derives the
       // selector from the host element's id).
       boardId="quick-math-container"

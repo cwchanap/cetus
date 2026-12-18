@@ -78,9 +78,11 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
       finalScore: this.state.score,
       timeElapsed: 42,
       gameCompleted: this.state.isGameOver,
+      // 4 correct answers + 1 skip + 1 wrong answer: totalWords counts
+      // attempts (correct + skips), NOT solved words.
       totalWords: 5,
       correctAnswers: 4,
-      incorrectAnswers: 1,
+      incorrectAnswers: 2,
       accuracy: 80,
       averageTimePerWord: 5,
       speedBonuses: 2,
@@ -253,6 +255,30 @@ describe('WordScrambleScreen', () => {
     })
   })
 
+  it('restores answer-input focus once the Start sheet closes with a run live', async () => {
+    // The real initializer enables and focuses the answer input as the run
+    // starts — while the Start sheet still owns the top layer, so the
+    // focus is lost when it closes and the shell returns focus to the
+    // board host. Mirror the real enable/focus so jsdom can actually
+    // focus the input (a disabled control is not focusable).
+    initWordScrambleGameFrameworkMock.mockImplementation(async () => {
+      stubGame.on('start', () => {
+        const input = document.getElementById(
+          'answer-input'
+        ) as HTMLInputElement | null
+        if (input) {
+          input.disabled = false
+          input.focus()
+        }
+      })
+      return { game: stubGame, cleanup: cleanupMock }
+    })
+
+    await renderStarted()
+
+    expect(document.activeElement).toBe(document.getElementById('answer-input'))
+  })
+
   it('shows the Start sheet first: three rules, Start disabled until ready', async () => {
     render(<WordScrambleScreen signedIn={false} />)
 
@@ -302,14 +328,49 @@ describe('WordScrambleScreen', () => {
     expect(resultsSheet.getByText('Words')).toBeInTheDocument()
     expect(resultsSheet.getByText('Correct')).toBeInTheDocument()
     expect(resultsSheet.getByText('Speed bonuses')).toBeInTheDocument()
-    // Terminal stats come from getGameStats (5 words, 4 correct, 2 bonuses).
-    expect(screen.getByText('5')).toBeInTheDocument()
-    expect(screen.getByText('4')).toBeInTheDocument()
-    expect(screen.getByText('2')).toBeInTheDocument()
+    // Terminal stats come from getGameStats (4 solved of 5 attempts, 2
+    // bonuses) — row-scoped, because Words and Correct share the value 4
+    // here, and the attempt count (5) must never show as Words.
+    const rowValue = (label: string) =>
+      resultsSheet.getByText(label, { exact: true }).nextElementSibling
+        ?.textContent
+    expect(rowValue('Words')).toBe('4')
+    expect(rowValue('Correct')).toBe('4')
+    expect(rowValue('Speed bonuses')).toBe('2')
+    expect(resultsSheet.queryByText('5')).not.toBeInTheDocument()
     // The End run tool is gone once the run is over.
     expect(
       screen.queryByRole('button', { name: 'End run' })
     ).not.toBeInTheDocument()
+  })
+
+  it('Results Words reports solved words, not attempts (skip-only run)', async () => {
+    // The finding scenario: one skipped word, no correct answers. The
+    // attempt count would report "Words: 1"; the solved count shows 0.
+    vi.spyOn(stubGame, 'getGameStats').mockReturnValue({
+      finalScore: 0,
+      timeElapsed: 42,
+      gameCompleted: true,
+      totalWords: 1,
+      correctAnswers: 0,
+      incorrectAnswers: 1,
+      accuracy: 0,
+      averageTimePerWord: 42,
+      speedBonuses: 0,
+      wordsUnscrambled: [],
+    } as BaseGameStats)
+
+    await renderStarted()
+    fireEvent.click(screen.getByRole('button', { name: 'End run' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+
+    const resultsSheet = within(sheetDialog())
+    expect(
+      resultsSheet.getByText('Words', { exact: true }).nextElementSibling
+        ?.textContent
+    ).toBe('0')
   })
 
   it('Play again returns to the Start sheet without auto-starting', async () => {
