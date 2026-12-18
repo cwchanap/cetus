@@ -83,7 +83,10 @@ function createSignalSwitchProjector() {
         integrity: signalState.integrity,
         combo: signalState.combo,
         activeLaneCount: signalState.activeLaneCount,
-        gateSignals: signalState.gateSignals,
+        // Cache a COPY: the game keeps mutating its array in place, so a
+        // cached reference would change both sides of the join() compare
+        // above and freeze the accessible names after the first cycle.
+        gateSignals: [...signalState.gateSignals],
       }
     }
     return cached
@@ -412,6 +415,15 @@ export default function SignalSwitchScreen({
                     return
                   }
                   game?.cycleGate(index)
+                }}
+                onKeyUp={event => {
+                  if (event.key !== 'Enter' && event.key !== ' ') {
+                    return
+                  }
+                  // Firefox can synthesize a Space click on keyup even when
+                  // keydown was prevented (DirectionPad.handleKeyUp
+                  // precedent) — stop it or the gate fires twice.
+                  event.preventDefault()
                 }}
               >
                 {`Lane ${index + 1}`}
