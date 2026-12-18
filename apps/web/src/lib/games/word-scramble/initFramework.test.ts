@@ -20,20 +20,16 @@ import { submitScore } from '@/lib/services/scoreService'
 // HPA-393: React owns the shared start/end buttons, the overlay and its
 // final stats, so the initializer no longer wires or writes them — that
 // coverage moved to the WordScrambleScreen island test. The initializer
-// keeps the board trio (scrambled word / input / submit), the skip button,
-// the board-embedded session counters and the shared time badge's low-time
-// tint. The board host is island-owned and unused here, so tests pass
-// document.body.
+// keeps the board trio (scrambled word / input / submit) and the skip
+// button (HPA-1292: the shell HUD owns the counters and the timer, so no
+// in-board counter or #time-remaining elements exist anymore). The board
+// host is island-owned and unused here, so tests pass document.body.
 function setupDOM() {
     document.body.innerHTML = `
         <div id="scrambled-word"></div>
         <input id="answer-input" type="text" disabled />
         <button id="submit-answer" disabled>Submit</button>
         <button id="skip-word" disabled>Skip</button>
-        <span id="time-remaining">60</span>
-        <span id="current-words">0</span>
-        <span id="current-correct">0</span>
-        <span id="current-score">0</span>
     `
 }
 
@@ -217,15 +213,6 @@ describe('initWordScrambleGameFramework', () => {
             expect(answerInput.classList.contains('border-red-400')).toBe(true)
             vi.advanceTimersByTime(600)
             expect(answerInput.classList.contains('border-red-400')).toBe(false)
-        })
-
-        it('onTimeUpdate should add red class when time <= 10', async () => {
-            const instance = await startInitialized()
-            instance!.game['updateTime'](10)
-
-            const el = document.getElementById('time-remaining')!
-            expect(el.classList.contains('text-red-400')).toBe(true)
-            expect(el.classList.contains('text-cyan-400')).toBe(false)
         })
 
         it('onChallengeUpdate should color easy words green', async () => {

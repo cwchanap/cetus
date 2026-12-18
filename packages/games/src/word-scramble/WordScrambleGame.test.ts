@@ -1,5 +1,8 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { WordScrambleGame } from './WordScrambleGame'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import {
+    WordScrambleGame,
+    DEFAULT_WORD_SCRAMBLE_CONFIG,
+} from './WordScrambleGame'
 import type {
     WordScrambleConfig,
     WordScrambleCallbacks,
@@ -418,6 +421,95 @@ describe('WordScrambleGame', () => {
             expect(Array.isArray(gameData.correctWords)).toBe(true)
             expect((gameData.correctWords as string[]).length).toBe(1)
         })
+    })
+})
+
+describe('WordScrambleGame speedBonuses counter (display-only, HPA-1292)', () => {
+    let game: WordScrambleGame
+
+    beforeEach(() => {
+        vi.useFakeTimers()
+        game = new WordScrambleGame(
+            {
+                ...DEFAULT_WORD_SCRAMBLE_CONFIG,
+                submitScore: submitScore,
+            },
+            {}
+        )
+    })
+
+    afterEach(() => {
+        game.destroy()
+        vi.useRealTimers()
+    })
+
+    it('a fast answer increments speedBonuses AND leaves scoring identical to the legacy bonus math', () => {
+        game.start()
+        const challenge = game.getCurrentChallenge()
+        if (!challenge) {
+            throw new Error('challenge missing')
+        }
+
+        // Answer inside the <3s bonus window.
+        vi.setSystemTime(Date.now() + 1000)
+        game.submitAnswer(challenge.originalWord)
+
+        // Legacy inline bonus math: base points + the <3s bonus of 10 —
+        // adding the counter must not change the score.
+        expect(game.getState().score).toBe(challenge.points + 10)
+        expect(game.getGameStats().speedBonuses).toBe(1)
+    })
+
+    it('a <5s answer counts one bonus with its +5 legacy points', () => {
+        game.start()
+        const challenge = game.getCurrentChallenge()
+        if (!challenge) {
+            throw new Error('challenge missing')
+        }
+
+        vi.setSystemTime(Date.now() + 4000)
+        game.submitAnswer(challenge.originalWord)
+
+        expect(game.getState().score).toBe(challenge.points + 5)
+        expect(game.getGameStats().speedBonuses).toBe(1)
+    })
+
+    it('a slow answer earns no bonus and leaves the counter at 0', () => {
+        game.start()
+        const challenge = game.getCurrentChallenge()
+        if (!challenge) {
+            throw new Error('challenge missing')
+        }
+
+        vi.setSystemTime(Date.now() + 6000)
+        game.submitAnswer(challenge.originalWord)
+
+        expect(game.getState().score).toBe(challenge.points)
+        expect(game.getGameStats().speedBonuses).toBe(0)
+    })
+
+    it('an incorrect answer never counts a bonus', () => {
+        game.start()
+        vi.setSystemTime(Date.now() + 1000)
+        game.submitAnswer('wronganswer')
+
+        expect(game.getState().score).toBe(0)
+        expect(game.getGameStats().speedBonuses).toBe(0)
+    })
+
+    it('replay resets the counter to 0', () => {
+        game.start()
+        const challenge = game.getCurrentChallenge()
+        if (!challenge) {
+            throw new Error('challenge missing')
+        }
+        vi.setSystemTime(Date.now() + 1000)
+        game.submitAnswer(challenge.originalWord)
+        expect(game.getGameStats().speedBonuses).toBe(1)
+
+        game.reset()
+
+        expect(game.getGameStats().speedBonuses).toBe(0)
     })
 })
 
