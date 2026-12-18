@@ -14,6 +14,7 @@ import { handleGameError } from '@cetus/games/core/errors'
 
 import { forwardBaseGameResults } from '@/lib/games/core/notificationForwarder'
 import { submitScore } from '@/lib/services/scoreService'
+import { isGameKeyBlocked } from '@/lib/keyboard'
 
 export interface PathNavigatorInitResult {
     game: PathNavigatorGame
@@ -22,7 +23,17 @@ export interface PathNavigatorInitResult {
     restart: () => void
     getState: () => ReturnType<PathNavigatorGame['getState']>
     endGame: () => Promise<void>
+    /**
+     * One 25px clamped cardinal step (HPA-1292): the keyboard handler and
+     * the screen's D-pad dock share this single step implementation.
+     */
+    movePlayer: (direction: PathNavigatorDirection) => void
 }
+
+export type PathNavigatorDirection = 'up' | 'down' | 'left' | 'right'
+
+/** One keyboard/D-pad step in px, clamped to the board. */
+const CARDINAL_STEP_PX = 25
 
 export async function initPathNavigatorGameFramework(
     container: HTMLElement,
@@ -62,11 +73,15 @@ export async function initPathNavigatorGameFramework(
         return undefined
     }
 
-    // Style the canvas only after successful initialization
+    // Style the canvas only after successful initialization. The 100%/auto
+    // fit (HPA-1292) scales the board to `.std-board-host` instead of the
+    // fixed 800×600 box that overflowed phones.
     const app = renderer.getApp()
     if (app) {
         app.canvas.style.border = '2px solid rgba(6, 182, 212, 0.5)'
         app.canvas.style.borderRadius = '8px'
+        app.canvas.style.width = '100%'
+        app.canvas.style.height = 'auto'
     }
 
     // React owns the HUD/buttons/overlay (HPA-393): callbacks stay as the
@@ -78,7 +93,8 @@ export async function initPathNavigatorGameFramework(
     const removeForwarder = forwardBaseGameResults(game)
 
     // Set up keyboard controls (arrow-key navigation)
-    const cleanupKeyboardControls = setupKeyboardControls(game, config)
+    const movePlayer = createMovePlayer(game, config)
+    const cleanupKeyboardControls = setupKeyboardControls(movePlayer)
 
     // Set up page unload warning
     const cleanupUnloadWarning = setupUnloadWarning(game)
@@ -123,46 +139,80 @@ export async function initPathNavigatorGameFramework(
         restart: () => game.reset(),
         getState: () => game.getState(),
         endGame: () => game.end(),
+        movePlayer: direction => {
+            movePlayer(direction)
+        },
     }
 }
 
-function setupKeyboardControls(
+/**
+ * The ONE 25px clamped cardinal step shared by the keyboard handler and the
+ * screen's D-pad dock. Returns whether the step was applied (run active) so
+ * the keyboard path only consumes keys it actually used.
+ */
+function createMovePlayer(
     game: PathNavigatorGame,
     config: PathNavigatorConfig
-): () => void {
-    const keydownHandler = (event: KeyboardEvent) => {
+): (direction: PathNavigatorDirection) => boolean {
+    return direction => {
         const state = game.getState()
         if (!state.isActive || state.isPaused || state.isGameOver) {
+            return false
+        }
+
+        const x =
+            direction === 'left'
+                ? clamp(state.cursor.x - CARDINAL_STEP_PX, 0, config.gameWidth)
+                : direction === 'right'
+                  ? clamp(
+                        state.cursor.x + CARDINAL_STEP_PX,
+                        0,
+                        config.gameWidth
+                    )
+                  : state.cursor.x
+        const y =
+            direction === 'up'
+                ? clamp(state.cursor.y - CARDINAL_STEP_PX, 0, config.gameHeight)
+                : direction === 'down'
+                  ? clamp(
+                        state.cursor.y + CARDINAL_STEP_PX,
+                        0,
+                        config.gameHeight
+                    )
+                  : state.cursor.y
+
+        game.updatePlayerPosition(x, y)
+        return true
+    }
+}
+
+const KEY_DIRECTIONS: Record<string, PathNavigatorDirection> = {
+    ArrowUp: 'up',
+    ArrowDown: 'down',
+    ArrowLeft: 'left',
+    ArrowRight: 'right',
+}
+
+function setupKeyboardControls(
+    movePlayer: (direction: PathNavigatorDirection) => boolean
+): () => void {
+    const keydownHandler = (event: KeyboardEvent) => {
+        // Modal guard (HPA-1292): open Help/Records/Pause/Results/reward
+        // dialogs own the keyboard — their keys must never steer the cursor.
+        if (isGameKeyBlocked(event)) {
             return
         }
 
-        const currentPos = { x: state.cursor.x, y: state.cursor.y }
-        const step = 25
-
-        let newX = currentPos.x
-        let newY = currentPos.y
-
-        switch (event.key) {
-            case 'ArrowUp':
-                newY = clamp(currentPos.y - step, 0, config.gameHeight)
-                break
-            case 'ArrowDown':
-                newY = clamp(currentPos.y + step, 0, config.gameHeight)
-                break
-            case 'ArrowLeft':
-                newX = clamp(currentPos.x - step, 0, config.gameWidth)
-                break
-            case 'ArrowRight':
-                newX = clamp(currentPos.x + step, 0, config.gameWidth)
-                break
-            default:
-                return
+        const direction = KEY_DIRECTIONS[event.key]
+        if (!direction) {
+            return
         }
 
-        // Prevent default arrow key behavior (page scroll)
-        event.preventDefault()
-
-        game.updatePlayerPosition(newX, newY)
+        // Prevent default arrow-key page scroll only when the step consumed
+        // the key (run active).
+        if (movePlayer(direction)) {
+            event.preventDefault()
+        }
     }
 
     document.addEventListener('keydown', keydownHandler)

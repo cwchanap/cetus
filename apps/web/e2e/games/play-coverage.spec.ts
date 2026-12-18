@@ -1315,18 +1315,152 @@ test.describe('Bejeweled', () => {
 })
 
 test.describe('Path Navigator', () => {
-    test('starts and shows end-game overlay when ended', async ({ page }) => {
+    test('starts, steps with the arrow keys, and ends via the Pause sheet', async ({
+        page,
+    }) => {
         await page.goto('/path-navigator')
         await expectVisibleGameSurface(page, '#path-navigator-container canvas')
-        await expect(page.locator('#score')).toHaveText('0')
+        await expect(page.locator('#path-navigator-score')).toHaveText('0')
 
-        await startGameWhenReady(page)
-        await expect(page.locator('#end-btn')).toBeVisible()
-
-        await page.locator('#end-btn').click()
-        await expect(page.locator('#game-over-overlay')).not.toHaveClass(
-            /hidden/
+        // Standard shell (HPA-1292): the Start sheet gates the run; End Game
+        // lives in the Pause sheet (pausable game, Snake precedent). The
+        // touch D-pad is the shell DirectionPad dock — hidden on this
+        // fine-pointer viewport.
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
         )
+        await expect(startSheet).toBeVisible()
+        const start = startSheet.getByRole('button', { name: 'Start' })
+        await expect(start).toBeEnabled({ timeout: 15000 })
+        await start.click()
+        await expect(page.locator('dialog[data-game-sheet]')).not.toBeVisible()
+        await expect(page.locator('.std-dock')).toBeHidden()
+
+        // One arrow step = exactly the shared 25px clamped cardinal step.
+        const before = await readPathNavigatorCursor(page)
+        await page.keyboard.press('ArrowRight')
+        await expect
+            .poll(async () => (await readPathNavigatorCursor(page)).x)
+            .toBe(before.x + 25)
+
+        await page.getByRole('button', { name: 'Pause', exact: true }).click()
+        const pauseSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="pause"]'
+        )
+        await expect(pauseSheet).toBeVisible()
+        await pauseSheet.getByRole('button', { name: 'End Game' }).click()
+        const results = page.locator(
+            'dialog[data-game-sheet][data-sheet="results"]'
+        )
+        await expect(results).toBeVisible()
+        await expect(results.getByText('Time bonus')).toBeVisible()
+    })
+})
+
+async function readPathNavigatorCursor(page: Page): Promise<{
+    x: number
+    y: number
+}> {
+    return page.evaluate(() => {
+        const handle = (
+            window as Window & {
+                pathNavigatorGame?: {
+                    getState: () => { cursor: { x: number; y: number } }
+                }
+            }
+        ).pathNavigatorGame
+        if (!handle) {
+            throw new Error('Path Navigator debug handle not ready')
+        }
+        const cursor = handle.getState().cursor
+        return { x: cursor.x, y: cursor.y }
+    })
+}
+
+test.describe('Path Navigator (mobile)', () => {
+    // isMobile + hasTouch flip the pointer/hover media features so the
+    // touch D-pad dock (hidden for fine pointers) renders like on a phone.
+    test.use({
+        viewport: { width: 390, height: 844 },
+        isMobile: true,
+        hasTouch: true,
+    })
+
+    test('canvas fits 390px and the D-pad taps and holds step the runner', async ({
+        page,
+    }) => {
+        await page.goto('/path-navigator')
+
+        // No horizontal overflow on the narrow viewport (the legacy fixed
+        // 800×600 board overflowed 390px phones).
+        expect(
+            await page.evaluate(
+                () =>
+                    document.documentElement.scrollWidth <=
+                    document.documentElement.clientWidth
+            )
+        ).toBe(true)
+
+        // Responsive canvas: CSS width fits the viewport and height scales
+        // from the intrinsic 4:3 aspect ratio (no frozen pixel dimensions).
+        const canvas = page.locator('#path-navigator-container canvas')
+        await expect(canvas).toBeVisible()
+        const canvasBox = await canvas.boundingBox()
+        if (!canvasBox) {
+            throw new Error('canvas not laid out')
+        }
+        expect(canvasBox.width).toBeLessThanOrEqual(390)
+        expect(canvasBox.height).toBeGreaterThan(0)
+
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
+        )
+        await expect(startSheet).toBeVisible()
+        const start = startSheet.getByRole('button', { name: 'Start' })
+        await expect(start).toBeEnabled({ timeout: 15000 })
+        await start.click()
+        await expect(page.locator('dialog[data-game-sheet]')).not.toBeVisible()
+
+        const dpad = page.locator('.std-dock')
+        await expect(dpad).toBeVisible()
+
+        // Tap each direction once: up −25 then down +25, left −25 then
+        // right +25 → the cursor returns to its start exactly.
+        const before = await readPathNavigatorCursor(page)
+        for (const name of ['Up', 'Down', 'Left', 'Right']) {
+            await dpad.getByRole('button', { name }).tap()
+        }
+        await expect
+            .poll(async () => await readPathNavigatorCursor(page))
+            .toEqual({ x: before.x, y: before.y })
+
+        // Hold right ≥ 2× the 80ms repeat cadence → at least 2 steps via
+        // the debug handle.
+        const client = await page.context().newCDPSession(page)
+        const touchPress = (points: Array<{ x: number; y: number }>) =>
+            client.send('Input.dispatchTouchEvent', {
+                type: 'touchStart',
+                touchPoints: points,
+            })
+        const touchRelease = () =>
+            client.send('Input.dispatchTouchEvent', {
+                type: 'touchEnd',
+                touchPoints: [],
+            })
+        const right = dpad.getByRole('button', { name: 'Right' })
+        const box = await right.boundingBox()
+        if (!box) {
+            throw new Error('pad button not laid out')
+        }
+        await touchPress([
+            { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+        ])
+        await expect
+            .poll(async () => (await readPathNavigatorCursor(page)).x, {
+                timeout: 5000,
+            })
+            .toBeGreaterThanOrEqual(before.x + 50)
+        await touchRelease()
     })
 })
 

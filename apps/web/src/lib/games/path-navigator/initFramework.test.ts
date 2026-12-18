@@ -193,6 +193,77 @@ describe('initPathNavigatorGameFramework', () => {
         })
     })
 
+    describe('keyboard guard (HPA-1292)', () => {
+        it('should not move the cursor while a dialog is open, then move after it closes', async () => {
+            instance = await initPathNavigatorGameFramework(getContainer())
+            const nav = instance
+            if (!nav) {
+                throw new Error('init returned no instance')
+            }
+            nav.game.start()
+
+            const dialog = document.createElement('dialog')
+            dialog.setAttribute('open', '')
+            document.body.appendChild(dialog)
+            document.dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'ArrowRight' })
+            )
+            expect(nav.getState().cursor.x).toBe(50)
+
+            dialog.remove()
+            document.dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'ArrowRight' })
+            )
+            expect(nav.getState().cursor.x).toBe(75)
+        })
+    })
+
+    describe('movePlayer (HPA-1292 shared D-pad step)', () => {
+        it('should apply the same 25px clamped cardinal step as the arrow keys', async () => {
+            instance = await initPathNavigatorGameFramework(getContainer())
+            const nav = instance
+            if (!nav) {
+                throw new Error('init returned no instance')
+            }
+            nav.game.start()
+
+            nav.movePlayer('right')
+            expect(nav.getState().cursor.x).toBe(75)
+
+            nav.movePlayer('up')
+            expect(nav.getState().cursor.y).toBe(275)
+        })
+
+        it('should not move before the run starts', async () => {
+            instance = await initPathNavigatorGameFramework(getContainer())
+            const nav = instance
+            if (!nav) {
+                throw new Error('init returned no instance')
+            }
+
+            nav.movePlayer('right')
+
+            expect(nav.getState().cursor.x).toBe(50)
+        })
+    })
+
+    describe('canvas sizing (HPA-1292)', () => {
+        it('should scale the canvas to the shell host (100% width, auto height)', async () => {
+            instance = await initPathNavigatorGameFramework(getContainer())
+            const nav = instance
+            if (!nav) {
+                throw new Error('init returned no instance')
+            }
+
+            const app = nav.renderer.getApp()
+            if (!app) {
+                throw new Error('renderer returned no app')
+            }
+            expect(app.canvas.style.width).toBe('100%')
+            expect(app.canvas.style.height).toBe('auto')
+        })
+    })
+
     describe('cleanup', () => {
         it('should not throw and should tear down listeners', async () => {
             instance = await initPathNavigatorGameFramework(getContainer())

@@ -1,28 +1,38 @@
-import { useEffect, useRef, useState } from 'react'
-import {
-  createBaseGameSession,
-  useGameSession,
-  type GameSession,
-  type GameSessionSnapshot,
-} from '@cetus/app-core'
-import { Badge, Card } from '@cetus/ui'
+import { useCallback, useEffect, useRef, type ReactNode } from 'react'
+import type { GameSessionSnapshot } from '@cetus/app-core'
+import { GameID } from '@cetus/shared/games'
 import type { BaseGameState } from '@cetus/games'
 import type {
   PathNavigatorState,
   PathNavigatorStats,
 } from '@cetus/games/path-navigator/types'
-import { GameScreen } from '@/components/games/GameScreen'
-import type { PathNavigatorInitResult } from '@/lib/games/path-navigator/initFramework'
+import { DirectionPad } from '@/components/games/standard/DirectionPad'
+import { GameSheet } from '@/components/games/standard/GameSheet'
+import {
+  HELP_SHEET_DEFAULT_TITLE,
+  HelpSheet,
+  PauseSheet,
+  RecordLine,
+  RecordsSheet,
+  ResultsSheet,
+  SaveStatusLine,
+  StartEyebrow,
+  StartSheet,
+  type HelpSection,
+} from '@/components/games/standard/GameSheets'
+import { ShellTools } from '@/components/games/standard/ShellTools'
+import { StandardGameShell } from '@/components/games/standard/StandardGameShell'
+import { useBaseGameScreen } from '@/components/games/standard/useBaseGameScreen'
+import type { PathNavigatorDirection } from '@/lib/games/path-navigator/initFramework'
 
 interface PathNavigatorProjected {
   level: number
 }
 
-type WindowWithPathNavigatorGame = Window & {
-  pathNavigatorGame?: PathNavigatorInitResult
-}
-
 const INITIAL_TIME = 60
+
+/** Hold-repeat cadence (ms) for the D-pad: ~12.5 steps/s while held. */
+export const REPEAT_MS = 80
 
 /** Stable null-session default so SSR markup matches the legacy route. */
 const IDLE_PATH_NAVIGATOR_SNAPSHOT: GameSessionSnapshot<PathNavigatorProjected> =
@@ -50,274 +60,327 @@ function createPathNavigatorProjector() {
   }
 }
 
+const PATH_NAVIGATOR_RULES = [
+  'Follow the cyan path from the start marker to the green goal',
+  'Leaving the path ends the run instantly',
+  'Clear all 4 levels before the 60-second timer runs out',
+]
+
+// Help content only (pure information); the note slot stays unused here.
+const PATH_NAVIGATOR_HELP_SECTIONS: HelpSection[] = [
+  {
+    title: 'Rules',
+    content: (
+      <ul className="std-rules">
+        <li>
+          <span className="std-rule-no">01</span>
+          <span>
+            Follow the cyan path from the start marker to the green goal
+          </span>
+        </li>
+        <li>
+          <span className="std-rule-no">02</span>
+          <span>
+            Stay within the path boundaries — leaving the path ends the run
+          </span>
+        </li>
+        <li>
+          <span className="std-rule-no">03</span>
+          <span>Clear all 4 levels before time runs out</span>
+        </li>
+      </ul>
+    ),
+  },
+  {
+    title: 'Scoring',
+    content: (
+      <p>
+        Each level pays its base points — 100, 200, 300, then 500 — plus a time
+        bonus: (15 − level time) × the level's multiplier.
+      </p>
+    ),
+  },
+  {
+    title: 'Controls',
+    content: (
+      <p>
+        Arrow keys or the on-screen D-pad move the runner · Pause from the
+        toolbar.
+      </p>
+    ),
+  },
+]
+
 /**
- * Path Navigator route island (HPA-393 Stage 2). React owns the HUD, the
- * start/end buttons (showPause/showReset off, mirroring the legacy
- * GamePage props) and the overlay via `useGameSession`; the effect imports
- * the browser initializer, mounts it on the board ref and publishes
- * `window.pathNavigatorGame`. The Pixi canvas, the arrow-key input and the
- * single rAF loop stay initializer-owned. Teardown disposes the session,
- * runs the initializer cleanup once and clears the debug handle only if it
- * still points at this instance.
+ * Path Navigator route island on the standard game shell (HPA-1292). React
+ * owns the HUD, sheets, tools and the touch DirectionPad dock; the shared
+ * `useBaseGameScreen` lifecycle imports the browser initializer, mounts it
+ * on the shell's board host and publishes `window.pathNavigatorGame`. The
+ * Pixi canvas and the guarded document keydown handler stay
+ * initializer-owned; the D-pad holds a repeat interval per direction
+ * (started on press, cleared on release/unmount/disable). Teardown disposes
+ * the session, runs the initializer cleanup once and clears the debug
+ * handle only if it still points at this instance.
  */
-export default function PathNavigatorScreen() {
-  const boardRef = useRef<HTMLDivElement>(null)
-  const initRef = useRef<PathNavigatorInitResult | null>(null)
-  const [session, setSession] =
-    useState<GameSession<PathNavigatorProjected> | null>(null)
-  const { snapshot, actions } = useGameSession(
-    session,
-    IDLE_PATH_NAVIGATOR_SNAPSHOT
-  )
+export default function PathNavigatorScreen({
+  signedIn,
+}: {
+  signedIn: boolean
+}) {
+  const {
+    boardRef,
+    game,
+    init,
+    snapshot,
+    actions,
+    capabilities,
+    sheetState,
+    send,
+    records,
+    initError,
+    startError,
+    retryInit,
+    handleStart,
+    handleRestart,
+    handleEndGame,
+  } = useBaseGameScreen({
+    gameId: GameID.PATH_NAVIGATOR,
+    signedIn,
+    idleSnapshot: IDLE_PATH_NAVIGATOR_SNAPSHOT,
+    createProjector: createPathNavigatorProjector,
+    importInit: async () =>
+      (await import('@/lib/games/path-navigator/initFramework'))
+        .initPathNavigatorGameFramework,
+    windowKey: 'pathNavigatorGame',
+  })
+  const { best, leaderboard, startBest, recordDisplay } = records
+  const openRecords = () => {
+    send({ type: 'openRecords' })
+  }
+  const handlePause = () => {
+    // The reducer never pauses on its own; the Pause tool pairs the sheet
+    // event with its own pause call. Keyboard P reconciles instead.
+    actions.pause()
+    send({ type: 'pause' })
+  }
+  const handleResume = () => {
+    send({ type: 'resume' })
+  }
 
-  useEffect(() => {
-    let disposed = false
-    let createdSession: GameSession<PathNavigatorProjected> | null = null
-    let init: PathNavigatorInitResult | null = null
-
-    const mount = async () => {
-      const container = boardRef.current
-      if (!container) {
-        return
-      }
-      const { initPathNavigatorGameFramework } =
-        await import('@/lib/games/path-navigator/initFramework')
-      if (disposed) {
-        return
-      }
-      const result = await initPathNavigatorGameFramework(container)
-      if (disposed) {
-        result?.cleanup()
-        return
-      }
-      if (!result) {
-        return
-      }
-      init = result
-      initRef.current = result
-      createdSession = createBaseGameSession(
-        result.game,
-        createPathNavigatorProjector()
-      )
-      ;(window as WindowWithPathNavigatorGame).pathNavigatorGame = result
-      setSession(createdSession)
-    }
-    void mount()
-
-    return () => {
-      disposed = true
-      createdSession?.dispose()
-      init?.cleanup()
-      initRef.current = null
-      const debugHandle = (window as WindowWithPathNavigatorGame)
-        .pathNavigatorGame
-      if (debugHandle === init) {
-        delete (window as WindowWithPathNavigatorGame).pathNavigatorGame
-      }
+  // Hold-repeat (HPA-1292): one immediate step on press, then a repeat
+  // interval while the pad is held. DirectionPad releases on cancel, blur,
+  // disable and unmount — the effects below clear the timer regardless so
+  // a held pad can never leak an interval.
+  const repeatRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const stopHold = useCallback(() => {
+    if (repeatRef.current !== null) {
+      clearInterval(repeatRef.current)
+      repeatRef.current = null
     }
   }, [])
+  const startHold = useCallback(
+    (direction: PathNavigatorDirection) => {
+      stopHold()
+      init.current?.movePlayer(direction)
+      repeatRef.current = setInterval(
+        () => init.current?.movePlayer(direction),
+        REPEAT_MS
+      )
+    },
+    [init, stopHold]
+  )
 
-  const running = snapshot.status === 'running' || snapshot.status === 'paused'
-  // BaseGame.start() clears a completed run itself, so a single start
-  // covers both first run and post-game-over restart (legacy behavior).
-  const startRun = () => {
-    actions.start()
-  }
-  const handleEnd = () => {
-    void initRef.current?.endGame()
-  }
-  // Legacy play-again returned to idle (overlay hidden, buttons reset); it
-  // never auto-restarted.
-  const resetRun = () => {
-    actions.reset()
-  }
+  const running = snapshot.status === 'running'
+  const sheet = sheetState.sheet
+  const dockDisabled = !(running && sheet === null)
+  useEffect(() => {
+    if (dockDisabled) {
+      stopHold()
+    }
+  }, [dockDisabled, stopHold])
+  useEffect(() => stopHold, [stopHold])
 
   const resultStats = snapshot.result?.stats as PathNavigatorStats | undefined
+  // With no active sheet the dialog stays mounted (open={false}) for close
+  // and focus handling, but renders no sheet content and no title.
+  let sheetTitle: ReactNode = null
+  let sheetContent: ReactNode = null
+  if (sheet !== null) {
+    switch (sheet) {
+      case 'pause':
+        sheetTitle = 'Paused'
+        sheetContent = (
+          <PauseSheet
+            onResume={handleResume}
+            onRestart={handleRestart}
+            onEndGame={handleEndGame}
+            onHelp={() => send({ type: 'openHelp' })}
+          />
+        )
+        break
+      case 'results':
+        sheetTitle = 'GAME OVER'
+        sheetContent = (
+          <ResultsSheet
+            outcome="GAME OVER"
+            score={snapshot.result?.score ?? snapshot.score}
+            stats={[
+              {
+                label: 'Levels cleared',
+                value: resultStats?.levelsCompleted ?? 0,
+              },
+              {
+                label: 'Time bonus',
+                value: resultStats?.timeBonusTotal ?? 0,
+              },
+              {
+                // Session snapshot at end, formatted like the HUD Time.
+                label: 'Time left',
+                value: `${Math.ceil(snapshot.timeRemaining)}s`,
+              },
+            ]}
+            // The pre-run baseline only — a post-submit best refresh or a
+            // stale-mark error never changes this line.
+            record={
+              <RecordLine
+                display={recordDisplay(snapshot.result)}
+                score={snapshot.result?.score ?? snapshot.score}
+              />
+            }
+            saveStatus={
+              <SaveStatusLine
+                status={snapshot.result?.saveStatus}
+                code={snapshot.result?.saveCode}
+                signedIn={signedIn}
+              />
+            }
+            onPlayAgain={handleRestart}
+            onRecords={openRecords}
+          />
+        )
+        break
+      case 'start':
+        sheetTitle = 'Path Navigator'
+        sheetContent = (
+          <StartSheet
+            gameTitle="Path Navigator"
+            rules={PATH_NAVIGATOR_RULES}
+            onStart={handleStart}
+            startDisabled={game === null}
+            onHelp={() => send({ type: 'openHelp' })}
+            onRecords={openRecords}
+            error={
+              initError ? (
+                <>
+                  Could not load the game.{' '}
+                  <button type="button" onClick={retryInit}>
+                    Retry
+                  </button>
+                </>
+              ) : startError ? (
+                <>
+                  Could not start the run.{' '}
+                  <button type="button" onClick={handleStart}>
+                    Retry
+                  </button>
+                </>
+              ) : undefined
+            }
+          />
+        )
+        break
+      case 'help':
+        sheetTitle = HELP_SHEET_DEFAULT_TITLE
+        sheetContent = (
+          <HelpSheet
+            sections={PATH_NAVIGATOR_HELP_SECTIONS}
+            onBack={() => send({ type: 'back' })}
+          />
+        )
+        break
+      case 'records':
+        sheetTitle = 'Records'
+        sheetContent = (
+          <RecordsSheet
+            signedIn={signedIn}
+            best={signedIn ? best : null}
+            leaderboard={leaderboard}
+            onBack={() => send({ type: 'back' })}
+          />
+        )
+        break
+    }
+  }
 
   return (
-    <GameScreen
-      gameId="path-navigator"
+    <StandardGameShell
+      gameId={GameID.PATH_NAVIGATOR}
       title="Path Navigator"
-      description="Guide your cursor through 4 challenging paths without touching the edges!"
-      icon="🎯"
-      board={
-        <div
-          ref={boardRef}
-          id="path-navigator-container"
-          className="relative bg-black/50 rounded-lg"
-          style={{ width: 800, height: 600 }}
+      phase={snapshot.status}
+      tools={
+        <ShellTools
+          onHelp={() => send({ type: 'openHelp' })}
+          onRecords={openRecords}
+          running={running}
+          pausable={capabilities.pausable}
+          onPause={handlePause}
         />
       }
-      statsProps={{
-        score: snapshot.score,
-        time: snapshot.timeRemaining,
-        initialTime: INITIAL_TIME,
-        children: (
-          <Badge variant="outline" className="px-4 py-2">
-            <span className="font-mono">
-              Level: <span id="level">{snapshot.projected.level}</span>
-            </span>
-          </Badge>
-        ),
-      }}
-      controlsProps={{
-        showPause: false,
-        showReset: false,
-        running,
-        onStart: startRun,
-        onEnd: handleEnd,
-      }}
-      sidebarExtras={
-        <>
-          {/* Instructions */}
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ HOW TO PLAY
-            </h3>
-            <div className="space-y-3 text-sm text-cetus-ink">
-              <div className="flex items-start space-x-2">
-                <span className="text-cetus-accent">•</span>
-                <span>Move your mouse to control the cursor</span>
-              </div>
-              <div className="flex items-start space-x-2">
-                <span className="text-cetus-accent">•</span>
-                <span>Stay within the cyan path boundaries</span>
-              </div>
-              <div className="flex items-start space-x-2">
-                <span className="text-cetus-accent">•</span>
-                <span>Reach the green goal to complete each level</span>
-              </div>
-              <div className="flex items-start space-x-2">
-                <span className="text-cetus-accent">•</span>
-                <span>Complete all 4 levels before time runs out</span>
-              </div>
-              <div className="flex items-start space-x-2">
-                <span className="text-red-400">•</span>
-                <span>Game over if you leave the path!</span>
-              </div>
-            </div>
-          </Card>
-
-          {/* Level Information */}
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ LEVELS
-            </h3>
-            <div className="space-y-3 text-sm">
-              <div className="flex justify-between items-center">
-                <span className="text-cetus-ink-muted">Level 1:</span>
-                <Badge variant="outline" className="px-2 py-1 text-xs">
-                  Easy Path
-                </Badge>
-              </div>
-              <div className="flex justify-between items-center">
-                <span className="text-cetus-ink-muted">Level 2:</span>
-                <Badge variant="outline" className="px-2 py-1 text-xs">
-                  Curved Path
-                </Badge>
-              </div>
-              <div className="flex justify-between items-center">
-                <span className="text-cetus-ink-muted">Level 3:</span>
-                <Badge variant="outline" className="px-2 py-1 text-xs">
-                  Zigzag Path
-                </Badge>
-              </div>
-              <div className="flex justify-between items-center">
-                <span className="text-cetus-ink-muted">Level 4:</span>
-                <Badge variant="outline" className="px-2 py-1 text-xs">
-                  Spiral Path
-                </Badge>
-              </div>
-            </div>
-          </Card>
-
-          {/* Controls Guide */}
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ CONTROLS
-            </h3>
-            <div className="space-y-2 text-sm">
-              <div className="flex justify-between items-center">
-                <span className="text-cetus-ink-muted">Mouse Movement:</span>
-                <Badge variant="outline" className="px-2 py-1 text-xs">
-                  Navigate
-                </Badge>
-              </div>
-              <div className="flex justify-between items-center">
-                <span className="text-cetus-ink-muted">Start Game:</span>
-                <Badge variant="outline" className="px-2 py-1 text-xs">
-                  Button
-                </Badge>
-              </div>
-              <div className="flex justify-between items-center">
-                <span className="text-cetus-ink-muted">Time Limit:</span>
-                <Badge variant="outline" className="px-2 py-1 text-xs">
-                  60 seconds
-                </Badge>
-              </div>
-              <div className="pt-2 border-t border-cetus-hairline">
-                <div className="text-cetus-ink-muted text-xs">
-                  💡 Move smoothly and avoid sudden movements for better
-                  control!
-                </div>
-              </div>
-            </div>
-          </Card>
-
-          {/* Scoring */}
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ SCORING
-            </h3>
-            <div className="space-y-2 text-sm">
-              <div className="flex justify-between items-center">
-                <span className="text-cetus-ink-muted">Level 1:</span>
-                <span className="text-cetus-accent">100 + time bonus</span>
-              </div>
-              <div className="flex justify-between items-center">
-                <span className="text-cetus-ink-muted">Level 2:</span>
-                <span className="text-cetus-accent">200 + time bonus</span>
-              </div>
-              <div className="flex justify-between items-center">
-                <span className="text-cetus-ink-muted">Level 3:</span>
-                <span className="text-cetus-accent">300 + time bonus</span>
-              </div>
-              <div className="flex justify-between items-center">
-                <span className="text-cetus-ink-muted">Level 4:</span>
-                <span className="text-cetus-accent">500 + time bonus</span>
-              </div>
-              <div className="pt-2 border-t border-cetus-hairline">
-                <div className="text-cetus-ink-muted text-xs">
-                  Time bonus = (15 - level_time) × level_multiplier
-                </div>
-              </div>
-            </div>
-          </Card>
-        </>
+      hud={[
+        { label: 'Score', value: snapshot.score, id: 'path-navigator-score' },
+        {
+          label: 'Time',
+          value: `${Math.ceil(snapshot.timeRemaining)}s`,
+          id: 'path-navigator-time',
+        },
+        {
+          label: 'Level',
+          value: snapshot.projected.level,
+          id: 'path-navigator-level',
+        },
+      ]}
+      timerFraction={snapshot.timeRemaining / INITIAL_TIME}
+      board={null}
+      boardHostRef={boardRef}
+      // The frozen container id the renderer resolves by (init derives the
+      // selector from the host element's id).
+      boardId="path-navigator-container"
+      boardAspect={4 / 3}
+      boardMaxPx={800}
+      hint="Arrow keys move the runner"
+      // Touch D-pad (std-dock-touch-only hides it behind a fine pointer).
+      // Holding a direction repeats the shared 25px clamped cardinal step
+      // via the initializer's movePlayer.
+      dock={
+        <DirectionPad
+          onPress={startHold}
+          onRelease={stopHold}
+          layout={{ up: 'up', down: 'down', left: 'left', right: 'right' }}
+          disabled={dockDisabled}
+        />
       }
-      overlayProps={{
-        open: snapshot.status === 'finished',
-        score: snapshot.result?.score ?? 0,
-        defaultTitle: 'GAME OVER',
-        onButtonClick: resetRun,
-      }}
-      finalStats={
-        <>
-          <div className="text-lg text-cetus-ink">
-            Levels Completed:{' '}
-            <span id="levels-completed" className="text-cetus-accent">
-              {resultStats?.levelsCompleted ?? 0}
-            </span>
-          </div>
-          <div className="text-lg text-cetus-ink">
-            Total Time:{' '}
-            <span id="total-time" className="text-cetus-accent">
-              {resultStats ? Math.round(resultStats.totalTime) : 0}
-            </span>
-            s
-          </div>
-        </>
-      }
-    />
+      dockClassName="std-dock-touch-only"
+    >
+      {/* One persistent sheet dialog: content/title swap in place, the
+          board is never unmounted. Start/Results are mandatory. */}
+      <GameSheet
+        open={sheet !== null}
+        sheet={sheet ?? 'start'}
+        title={sheetTitle}
+        eyebrow={
+          sheet === 'start' ? (
+            <StartEyebrow best={startBest === null ? '—' : String(startBest)} />
+          ) : undefined
+        }
+        mandatory={sheet === 'start' || sheet === 'results'}
+        onDismiss={
+          sheet === 'pause' || sheet === 'help' || sheet === 'records'
+            ? () => send({ type: 'back' })
+            : undefined
+        }
+      >
+        {sheetContent}
+      </GameSheet>
+    </StandardGameShell>
   )
 }
