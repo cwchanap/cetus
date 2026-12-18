@@ -211,6 +211,15 @@
       )
     );
   }
+
+  /* R7 round 2: the auto-fit host grows to its content height, so the
+     fallback's 288px-floored max-height would still clip taller content
+     (e.g. enlarged text) through overflow:hidden — the marker drops the
+     cap. overflow:hidden stays harmless: the host is exactly as tall as
+     its content. */
+  .std-board-host[data-board-fit='auto'] {
+    max-height: none;
+  }
 }
 
 @supports (width: 1cqw) {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useInsertionEffect, useRef, type ReactNode } from 'react'
 import type { GameSessionSnapshot } from '@cetus/app-core'
 import { GameID } from '@cetus/shared/games'
 import type { BaseGameState } from '@cetus/games'
@@ -166,21 +166,47 @@ export default function QuickMathScreen({ signedIn }: { signedIn: boolean }) {
   const resultStats = snapshot.result?.stats as QuickMathStats | undefined
   const sheet = sheetState.sheet
 
-  // Focus preservation (HPA-1292 fix): the initializer focuses the answer
-  // input as the run starts — while the mandatory Start sheet still owns
-  // the top layer, so that focus is lost and the shell's confirmed-close
-  // return puts it on the board host instead. Once the start sheet has
-  // actually closed with a run live, hand focus to the input (this
-  // passive effect runs after the shell's close-event focus return) so
-  // typing/Enter works immediately.
-  const prevSheetRef = useRef(sheet)
-  useEffect(() => {
-    const prev = prevSheetRef.current
-    prevSheetRef.current = sheet
-    if (prev === 'start' && sheet === null && snapshot.status === 'running') {
-      document.getElementById('answer-input')?.focus()
+  // Focus preservation (HPA-1292 fix round 2): the initializer focuses the
+  // answer input as the run starts — while the mandatory Start sheet still
+  // owns the top layer — so the input loses focus and the shell's
+  // confirmed-close return puts it on the board host instead. That return
+  // runs inside the dialog's native `close` dispatch, which browsers queue
+  // as a task AFTER the React commit, so a React effect keyed on the sheet
+  // transition cannot be ordered after it. Listen on the dialog element in
+  // bubble phase instead: it fires after GameSheet's own element listener
+  // (which drives the shell's focus return), and the queueMicrotask defers
+  // the focus until the whole close dispatch has finished — this move is
+  // always last.
+  const phaseRef = useRef(snapshot.status)
+  const sheetRef = useRef(sheet)
+  // Last sheet identity seen open: once the close is committed the dialog's
+  // data-sheet is already gone, so this is what says "the START sheet
+  // closed" (a Help/Records close mid-run must not steal the focus move).
+  const openedSheetRef = useRef(sheet)
+  useInsertionEffect(() => {
+    phaseRef.current = snapshot.status
+    sheetRef.current = sheet
+    if (sheet !== null) {
+      openedSheetRef.current = sheet
     }
-  }, [sheet, snapshot.status])
+  })
+  useEffect(() => {
+    const dialog = document.querySelector('dialog[data-game-sheet]')
+    if (!dialog) {
+      return
+    }
+    const onSheetClose = () => {
+      const closingSheet = sheetRef.current ?? openedSheetRef.current
+      if (closingSheet !== 'start' || phaseRef.current !== 'running') {
+        return
+      }
+      queueMicrotask(() => {
+        document.getElementById('answer-input')?.focus()
+      })
+    }
+    dialog.addEventListener('close', onSheetClose)
+    return () => dialog.removeEventListener('close', onSheetClose)
+  }, [])
   // With no active sheet the dialog stays mounted (open={false}) for close
   // and focus handling, but renders no sheet content and no title.
   let sheetTitle: ReactNode = null

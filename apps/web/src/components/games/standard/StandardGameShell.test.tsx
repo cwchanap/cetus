@@ -330,6 +330,19 @@ describe('StandardGameShell', () => {
     expect(containerQuery).toContain(
       'width: min(100cqw, var(--std-board-max, 560px));'
     )
+    // The non-CQ fallback drops its 288px-floored height cap for the
+    // marker too — otherwise enlarged-text content taller than the floor
+    // stays clipped behind overflow:hidden there. jsdom cannot compute the
+    // cascade, so this pins the rule itself (the DOM-level assertion is
+    // the attribute check above).
+    const fallback = shellCss.match(
+      /@supports\s+not\s*\(width:\s*1cqw\)\s*\{[\s\S]*?\n\}/
+    )
+    expect(fallback).toBeTruthy()
+    expect(fallback?.[0]).toContain('max-height: max(288px')
+    expect(fallback?.[0]).toContain(
+      ".std-board-host[data-board-fit='auto'] {\n    max-height: none;\n  }"
+    )
   })
 
   it('applies the portrait width cap in the container-unit path', () => {
