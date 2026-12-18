@@ -169,6 +169,14 @@
   min-height: 0;
 }
 
+/* R7 (HPA-1292): DOM-card boards taller than the ~260px degenerate board
+   floor (the stage's 288px minimum minus its own 28px padding) opt out of
+   the square aspect — the host height follows the board content, so
+   overflow:hidden can never clip it. */
+.std-board-host[data-board-fit='auto'] {
+  aspect-ratio: auto;
+}
+
 /* V5: a focused board host shows the THEMED ring (accent) instead of the
    browser's bright default outline — keyboard focus keeps a clearly
    visible indicator. */
@@ -229,6 +237,13 @@
       calc((100cqh - var(--std-below, 0px)) * var(--std-board-aspect, 1)),
       var(--std-board-max, 560px)
     );
+  }
+
+  /* Content-fit: with no aspect the cqh term would still cap the width
+     by the remaining height — drop it; the board takes the available
+     inline size (the height is content-driven). */
+  .std-board-host[data-board-fit='auto'] {
+    width: min(100cqw, var(--std-board-max, 560px));
   }
 }
 

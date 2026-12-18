@@ -62,6 +62,11 @@ export interface StandardGameShellProps {
   boardMaxPx?: number
   /** Board width / height; finite positive, default 1 (square). */
   boardAspect?: number
+  /** 'aspect' (default) keeps the square aspect-ratio host. 'auto' lets
+   * the host height follow the board's content — for DOM-card boards
+   * taller than the shell's ~260px degenerate board floor (Ruling R7),
+   * which the square's overflow:hidden would clip. */
+  boardFit?: 'aspect' | 'auto'
   /** Render the desktop hint row after the dock row (routes whose dock is
    * visually attached under the board). */
   hintLast?: boolean
@@ -103,6 +108,7 @@ export function StandardGameShell({
   dockClassName,
   boardMaxPx: boardMaxPxProp,
   boardAspect: boardAspectProp,
+  boardFit = 'aspect',
   hintLast = false,
   children,
 }: StandardGameShellProps): JSX.Element {
@@ -406,6 +412,7 @@ export function StandardGameShell({
           id={boardId}
           tabIndex={-1}
           className="std-board-host"
+          data-board-fit={boardFit === 'auto' ? 'auto' : undefined}
           style={
             {
               '--std-board-max': `${boardMaxPx}px`,

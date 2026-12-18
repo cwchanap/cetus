@@ -305,6 +305,33 @@ describe('StandardGameShell', () => {
     }
   })
 
+  it('lets the board height follow content with boardFit="auto" (R7)', () => {
+    // Default: no content-fit marker — the 7 aspect-ratio games are
+    // untouched.
+    const { rerender } = render(<StandardGameShell {...props()} />)
+    expect(document.getElementById('game-board')).not.toHaveAttribute(
+      'data-board-fit'
+    )
+
+    rerender(<StandardGameShell {...props({ boardFit: 'auto' })} />)
+    expect(document.getElementById('game-board')).toHaveAttribute(
+      'data-board-fit',
+      'auto'
+    )
+    // Both sizing paths honor the marker: the square aspect is dropped
+    // (height follows content), and the CQ width loses its cqh term (no
+    // height-derived cap without an aspect).
+    expect(shellCss).toContain(".std-board-host[data-board-fit='auto'] {")
+    expect(shellCss).toContain('aspect-ratio: auto;')
+    const containerQuery = shellCss.match(
+      /@supports\s*\(width:\s*1cqw\)\s*\{[\s\S]*?\n\}/
+    )?.[0]
+    expect(containerQuery).toContain("[data-board-fit='auto']")
+    expect(containerQuery).toContain(
+      'width: min(100cqw, var(--std-board-max, 560px));'
+    )
+  })
+
   it('applies the portrait width cap in the container-unit path', () => {
     const containerQuery = shellCss.match(
       /@supports\s*\(width:\s*1cqw\)\s*\{[\s\S]*?\n\}/

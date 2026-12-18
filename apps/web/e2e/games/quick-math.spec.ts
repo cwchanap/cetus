@@ -29,14 +29,19 @@ test.describe('Quick Math', () => {
         const problem = page.locator('#question')
         await expect(problem).toContainText(/\d+\s*[+-]\s*\d+/)
 
+        // Focus preservation (HPA-1292 fix): the answer input is focused
+        // as soon as the Start sheet closes — type the answer WITHOUT
+        // clicking the input; the keystrokes must land in it.
+        await expect(answerInput).toBeFocused()
+
         // Compute and submit the correct answer
         const problemText = (await problem.textContent()) ?? ''
         const op = problemText.includes('+') ? '+' : '-'
         const [a, b] = problemText.split(op).map(n => parseInt(n.trim(), 10))
         const answer = op === '+' ? a + b : a - b
 
-        await answerInput.fill(answer.toString())
-        await answerInput.press('Enter')
+        await page.keyboard.type(answer.toString())
+        await page.keyboard.press('Enter')
 
         // Score increments by 20 per correct answer; the HUD counters follow
         await expect(page.locator('#quick-math-score')).toHaveText('20')

@@ -226,6 +226,30 @@ describe('QuickMathScreen', () => {
     })
   })
 
+  it('restores answer-input focus once the Start sheet closes with a run live', async () => {
+    // The real initializer enables and focuses the answer input as the run
+    // starts — while the Start sheet still owns the top layer, so the
+    // focus is lost when it closes and the shell returns focus to the
+    // board host. Mirror the real enable/focus so jsdom can actually
+    // focus the input (a disabled control is not focusable).
+    initQuickMathFrameworkMock.mockImplementation(async () => {
+      stubGame.on('start', () => {
+        const input = document.getElementById(
+          'answer-input'
+        ) as HTMLInputElement | null
+        if (input) {
+          input.disabled = false
+          input.focus()
+        }
+      })
+      return { game: stubGame, renderer: {}, cleanup: cleanupMock }
+    })
+
+    await renderStarted()
+
+    expect(document.activeElement).toBe(document.getElementById('answer-input'))
+  })
+
   it('shows the Start sheet first: three rules, Start disabled until ready', async () => {
     render(<QuickMathScreen signedIn={false} />)
 
