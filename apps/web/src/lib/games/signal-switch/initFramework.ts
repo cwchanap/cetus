@@ -4,7 +4,6 @@ import {
     SignalSwitchRenderer,
 } from './SignalSwitchRenderer'
 import {
-    SIGNAL_SWITCH_SIGNALS,
     createSignalSwitchConfig,
     type SignalSwitchState,
     type SignalSwitchStats,
@@ -15,7 +14,7 @@ import type {
     BaseGameStats,
 } from '@cetus/games/core/types'
 import { handleGameError } from '@cetus/games/core/errors'
-import { isEditableTarget } from '@/lib/keyboard'
+import { isGameKeyBlocked } from '@/lib/keyboard'
 import { forwardBaseGameResults } from '@/lib/games/core/notificationForwarder'
 import { submitScore } from '@/lib/services/scoreService'
 
@@ -85,36 +84,6 @@ export async function initSignalSwitchGameFramework(
         }
     }
 
-    // The bespoke lane-gate controls live in the React-owned sidebar card
-    // (outside the board host), so they are looked up by their frozen id —
-    // same pattern as Evader's controls-slot D-pad (HPA-393).
-    const gateControls = document.getElementById('gate-controls')
-    const laneButtons = gateControls
-        ? Array.from(
-              gateControls.querySelectorAll<HTMLButtonElement>(
-                  '[data-signal-lane]'
-              )
-          )
-        : []
-
-    const syncControls = (state: SignalSwitchState): void => {
-        for (const button of laneButtons) {
-            const laneIndex = Number(button.dataset.signalLane)
-            const signal = state.gateSignals[laneIndex]
-            if (!signal) {
-                continue
-            }
-            const meta = SIGNAL_SWITCH_SIGNALS[signal]
-            button.textContent = `Lane ${laneIndex + 1}: ${meta.glyph} ${meta.label}`
-            button.disabled =
-                !state.isActive || laneIndex >= state.activeLaneCount
-            button.setAttribute(
-                'aria-label',
-                `Lane ${laneIndex + 1} gate, ${meta.label} ${meta.shapeName}`
-            )
-        }
-    }
-
     const announce = (message: string): void => {
         setText('signal-switch-status', message)
     }
@@ -142,9 +111,8 @@ export async function initSignalSwitchGameFramework(
     const enhancedCallbacks: BaseGameCallbacks = {
         onStateChange: (state: BaseGameState) => {
             const signalSwitchState = state as SignalSwitchState
-            // React owns the HUD badges (HPA-393); the callbacks keep the
-            // bespoke gate controls and the polite live announcer in sync.
-            syncControls(signalSwitchState)
+            // React owns the HUD and the dock gate buttons (HPA-1292); the
+            // callbacks keep the polite live announcer in sync.
             trackAnnouncements(signalSwitchState)
         },
         onStart: () => {
@@ -157,9 +125,6 @@ export async function initSignalSwitchGameFramework(
         },
         onEnd: (_finalScore: number, stats: BaseGameStats) => {
             const signalSwitchStats = stats as SignalSwitchStats
-            // end() flips isActive without emitting a final state change, so
-            // re-sync here or active-lane buttons stay enabled after game over.
-            syncControls(game.getState())
             announce(
                 signalSwitchStats.outcome === 'survived'
                     ? 'Shift complete. You survived the full run.'
@@ -174,8 +139,8 @@ export async function initSignalSwitchGameFramework(
     // toasts (HPA-393); replaces the former per-game toast bridge.
     const removeForwarder = forwardBaseGameResults(game)
 
-    // React owns the start/reset/play-again buttons (HPA-393); the bespoke
-    // lane-gate controls stay initializer-wired.
+    // React owns the start/reset buttons and the dock gate buttons
+    // (HPA-1292); the dock calls game.cycleGate directly.
     const canvas = renderer.getApp()?.canvas ?? null
 
     // PixiJSRenderer uses autoDensity: true, which writes inline
@@ -189,14 +154,6 @@ export async function initSignalSwitchGameFramework(
         canvas.style.height = 'auto'
     }
 
-    const gateClickHandler: EventListener = event => {
-        const target = event.target instanceof Element ? event.target : null
-        const button = target?.closest('[data-signal-lane]')
-        if (!button) {
-            return
-        }
-        game.cycleGate(Number((button as HTMLElement).dataset.signalLane))
-    }
     const keyboardHandler: EventListener = event => {
         const keyboardEvent = event as KeyboardEvent
         if (
@@ -204,8 +161,7 @@ export async function initSignalSwitchGameFramework(
             keyboardEvent.ctrlKey ||
             keyboardEvent.metaKey ||
             keyboardEvent.altKey ||
-            isEditableTarget(keyboardEvent.target) ||
-            keyboardEvent.target instanceof HTMLButtonElement
+            isGameKeyBlocked(keyboardEvent)
         ) {
             return
         }
@@ -226,12 +182,10 @@ export async function initSignalSwitchGameFramework(
             'You have a game in progress. Are you sure you want to leave?'
     }
 
-    listen(gateControls, 'click', gateClickHandler)
     listen(document, 'keydown', keyboardHandler)
     listen(window, 'beforeunload', beforeUnloadHandler)
 
     renderer.render(game.getState())
-    syncControls(game.getState())
 
     let frameId: number | null = null
     let lastFrameTime: number | null = null
