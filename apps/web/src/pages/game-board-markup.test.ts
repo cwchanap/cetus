@@ -752,86 +752,104 @@ const rhythmReactorIslandMarkup = readFileSync(
     'utf-8'
 )
 
-describe('Signal Switch island markup', () => {
+describe('Signal Switch standard-shell route and island', () => {
     it('keeps the thin route with the island import and no root script', () => {
         expect(signalSwitchMarkup).toContain(
             "import SignalSwitchScreen from '@/components/islands/games/SignalSwitchScreen'"
         )
         expect(signalSwitchMarkup).toContain('client:load')
+        expect(signalSwitchMarkup).toContain('rewardModal')
+        expect(signalSwitchMarkup).toContain('GameBar')
         expect(signalSwitchMarkup).not.toMatch(/<script[^>]*>/)
+        // No legacy breadcrumb prop and no page-scoped gate-button CSS.
+        expect(signalSwitchMarkup).not.toContain('navigation=')
+        expect(signalSwitchMarkup).not.toContain('gate-button')
     })
 
-    it('keeps stable board, control, and final-stat ids with four lane gates', () => {
-        // Board, HUD badges, bespoke gate controls and final-stat ids moved
-        // into the island (HPA-393) with the class attribute spelled
-        // className in TSX.
-        for (const id of [
-            'signal-switch-container',
-            'signal-switch-canvas',
-            'signal-switch-status',
-            'gate-controls',
-            'signal-switch-integrity',
-            'signal-switch-combo',
-            'signal-switch-safe-passes',
-            'signal-switch-lanes',
-            'signal-switch-speed',
-            'final-outcome',
-            'final-safe-passes',
-            'final-crashes',
-            'final-max-combo',
-            'final-integrity',
-            'start-btn',
-            'reset-btn',
-        ]) {
-            expect(signalSwitchIslandMarkup).toContain(`id="${id}"`)
-        }
+    it('renders the standard shell with the always-visible gate dock and no legacy chrome', () => {
+        const source = signalSwitchIslandMarkup
+        // Migrated island (HPA-1292): shell-rendered board host, HUD ids
+        // and the inline dock; the bespoke gate-controls card and its
+        // page-scoped CSS are gone.
+        expect(source).toContain('StandardGameShell')
+        expect(source).toContain('boardAspect={20 / 9}')
+        expect(source).toContain('boardMaxPx={800}')
+        expect(source).toContain('hintLast')
+        expect(source).not.toContain('std-dock-touch-only')
         // The bespoke lane-gate markers render from the four-entry rule
         // constant; the RTL test counts the rendered buttons, the e2e
         // asserts the runtime selector structure.
-        expect(signalSwitchIslandMarkup).toContain('data-signal-lane={index}')
-        expect(signalSwitchIslandMarkup).not.toContain('id="end-btn"')
+        expect(source).toContain('data-signal-lane={index}')
+        expect(source).not.toContain('id="gate-controls"')
+        expect(source).not.toContain('id="signal-switch-speed"')
+        expect(source).not.toContain('id="signal-switch-lanes"')
+        expect(source).not.toContain('id="signal-switch-safe-passes"')
+        expect(source).not.toContain('id="reset-btn"')
+        // The board host id rides the shell's boardId prop; the board-slot
+        // ids are JSX attributes.
+        expect(source).toContain('boardId="signal-switch-container"')
+        for (const id of ['signal-switch-canvas', 'signal-switch-status']) {
+            expect(source).toContain(`id="${id}"`)
+        }
+        // HUD ids ride the ShellHudItem id prop (`id: '...'` in source).
+        for (const id of [
+            'signal-switch-score',
+            'signal-switch-time',
+            'signal-switch-integrity',
+            'signal-switch-combo',
+        ]) {
+            expect(source).toContain(`'${id}'`)
+        }
+        expect(source).not.toContain('id="end-btn"')
     })
 })
 
-describe('Rhythm Reactor island markup', () => {
+describe('Rhythm Reactor standard-shell route and island', () => {
     it('keeps the thin route with the island import and no root script', () => {
         expect(rhythmReactorMarkup).toContain(
             "import RhythmReactorScreen from '@/components/islands/games/RhythmReactorScreen'"
         )
         expect(rhythmReactorMarkup).toContain('client:load')
+        expect(rhythmReactorMarkup).toContain('rewardModal')
+        expect(rhythmReactorMarkup).toContain('GameBar')
         expect(rhythmReactorMarkup).not.toMatch(/<script[^>]*>/)
+        // No legacy breadcrumb prop and no page-scoped lane-button CSS.
+        expect(rhythmReactorMarkup).not.toContain('navigation=')
+        expect(rhythmReactorMarkup).not.toContain('rhythm-lane-button')
     })
 
-    it('keeps the board, lane controls, HUD, and final-stat ids in the island', () => {
-        // Board, HUD badges, bespoke lane controls and final-stat ids moved
-        // into the island (HPA-393) with the class attribute spelled
-        // className in TSX.
+    it('renders the standard shell with the always-visible lane dock and no legacy chrome', () => {
         const source = rhythmReactorIslandMarkup
-        expect(source).toContain('id="rhythm-reactor-controls"')
-        // The bespoke lane markers render from the four-entry lane list;
-        // the RTL test counts the rendered buttons, the e2e asserts the
-        // runtime selector structure (Signal Switch precedent).
+        // Migrated island (HPA-1292): shell-rendered board host, HUD ids
+        // and the inline dock; the bespoke lane-controls card and its
+        // page-scoped CSS are gone.
+        expect(source).toContain('StandardGameShell')
+        expect(source).toContain('boardAspect={40 / 21}')
+        expect(source).toContain('boardMaxPx={800}')
+        expect(source).toContain('hintLast')
+        expect(source).not.toContain('std-dock-touch-only')
+        // The lane markers render from the four-entry key list; the RTL
+        // test counts the rendered buttons, the e2e asserts the runtime
+        // selector structure (Signal Switch precedent).
         expect(source).toContain('data-rhythm-lane={index}')
-        for (const id of [
-            'rhythm-reactor-container',
-            'rhythm-reactor-canvas',
-            'rhythm-reactor-status',
-            'rhythm-reactor-combo',
-            'rhythm-reactor-hits',
-            'rhythm-reactor-judgment',
-            'rhythm-reactor-stability',
-            'final-hits',
-            'final-misses',
-            'final-stray-presses',
-            'final-perfect',
-            'final-good',
-            'final-max-combo',
-            'final-accuracy',
-            'final-stability',
-            'start-btn',
-            'reset-btn',
-        ]) {
+        expect(source).not.toContain('id="rhythm-reactor-controls"')
+        expect(source).not.toContain('id="rhythm-reactor-hits"')
+        expect(source).not.toContain('id="rhythm-reactor-judgment"')
+        expect(source).not.toContain('id="reset-btn"')
+        // The board host id rides the shell's boardId prop; the board-slot
+        // ids are JSX attributes.
+        expect(source).toContain('boardId="rhythm-reactor-container"')
+        for (const id of ['rhythm-reactor-canvas', 'rhythm-reactor-status']) {
             expect(source).toContain(`id="${id}"`)
+        }
+        // HUD ids ride the ShellHudItem id prop (`id: '...'` in source).
+        for (const id of [
+            'rhythm-reactor-score',
+            'rhythm-reactor-time',
+            'rhythm-reactor-combo',
+            'rhythm-reactor-stability',
+        ]) {
+            expect(source).toContain(`'${id}'`)
         }
         expect(source).not.toContain('id="end-btn"')
     })

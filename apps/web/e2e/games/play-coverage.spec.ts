@@ -228,9 +228,7 @@ type RhythmPerfectResult = {
         lastJudgment: 'perfect' | 'good' | 'miss' | null
     }
     hud: {
-        hits: string
         combo: string
-        judgment: string
         stability: string
         score: string
     }
@@ -331,11 +329,9 @@ async function performPerfectRhythmInput(
                 lastJudgment: result.lastJudgment,
             },
             hud: {
-                hits: text('rhythm-reactor-hits'),
                 combo: text('rhythm-reactor-combo'),
-                judgment: text('rhythm-reactor-judgment'),
                 stability: text('rhythm-reactor-stability'),
-                score: text('score'),
+                score: text('rhythm-reactor-score'),
             },
         }
     }, kind)
@@ -2788,9 +2784,6 @@ test.describe('Signal Switch', () => {
         })
 
         const totalLanes = SIGNAL_SWITCH_RULES.laneUnlockSeconds.length
-        const startingLanes = SIGNAL_SWITCH_RULES.laneUnlockSeconds.filter(
-            unlockAt => unlockAt <= 0
-        ).length
 
         await page.goto('/signal-switch')
         await expectVisibleGameSurface(page, '#signal-switch-canvas canvas')
@@ -2799,52 +2792,76 @@ test.describe('Signal Switch', () => {
         await expect(page.locator('#signal-switch-integrity')).toHaveText(
             String(SIGNAL_SWITCH_RULES.startingIntegrity)
         )
-        await expect(page.locator('#signal-switch-lanes')).toHaveText(
-            `${startingLanes} / ${totalLanes}`
+        await expect(page.locator('#signal-switch-time')).toHaveText(
+            `${SIGNAL_SWITCH_RULES.duration}s`
         )
 
+        // Standard shell (HPA-1292): the Start sheet gates the run.
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
+        )
+        await expect(startSheet).toBeVisible()
+        const start = startSheet.getByRole('button', { name: 'Start' })
+        await expect(start).toBeEnabled({ timeout: 15000 })
+        await start.click()
+        await expect(page.locator('dialog[data-game-sheet]')).not.toBeVisible()
+
         // Teaching action: lane 1 opens Cyan, first drone arrives Magenta.
-        await startGameWhenReady(page)
-        await page.locator('[data-signal-lane="0"]').click()
+        // Locked lanes stay disabled until their unlock.
+        const gates = page.locator('.std-dock [data-signal-lane]')
+        await expect(gates).toHaveCount(totalLanes)
+        await expect(gates.nth(0)).toBeEnabled()
+        await expect(gates.nth(totalLanes - 1)).toBeDisabled()
+        await gates.nth(0).click()
         await advanceSignalSwitchRun(page, 'safe-pass')
 
-        await expect(page.locator('#signal-switch-safe-passes')).toHaveText('1')
         await expect(page.locator('#signal-switch-combo')).toHaveText('1')
-        await expect(page.locator('#score')).toHaveText(
+        await expect(page.locator('#signal-switch-score')).toHaveText(
             String(SIGNAL_SWITCH_BASE_PASS_POINTS)
         )
         await expect(page.locator('#signal-switch-integrity')).toHaveText(
             String(SIGNAL_SWITCH_RULES.startingIntegrity)
         )
 
-        // Reset then Start; leaving every gate Cyan makes all generated
-        // drones mismatch (spawn excludes the lane's current signal), so the
-        // third crossing ends the run deterministically.
-        await page.locator('#reset-btn').click()
-        await startGameWhenReady(page)
-
+        // Leaving every further drone mismatched (spawn excludes the
+        // lane's current signal, and the untouched gates stay Cyan) ends
+        // the run deterministically at the third crossing.
         const failed = await advanceSignalSwitchRun(page, 'game-over')
         expect(failed.integrity).toBe(0)
 
-        await expect(page.locator('#game-over-overlay')).not.toHaveClass(
-            /hidden/
+        const results = page.locator(
+            'dialog[data-game-sheet][data-sheet="results"]'
         )
-        await expect(page.locator('#game-over-title')).toHaveText('SIGNAL LOST')
-        await expect(page.locator('#final-outcome')).toHaveText(
-            'Systems failed'
-        )
-        await expect(page.locator('#final-integrity')).toHaveText('0')
+        await expect(results).toBeVisible()
+        await expect(
+            results.getByRole('heading', { name: 'SIGNAL LOST' })
+        ).toBeVisible()
+        const statLabels = await results
+            .locator('.std-rows dt')
+            .allTextContents()
+        expect(statLabels).toEqual([
+            'Safe passes',
+            'Best combo',
+            'Lanes opened',
+        ])
+        const statValues = await results
+            .locator('.std-rows dd')
+            .allTextContents()
+        expect(statValues[0]).toBe('1')
+        expect(statValues[1]).toBe('1')
 
-        // Play Again starts a clean run immediately.
-        await page.locator('#play-again-btn').click()
-        await expect(page.locator('#game-over-overlay')).toHaveClass(/hidden/)
+        // Play Again returns to the Start sheet; the next run starts clean.
+        await results.getByRole('button', { name: 'Play again' }).click()
+        await expect(
+            page.locator('dialog[data-game-sheet][data-sheet="start"]')
+        ).toBeVisible()
+        await start.click()
+        await expect(page.locator('dialog[data-game-sheet]')).not.toBeVisible()
         await expect(page.locator('#signal-switch-integrity')).toHaveText(
             String(SIGNAL_SWITCH_RULES.startingIntegrity)
         )
-        await expect(page.locator('#signal-switch-safe-passes')).toHaveText('0')
-        await expect(page.locator('[data-signal-lane="0"]')).toContainText(
-            'Cyan'
-        )
+        await expect(page.locator('#signal-switch-combo')).toHaveText('0')
+        await expect(page.locator('#signal-switch-score')).toHaveText('0')
     })
 
     test('renders four reachable gates at 375×812 without horizontal overflow', async ({
@@ -2854,7 +2871,7 @@ test.describe('Signal Switch', () => {
         await page.goto('/signal-switch')
 
         const totalLanes = SIGNAL_SWITCH_RULES.laneUnlockSeconds.length
-        const gates = page.locator('#gate-controls [data-signal-lane]')
+        const gates = page.locator('.std-dock [data-signal-lane]')
         await expect(gates).toHaveCount(totalLanes)
         for (let index = 0; index < totalLanes; index += 1) {
             await expect(gates.nth(index)).toBeVisible()
@@ -2897,33 +2914,39 @@ test.describe('Rhythm Reactor', () => {
         await page.goto('/rhythm-reactor')
         await expectVisibleGameSurface(page, '#rhythm-reactor-canvas canvas')
 
-        const laneButtons = page.locator(
-            '#rhythm-reactor-controls [data-rhythm-lane]'
-        )
+        // Standard shell (HPA-1292): the lane dock is always visible.
+        const laneButtons = page.locator('.std-dock [data-rhythm-lane]')
         await expect(laneButtons).toHaveCount(4)
         for (let index = 0; index < 4; index += 1) {
             await expect(laneButtons.nth(index)).toBeVisible()
         }
 
         const rhythmStatIds = [
+            '#rhythm-reactor-score',
+            '#rhythm-reactor-time',
             '#rhythm-reactor-combo',
-            '#rhythm-reactor-hits',
-            '#rhythm-reactor-judgment',
             '#rhythm-reactor-stability',
         ] as const
         for (const statId of rhythmStatIds) {
             await expect(page.locator(statId)).toBeVisible()
         }
 
-        await expect(page.locator('#time-remaining')).toHaveText('60')
-        await expect(page.locator('#rhythm-reactor-hits')).toHaveText('0')
+        await expect(page.locator('#rhythm-reactor-time')).toHaveText('60s')
+        await expect(page.locator('#rhythm-reactor-score')).toHaveText('0')
         await expect(page.locator('#rhythm-reactor-combo')).toHaveText('0')
-        await expect(page.locator('#rhythm-reactor-judgment')).toHaveText(
-            'READY'
-        )
         await expect(page.locator('#rhythm-reactor-stability')).toHaveText('60')
 
-        await startGameWhenReady(page)
+        // Standard shell (HPA-1292): the Start sheet gates the run; the
+        // debug-handle input below re-starts a live run itself, so the
+        // dock buttons must already be enabled when it runs.
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
+        )
+        await expect(startSheet).toBeVisible()
+        const start = startSheet.getByRole('button', { name: 'Start' })
+        await expect(start).toBeEnabled({ timeout: 15000 })
+        await start.click()
+        await expect(page.locator('dialog[data-game-sheet]')).not.toBeVisible()
         for (let index = 0; index < 4; index += 1) {
             await expect(laneButtons.nth(index)).toBeEnabled()
         }
@@ -2941,23 +2964,11 @@ test.describe('Rhythm Reactor', () => {
                 lastJudgment: 'perfect',
             },
             hud: {
-                hits: '1',
                 combo: '1',
-                judgment: 'PERFECT',
                 stability: '64',
                 score: '100',
             },
         })
-
-        await page.locator('#reset-btn').click()
-        await expect(page.locator('#time-remaining')).toHaveText('60')
-        await expect(page.locator('#rhythm-reactor-hits')).toHaveText('0')
-        await expect(page.locator('#rhythm-reactor-combo')).toHaveText('0')
-        await expect(page.locator('#rhythm-reactor-judgment')).toHaveText(
-            'READY'
-        )
-        await expect(page.locator('#rhythm-reactor-stability')).toHaveText('60')
-        await expect(page.locator('#start-btn')).toBeVisible()
 
         const keyboardResult = await performPerfectRhythmInput(page, 'keyboard')
         expect(keyboardResult).toEqual({
@@ -2972,9 +2983,7 @@ test.describe('Rhythm Reactor', () => {
                 lastJudgment: 'perfect',
             },
             hud: {
-                hits: '1',
                 combo: '1',
-                judgment: 'PERFECT',
                 stability: '64',
                 score: '100',
             },
@@ -2996,13 +3005,31 @@ test.describe('Rhythm Reactor', () => {
             await game.end()
         })
 
-        await expect(page.locator('#game-over-overlay')).toBeVisible()
-        await expect(page.locator('#final-hits')).toHaveText('1')
-        await expect(page.locator('#final-stray-presses')).toHaveText('0')
+        const results = page.locator(
+            'dialog[data-game-sheet][data-sheet="results"]'
+        )
+        await expect(results).toBeVisible()
+        await expect(
+            results.getByRole('heading', { name: 'RHYTHM RUN COMPLETE' })
+        ).toBeVisible()
+        const statLabels = await results
+            .locator('.std-rows dt')
+            .allTextContents()
+        expect(statLabels).toEqual(['Hits', 'Best combo', 'Accuracy'])
+        const statValues = await results
+            .locator('.std-rows dd')
+            .allTextContents()
+        expect(statValues[0]).toBe('1')
+        expect(statValues[1]).toBe('1')
+        expect(statValues[2]).toBe('100.0%')
 
-        await page.locator('#play-again-btn').click()
-        await expect(page.locator('#game-over-overlay')).toHaveClass(/hidden/)
-        await expect(page.locator('#start-btn')).toHaveCSS('display', 'none')
+        // Play Again returns to the Start sheet; the next run starts clean.
+        await results.getByRole('button', { name: 'Play again' }).click()
+        await expect(
+            page.locator('dialog[data-game-sheet][data-sheet="start"]')
+        ).toBeVisible()
+        await start.click()
+        await expect(page.locator('dialog[data-game-sheet]')).not.toBeVisible()
         await expect
             .poll(() =>
                 page.evaluate(() => {
@@ -3025,11 +3052,9 @@ test.describe('Rhythm Reactor', () => {
         await page.setViewportSize({ width: 375, height: 812 })
         await page.goto('/rhythm-reactor')
 
-        const laneButtons = page.locator(
-            '#rhythm-reactor-controls [data-rhythm-lane]'
-        )
+        const laneButtons = page.locator('.std-dock [data-rhythm-lane]')
         await expect(laneButtons).toHaveCount(4)
-        await page.locator('#rhythm-reactor-controls').scrollIntoViewIfNeeded()
+        await page.locator('.std-dock').scrollIntoViewIfNeeded()
         for (let index = 0; index < 4; index += 1) {
             const lane = laneButtons.nth(index)
             await expect(lane).toBeVisible()
@@ -3042,9 +3067,9 @@ test.describe('Rhythm Reactor', () => {
         }
 
         const rhythmStatIds = [
+            '#rhythm-reactor-score',
+            '#rhythm-reactor-time',
             '#rhythm-reactor-combo',
-            '#rhythm-reactor-hits',
-            '#rhythm-reactor-judgment',
             '#rhythm-reactor-stability',
         ] as const
         for (const statId of rhythmStatIds) {
