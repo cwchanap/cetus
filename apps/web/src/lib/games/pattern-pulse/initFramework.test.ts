@@ -156,7 +156,7 @@ describe('initPatternPulseGameFramework', () => {
         expect(handle?.game.getState().inputIndex).toBe(0)
     })
 
-    it('open-dialog keydowns never reach pad input, focused pads pass through (isGameKeyBlocked)', async () => {
+    it('open-dialog keydowns never reach pad input; focused pads route keys 1-4 through the real handler (isGameKeyBlocked)', async () => {
         const mounted = await initPatternPulseGameFramework(getContainer())
         handle = mounted
         if (!mounted) {
@@ -168,34 +168,48 @@ describe('initPatternPulseGameFramework', () => {
         const pressPad = vi.spyOn(game, 'pressPad')
 
         // An open sheet dialog (Help/Records/Results/reward) owns the
-        // keyboard: the blocked keydown must not answer the sequence — not
+        // keyboard: blocked keydowns must not answer the sequence — not
         // from the document, and not even from a focused passthrough pad.
         const dialog = document.createElement('dialog')
         dialog.setAttribute('open', '')
         const plain = document.createElement('button')
         document.body.append(dialog, plain)
-        padButton(0).focus()
+        for (let pad = 0; pad < 4; pad++) {
+            padButton(pad as PatternPad).focus()
+            padButton(pad as PatternPad).dispatchEvent(
+                new KeyboardEvent('keydown', {
+                    key: String(pad + 1),
+                    bubbles: true,
+                })
+            )
+        }
         document.dispatchEvent(
-            new KeyboardEvent('keydown', { key: '1', bubbles: true })
-        )
-        padButton(0).dispatchEvent(
             new KeyboardEvent('keydown', { key: '1', bubbles: true })
         )
         expect(pressPad).not.toHaveBeenCalled()
 
-        // ...and with the dialog closed the focused pad (a clicked/Tabbed
-        // board button carrying data-game-key-passthrough) lets key 1
-        // through to the game, while a plain button still blocks.
+        // ...and with the dialog closed each focused pad (a clicked/Tabbed
+        // board button carrying data-game-key-passthrough) routes its own
+        // numeric key 1–4 from the REAL pad target through the real
+        // document handler to the correct pad, while a plain button still
+        // blocks.
         dialog.remove()
-        padButton(0).dispatchEvent(
-            new KeyboardEvent('keydown', { key: '1', bubbles: true })
-        )
-        expect(pressPad).toHaveBeenCalledTimes(1)
-        expect(pressPad).toHaveBeenCalledWith(0)
+        for (let pad = 0; pad < 4; pad++) {
+            const button = padButton(pad as PatternPad)
+            button.focus()
+            button.dispatchEvent(
+                new KeyboardEvent('keydown', {
+                    key: String(pad + 1),
+                    bubbles: true,
+                })
+            )
+            expect(pressPad).toHaveBeenCalledTimes(pad + 1)
+            expect(pressPad).toHaveBeenLastCalledWith(pad)
+        }
         plain.dispatchEvent(
             new KeyboardEvent('keydown', { key: '1', bubbles: true })
         )
-        expect(pressPad).toHaveBeenCalledTimes(1)
+        expect(pressPad).toHaveBeenCalledTimes(4)
     })
 
     it('routes renderer pad clicks to the game', async () => {

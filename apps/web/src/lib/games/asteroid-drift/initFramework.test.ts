@@ -430,8 +430,13 @@ describe('initAsteroidDriftGameFramework', () => {
         })
 
         it('blocks movement keydown while a dialog is open but still releases on keyup (isGameKeyBlocked)', async () => {
-            handle = await initAsteroidDriftGameFramework(getContainer())
-            handle!.game.start()
+            const mounted = await initAsteroidDriftGameFramework(getContainer())
+            handle = mounted
+            if (!mounted) {
+                throw new Error('framework init returned undefined')
+            }
+            const game = mounted.game
+            game.start()
 
             // Baseline: a movement keydown outside any dialog presses.
             document.dispatchEvent(
@@ -440,7 +445,7 @@ describe('initAsteroidDriftGameFramework', () => {
                     bubbles: true,
                 })
             )
-            expect(handle!.game.pressedDirections.has('up')).toBe(true)
+            expect(game.pressedDirections.has('up')).toBe(true)
 
             // An open sheet dialog (Help/Records/Results/reward) owns the
             // keyboard: the blocked keydown must not add a thrust hold...
@@ -453,7 +458,7 @@ describe('initAsteroidDriftGameFramework', () => {
                     bubbles: true,
                 })
             )
-            expect(handle!.game.pressedDirections.has('left')).toBe(false)
+            expect(game.pressedDirections.has('left')).toBe(false)
 
             // ...while the unguarded keyup still releases the held key so
             // inputs cannot stick under the modal.
@@ -463,14 +468,19 @@ describe('initAsteroidDriftGameFramework', () => {
                     bubbles: true,
                 })
             )
-            expect(handle!.game.pressedDirections.has('up')).toBe(false)
+            expect(game.pressedDirections.has('up')).toBe(false)
 
             dialog.remove()
         })
 
         it('window blur releases held keyboard and touch directions', async () => {
-            handle = await initAsteroidDriftGameFramework(getContainer())
-            handle!.game.start()
+            const mounted = await initAsteroidDriftGameFramework(getContainer())
+            handle = mounted
+            if (!mounted) {
+                throw new Error('framework init returned undefined')
+            }
+            const game = mounted.game
+            game.start()
 
             // Hold a keyboard direction and a touch direction (the touch
             // hold is what the React dock's press produces). A keyup is
@@ -482,14 +492,12 @@ describe('initAsteroidDriftGameFramework', () => {
                     bubbles: true,
                 })
             )
-            handle!.game.pressDirection('left', 'touch')
-            expect(handle!.game.pressedDirections).toEqual(
-                new Set(['up', 'left'])
-            )
+            game.pressDirection('left', 'touch')
+            expect(game.pressedDirections).toEqual(new Set(['up', 'left']))
 
             window.dispatchEvent(new Event('blur'))
 
-            expect(handle!.game.pressedDirections).toEqual(new Set())
+            expect(game.pressedDirections).toEqual(new Set())
         })
     })
 
