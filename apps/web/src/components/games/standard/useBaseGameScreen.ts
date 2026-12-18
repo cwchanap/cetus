@@ -158,11 +158,16 @@ export function useBaseGameScreen<TInit extends BaseGameScreenInit, TProjected>(
                     return
                 }
                 init = result
-                initRef.current = result
                 createdSession = createBaseGameSession(
                     result.game,
                     createProjector()
                 )
+                // Publish the usable game only after the session exists: a
+                // projector or session failure must leave `game` null so the
+                // Start gate stays closed (a non-null game with no session
+                // could only dismiss the Start sheet as a no-op). The local
+                // `init` above still tears the mounted renderer down.
+                initRef.current = result
                 // E2E accessor (documented on the game's InitResult): the session
                 // adapter owns the finished result, so the read-only getter is
                 // attached here, from the session this hook created. Detached
@@ -277,10 +282,19 @@ export function useBaseGameScreen<TInit extends BaseGameScreenInit, TProjected>(
         send({ type: 'playAgain' })
     }
     // The pre-shell End Game action, preserved: it ends the run through the
-    // game so Results arrives via the real finished transition. Only
-    // initializers with a pre-shell end provide `endGame`.
+    // game so Results arrives via the real finished transition. Initializers
+    // with a pre-shell end provide `endGame`; the others (e.g. Quick Math
+    // exposes only `game` + `cleanup`) fall back to the BaseGame's own end.
     const handleEndGame = () => {
-        void initRef.current?.endGame?.()
+        const init = initRef.current
+        if (!init) {
+            return
+        }
+        if (init.endGame) {
+            void init.endGame()
+        } else {
+            void init.game.end()
+        }
     }
     const retryInit = () => {
         setInitError(false)

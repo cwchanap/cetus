@@ -124,7 +124,9 @@ interface HookInit {
   cleanup: () => void
   restart: () => void
   getState: () => BaseGameState
-  endGame: () => Promise<void>
+  // Optional like BaseGameScreenInit: the End Game fallback test omits it
+  // (Quick Math's initializer shape).
+  endGame?: () => Promise<void>
 }
 
 interface HookProjected {
@@ -151,7 +153,13 @@ const HOOK_IDLE: GameSessionSnapshot<HookProjected> = {
   result: null,
 }
 
+// Failure injection for the session-creation-gating test (null otherwise).
+let projectorFailure: Error | null = null
+
 function createHookProjector() {
+  if (projectorFailure) {
+    throw projectorFailure
+  }
   let cached: HookProjected = HOOK_IDLE.projected
   return (state: BaseGameState): HookProjected => {
     const snake = (state as { snake?: unknown[] }).snake ?? []
@@ -400,6 +408,7 @@ describe('useBaseGameScreen', () => {
     recordsClient.getBestScore.mockReset()
     recordsClient.getLeaderboard.mockReset()
     captureBestBaselineMock.mockReset()
+    projectorFailure = null
     restoreDialogStubs = installDialogStubs()
     submitScoreMock = vi.fn(async () => ({ success: true }))
     stubGame = new StubGame(GameID.SNAKE, {
@@ -472,6 +481,33 @@ describe('useBaseGameScreen', () => {
     })
     expect(initGameMock).toHaveBeenCalledTimes(2)
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  // Regression (HPA-1292 review): the game used to be published before
+  // session creation, so a projector/session failure left Start enabled
+  // with no session behind it — Start could only dismiss the sheet as a
+  // no-op. The game publishes only once the session exists.
+  it('keeps Start disabled when session creation throws; Retry recovers', async () => {
+    projectorFailure = new Error('projector failed')
+    render(<HookScreen />)
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toBeInTheDocument()
+    })
+    expect(screen.getByRole('button', { name: 'Start' })).toBeDisabled()
+    // The failed attempt published neither the game nor the debug handle.
+    expect((window as WindowWithHookGame).hookGame).toBeUndefined()
+
+    projectorFailure = null
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    expect(initGameMock).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect((window as WindowWithHookGame).hookGame).toBeDefined()
+    // Retrying tore down the failed attempt's mounted initializer too.
+    expect(cleanupMock).toHaveBeenCalledTimes(1)
   })
 
   // The debug handle's read-only session accessor (re-review round 4):
@@ -748,6 +784,42 @@ describe('useBaseGameScreen', () => {
     expect(document.querySelector('#final-score')?.textContent).toBe('5')
   })
 
+  // Regression (HPA-1292 review): initializers without a pre-shell end
+  // (Quick Math exposes only `game` + `cleanup`) must not make the shared
+  // End Game a silent no-op — fall back to the BaseGame's own end.
+  it('End Game falls back to game.end() when the initializer has no endGame', async () => {
+    initGameMock.mockImplementation(
+      async (container: HTMLElement): Promise<HookInit | undefined> => {
+        void container
+        return {
+          game: stubGame,
+          renderer: {} as Record<string, never>,
+          cleanup: cleanupMock,
+          restart: () => stubGame.reset(),
+          getState: () => stubGame.getState(),
+        }
+      }
+    )
+    await renderReady()
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    stubGame.addScore(5, 'test')
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(true)
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'End Game' }))
+
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    expect(stubGame.getState().isGameOver).toBe(true)
+    expect(document.querySelector('#final-score')?.textContent).toBe('5')
+  })
+
   it('Play again returns to the Start sheet with the game idle', async () => {
     await renderReady()
     fireEvent.click(screen.getByRole('button', { name: 'Start' }))
@@ -785,9 +857,12 @@ describe('useBaseGameScreen', () => {
 
     expect(cleanupMock).toHaveBeenCalledTimes(1)
     expect((window as WindowWithHookGame).hookGame).toBeUndefined()
-    // Session adapter events and any initializer listeners are gone.
+    // Session adapter events and any initializer listeners are gone —
+    // including the adapter's score-update subscription (restored coverage
+    // from the pre-extraction Snake suite).
     expect(stubGame.listenerCount('start')).toBe(0)
     expect(stubGame.listenerCount('end')).toBe(0)
     expect(stubGame.listenerCount('state-change')).toBe(0)
+    expect(stubGame.listenerCount('score-update')).toBe(0)
   })
 })
