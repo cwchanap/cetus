@@ -154,6 +154,41 @@ describe('initPatternPulseGameFramework', () => {
         expect(handle?.game.getState().inputIndex).toBe(0)
     })
 
+    it('open-dialog and button-target keydowns never reach pad input (isGameKeyBlocked)', async () => {
+        const mounted = await initPatternPulseGameFramework(getContainer())
+        handle = mounted
+        if (!mounted) {
+            throw new Error('framework init returned undefined')
+        }
+        const game = mounted.game
+        game.start()
+        advanceToInput(mounted)
+        const pressPad = vi.spyOn(game, 'pressPad')
+
+        // An open sheet dialog (Help/Records/Results/reward) owns the
+        // keyboard: the blocked keydown must not answer the sequence...
+        const dialog = document.createElement('dialog')
+        dialog.setAttribute('open', '')
+        const button = document.createElement('button')
+        document.body.append(dialog, button)
+        document.dispatchEvent(
+            new KeyboardEvent('keydown', { key: '1', bubbles: true })
+        )
+        button.dispatchEvent(
+            new KeyboardEvent('keydown', { key: '1', bubbles: true })
+        )
+        expect(pressPad).not.toHaveBeenCalled()
+
+        // ...and with the dialog closed the same key answers again
+        // (unchanged no-dialog behavior).
+        dialog.remove()
+        document.dispatchEvent(
+            new KeyboardEvent('keydown', { key: '1', bubbles: true })
+        )
+        expect(pressPad).toHaveBeenCalledTimes(1)
+        expect(pressPad).toHaveBeenCalledWith(0)
+    })
+
     it('routes renderer pad clicks to the game', async () => {
         handle = await initPatternPulseGameFramework(getContainer())
         await startRun(handle!)

@@ -588,20 +588,37 @@ describe('Satellite Sync island markup', () => {
 })
 
 describe('Pattern Pulse island markup', () => {
-    it('keeps the static pad board in the island and the route thin', () => {
+    it('keeps the shell route thin and the static pad board in the island', () => {
         expect(patternPulseRouteMarkup).toContain(
             "import PatternPulseScreen from '@/components/islands/games/PatternPulseScreen'"
         )
         expect(patternPulseRouteMarkup).toContain('client:load')
+        expect(patternPulseRouteMarkup).toContain('GameBar')
+        expect(patternPulseRouteMarkup).toContain('rewardModal')
+        expect(patternPulseRouteMarkup).toContain('signedIn={Boolean(user)}')
         expect(patternPulseRouteMarkup).not.toMatch(/<script[^>]*>/)
+        expect(patternPulseRouteMarkup).not.toContain('navigation={[')
+        // The board styles the DOM pads need stay on the route (global —
+        // island-rendered elements never match Astro-scoped styles).
+        expect(patternPulseRouteMarkup).toContain('.pattern-pulse-pad')
+    })
+
+    it('renders the standard shell square board with the 2×2 pads and status line, no legacy chrome', () => {
+        expect(patternPulseIslandMarkup).toContain('StandardGameShell')
         expect(patternPulseIslandMarkup).toContain(
-            'id="pattern-pulse-container"'
+            'boardId="pattern-pulse-container"'
         )
+        expect(patternPulseIslandMarkup).toContain('boardAspect={1}')
+        expect(patternPulseIslandMarkup).toContain('boardMaxPx={520}')
         expect(patternPulseIslandMarkup).toContain('id="pattern-pulse-board"')
         expect(
             patternPulseIslandMarkup.match(/data-pattern-pad="[0-3]"/g)
         ).toHaveLength(4)
         expect(patternPulseIslandMarkup).toContain('id="pattern-status"')
+        // Legacy overlay chrome is gone; the pads are the board, not a
+        // dock.
+        expect(patternPulseIslandMarkup).not.toContain('game-over-overlay')
+        expect(patternPulseIslandMarkup).not.toContain('std-dock')
     })
 })
 

@@ -1,34 +1,36 @@
-import { useEffect, useRef, useState } from 'react'
-import {
-  createBaseGameSession,
-  useGameSession,
-  type GameSession,
-  type GameSessionSnapshot,
-} from '@cetus/app-core'
-import { Badge, Card } from '@cetus/ui'
+import type { ReactNode } from 'react'
+import type { GameSessionSnapshot } from '@cetus/app-core'
+import { GameID } from '@cetus/shared/games'
 import type { BaseGameState } from '@cetus/games'
 import type {
   PatternPulseState,
   PatternPulseStats,
 } from '@cetus/games/pattern-pulse/types'
-import { GameScreen } from '@/components/games/GameScreen'
-import type { PatternPulseInitResult } from '@/lib/games/pattern-pulse/initFramework'
+import { GameSheet } from '@/components/games/standard/GameSheet'
+import {
+  HELP_SHEET_DEFAULT_TITLE,
+  HelpSheet,
+  RecordLine,
+  RecordsSheet,
+  ResultsSheet,
+  SaveStatusLine,
+  StartEyebrow,
+  StartSheet,
+  type HelpSection,
+} from '@/components/games/standard/GameSheets'
+import { ShellTools } from '@/components/games/standard/ShellTools'
+import { StandardGameShell } from '@/components/games/standard/StandardGameShell'
+import { useBaseGameScreen } from '@/components/games/standard/useBaseGameScreen'
 
 interface PatternPulseProjected {
   status: string
   sequenceLength: number
-  completedRounds: number
-  streak: number
   mistakes: number
-}
-
-type WindowWithPatternPulseGame = Window & {
-  patternPulseGame?: PatternPulseInitResult
 }
 
 const INITIAL_TIME = 60
 
-/** Idle status text — same mapping the initializer's syncHud used. */
+/** Idle/phase status text — same mapping the legacy HUD used. */
 function statusText(state: PatternPulseState): string {
   if (state.outcome === 'timeout') {
     return 'TIME'
@@ -63,8 +65,6 @@ const IDLE_PATTERN_PULSE_SNAPSHOT: GameSessionSnapshot<PatternPulseProjected> =
     projected: {
       status: 'READY',
       sequenceLength: 3,
-      completedRounds: 0,
-      streak: 0,
       mistakes: 0,
     },
     result: null,
@@ -79,146 +79,276 @@ function createPatternPulseProjector() {
   let cached: PatternPulseProjected = IDLE_PATTERN_PULSE_SNAPSHOT.projected
   return (state: BaseGameState): PatternPulseProjected => {
     const patternPulseState = state as PatternPulseState
-    const next = {
-      status: statusText(patternPulseState),
-      sequenceLength: patternPulseState.sequence.length,
-      completedRounds: patternPulseState.completedRounds,
-      streak: patternPulseState.streak,
-      mistakes: patternPulseState.mistakes,
-    }
+    const status = statusText(patternPulseState)
+    const sequenceLength = patternPulseState.sequence.length
+    const mistakes = patternPulseState.mistakes
     if (
-      cached.status !== next.status ||
-      cached.sequenceLength !== next.sequenceLength ||
-      cached.completedRounds !== next.completedRounds ||
-      cached.streak !== next.streak ||
-      cached.mistakes !== next.mistakes
+      cached.status !== status ||
+      cached.sequenceLength !== sequenceLength ||
+      cached.mistakes !== mistakes
     ) {
-      cached = next
+      cached = { status, sequenceLength, mistakes }
     }
     return cached
   }
 }
 
-function getOutcomeLabel(outcome: PatternPulseStats['outcome']): string {
-  switch (outcome) {
-    case 'timeout':
-      return 'Timeout'
-    case 'mistakes':
-      return 'Mistake Limit'
-    default:
-      return 'Game Over'
-  }
-}
+const PATTERN_PULSE_RULES_LIST = [
+  'Watch the pads light up, then repeat the sequence',
+  'Click the pads or press keys 1–4 to answer',
+  'Three mistakes or running out of time ends the run',
+]
 
-function getOutcomeTitle(outcome: PatternPulseStats['outcome']): string {
-  switch (outcome) {
-    case 'timeout':
-      return 'TIME UP!'
-    case 'mistakes':
-      return 'SIGNAL LOST!'
-    default:
-      return 'GAME OVER!'
-  }
-}
+// Help content lifted from the legacy sidebar cards (Rules / Scoring /
+// Controls). The game is nonpausable, so the Help/Records sheets warn
+// that time keeps running while a run is live.
+const PATTERN_PULSE_HELP_SECTIONS: HelpSection[] = [
+  {
+    title: 'Rules',
+    content: (
+      <ul className="std-rules">
+        <li>
+          <span className="std-rule-no">01</span>
+          <span>Watch the pads light up, then repeat the sequence.</span>
+        </li>
+        <li>
+          <span className="std-rule-no">02</span>
+          <span>Click the pads or press keys 1–4 to answer.</span>
+        </li>
+        <li>
+          <span className="std-rule-no">03</span>
+          <span>Each completed round adds one pad to the sequence.</span>
+        </li>
+        <li>
+          <span className="std-rule-no">04</span>
+          <span>Three mistakes or running out of time ends the run.</span>
+        </li>
+      </ul>
+    ),
+  },
+  {
+    title: 'Scoring',
+    content: (
+      <p>
+        Each completed pad is worth 100 points. Answer quickly for a speed bonus
+        of up to 200 points. Consecutive rounds add a +50 streak bonus each.
+      </p>
+    ),
+  },
+  {
+    title: 'Controls',
+    content: <p>Click the pads — or press keys 1–4 — to repeat the pattern.</p>,
+  },
+]
 
 /**
- * Pattern Pulse route island (HPA-393 Stage 2). React owns the HUD, shared
- * buttons and overlay via `useGameSession`; the effect imports the browser
- * initializer, mounts it on the board ref and publishes
- * `window.patternPulseGame`. The static pads are island markup; the
- * renderer only toggles their data attributes (never React-managed props).
- * Teardown disposes the session, runs the initializer cleanup (pad/keyboard
- * listeners, unload warning, renderer) once and clears the debug handle
- * only if it still points at this instance.
+ * Pattern Pulse route island on the standard game shell (HPA-1292). React
+ * owns the HUD, sheets and tools; the shared `useBaseGameScreen` lifecycle
+ * imports the browser initializer, mounts it on the shell's board host and
+ * publishes `window.patternPulseGame`. The 2×2 pads and the status line
+ * are island markup in the board slot — the game board itself, not a dock
+ * — and the renderer only toggles their data attributes. Teardown disposes
+ * the session, runs the initializer cleanup (pad/keyboard listeners,
+ * unload warning, renderer) once and clears the debug handle only if it
+ * still points at this instance.
  */
-export default function PatternPulseScreen() {
-  const boardRef = useRef<HTMLDivElement>(null)
-  const [session, setSession] =
-    useState<GameSession<PatternPulseProjected> | null>(null)
-  const { snapshot, actions } = useGameSession(
-    session,
-    IDLE_PATTERN_PULSE_SNAPSHOT
-  )
-
-  useEffect(() => {
-    let disposed = false
-    let createdSession: GameSession<PatternPulseProjected> | null = null
-    let init: PatternPulseInitResult | null = null
-
-    const mount = async () => {
-      const container = boardRef.current
-      if (!container) {
-        return
-      }
-      const { initPatternPulseGameFramework } =
-        await import('@/lib/games/pattern-pulse/initFramework')
-      if (disposed) {
-        return
-      }
-      const result = await initPatternPulseGameFramework(container)
-      if (disposed) {
-        result?.cleanup()
-        return
-      }
-      if (!result) {
-        return
-      }
-      init = result
-      createdSession = createBaseGameSession(
-        result.game,
-        createPatternPulseProjector()
-      )
-      ;(window as WindowWithPatternPulseGame).patternPulseGame = result
-      setSession(createdSession)
-    }
-    void mount()
-
-    return () => {
-      disposed = true
-      createdSession?.dispose()
-      init?.cleanup()
-      const debugHandle = (window as WindowWithPatternPulseGame)
-        .patternPulseGame
-      if (debugHandle === init) {
-        delete (window as WindowWithPatternPulseGame).patternPulseGame
-      }
-    }
-  }, [])
-
-  const running = snapshot.status === 'running' || snapshot.status === 'paused'
-  // BaseGame.start() clears a completed run itself, so a single start
-  // covers both first run and post-game-over restart (legacy behavior).
-  const startRun = () => {
-    actions.start()
-  }
-  // One reset only: onGameReset emits state-change, so the initializer's
-  // callback re-renders the fresh sequence while the session adapter
-  // refreshes to idle off the same final state (a second reset would draw
-  // another RNG sequence).
-  const resetRun = () => {
-    actions.reset()
+export default function PatternPulseScreen({
+  signedIn,
+}: {
+  signedIn: boolean
+}) {
+  const {
+    boardRef,
+    game,
+    snapshot,
+    sheetState,
+    send,
+    records,
+    initError,
+    startError,
+    retryInit,
+    handleStart,
+    handleRestart,
+  } = useBaseGameScreen({
+    gameId: GameID.PATTERN_PULSE,
+    signedIn,
+    idleSnapshot: IDLE_PATTERN_PULSE_SNAPSHOT,
+    createProjector: createPatternPulseProjector,
+    importInit: async () =>
+      (await import('@/lib/games/pattern-pulse/initFramework'))
+        .initPatternPulseGameFramework,
+    windowKey: 'patternPulseGame',
+  })
+  const { best, leaderboard, startBest, recordDisplay } = records
+  const openRecords = () => {
+    send({ type: 'openRecords' })
   }
 
+  const running = snapshot.status === 'running'
   const resultStats = snapshot.result?.stats as PatternPulseStats | undefined
-  const overlayTitle = resultStats
-    ? getOutcomeTitle(resultStats.outcome)
-    : 'Game Over'
+  const sheet = sheetState.sheet
+  // With no active sheet the dialog stays mounted (open={false}) for close
+  // and focus handling, but renders no sheet content and no title.
+  let sheetTitle: ReactNode = null
+  let sheetContent: ReactNode = null
+  if (sheet !== null) {
+    switch (sheet) {
+      case 'start':
+        sheetTitle = 'Pattern Pulse'
+        sheetContent = (
+          <StartSheet
+            gameTitle="Pattern Pulse"
+            rules={PATTERN_PULSE_RULES_LIST}
+            onStart={handleStart}
+            startDisabled={game === null}
+            onHelp={() => send({ type: 'openHelp' })}
+            onRecords={openRecords}
+            error={
+              initError ? (
+                <>
+                  Could not load the game.{' '}
+                  <button type="button" onClick={retryInit}>
+                    Retry
+                  </button>
+                </>
+              ) : startError ? (
+                <>
+                  Could not start the run.{' '}
+                  <button type="button" onClick={handleStart}>
+                    Retry
+                  </button>
+                </>
+              ) : undefined
+            }
+          />
+        )
+        break
+      case 'results':
+        sheetTitle =
+          resultStats?.outcome === 'timeout'
+            ? 'TIME UP!'
+            : resultStats?.outcome === 'mistakes'
+              ? 'SIGNAL LOST!'
+              : 'Run complete'
+        sheetContent = (
+          <ResultsSheet
+            outcome={sheetTitle}
+            score={snapshot.result?.score ?? snapshot.score}
+            stats={[
+              {
+                label: 'Rounds',
+                value: resultStats?.completedRounds ?? 0,
+              },
+              {
+                label: 'Best streak',
+                value: resultStats?.maxStreak ?? 0,
+              },
+              {
+                label: 'Longest pattern',
+                value: resultStats?.longestSequence ?? 0,
+              },
+            ]}
+            // The pre-run baseline only — a post-submit best refresh or a
+            // stale-mark error never changes this line.
+            record={
+              <RecordLine
+                display={recordDisplay(snapshot.result)}
+                score={snapshot.result?.score ?? snapshot.score}
+              />
+            }
+            saveStatus={
+              <SaveStatusLine
+                status={snapshot.result?.saveStatus}
+                code={snapshot.result?.saveCode}
+                signedIn={signedIn}
+              />
+            }
+            onPlayAgain={handleRestart}
+            onRecords={openRecords}
+          />
+        )
+        break
+      // Unreachable for a nonpausable game; a typed no-op keeps the
+      // switch exhaustive without rendering a Pause tool.
+      case 'pause':
+        sheetContent = null
+        break
+      case 'help':
+        sheetTitle = HELP_SHEET_DEFAULT_TITLE
+        sheetContent = (
+          <HelpSheet
+            // Nonpausable: warn only while a run is live (Help also opens
+            // from Start where no timer runs).
+            note={
+              running
+                ? 'Time keeps running while this sheet is open.'
+                : undefined
+            }
+            sections={PATTERN_PULSE_HELP_SECTIONS}
+            onBack={() => send({ type: 'back' })}
+          />
+        )
+        break
+      case 'records':
+        sheetTitle = 'Records'
+        sheetContent = (
+          <RecordsSheet
+            signedIn={signedIn}
+            best={signedIn ? best : null}
+            leaderboard={leaderboard}
+            // Nonpausable: the clock keeps going behind the sheet.
+            note={
+              running
+                ? 'Time keeps running while this sheet is open.'
+                : undefined
+            }
+            onBack={() => send({ type: 'back' })}
+          />
+        )
+        break
+    }
+  }
 
   return (
-    <GameScreen
-      gameId="pattern-pulse"
+    <StandardGameShell
+      gameId={GameID.PATTERN_PULSE}
       title="Pattern Pulse"
-      description="Watch the signal, then repeat the growing pattern before time runs out"
-      icon="🔁"
+      phase={snapshot.status}
+      tools={
+        <ShellTools
+          onHelp={() => send({ type: 'openHelp' })}
+          onRecords={openRecords}
+          running={running}
+          pausable={false}
+        />
+      }
+      hud={[
+        { label: 'Score', value: snapshot.score, id: 'pattern-pulse-score' },
+        {
+          label: 'Time',
+          value: `${Math.ceil(snapshot.timeRemaining)}s`,
+          id: 'pattern-pulse-time',
+        },
+        {
+          label: 'Length',
+          value: snapshot.projected.sequenceLength,
+          id: 'pattern-pulse-length',
+        },
+        {
+          label: 'Mistakes',
+          value: snapshot.projected.mistakes,
+          id: 'pattern-pulse-mistakes',
+        },
+      ]}
+      timerFraction={snapshot.timeRemaining / INITIAL_TIME}
       board={
-        <div
-          ref={boardRef}
-          id="pattern-pulse-container"
-          className="w-[min(520px,calc(100vw-2rem))]"
-        >
+        /* The 2×2 pads + status line ARE the DOM game board — they fill the
+           square board host; the renderer mounts into #pattern-pulse-board
+           and only toggles the pads' data attributes. */
+        <div className="flex h-full w-full flex-col">
           <div
             id="pattern-pulse-board"
-            className="grid grid-cols-2 gap-3 aspect-square"
+            className="grid min-h-0 flex-1 grid-cols-2 gap-3"
             role="group"
             aria-label="Pattern Pulse signal pads"
           >
@@ -264,115 +394,32 @@ export default function PatternPulseScreen() {
           </p>
         </div>
       }
-      statsProps={{
-        score: snapshot.score,
-        time: snapshot.timeRemaining,
-        initialTime: INITIAL_TIME,
-        children: (
-          <>
-            <Badge variant="outline" className="px-4 py-2">
-              <span className="font-mono">
-                Length:{' '}
-                <span id="sequence-length">
-                  {snapshot.projected.sequenceLength}
-                </span>
-              </span>
-            </Badge>
-            <Badge variant="outline" className="px-4 py-2">
-              <span className="font-mono">
-                Rounds:{' '}
-                <span id="completed-rounds">
-                  {snapshot.projected.completedRounds}
-                </span>
-              </span>
-            </Badge>
-            <Badge variant="outline" className="px-4 py-2">
-              <span className="font-mono">
-                Streak: <span id="streak">{snapshot.projected.streak}</span>
-              </span>
-            </Badge>
-            <Badge variant="outline" className="px-4 py-2">
-              <span className="font-mono">
-                Mistakes:{' '}
-                <span id="mistakes">{snapshot.projected.mistakes}</span>
-              </span>
-            </Badge>
-          </>
-        ),
-      }}
-      controlsProps={{
-        showPause: false,
-        showEnd: false,
-        running,
-        onStart: startRun,
-        onReset: resetRun,
-      }}
-      sidebarExtras={
-        <>
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ HOW TO PLAY
-            </h3>
-            <div className="space-y-2 text-sm text-cetus-ink">
-              <p>Watch the pads light up, then repeat the sequence.</p>
-              <p>Click the pads or press keys 1–4 to answer.</p>
-              <p>Each completed round adds one pad to the sequence.</p>
-              <p>Three mistakes or running out of time ends the run.</p>
-            </div>
-          </Card>
-
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ SCORING
-            </h3>
-            <div className="space-y-2 text-sm text-cetus-ink">
-              <p>Each completed pad is worth 100 points.</p>
-              <p>Answer quickly for a speed bonus of up to 200 points.</p>
-              <p>Consecutive rounds add a +50 streak bonus each.</p>
-            </div>
-          </Card>
-        </>
-      }
-      overlayProps={{
-        open: snapshot.status === 'finished',
-        score: snapshot.result?.score ?? 0,
-        defaultTitle: overlayTitle,
-        onButtonClick: resetRun,
-      }}
-      finalStats={
-        <>
-          <div className="text-lg text-cetus-ink">
-            Outcome:{' '}
-            <span id="final-outcome" className="text-cetus-accent">
-              {resultStats ? getOutcomeLabel(resultStats.outcome) : '—'}
-            </span>
-          </div>
-          <div className="text-lg text-cetus-ink">
-            Rounds Cleared:{' '}
-            <span id="final-rounds" className="text-cetus-accent-2">
-              {resultStats?.completedRounds ?? 0}
-            </span>
-          </div>
-          <div className="text-lg text-cetus-ink">
-            Longest Sequence:{' '}
-            <span id="final-longest-sequence" className="text-cetus-accent-3">
-              {resultStats?.longestSequence ?? 0}
-            </span>
-          </div>
-          <div className="text-lg text-cetus-ink">
-            Max Streak:{' '}
-            <span id="final-max-streak" className="text-cetus-accent">
-              {resultStats?.maxStreak ?? 0}
-            </span>
-          </div>
-          <div className="text-lg text-cetus-ink">
-            Mistakes:{' '}
-            <span id="final-mistakes" className="text-cetus-accent-2">
-              {resultStats?.mistakes ?? 0}
-            </span>
-          </div>
-        </>
-      }
-    />
+      boardHostRef={boardRef}
+      boardId="pattern-pulse-container"
+      hint="Watch, then repeat — pads or keys 1–4"
+      boardAspect={1}
+      boardMaxPx={520}
+    >
+      {/* One persistent sheet dialog: content/title swap in place, the
+          board is never unmounted. Start/Results are mandatory. */}
+      <GameSheet
+        open={sheet !== null}
+        sheet={sheet ?? 'start'}
+        title={sheetTitle}
+        eyebrow={
+          sheet === 'start' ? (
+            <StartEyebrow best={startBest === null ? '—' : String(startBest)} />
+          ) : undefined
+        }
+        mandatory={sheet === 'start' || sheet === 'results'}
+        onDismiss={
+          sheet === 'pause' || sheet === 'help' || sheet === 'records'
+            ? () => send({ type: 'back' })
+            : undefined
+        }
+      >
+        {sheetContent}
+      </GameSheet>
+    </StandardGameShell>
   )
 }
