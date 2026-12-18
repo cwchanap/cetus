@@ -9,6 +9,7 @@ import {
 } from 'vitest'
 import '@testing-library/jest-dom/vitest'
 import {
+  createEvent,
   fireEvent,
   render,
   screen,
@@ -403,6 +404,15 @@ describe('RhythmReactorScreen', () => {
     expect(hitLane).toHaveBeenCalledTimes(1)
     fireEvent.keyUp(button, { key: ' ' })
     expect(hitLane).toHaveBeenCalledTimes(1)
+
+    // jsdom does not synthesize Firefox's keyup click, so the guard's
+    // preventDefault itself is pinned: a cancelable keyup for Space and
+    // Enter must arrive default-prevented on the dock buttons.
+    for (const key of [' ', 'Enter']) {
+      const up = createEvent.keyUp(button, { key, cancelable: true })
+      fireEvent(button, up)
+      expect(up.defaultPrevented).toBe(true)
+    }
   })
 
   it('disables the dock while a sheet is open over the live run', async () => {
