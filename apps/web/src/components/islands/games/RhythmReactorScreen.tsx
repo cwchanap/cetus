@@ -350,18 +350,35 @@ export default function RhythmReactorScreen({
           aria-label="Rhythm lanes"
           className="flex w-full gap-2"
         >
-          {LANE_KEYS.map((laneKey, index) => (
-            <button
-              key={index}
-              type="button"
-              data-rhythm-lane={index}
-              className={DOCK_BUTTON_CLASSES}
-              disabled={!(running && sheet === null)}
-              onClick={() => game?.hitLane(index)}
-            >
-              {laneKey}
-            </button>
-          ))}
+          {LANE_KEYS.map((laneKey, index) => {
+            const laneDisabled = !(running && sheet === null)
+            return (
+              <button
+                key={index}
+                type="button"
+                data-rhythm-lane={index}
+                /* DirectionPad precedent: clicked or Tab-focused, the lane
+                   buttons must not swallow D/F/J/K steering; their own keys
+                   (Enter/Space) still block via the keydown preventDefault. */
+                data-game-key-passthrough=""
+                className={DOCK_BUTTON_CLASSES}
+                disabled={laneDisabled}
+                onClick={() => game?.hitLane(index)}
+                onKeyDown={event => {
+                  if (event.key !== 'Enter' && event.key !== ' ') {
+                    return
+                  }
+                  event.preventDefault()
+                  if (event.repeat || laneDisabled) {
+                    return
+                  }
+                  game?.hitLane(index)
+                }}
+              >
+                {laneKey}
+              </button>
+            )
+          })}
         </div>
       }
       hintLast

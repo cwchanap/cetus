@@ -27,6 +27,7 @@ import {
   type SignalSwitchSignal,
 } from '@cetus/games/signal-switch/types'
 import { installDialogStubs } from '@/test/dialog-stubs'
+import { isGameKeyBlocked } from '@/lib/keyboard'
 
 const { initSignalSwitchGameFrameworkMock, recordsClient } = vi.hoisted(() => ({
   initSignalSwitchGameFrameworkMock: vi.fn(),
@@ -292,7 +293,7 @@ describe('SignalSwitchScreen', () => {
     expect(rows.indexOf('std-hint')).toBeGreaterThan(rows.indexOf('std-dock'))
   })
 
-  it('dock gates are disabled while idle or locked and enabled lanes call cycleGate', async () => {
+  it('dock gates are disabled while idle or locked and every unlocked lane calls cycleGate', async () => {
     const cycleGate = vi.spyOn(stubGame, 'cycleGate')
     const { container } = render(<SignalSwitchScreen signedIn={false} />)
 
@@ -309,8 +310,84 @@ describe('SignalSwitchScreen', () => {
     expect(buttons[2]).toBeDisabled()
     expect(buttons[3]).toBeDisabled()
 
+    // Exercise EVERY enabled lane button → its index, including lanes as
+    // they unlock, so an off-by-one on any button fails.
+    fireEvent.click(buttons[0])
     fireEvent.click(buttons[1])
-    expect(cycleGate).toHaveBeenCalledWith(1)
+    mutateState(stubGame, { activeLaneCount: 3 })
+    await waitFor(() => {
+      expect(dockButtons(container)[2]).toBeEnabled()
+    })
+    fireEvent.click(dockButtons(container)[2])
+    mutateState(stubGame, { activeLaneCount: 4 })
+    await waitFor(() => {
+      expect(dockButtons(container)[3]).toBeEnabled()
+    })
+    fireEvent.click(dockButtons(container)[3])
+
+    expect(cycleGate.mock.calls.map(([lane]) => lane)).toEqual([0, 1, 2, 3])
+  })
+
+  it('gate buttons expose the current signal color and shape in their accessible names', async () => {
+    const cycleGate = vi.spyOn(stubGame, 'cycleGate')
+    const { container } = await renderStarted()
+    const buttons = dockButtons(container)
+
+    // Idle gates start cyan; the visible label stays "Lane 1".
+    expect(buttons[0]).toHaveAccessibleName('Lane 1 gate, Cyan Circle')
+    expect(buttons[0]).toHaveTextContent('Lane 1')
+
+    // Clicking cycles the gate; the accessible name tracks the new state.
+    fireEvent.click(buttons[0])
+    expect(cycleGate).toHaveBeenCalledWith(0)
+    mutateState(stubGame, { gateSignals: ['magenta', 'amber', 'cyan', 'cyan'] })
+    await waitFor(() => {
+      expect(buttons[0]).toHaveAccessibleName('Lane 1 gate, Magenta Triangle')
+    })
+    expect(buttons[1]).toHaveAccessibleName('Lane 2 gate, Amber Diamond')
+    expect(buttons[3]).toHaveAccessibleName('Lane 4 gate, Cyan Circle')
+  })
+
+  it('click-focused dock buttons pass lane keys through; open dialogs still block', async () => {
+    const { container } = await renderStarted()
+    mutateState(stubGame, { activeLaneCount: 4 })
+    await waitFor(() => {
+      expect(dockButtons(container).every(button => button.disabled)).toBe(
+        false
+      )
+    })
+
+    // After a click the button keeps focus (jsdom does not move focus on
+    // click, so focus it explicitly like a real browser would); the lane
+    // key must still be accepted as game input via the DirectionPad
+    // passthrough marker.
+    const buttons = dockButtons(container)
+    for (const [index, button] of buttons.entries()) {
+      fireEvent.click(button)
+      button.focus()
+      expect(document.activeElement).toBe(button)
+      const event = new KeyboardEvent('keydown', {
+        key: String(index + 1),
+        bubbles: true,
+        cancelable: true,
+      })
+      button.dispatchEvent(event)
+      expect(isGameKeyBlocked(event)).toBe(false)
+    }
+
+    // Modal blocking still holds — ANY open dialog blocks, even a key
+    // dispatched from the passthrough dock.
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    const blocked = new KeyboardEvent('keydown', {
+      key: '1',
+      bubbles: true,
+      cancelable: true,
+    })
+    buttons[0].dispatchEvent(blocked)
+    expect(isGameKeyBlocked(blocked)).toBe(true)
   })
 
   it('disables the dock while a sheet is open over the live run', async () => {
