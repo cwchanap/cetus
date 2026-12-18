@@ -463,21 +463,47 @@ const pathNavigatorRouteMarkup = readFileSync(
 )
 
 describe('Path Navigator island markup', () => {
-    it('keeps the board, level badge, and final-stat ids in the island and the route thin', () => {
+    it('keeps the thin shell route with GameBar and signedIn', () => {
         expect(pathNavigatorRouteMarkup).toContain(
             "import PathNavigatorScreen from '@/components/islands/games/PathNavigatorScreen'"
         )
         expect(pathNavigatorRouteMarkup).toContain('client:load')
+        expect(pathNavigatorRouteMarkup).toContain('GameBar')
+        expect(pathNavigatorRouteMarkup).toContain('rewardModal')
+        expect(pathNavigatorRouteMarkup).toContain('signedIn={Boolean(user)}')
         expect(pathNavigatorRouteMarkup).not.toMatch(/<script[^>]*>/)
+        expect(pathNavigatorRouteMarkup).not.toContain('navigation={[')
+    })
+
+    it('renders the standard shell with no fixed 800×600 board and no legacy chrome', () => {
+        expect(pathNavigatorIslandMarkup).toContain('StandardGameShell')
         expect(pathNavigatorIslandMarkup).toContain(
-            'id="path-navigator-container"'
+            'boardId="path-navigator-container"'
         )
-        for (const id of ['level', 'levels-completed', 'total-time']) {
-            expect(pathNavigatorIslandMarkup).toContain(`id="${id}"`)
+        expect(pathNavigatorIslandMarkup).toContain('boardAspect={4 / 3}')
+        expect(pathNavigatorIslandMarkup).toContain('boardMaxPx={800}')
+        expect(pathNavigatorIslandMarkup).toContain('<DirectionPad')
+        expect(pathNavigatorIslandMarkup).toContain('std-dock-touch-only')
+        expect(pathNavigatorIslandMarkup).toContain('REPEAT_MS')
+        for (const id of [
+            "id: 'path-navigator-score'",
+            "id: 'path-navigator-time'",
+            "id: 'path-navigator-level'",
+        ]) {
+            expect(pathNavigatorIslandMarkup).toContain(id)
         }
-        // Legacy GamePage props: pause/reset hidden, start/end pair only.
-        expect(pathNavigatorIslandMarkup).toContain('showPause: false')
-        expect(pathNavigatorIslandMarkup).toContain('showReset: false')
+        // The fixed 800×600 container box is gone (the canvas now fits
+        // .std-board-host via the initializer's 100%/auto styling).
+        expect(pathNavigatorIslandMarkup).not.toContain('width: 800')
+        expect(pathNavigatorIslandMarkup).not.toContain('height: 600')
+        // Retired chrome ids and the stale mouse help text have no shell
+        // replacement (the shell keeps its own #start-btn / #final-score).
+        expect(pathNavigatorIslandMarkup).not.toContain('id="level"')
+        expect(pathNavigatorIslandMarkup).not.toContain('levels-completed')
+        expect(pathNavigatorIslandMarkup).not.toContain('total-time')
+        expect(pathNavigatorIslandMarkup).not.toContain('game-over-overlay')
+        expect(pathNavigatorIslandMarkup).not.toContain('id="end-btn"')
+        expect(pathNavigatorIslandMarkup).not.toContain('mouse')
     })
 })
 
