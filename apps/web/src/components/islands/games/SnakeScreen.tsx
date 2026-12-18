@@ -1,16 +1,5 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react'
-import {
-  createBaseGameSession,
-  useGameSession,
-  type GameSession,
-  type GameSessionSnapshot,
-} from '@cetus/app-core'
+import type { ReactNode } from 'react'
+import type { GameSessionSnapshot } from '@cetus/app-core'
 import { GameID } from '@cetus/shared/games'
 import type { BaseGameState } from '@cetus/games'
 import type { SnakeState, SnakeStats } from '@cetus/games/snake/types'
@@ -28,22 +17,14 @@ import {
   StartSheet,
   type HelpSection,
 } from '@/components/games/standard/GameSheets'
+import { ShellTools } from '@/components/games/standard/ShellTools'
 import { StandardGameShell } from '@/components/games/standard/StandardGameShell'
-import { useGameSheets } from '@/components/games/standard/useGameSheets'
-import { useRunRecords } from '@/components/games/standard/useRunRecords'
-import type { SnakeInitResult } from '@/lib/games/snake/initFramework'
-
-// SSR-rendered then hydrated: useLayoutEffect warns during SSR, so fall
-// back to useEffect on the server (as in StandardGameShell).
-const useIsomorphicLayoutEffect =
-  typeof window !== 'undefined' ? useLayoutEffect : useEffect
+import { useBaseGameScreen } from '@/components/games/standard/useBaseGameScreen'
 
 interface SnakeProjected {
   length: number
   foodsEaten: number
 }
-
-type WindowWithSnakeGame = Window & { snakeGame?: SnakeInitResult }
 
 const INITIAL_TIME = 60
 
@@ -129,7 +110,7 @@ const SNAKE_HELP_SECTIONS: HelpSection[] = [
 
 /**
  * Snake route island on the standard game shell (HPA-1293). React owns the
- * HUD, sheets and D-pad via `useGameSession` + `useGameSheets`; the effect
+ * HUD, sheets and D-pad; the shared `useBaseGameScreen` lifecycle (HPA-1292)
  * imports the browser initializer, mounts it on the shell's board host ref
  * and publishes `window.snakeGame`. The board (canvas + renderer + run) is
  * never unmounted while a sheet opens. Teardown disposes the session, runs
@@ -138,157 +119,32 @@ const SNAKE_HELP_SECTIONS: HelpSection[] = [
  * this instance.
  */
 export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
-  const boardRef = useRef<HTMLDivElement>(null)
-  const initRef = useRef<SnakeInitResult | null>(null)
-  const [session, setSession] = useState<GameSession<SnakeProjected> | null>(
-    null
-  )
-  const [initError, setInitError] = useState(false)
-  // Start-sheet error for a thrown actions.start() (retryable in place).
-  const [startError, setStartError] = useState(false)
-  // S2: true between an accepted start and the next Start-sheet render.
-  const startAcceptedRef = useRef(false)
-  // Re-running the mount effect re-runs initialization (Retry).
-  const [initAttempt, setInitAttempt] = useState(0)
-  const { snapshot, actions, capabilities } = useGameSession(
-    session,
-    IDLE_SNAKE_SNAPSHOT
-  )
-
-  useEffect(() => {
-    let disposed = false
-    let createdSession: GameSession<SnakeProjected> | null = null
-    let init: SnakeInitResult | null = null
-
-    const mount = async () => {
-      const container = boardRef.current
-      if (!container) {
-        return
-      }
-      try {
-        const { initSnakeGameFramework } =
-          await import('@/lib/games/snake/initFramework')
-        if (disposed) {
-          return
-        }
-        const result = await initSnakeGameFramework(container)
-        if (disposed) {
-          result?.cleanup()
-          return
-        }
-        if (!result) {
-          // Fatal renderer failure — surfaced through the Start sheet.
-          setInitError(true)
-          return
-        }
-        init = result
-        initRef.current = result
-        createdSession = createBaseGameSession(
-          result.game,
-          createSnakeProjector()
-        )
-        // E2E accessor (documented on SnakeInitResult): the session
-        // adapter owns the finished result, so the read-only getter is
-        // attached here, from the session this island created. Detached
-        // clone per call (nested stats included): a debug caller must
-        // not mutate what the app reads.
-        result.getResult = () => {
-          const finished = createdSession?.getCachedSnapshot().result ?? null
-          return finished ? structuredClone(finished) : null
-        }
-        ;(window as WindowWithSnakeGame).snakeGame = result
-        setSession(createdSession)
-      } catch {
-        if (!disposed) {
-          setInitError(true)
-        }
-      }
-    }
-    void mount()
-
-    return () => {
-      disposed = true
-      createdSession?.dispose()
-      init?.cleanup()
-      initRef.current = null
-      const debugHandle = (window as WindowWithSnakeGame).snakeGame
-      if (debugHandle === init) {
-        delete (window as WindowWithSnakeGame).snakeGame
-      }
-    }
-  }, [initAttempt])
-
-  const { state: sheetState, send } = useGameSheets({
-    status: snapshot.status,
-    pausable: capabilities.pausable,
-    pause: () => actions.pause(),
-    resume: () => actions.resume(),
-  })
-
-  // Shared run-records lifecycle (HPA-1293): private best + public
-  // leaderboard fetches, the pre-run baseline, save-settlement tracking,
-  // the pending-save stale mark and the Start "best or —" freshness
-  // verdict all live in the hook — the island only maps its game identity
-  // and sheet state onto it.
   const {
-    best,
-    leaderboard,
-    startBest,
-    captureBaseline,
-    recordDisplay,
-    trackPendingSave,
-  } = useRunRecords({
+    boardRef,
+    game,
+    init,
+    snapshot,
+    actions,
+    capabilities,
+    sheetState,
+    send,
+    records,
+    initError,
+    startError,
+    retryInit,
+    handleStart,
+    handleRestart,
+    handleEndGame,
+  } = useBaseGameScreen({
     gameId: GameID.SNAKE,
     signedIn,
-    recordsOpen: sheetState.sheet === 'records',
-    result: snapshot.result,
-    game: initRef.current?.game ?? null,
+    idleSnapshot: IDLE_SNAKE_SNAPSHOT,
+    createProjector: createSnakeProjector,
+    importInit: async () =>
+      (await import('@/lib/games/snake/initFramework')).initSnakeGameFramework,
+    windowKey: 'snakeGame',
   })
-
-  // Start and Retry share one sequence — captureBaseline → reset → start
-  // → `started` (C2). The reset is UNCONDITIONAL before EVERY start
-  // attempt, not only after a failed one: a thrown start can leave a
-  // half-started run (BaseGame marks it active before the step that
-  // throws — e.g. the timer start — and the failure may emit no event, so
-  // the session's cached snapshot still reports idle and cannot be
-  // probed); reset() on an already-idle game is a harmless no-op (it
-  // recreates the initial state and re-emits idle). Retry and the initial
-  // start share one catch, so a throwing reset cannot escape before the
-  // error is set — the sheet keeps its actionable Retry. `started` is
-  // sent only once the run is actually running.
-  const handleStart = () => {
-    // S2: one accepted start per attempt. Two Start activations can land
-    // on the still-mounted Start button inside one batch (before the
-    // sheet-close commit), and without this guard the second would reset
-    // and start the just-started run AGAIN. A THROWN start never sets the
-    // guard (Retry must keep working); it re-arms whenever the Start sheet
-    // renders again (play again / restart), see the effect below.
-    if (startAcceptedRef.current) {
-      return
-    }
-    // The hook snapshots the pre-run best from its freshness verdict;
-    // the value is computed here, BEFORE the run begins.
-    captureBaseline()
-    try {
-      actions.reset()
-      actions.start()
-    } catch {
-      // A start that threw after partially activating the game (timer
-      // already running, game marked active) must not leave a broken run
-      // playing behind the Start sheet. Reset best-effort; the next
-      // attempt's leading reset remains the recovery path.
-      try {
-        actions.reset()
-      } catch {
-        // Best-effort only — the next attempt leads with reset.
-      }
-      setStartError(true)
-      return
-    }
-    startAcceptedRef.current = true
-    setStartError(false)
-    send({ type: 'started' })
-  }
+  const { best, leaderboard, startBest, recordDisplay } = records
   const openRecords = () => {
     send({ type: 'openRecords' })
   }
@@ -301,38 +157,10 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
   const handleResume = () => {
     send({ type: 'resume' })
   }
-  // Restart (Pause) and Play again (Results): reset to the Start sheet —
-  // never a silent auto-start. Resetting while the save is still pending
-  // tracks it inside the hook first (the superseded run's late result is
-  // dropped, so its settle event never reaches the session snapshot).
-  const handleRestart = () => {
-    setStartError(false)
-    trackPendingSave()
-    actions.reset()
-    send({ type: 'playAgain' })
-  }
-  // The pre-shell End Game action, preserved: it ends the run through the
-  // game so Results arrives via the real finished transition.
-  const handleEndGame = () => {
-    void initRef.current?.endGame()
-  }
-  const retryInit = () => {
-    setInitError(false)
-    setInitAttempt(attempt => attempt + 1)
-  }
 
   const running = snapshot.status === 'running'
   const resultStats = snapshot.result?.stats as SnakeStats | undefined
-
   const sheet = sheetState.sheet
-  // S2: the accepted-start guard re-arms whenever the Start sheet renders
-  // again (initial mount, play again / restart). The pre-commit double
-  // click never passes through a render, so the guard still holds there.
-  useIsomorphicLayoutEffect(() => {
-    if (sheet === 'start') {
-      startAcceptedRef.current = false
-    }
-  }, [sheet])
   // With no active sheet the dialog stays mounted (open={false}) for close
   // and focus handling, but renders no sheet content and no title.
   let sheetTitle: ReactNode = null
@@ -401,7 +229,7 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
             gameTitle="Snake"
             rules={SNAKE_RULES}
             onStart={handleStart}
-            startDisabled={session === null}
+            startDisabled={game === null}
             onHelp={() => send({ type: 'openHelp' })}
             onRecords={openRecords}
             error={
@@ -453,51 +281,13 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
       title="Snake"
       phase={snapshot.status}
       tools={
-        <>
-          {/* Rendered in every phase; the modal makes it inert while a
-              sheet is open, so no phase guard is needed. */}
-          <button
-            type="button"
-            aria-label="How to play"
-            onClick={() => send({ type: 'openHelp' })}
-          >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              aria-hidden="true"
-            >
-              <path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" />
-              <circle cx="12" cy="17" r=".5" fill="currentColor" />
-            </svg>
-          </button>
-          <button type="button" aria-label="Records" onClick={openRecords}>
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              aria-hidden="true"
-            >
-              <path d="M8 21h8M12 17v4M17 4H7v6a5 5 0 0 0 10 0V4Z" />
-              <path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3" />
-            </svg>
-          </button>
-          {running && capabilities.pausable ? (
-            <button type="button" aria-label="Pause" onClick={handlePause}>
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                aria-hidden="true"
-              >
-                <path d="M9 5v14M15 5v14" />
-              </svg>
-            </button>
-          ) : undefined}
-        </>
+        <ShellTools
+          onHelp={() => send({ type: 'openHelp' })}
+          onRecords={openRecords}
+          running={running}
+          pausable={capabilities.pausable}
+          onPause={handlePause}
+        />
       }
       hud={[
         { label: 'Score', value: snapshot.score, id: 'snake-score' },
@@ -521,9 +311,7 @@ export default function SnakeScreen({ signedIn }: { signedIn: boolean }) {
       hint="Arrows / WASD steer · P pauses"
       dock={
         <DirectionPad
-          onPress={direction =>
-            initRef.current?.game.changeDirection(direction)
-          }
+          onPress={direction => init.current?.game.changeDirection(direction)}
           layout={{ up: 'up', down: 'down', left: 'left', right: 'right' }}
           disabled={!(running && sheet === null)}
         />

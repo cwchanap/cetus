@@ -1,15 +1,4 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react'
-import {
-  createBaseGameSession,
-  useGameSession,
-  type GameSession,
-} from '@cetus/app-core'
+import { useEffect, useState, type ReactNode } from 'react'
 import { GameID } from '@cetus/shared/games'
 import {
   MINE_GRID_PRESETS,
@@ -17,6 +6,7 @@ import {
   type MineGridStats,
 } from '@cetus/games/mine-grid/types'
 import { cn } from '@/lib/utils'
+import { ShellTools } from '@/components/games/standard/ShellTools'
 import { GameSheet } from '@/components/games/standard/GameSheet'
 import {
   HELP_SHEET_DEFAULT_TITLE,
@@ -31,23 +21,11 @@ import {
   type HelpSection,
 } from '@/components/games/standard/GameSheets'
 import { StandardGameShell } from '@/components/games/standard/StandardGameShell'
-import { useGameSheets } from '@/components/games/standard/useGameSheets'
-import { useRunRecords } from '@/components/games/standard/useRunRecords'
+import { useBaseGameScreen } from '@/components/games/standard/useBaseGameScreen'
 import {
   createMineGridProjector,
   IDLE_MINE_GRID_SNAPSHOT,
-  type MineGridProjected,
 } from '@/lib/games/mine-grid/projector'
-import type { MineGridInitResult } from '@/lib/games/mine-grid/initFramework'
-
-// SSR-rendered then hydrated: useLayoutEffect warns during SSR, so fall
-// back to useEffect on the server (as in StandardGameShell).
-const useIsomorphicLayoutEffect =
-  typeof window !== 'undefined' ? useLayoutEffect : useEffect
-
-type WindowWithMineGridGame = Window & {
-  mineGridGame?: MineGridInitResult
-}
 
 type ActionMode = 'reveal' | 'flag'
 
@@ -155,35 +133,43 @@ const dockButtonClasses = (pressed: boolean) =>
 
 /**
  * Mine Grid route island on the standard game shell (HPA-1293). React owns
- * the HUD, sheets and Reveal/Flag dock via `useGameSession` +
- * `useGameSheets` (pausable false — Help/Records never pause; time keeps
- * running); the effect imports the browser initializer, mounts it on the
- * shell's board host and publishes `window.mineGridGame`. Difficulty is
- * the Start sheet's segmented option (selectDifficulty while idle); the
- * dock switches the action mode while running. Right-click always flags
- * (initializer). No Pause tool and no End run tool — the game is
- * nonpausable. Teardown disposes the session, runs the initializer cleanup
- * once and clears the debug handle only if it still points at this
+ * the HUD, sheets and Reveal/Flag dock; the shared `useBaseGameScreen`
+ * lifecycle (HPA-1292) imports the browser initializer, mounts it on the
+ * shell's board host and publishes `window.mineGridGame`
+ * (pausable false — Help/Records never pause; time keeps running).
+ * Difficulty is the Start sheet's segmented option (selectDifficulty while
+ * idle); the dock switches the action mode while running. Right-click
+ * always flags (initializer). No Pause tool and no End run tool — the game
+ * is nonpausable. Teardown disposes the session, runs the initializer
+ * cleanup once and clears the debug handle only if it still points at this
  * instance.
  */
 export default function MineGridScreen({ signedIn }: { signedIn: boolean }) {
-  const boardRef = useRef<HTMLDivElement>(null)
-  const initRef = useRef<MineGridInitResult | null>(null)
-  const [session, setSession] = useState<GameSession<MineGridProjected> | null>(
-    null
-  )
-  const [initError, setInitError] = useState(false)
-  // Start-sheet error for a thrown actions.start() (retryable in place).
-  const [startError, setStartError] = useState(false)
-  // S2: true between an accepted start and the next Start-sheet render.
-  const startAcceptedRef = useRef(false)
-  // Re-running the mount effect re-runs initialization (Retry).
-  const [initAttempt, setInitAttempt] = useState(0)
+  const {
+    boardRef,
+    game,
+    init,
+    snapshot,
+    capabilities,
+    sheetState,
+    send,
+    records,
+    initError,
+    startError,
+    retryInit,
+    handleStart,
+    handleRestart,
+  } = useBaseGameScreen({
+    gameId: GameID.MINE_GRID,
+    signedIn,
+    idleSnapshot: IDLE_MINE_GRID_SNAPSHOT,
+    createProjector: createMineGridProjector,
+    importInit: async () =>
+      (await import('@/lib/games/mine-grid/initFramework'))
+        .initMineGridGameFramework,
+    windowKey: 'mineGridGame',
+  })
   const [actionMode, setActionMode] = useState<ActionMode>('reveal')
-  const { snapshot, actions, capabilities } = useGameSession(
-    session,
-    IDLE_MINE_GRID_SNAPSHOT
-  )
 
   // The initializer restores Reveal internally on every fresh idle
   // state-change; this effect is the backstop for idle transitions
@@ -194,135 +180,7 @@ export default function MineGridScreen({ signedIn }: { signedIn: boolean }) {
     }
   }, [snapshot.status])
 
-  useEffect(() => {
-    let disposed = false
-    let createdSession: GameSession<MineGridProjected> | null = null
-    let init: MineGridInitResult | null = null
-
-    const mount = async () => {
-      const container = boardRef.current
-      if (!container) {
-        return
-      }
-      try {
-        const { initMineGridGameFramework } =
-          await import('@/lib/games/mine-grid/initFramework')
-        if (disposed) {
-          return
-        }
-        const result = await initMineGridGameFramework(container)
-        if (disposed) {
-          result?.cleanup()
-          return
-        }
-        if (!result) {
-          // Fatal renderer failure — surfaced through the Start sheet.
-          setInitError(true)
-          return
-        }
-        init = result
-        initRef.current = result
-        createdSession = createBaseGameSession(
-          result.game,
-          createMineGridProjector()
-        )
-        // E2E accessor (documented on MineGridInitResult): the session
-        // adapter owns the finished result, so the read-only getter is
-        // attached here, from the session this island created. Detached
-        // clone per call (nested stats included): a debug caller must
-        // not mutate what the app reads.
-        result.getResult = () => {
-          const finished = createdSession?.getCachedSnapshot().result ?? null
-          return finished ? structuredClone(finished) : null
-        }
-        ;(window as WindowWithMineGridGame).mineGridGame = result
-        setSession(createdSession)
-      } catch {
-        if (!disposed) {
-          setInitError(true)
-        }
-      }
-    }
-    void mount()
-
-    return () => {
-      disposed = true
-      createdSession?.dispose()
-      initRef.current = null
-      init?.cleanup()
-      const debugHandle = (window as WindowWithMineGridGame).mineGridGame
-      if (debugHandle === init) {
-        delete (window as WindowWithMineGridGame).mineGridGame
-      }
-    }
-  }, [initAttempt])
-
-  const { state: sheetState, send } = useGameSheets({
-    status: snapshot.status,
-    // Mine Grid never pauses implicitly (nonpausable); Help/Records stay
-    // open over live time.
-    pausable: capabilities.pausable,
-    pause: () => actions.pause(),
-    resume: () => actions.resume(),
-  })
-
-  const {
-    best,
-    leaderboard,
-    startBest,
-    captureBaseline,
-    recordDisplay,
-    trackPendingSave,
-  } = useRunRecords({
-    gameId: GameID.MINE_GRID,
-    signedIn,
-    recordsOpen: sheetState.sheet === 'records',
-    result: snapshot.result,
-    game: initRef.current?.game ?? null,
-  })
-
-  // Start and Retry share one sequence — captureBaseline → reset → start
-  // → `started`. The reset is UNCONDITIONAL: a thrown start can leave a
-  // half-started run (BaseGame marks it active before the step that
-  // throws — e.g. the timer start — and the failure may emit no event, so
-  // the session's cached snapshot still reports idle and cannot be
-  // probed); reset() on an already-idle game is a harmless no-op (it
-  // recreates the initial state and re-emits idle). Retry and the initial
-  // start share one catch, so a throwing reset cannot escape before the
-  // error is set — the sheet keeps its actionable Retry.
-  const handleStart = () => {
-    // S2: one accepted start per attempt. Two Start activations can land
-    // on the still-mounted Start button inside one batch (before the
-    // sheet-close commit), and without this guard the second would reset
-    // and start the just-started run AGAIN. A THROWN start never sets the
-    // guard (Retry must keep working); it re-arms whenever the Start sheet
-    // renders again (play again / restart), see the effect below.
-    if (startAcceptedRef.current) {
-      return
-    }
-    // The hook snapshots the pre-run best from its freshness verdict;
-    // the value is computed here, BEFORE the run begins.
-    captureBaseline()
-    try {
-      actions.reset()
-      actions.start()
-    } catch {
-      // A start that threw after partially activating the game must not
-      // reconcile as running and close the sheet behind a broken run.
-      // Reset best-effort; the next attempt's leading reset remains the
-      // recovery path even when this reset also throws.
-      try {
-        actions.reset()
-      } catch {
-        // Best-effort only — the next attempt leads with reset.
-      }
-      setStartError(true)
-      return
-    }
-    startAcceptedRef.current = true
-    setStartError(false)
-    send({ type: 'started' })
-  }
+  const { best, leaderboard, startBest, recordDisplay } = records
   const openRecords = () => {
     send({ type: 'openRecords' })
   }
@@ -331,9 +189,7 @@ export default function MineGridScreen({ signedIn }: { signedIn: boolean }) {
   // retained (the game keeps its preset through reset).
   const handlePlayAgain = () => {
     setActionMode('reveal')
-    trackPendingSave()
-    actions.reset()
-    send({ type: 'playAgain' })
+    handleRestart()
   }
   // Idle-only preset swap through the explicit handle: newGame() resets
   // through reset() → onGameReset → emitStateChange, so the projector
@@ -344,7 +200,7 @@ export default function MineGridScreen({ signedIn }: { signedIn: boolean }) {
     if (snapshot.status !== 'idle') {
       return
     }
-    if (initRef.current?.selectDifficulty(difficulty)) {
+    if (init.current?.selectDifficulty(difficulty)) {
       setActionMode('reveal')
     }
   }
@@ -353,27 +209,15 @@ export default function MineGridScreen({ signedIn }: { signedIn: boolean }) {
     // handle explicitly anyway so fireEvent-style clicks on a disabled
     // button stay a no-op (and a pre-init click cannot desync React from
     // the initializer's Reveal default).
-    if (!initRef.current || snapshot.status !== 'running') {
+    if (!init.current || snapshot.status !== 'running') {
       return
     }
-    initRef.current.setActionMode(mode)
+    init.current.setActionMode(mode)
     setActionMode(mode)
-  }
-  const retryInit = () => {
-    setInitError(false)
-    setInitAttempt(attempt => attempt + 1)
   }
 
   const running = snapshot.status === 'running'
   const sheet = sheetState.sheet
-  // S2: the accepted-start guard re-arms whenever the Start sheet renders
-  // again (initial mount, play again / restart). The pre-commit double
-  // click never passes through a render, so the guard still holds there.
-  useIsomorphicLayoutEffect(() => {
-    if (sheet === 'start') {
-      startAcceptedRef.current = false
-    }
-  }, [sheet])
   // HUD denominators and the timer fraction always derive from the
   // projected difficulty — the projector's word is the selected preset.
   const preset = MINE_GRID_PRESETS[snapshot.projected.difficulty]
@@ -402,11 +246,11 @@ export default function MineGridScreen({ signedIn }: { signedIn: boolean }) {
                 options={DIFFICULTY_OPTIONS}
                 value={snapshot.projected.difficulty}
                 onChange={selectDifficulty}
-                disabled={session === null || snapshot.status !== 'idle'}
+                disabled={game === null || snapshot.status !== 'idle'}
               />
             }
             onStart={handleStart}
-            startDisabled={session === null}
+            startDisabled={game === null}
             onHelp={() => send({ type: 'openHelp' })}
             onRecords={openRecords}
             error={
@@ -518,40 +362,12 @@ export default function MineGridScreen({ signedIn }: { signedIn: boolean }) {
       title="Mine Grid"
       phase={snapshot.status}
       tools={
-        <>
-          {/* Rendered in every phase; the modal makes it inert while a
-              sheet is open, so no phase guard is needed. */}
-          <button
-            type="button"
-            aria-label="How to play"
-            onClick={() => send({ type: 'openHelp' })}
-          >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              aria-hidden="true"
-            >
-              <path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" />
-              <circle cx="12" cy="17" r=".5" fill="currentColor" />
-            </svg>
-          </button>
-          <button type="button" aria-label="Records" onClick={openRecords}>
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              aria-hidden="true"
-            >
-              <path d="M8 21h8M12 17v4M17 4H7v6a5 5 0 0 0 10 0V4Z" />
-              <path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3" />
-            </svg>
-          </button>
-          {/* No Pause and no End run tool: the game is nonpausable and
-              ends through gameplay only. */}
-        </>
+        <ShellTools
+          onHelp={() => send({ type: 'openHelp' })}
+          onRecords={openRecords}
+          running={running}
+          pausable={capabilities.pausable}
+        />
       }
       hud={[
         { label: 'Score', value: snapshot.score, id: 'mine-grid-score' },
