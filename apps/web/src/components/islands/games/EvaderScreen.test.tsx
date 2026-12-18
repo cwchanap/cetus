@@ -8,7 +8,13 @@ import {
   afterEach,
 } from 'vitest'
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import {
   BaseGame,
   type BaseGameConfig,
@@ -16,14 +22,28 @@ import {
   type BaseGameStats,
 } from '@cetus/games'
 import { GameID } from '@cetus/shared/games'
+import { installDialogStubs } from '@/test/dialog-stubs'
 
-const { initEvaderGameFrameworkMock } = vi.hoisted(() => ({
+const { initEvaderGameFrameworkMock, recordsClient } = vi.hoisted(() => ({
   initEvaderGameFrameworkMock: vi.fn(),
+  recordsClient: {
+    getBestScore: vi.fn(),
+    getLeaderboard: vi.fn(),
+  },
 }))
 
 vi.mock('@/lib/games/evader/initFramework', () => ({
   initEvaderGameFramework: initEvaderGameFrameworkMock,
 }))
+
+// The island's records hook builds its default client from this factory;
+// tests observe fetches through the shared fake and keep every real
+// fetch/HTTP behavior out of jsdom.
+vi.mock('@cetus/api-client/api-client', async importOriginal => {
+  const actual =
+    await importOriginal<typeof import('@cetus/api-client/api-client')>()
+  return { ...actual, createApiClient: () => recordsClient }
+})
 
 import EvaderScreen from './EvaderScreen'
 
@@ -39,9 +59,13 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
       isPaused: false,
       isGameOver: false,
       gameStarted: false,
-      // Evader-projected fields the island's projector reads.
+      // Evader state fields the island's projector reads.
+      objects: [],
+      player: { x: 0, y: 0 },
       coinsCollected: 0,
       bombsHit: 0,
+      gameHistory: [],
+      needsRedraw: false,
     } as BaseGameState
   }
 
@@ -56,10 +80,17 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
       gameCompleted: this.state.isGameOver,
       coinsCollected: 4,
       bombsHit: 2,
+      longestSurvivalTime: 33,
     } as BaseGameStats
   }
 
   cleanup(): void {}
+
+  // Touch input path the DirectionPad dock drives (the real EvaderGame
+  // tracks held raw keys per source; the stub only needs the calls).
+  pressKey(_key: string, _source: 'keyboard' | 'touch'): void {}
+
+  releaseKey(_key: string, _source: 'keyboard' | 'touch'): void {}
 }
 
 type WindowWithEvaderGame = Window & {
@@ -90,13 +121,36 @@ type StubState = {
   bombsHit: number
 }
 
+function sheetDialog(): HTMLDialogElement {
+  const dialog = document.querySelector('dialog[data-game-sheet]')
+  if (!dialog) {
+    throw new Error('sheet dialog missing')
+  }
+  return dialog as HTMLDialogElement
+}
+
+async function renderStarted() {
+  const view = render(<EvaderScreen signedIn={false} />)
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+  await waitFor(() => {
+    expect(sheetDialog().open).toBe(false)
+  })
+  return view
+}
+
 describe('EvaderScreen', () => {
   let stubGame: StubGame
   let cleanupMock: Mock
-  let endGameMock: Mock
+  let restoreDialogStubs: () => void
 
   beforeEach(() => {
     vi.clearAllMocks()
+    recordsClient.getBestScore.mockReset()
+    recordsClient.getLeaderboard.mockReset()
+    restoreDialogStubs = installDialogStubs()
     stubGame = new StubGame(GameID.EVADER, {
       duration: 60,
       pausable: true,
@@ -104,37 +158,25 @@ describe('EvaderScreen', () => {
       submitScore: vi.fn(async () => ({ success: true })),
     })
     cleanupMock = vi.fn()
-    endGameMock = vi.fn(() => stubGame.end())
     initEvaderGameFrameworkMock.mockResolvedValue({
       game: stubGame,
       renderer: {},
       cleanup: cleanupMock,
-      restart: () => stubGame.reset(),
-      getState: () => stubGame.getState(),
-      endGame: endGameMock,
     })
   })
 
   afterEach(() => {
     // Stops any timer interval a test started.
     stubGame?.destroy()
+    restoreDialogStubs()
+    document.body.innerHTML = ''
   })
 
-  it('mounts the initializer on the ref host element and publishes the debug handle', async () => {
-    const { container } = render(<EvaderScreen />)
+  it('mounts the initializer on the shell board host and publishes the debug handle', async () => {
+    const { container } = render(<EvaderScreen signedIn={false} />)
 
-    // SSR/host markup keeps the frozen e2e selectors.
-    const host = container.querySelector('#game-canvas-container')
-    expect(host).not.toBeNull()
-    for (const id of [
-      'game-status',
-      'game-error',
-      'game-error-title',
-      'game-error-message',
-      'dpad',
-    ]) {
-      expect(container.querySelector(`#${id}`)).not.toBeNull()
-    }
+    const host = container.querySelector('.std-board-host')
+    expect(host).toHaveAttribute('id', 'game-canvas-container')
 
     await waitFor(() => {
       expect(initEvaderGameFrameworkMock).toHaveBeenCalledTimes(1)
@@ -143,147 +185,200 @@ describe('EvaderScreen', () => {
     expect((window as WindowWithEvaderGame).evaderGame).toBeDefined()
   })
 
-  it('surfaces a renderer init failure through the game error surface', async () => {
-    initEvaderGameFrameworkMock.mockResolvedValue(undefined)
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
-    try {
-      render(<EvaderScreen />)
+  it('sizes the board for the wide Pixi canvas and keeps no legacy chrome ids', () => {
+    const { container } = render(<EvaderScreen signedIn={false} />)
 
-      // Legacy behavior: the #game-error surface reveals the failure
-      // instead of the board staying blank.
-      await waitFor(() => {
-        expect(document.querySelector('#game-error')).toHaveStyle({
-          display: 'flex',
-        })
-      })
-      expect(document.querySelector('#game-error-title')?.textContent).toBe(
-        'Failed to Load Game'
-      )
-      expect(
-        document.querySelector('#game-error-message')?.textContent
-      ).toContain('failed to initialize')
-      // No session, no debug handle: the board stays inert.
-      expect((window as WindowWithEvaderGame).evaderGame).toBeUndefined()
-    } finally {
-      errorSpy.mockRestore()
+    // boardAspect={8 / 3} + boardMaxPx={800} ride the host's CSS vars.
+    const host = container.querySelector('.std-board-host')
+    expect(host?.getAttribute('style')).toContain('--std-board-max: 800px')
+    expect(host?.getAttribute('style')).toContain(
+      '--std-board-aspect: 2.6666666666666665'
+    )
+
+    // Retired GameScreen chrome has no shell replacement ids.
+    for (const id of [
+      'game-status',
+      'game-error',
+      'game-error-title',
+      'game-error-message',
+      'dpad',
+      'score',
+      'time-remaining',
+      'coins-collected',
+      'bombs-hit',
+      'stop-btn',
+      'final-coins',
+      'final-bombs',
+      'play-again-btn',
+    ]) {
+      expect(container.querySelector(`#${id}`)).toBeNull()
     }
   })
 
-  it('renders the idle HUD byte-equal to the legacy route', () => {
-    const { container } = render(<EvaderScreen />)
+  it('shows the HUD 4 items in order (Score first) plus the timer bar', () => {
+    const { container } = render(<EvaderScreen signedIn={false} />)
 
-    // The #game-status pre-start overlay stays hidden by default.
-    expect(container.querySelector('#game-status')).toHaveClass('hidden')
-    expect(container.querySelector('#score')?.textContent).toBe('0')
-    expect(container.querySelector('#time-remaining')?.textContent).toBe('60')
-    expect(container.querySelector('#coins-collected')?.textContent).toBe('0')
-    expect(container.querySelector('#bombs-hit')?.textContent).toBe('0')
-    // Custom control card: #stop-btn replaces #end-btn (frozen deviation).
-    expect(container.querySelector('#end-btn')).toBeNull()
-    expect(container.querySelector('#stop-btn')).toHaveStyle({
-      display: 'none',
-    })
-    const startBtn = container.querySelector('#start-btn')
-    expect(startBtn).not.toHaveStyle({ display: 'none' })
-    // The touch D-pad keeps its four data-key buttons.
-    expect(container.querySelectorAll('#dpad [data-key]')).toHaveLength(4)
+    const hudLabels = Array.from(
+      container.querySelectorAll('.std-hud .std-stat-label')
+    ).map(el => el.textContent)
+    expect(hudLabels).toEqual(['Score', 'Time', 'Coins', 'Bombs'])
+    expect(container.querySelector('#evader-score')?.textContent).toBe('0')
+    expect(container.querySelector('#evader-time')?.textContent).toBe('60s')
+    expect(container.querySelector('#evader-coins')?.textContent).toBe('0')
+    expect(container.querySelector('#evader-bombs')?.textContent).toBe('0')
+    // 60s of the 60s duration = a full timer bar.
+    expect(container.querySelector('.std-tbar')).toHaveAttribute(
+      'aria-valuenow',
+      '100'
+    )
   })
 
-  it('starts the run through session actions and swaps start for stop', async () => {
-    const { container } = render(<EvaderScreen />)
-    await waitFor(() => {
-      expect(initEvaderGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
-
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
-
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-      expect(container.querySelector('#start-btn')).toHaveStyle({
-        display: 'none',
-      })
-    })
-    expect(screen.getByRole('button', { name: 'End Game' })).toBeVisible()
-  })
-
-  it('projects coin/bomb collisions into the session card spans', async () => {
-    const { container } = render(<EvaderScreen />)
-    await waitFor(() => {
-      expect(initEvaderGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
+  it('projects coin/bomb collisions into the HUD counters', async () => {
+    const { container } = await renderStarted()
 
     mutateState(stubGame, { coinsCollected: 3, bombsHit: 1 })
 
     await waitFor(() => {
-      expect(container.querySelector('#coins-collected')?.textContent).toBe('3')
-      expect(container.querySelector('#bombs-hit')?.textContent).toBe('1')
+      expect(container.querySelector('#evader-coins')?.textContent).toBe('3')
+      expect(container.querySelector('#evader-bombs')?.textContent).toBe('1')
     })
   })
 
-  it('stops through the #stop-btn and opens the overlay with final stats', async () => {
-    render(<EvaderScreen />)
-    await waitFor(() => {
-      expect(initEvaderGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
+  it('renders the DirectionPad dock with std-dock-touch-only, disabled while idle', () => {
+    const { container } = render(<EvaderScreen signedIn={false} />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-    })
-    stubGame.addScore(100, 'coin')
-
-    // Evader ends through #stop-btn, not #end-btn.
-    fireEvent.click(screen.getByRole('button', { name: 'End Game' }))
-
-    expect(endGameMock).toHaveBeenCalled()
-    const overlay = document.querySelector('#game-over-overlay')
-    await waitFor(() => {
-      expect(overlay).not.toHaveClass('hidden')
-    })
-    // Frozen GamePage overlay props: TIME'S UP! title, Close button.
-    expect(document.querySelector('#game-over-title')?.textContent).toBe(
-      "TIME'S UP!"
+    const dock = container.querySelector('.std-dock')
+    expect(dock).not.toBeNull()
+    expect(dock).toHaveClass('std-dock-touch-only')
+    expect(dock?.querySelector('[role="group"]')).toHaveAttribute(
+      'aria-label',
+      'Direction pad'
     )
-    expect(
-      document.querySelector<HTMLButtonElement>('#play-again-btn')
-    ).toHaveTextContent('Close')
-    expect(document.querySelector('#final-score')?.textContent).toBe('100')
-    expect(document.querySelector('#final-coins')?.textContent).toBe('4')
-    expect(document.querySelector('#final-bombs')?.textContent).toBe('2')
+    const padButtons = within(dock as HTMLElement).getAllByRole('button')
+    expect(padButtons).toHaveLength(4)
+    for (const button of padButtons) {
+      expect(button).toBeDisabled()
+    }
   })
 
-  it('closes the overlay via the Close button back to idle', async () => {
-    render(<EvaderScreen />)
+  it('enables the dock only while running with no sheet and drives pressKey/releaseKey', async () => {
+    const pressSpy = vi.spyOn(stubGame, 'pressKey')
+    const releaseSpy = vi.spyOn(stubGame, 'releaseKey')
+    const { container } = await renderStarted()
+
+    const dock = container.querySelector('.std-dock') as HTMLElement
+    const padButtons = within(dock).getAllByRole('button')
+    for (const button of padButtons) {
+      expect(button).toBeEnabled()
+    }
+
+    // Press/hold the up button → game.pressKey('ArrowUp', 'touch').
+    const up = within(dock).getByRole('button', { name: 'Up' })
+    fireEvent.pointerDown(up)
+    expect(pressSpy).toHaveBeenCalledWith('ArrowUp', 'touch')
+
+    // Release → game.releaseKey('ArrowUp', 'touch').
+    fireEvent.pointerUp(up)
+    expect(releaseSpy).toHaveBeenCalledWith('ArrowUp', 'touch')
+
+    // Opening a sheet (Pause) disables the pad again and releases any hold.
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
     await waitFor(() => {
-      expect(initEvaderGameFrameworkMock).toHaveBeenCalledTimes(1)
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')
+    })
+    expect(within(dock).getByRole('button', { name: 'Up' })).toBeDisabled()
+  })
+
+  it('shows the Start sheet first: three rules, Start disabled until ready', async () => {
+    render(<EvaderScreen signedIn={false} />)
+
+    expect(sheetDialog().open).toBe(true)
+    expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Evader' })
+    ).toBeInTheDocument()
+    expect(screen.getAllByRole('listitem')).toHaveLength(3)
+    expect(screen.getByRole('button', { name: 'Start' })).toBeDisabled()
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+  })
+
+  it('Help has exactly the Rules / Scoring / Controls sections', async () => {
+    render(<EvaderScreen signedIn={false} />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
     })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
+    // The Help tool and the Start sheet's own link are both live while the
+    // sheet is open — use the sheet's button (the e2e path too).
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'How to play' })
+    )
     await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+
+    const details = document.querySelectorAll('details')
+    expect(details).toHaveLength(3)
+    expect(details[0].querySelector('summary')).toHaveTextContent('Rules')
+    expect(details[1].querySelector('summary')).toHaveTextContent('Scoring')
+    expect(details[2].querySelector('summary')).toHaveTextContent('Controls')
+  })
+
+  it('ends through the Pause sheet and opens Results with the three stats', async () => {
+    await renderStarted()
+
+    stubGame.addScore(200, 'coin')
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')
     })
     fireEvent.click(screen.getByRole('button', { name: 'End Game' }))
+
     await waitFor(() => {
       expect(stubGame.getState().isGameOver).toBe(true)
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    expect(document.querySelector('#final-score')?.textContent).toBe('200')
+    // Terminal stats come from getGameStats (4 coins, 2 bombs → net 2),
+    // read as the sheet's stat rows in order.
+    const resultsSheet = within(sheetDialog())
+    expect(resultsSheet.getByText('Coins')).toBeInTheDocument()
+    expect(resultsSheet.getByText('Bombs hit')).toBeInTheDocument()
+    expect(resultsSheet.getByText('Net coins')).toBeInTheDocument()
+    const values = Array.from(
+      sheetDialog().querySelectorAll('.std-rows dd')
+    ).map(dd => dd.textContent)
+    expect(values).toEqual(['4', '2', '2'])
+  })
+
+  it('Play again returns to the Start sheet without auto-starting', async () => {
+    await renderStarted()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'End Game' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
 
-    // Legacy play-again returned to idle; it never auto-restarted.
     fireEvent.click(
-      document.querySelector('#play-again-btn') as HTMLButtonElement
+      within(sheetDialog()).getByRole('button', { name: 'Play again' })
     )
-
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+      expect(sheetDialog().open).toBe(true)
+    })
+    expect(stubGame.getState().isActive).toBe(false)
     expect(stubGame.getState().score).toBe(0)
-    await waitFor(() => {
-      expect(document.querySelector('#game-over-overlay')).toHaveClass('hidden')
-    })
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(false)
-      expect(stubGame.getState().gameStarted).toBe(false)
-    })
   })
 
   it('cleans up listeners, debug handle and initializer on unmount', async () => {
-    const { unmount } = render(<EvaderScreen />)
+    const { unmount } = render(<EvaderScreen signedIn={false} />)
     await waitFor(() => {
       expect(initEvaderGameFrameworkMock).toHaveBeenCalledTimes(1)
     })
@@ -292,9 +387,10 @@ describe('EvaderScreen', () => {
 
     expect(cleanupMock).toHaveBeenCalledTimes(1)
     expect((window as WindowWithEvaderGame).evaderGame).toBeUndefined()
-    // Session adapter (six events) and the initializer's end listener are gone.
+    // Session adapter (six events) and the shared forwarder's end listener
+    // are gone.
     expect(stubGame.listenerCount('start')).toBe(0)
     expect(stubGame.listenerCount('end')).toBe(0)
-    expect(stubGame.listenerCount('score-update')).toBe(0)
+    expect(stubGame.listenerCount('state-change')).toBe(0)
   })
 })

@@ -101,22 +101,21 @@ const chromaticTideRouteMarkup = readFileSync(
 )
 
 describe('Game board page markup', () => {
-    it('keeps the Evader default board overlay hidden before start', () => {
-        // Evader's board (and its hidden-by-default #game-status overlay)
-        // lives in its island (HPA-393); the markup is TSX, so the class
-        // attribute is spelled className.
-        expect(evaderIslandMarkup).toMatch(
-            /id="game-status"[^>]*className="[^"]*hidden/
-        )
-    })
-
-    it('moves Reflex onto the standard shell with no legacy chrome', () => {
-        // Migrated island (HPA-1292): shell-rendered board host, no legacy
-        // overlay/error surfaces and no retired sidebar/stop ids.
-        expect(reflexIslandMarkup).toContain('StandardGameShell')
-        expect(reflexIslandMarkup).not.toContain('game-status')
-        expect(reflexIslandMarkup).not.toContain('game-error')
-        expect(reflexIslandMarkup).not.toContain('stop-btn')
+    it('moves Reflex and Evader onto the standard shell with no legacy chrome', () => {
+        // Migrated islands (HPA-1292): shell-rendered board hosts, no
+        // legacy overlay/error surfaces and no retired sidebar/stop ids.
+        // Evader's touch D-pad is the shell DirectionPad dock now — the
+        // legacy #dpad markup and its page-scoped CSS are gone (the dock
+        // is rendered by the island, not the Astro route).
+        for (const markup of [reflexIslandMarkup, evaderIslandMarkup]) {
+            expect(markup).toContain('StandardGameShell')
+            expect(markup).not.toContain('game-status')
+            expect(markup).not.toContain('game-error')
+            expect(markup).not.toContain('stop-btn')
+        }
+        expect(evaderIslandMarkup).toContain('DirectionPad')
+        expect(evaderIslandMarkup).toContain('std-dock-touch-only')
+        expect(evaderIslandMarkup).not.toContain('dpad-btn')
     })
 })
 
