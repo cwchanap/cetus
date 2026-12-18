@@ -169,10 +169,36 @@ async function renderStarted() {
   return view
 }
 
+// Mirrors initFramework's KEY_TO_LANE.
+const KEY_TO_LANE: Record<string, number> = { d: 0, f: 1, j: 2, k: 3 }
+
 describe('RhythmReactorScreen', () => {
   let stubGame: StubGame
   let cleanupMock: Mock
   let restoreDialogStubs: () => void
+
+  // Mirrors initFramework's document keydown routing (real isGameKeyBlocked
+  // guard + KEY_TO_LANE): the mocked initializer installs it on mount so
+  // tests exercise the true passthrough path from the real dock buttons.
+  const documentKeyHandler: EventListener = event => {
+    const keyboardEvent = event as KeyboardEvent
+    if (
+      keyboardEvent.repeat ||
+      keyboardEvent.ctrlKey ||
+      keyboardEvent.metaKey ||
+      keyboardEvent.altKey ||
+      isGameKeyBlocked(keyboardEvent)
+    ) {
+      return
+    }
+    const laneIndex = KEY_TO_LANE[keyboardEvent.key.toLowerCase()]
+    if (laneIndex === undefined || !stubGame) {
+      return
+    }
+    if (stubGame.hitLane(laneIndex).accepted) {
+      keyboardEvent.preventDefault()
+    }
+  }
 
   beforeEach(() => {
     vi.clearAllMocks()
@@ -186,18 +212,22 @@ describe('RhythmReactorScreen', () => {
       submitScore: vi.fn(async () => ({ success: true })),
     })
     cleanupMock = vi.fn()
-    initRhythmReactorGameFrameworkMock.mockResolvedValue({
-      game: stubGame,
-      renderer: {},
-      getGame: () => stubGame,
-      getState: () => stubGame.getState(),
-      cleanup: cleanupMock,
+    initRhythmReactorGameFrameworkMock.mockImplementation(async () => {
+      document.addEventListener('keydown', documentKeyHandler)
+      return {
+        game: stubGame,
+        renderer: {},
+        getGame: () => stubGame,
+        getState: () => stubGame.getState(),
+        cleanup: cleanupMock,
+      }
     })
   })
 
   afterEach(() => {
     // Stops any timer interval a test started.
     stubGame?.destroy()
+    document.removeEventListener('keydown', documentKeyHandler)
     restoreDialogStubs()
     document.body.innerHTML = ''
   })
@@ -320,40 +350,59 @@ describe('RhythmReactorScreen', () => {
     expect(hitLane.mock.calls.map(([lane]) => lane)).toEqual([0, 1, 2, 3])
   })
 
-  it('click-focused dock buttons pass DFJK through; open dialogs still block', async () => {
+  it('click-focused dock buttons pass DFJK through to the game; open dialogs still block', async () => {
+    const hitLane = vi.spyOn(stubGame, 'hitLane')
     const { container } = await renderStarted()
 
     // After a click the button keeps focus (jsdom does not move focus on
-    // click, so focus it explicitly like a real browser would); the lane
-    // key must still be accepted as game input via the DirectionPad
-    // passthrough marker.
+    // click, so focus it explicitly like a real browser would). The lane
+    // key must bubble from the REAL dock button (target === button) to the
+    // document handler — the DirectionPad passthrough marker keeps the
+    // focused button from swallowing it — and reach the game: exactly one
+    // hitLane per lane.
     const buttons = dockButtons(container)
     for (const [index, button] of buttons.entries()) {
       fireEvent.click(button)
+      // Clear AFTER the click: the click's own onClick already hit the
+      // game; only the keyboard route counts below.
+      hitLane.mockClear()
       button.focus()
       expect(document.activeElement).toBe(button)
-      const event = new KeyboardEvent('keydown', {
-        key: 'dfjk'.charAt(index),
-        bubbles: true,
-        cancelable: true,
-      })
-      button.dispatchEvent(event)
-      expect(isGameKeyBlocked(event)).toBe(false)
+      fireEvent.keyDown(button, { key: 'dfjk'.charAt(index) })
+      expect(hitLane).toHaveBeenCalledTimes(1)
+      expect(hitLane).toHaveBeenLastCalledWith(index)
     }
 
     // Modal blocking still holds — ANY open dialog blocks, even a key
-    // dispatched from the passthrough dock.
+    // dispatched from the passthrough dock: the key never reaches the game.
     fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
     })
+    hitLane.mockClear()
     const blocked = new KeyboardEvent('keydown', {
       key: 'd',
       bubbles: true,
       cancelable: true,
     })
     buttons[0].dispatchEvent(blocked)
+    expect(hitLane).not.toHaveBeenCalled()
     expect(isGameKeyBlocked(blocked)).toBe(true)
+  })
+
+  it('Space activates a focused dock button exactly once — keyup cannot re-fire', async () => {
+    const hitLane = vi.spyOn(stubGame, 'hitLane')
+    const { container } = await renderStarted()
+    const button = dockButtons(container)[0]
+
+    button.focus()
+    // Firefox can synthesize a Space click on keyup even when the keydown
+    // default was prevented — the button's keyup guard must keep the
+    // activation at exactly one.
+    fireEvent.keyDown(button, { key: ' ' })
+    expect(hitLane).toHaveBeenCalledTimes(1)
+    fireEvent.keyUp(button, { key: ' ' })
+    expect(hitLane).toHaveBeenCalledTimes(1)
   })
 
   it('disables the dock while a sheet is open over the live run', async () => {
