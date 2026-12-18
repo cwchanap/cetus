@@ -56,11 +56,15 @@ test.describe('Complete Game Session User Journey', () => {
         // Navigate to Quick Math game
         await homePage.goToQuickMath()
         await expect(page).toHaveURL('/quick-math')
-        await expect(quickMathPage.gameTitle).toBeVisible()
+        await expect(quickMathPage.gameTitle).toHaveText('Quick Math')
 
-        // Play Quick Math game
+        // Play Quick Math game: the standard shell gates the run behind the
+        // mandatory Start sheet; the legacy manual stop is the End run tool.
         await quickMathPage.startGame()
-        await expect(quickMathPage.endGameButton).toBeVisible()
+        // The closed dialog stays mounted — wait for the actual close so the
+        // board (and its answer input) is interactive again.
+        await expect(page.locator('dialog[data-game-sheet]')).not.toBeVisible()
+        await expect(quickMathPage.endRunButton).toBeVisible()
         await expect(quickMathPage.answerInput).toBeEnabled()
         await expect(quickMathPage.problemDisplay).toContainText(
             /\d+\s*[+-]\s*\d+/
@@ -71,14 +75,16 @@ test.describe('Complete Game Session User Journey', () => {
         await quickMathPage.submitAnswer(correctAnswer.toString())
 
         // Verify score increased
-        await expect(page.locator('#score')).toHaveText('20')
+        await expect(page.locator('#quick-math-score')).toHaveText('20')
 
-        // End Quick Math game
+        // End Quick Math game → the uniform Results sheet (mandatory), whose
+        // All games link is the catalog escape from behind the modal.
         await quickMathPage.endGame()
-        await expect(quickMathPage.startGameButton).toBeVisible()
-
-        await quickMathPage.navigateToHomeViaLogo()
-        await expect(page).toHaveURL('/')
+        await expect(quickMathPage.resultsSheet).toBeVisible()
+        await quickMathPage.resultsSheet
+            .getByRole('link', { name: 'All games' })
+            .click()
+        await expect(page).toHaveURL(/#catalog$/)
         await expect(homePage.catalogSection).toBeVisible()
     })
 })

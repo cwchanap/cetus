@@ -76,7 +76,7 @@ export async function initQuickMathFramework(
     )
 
     // Set up Quick Math specific event handlers (submit button + render
-    // listeners; board-embedded session counters stay renderer-written).
+    // listeners; the shell HUD owns the counters now).
     setupQuickMathEvents(game, renderer)
 
     // One shared 'end' listener forwarding structured results to the global
