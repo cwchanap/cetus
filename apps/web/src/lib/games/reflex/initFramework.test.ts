@@ -150,6 +150,20 @@ describe('initReflexGameFramework', () => {
             expect(result!.game.getState().timeRemaining).toBe(30)
             result!.cleanup()
         })
+
+        it('scales the canvas inside the shell board host (width 100%, height auto)', async () => {
+            const result = await initReflexGameFramework(getContainer())
+            if (!result) {
+                throw new Error('init failed')
+            }
+            const canvas = result.renderer.getApp()?.canvas
+            expect(canvas).toBeDefined()
+            // Fixed CSS pixels overflowed the 390px viewport; the shell
+            // board host owns the frame instead (HPA-1292).
+            expect(canvas?.style.width).toBe('100%')
+            expect(canvas?.style.height).toBe('auto')
+            result.cleanup()
+        })
     })
 
     describe('game start', () => {

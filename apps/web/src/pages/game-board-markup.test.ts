@@ -101,17 +101,22 @@ const chromaticTideRouteMarkup = readFileSync(
 )
 
 describe('Game board page markup', () => {
-    it('keeps Reflex and Evader default boards visible before start', () => {
-        // Reflex's and Evader's boards (and their hidden-by-default
-        // #game-status overlays) moved into their islands (HPA-393); the
-        // markup lives in TSX now, so the class attribute is spelled
-        // className.
-        expect(reflexIslandMarkup).toMatch(
-            /id="game-status"[^>]*className="[^"]*hidden/
-        )
+    it('keeps the Evader default board overlay hidden before start', () => {
+        // Evader's board (and its hidden-by-default #game-status overlay)
+        // lives in its island (HPA-393); the markup is TSX, so the class
+        // attribute is spelled className.
         expect(evaderIslandMarkup).toMatch(
             /id="game-status"[^>]*className="[^"]*hidden/
         )
+    })
+
+    it('moves Reflex onto the standard shell with no legacy chrome', () => {
+        // Migrated island (HPA-1292): shell-rendered board host, no legacy
+        // overlay/error surfaces and no retired sidebar/stop ids.
+        expect(reflexIslandMarkup).toContain('StandardGameShell')
+        expect(reflexIslandMarkup).not.toContain('game-status')
+        expect(reflexIslandMarkup).not.toContain('game-error')
+        expect(reflexIslandMarkup).not.toContain('stop-btn')
     })
 })
 
