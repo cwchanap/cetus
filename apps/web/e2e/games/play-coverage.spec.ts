@@ -2501,7 +2501,18 @@ test.describe('Pattern Pulse', () => {
     }) => {
         await page.goto('/pattern-pulse')
         await expect(page.locator('#pattern-pulse-board')).toBeVisible()
-        await startGameWhenReady(page)
+
+        // Standard shell (HPA-1292): the Start sheet gates the run; the
+        // HUD carries the shell stat ids and the status line stays live.
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
+        )
+        await expect(startSheet).toBeVisible()
+        await expect(page.locator('#pattern-pulse-length')).toHaveText('3')
+        const start = startSheet.getByRole('button', { name: 'Start' })
+        await expect(start).toBeEnabled({ timeout: 15000 })
+        await start.click()
+        await expect(page.locator('dialog[data-game-sheet]')).not.toBeVisible()
 
         const readState = () =>
             page.evaluate(() => {
@@ -2527,16 +2538,31 @@ test.describe('Pattern Pulse', () => {
         for (const pad of first) {
             await page.locator(`[data-pattern-pad="${pad}"]`).click()
         }
-        await expect(page.locator('#completed-rounds')).toHaveText('1')
+        await expect(page.locator('#pattern-pulse-score')).not.toHaveText('0')
+        await expect(page.locator('#pattern-pulse-length')).toHaveText('4')
 
         await expect.poll(async () => (await readState()).phase).toBe('input')
         const second = (await readState()).sequence
+        // The pad clicks left focus on a pad button; the modal keyboard
+        // guard correctly bounces game keys aimed at buttons, so blur to
+        // the body before pressing the numeric shortcut.
+        await page.evaluate(() =>
+            (document.activeElement as HTMLElement | null)?.blur()
+        )
         await page.keyboard.press(String(second[0] + 1))
         await expect.poll(async () => (await readState()).inputIndex).toBe(1)
 
-        await page.locator('#reset-btn').click()
+        // Reset through the debug handle (the shell has no mid-run reset
+        // button): back to idle READY with the initial 3-pad sequence.
+        await page.evaluate(() =>
+            (
+                window as Window & {
+                    patternPulseGame?: { restart: () => void }
+                }
+            ).patternPulseGame?.restart()
+        )
         await expect(page.locator('#pattern-status')).toHaveText('READY')
-        await expect(page.locator('#sequence-length')).toHaveText('3')
+        await expect(page.locator('#pattern-pulse-length')).toHaveText('3')
     })
 })
 

@@ -7,7 +7,7 @@ import {
 } from '@cetus/games/pattern-pulse/types'
 import type { BaseGameCallbacks, BaseGameState } from '@cetus/games/core/types'
 import { handleGameError } from '@cetus/games/core/errors'
-import { isEditableTarget } from '@/lib/keyboard'
+import { isGameKeyBlocked } from '@/lib/keyboard'
 
 import { forwardBaseGameResults } from '@/lib/games/core/notificationForwarder'
 import { submitScore } from '@/lib/services/scoreService'
@@ -96,10 +96,12 @@ export async function initPatternPulseGameFramework(
     // keydown events (held keys) are ignored so a held pad cannot consume
     // multiple sequence positions or inflate the speed bonus.
     const keyboardHandler: EventListener = event => {
-        if (isEditableTarget(event.target)) {
+        // Modal guard (HPA-1292): an open Help/Records/Results/reward
+        // dialog owns the keyboard — its keys must never answer pads.
+        const keyboardEvent = event as KeyboardEvent
+        if (isGameKeyBlocked(keyboardEvent)) {
             return
         }
-        const keyboardEvent = event as KeyboardEvent
         if (keyboardEvent.repeat) {
             return
         }
