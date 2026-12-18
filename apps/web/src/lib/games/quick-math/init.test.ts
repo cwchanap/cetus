@@ -14,8 +14,8 @@ vi.mock('@/lib/services/scoreService', () => ({
 // HPA-393: React owns the shared start/end buttons, the overlay and its
 // final stats, so the initializer no longer wires or writes them — that
 // coverage moved to the QuickMathScreen island test. The initializer keeps
-// the board host, question/input/submit trio and the board-embedded
-// session counters.
+// the board host and the question/input/submit trio (HPA-1292: the shell
+// HUD owns the counters, so no in-board counter elements exist anymore).
 function setupDOM() {
     document.body.replaceChildren()
 
@@ -40,21 +40,6 @@ function setupDOM() {
     container.appendChild(submitBtn)
 
     document.body.appendChild(container)
-
-    const currentQuestions = document.createElement('span')
-    currentQuestions.id = 'current-questions'
-    currentQuestions.textContent = '0'
-    document.body.appendChild(currentQuestions)
-
-    const currentCorrect = document.createElement('span')
-    currentCorrect.id = 'current-correct'
-    currentCorrect.textContent = '0'
-    document.body.appendChild(currentCorrect)
-
-    const currentScore = document.createElement('span')
-    currentScore.id = 'current-score'
-    currentScore.textContent = '0'
-    document.body.appendChild(currentScore)
 }
 
 function getContainer(): HTMLElement {
@@ -186,15 +171,11 @@ describe('initQuickMathFramework', () => {
             expect(question).not.toBeNull()
             result.game.submitAnswer(String(question!.answer))
 
-            expect(
-                document.getElementById('current-questions')!.textContent
-            ).toBe('1')
-            expect(
-                document.getElementById('current-correct')!.textContent
-            ).toBe('1')
-            expect(document.getElementById('current-score')!.textContent).toBe(
-                '20'
-            )
+            // HPA-1292: the renderer no longer writes counters — the state
+            // is the single source (the shell HUD projects it).
+            expect(result.game.getState().questionsAnswered).toBe(1)
+            expect(result.game.getState().correctAnswers).toBe(1)
+            expect(result.game.getState().score).toBe(20)
         })
     })
 

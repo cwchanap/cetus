@@ -1,4 +1,4 @@
-import { type Page, type Locator } from '@playwright/test'
+import { expect, type Page, type Locator } from '@playwright/test'
 
 export class GamePage {
     readonly page: Page
@@ -96,33 +96,34 @@ export class TetrisPage extends GamePage {
 export class QuickMathPage extends GamePage {
     readonly gameTitle: Locator
     readonly scoreDisplay: Locator
-    readonly timeDisplay: Locator
     readonly answerInput: Locator
     readonly submitButton: Locator
+    readonly startSheet: Locator
     readonly startGameButton: Locator
-    readonly endGameButton: Locator
+    readonly endRunButton: Locator
+    readonly resultsSheet: Locator
     readonly problemDisplay: Locator
-    readonly rulesSection: Locator
-    readonly tipsSection: Locator
-    readonly controlsSection: Locator
-    readonly questionsCount: Locator
-    readonly correctCount: Locator
 
     constructor(page: Page) {
         super(page)
-        this.gameTitle = page.getByRole('heading', { name: 'QUICK MATH' })
-        this.scoreDisplay = page.locator('text=Score:').locator('..')
-        this.timeDisplay = page.locator('text=Time:').locator('..')
+        // Standard-shell route (HPA-1292): the shell title row carries the
+        // heading; the Start sheet gates the run and the legacy manual stop
+        // survives as the End run title-row tool.
+        this.gameTitle = page.locator('h1.std-title')
+        this.scoreDisplay = page.locator('#quick-math-score')
         this.answerInput = page.getByRole('textbox', { name: 'Enter answer' })
         this.submitButton = page.getByRole('button', { name: 'Submit Answer' })
-        this.startGameButton = page.getByRole('button', { name: 'Start Game' })
-        this.endGameButton = page.getByRole('button', { name: 'End Game' })
+        this.startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
+        )
+        this.startGameButton = this.startSheet.getByRole('button', {
+            name: 'Start',
+        })
+        this.endRunButton = page.getByRole('button', { name: 'End run' })
+        this.resultsSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="results"]'
+        )
         this.problemDisplay = page.locator('#question')
-        this.rulesSection = page.getByRole('heading', { name: 'GAME RULES' })
-        this.tipsSection = page.getByRole('heading', { name: 'TIPS' })
-        this.controlsSection = page.getByRole('heading', { name: 'CONTROLS' })
-        this.questionsCount = page.locator('text=Questions').locator('..')
-        this.correctCount = page.locator('text=Correct').locator('..')
     }
 
     async goto() {
@@ -130,11 +131,12 @@ export class QuickMathPage extends GamePage {
     }
 
     async startGame() {
+        await expect(this.startGameButton).toBeEnabled({ timeout: 10000 })
         await this.startGameButton.click()
     }
 
     async endGame() {
-        await this.endGameButton.click()
+        await this.endRunButton.click()
     }
 
     async submitAnswer(answer: string) {

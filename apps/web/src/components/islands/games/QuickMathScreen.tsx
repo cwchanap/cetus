@@ -1,34 +1,32 @@
-import { useEffect, useRef, useState } from 'react'
-import {
-  createBaseGameSession,
-  useGameSession,
-  type GameSession,
-  type GameSessionSnapshot,
-} from '@cetus/app-core'
-import { Badge, Button, Card } from '@cetus/ui'
+import type { ReactNode } from 'react'
+import type { GameSessionSnapshot } from '@cetus/app-core'
+import { GameID } from '@cetus/shared/games'
 import type { BaseGameState } from '@cetus/games'
-import type { QuickMathStats } from '@cetus/games/quick-math/game'
-import { GameScreen } from '@/components/games/GameScreen'
-import type { QuickMathInitResult } from '@/lib/games/quick-math/init'
+import type {
+  QuickMathState,
+  QuickMathStats,
+} from '@cetus/games/quick-math/game'
+import { Button } from '@cetus/ui'
+import { GameSheet } from '@/components/games/standard/GameSheet'
+import {
+  HELP_SHEET_DEFAULT_TITLE,
+  HelpSheet,
+  RecordLine,
+  RecordsSheet,
+  ResultsSheet,
+  SaveStatusLine,
+  StartEyebrow,
+  StartSheet,
+  type HelpSection,
+} from '@/components/games/standard/GameSheets'
+import { ShellTools } from '@/components/games/standard/ShellTools'
+import { StandardGameShell } from '@/components/games/standard/StandardGameShell'
+import { useBaseGameScreen } from '@/components/games/standard/useBaseGameScreen'
 
-/**
- * Quick Math displays no per-state badge fields React projects: the score /
- * time badges and the overlay final stats come from the session snapshot,
- * and the board-embedded session counters stay renderer-written (Sudoku's
- * #game-time precedent). The projector keeps a stable empty reference.
- */
+/** HUD counters projected from the game state (Score/Time ride the snapshot). */
 interface QuickMathProjected {
-  marker?: never
-}
-
-const EMPTY_PROJECTED: QuickMathProjected = {}
-
-function createQuickMathProjector() {
-  return (_state: BaseGameState): QuickMathProjected => EMPTY_PROJECTED
-}
-
-type WindowWithQuickMathGame = Window & {
-  quickMathGame?: QuickMathInitResult
+  questions: number
+  correct: number
 }
 
 const INITIAL_TIME = 60
@@ -38,321 +36,380 @@ const IDLE_QUICK_MATH_SNAPSHOT: GameSessionSnapshot<QuickMathProjected> = {
   status: 'idle',
   score: 0,
   timeRemaining: INITIAL_TIME,
-  projected: EMPTY_PROJECTED,
+  projected: { questions: 0, correct: 0 },
   result: null,
 }
 
 /**
- * Quick Math route island (HPA-393 Stage 2). React owns the shared buttons
- * and overlay via `useGameSession`; the effect imports the browser
- * initializer, mounts it on the board ref and publishes
- * `window.quickMathGame`. The answer input/submit button and the question
- * display stay initializer-driven (the QuickMathRenderer enables/focuses
- * them per question and disables them on end — bespoke input UX preserved
- * byte-for-byte); the board-embedded session counters also stay
- * renderer-written. Teardown disposes the session, runs the initializer
- * cleanup once and clears the debug handle only if it still points at this
- * instance.
+ * Project the Quick Math HUD fields with a stable reference for unchanged
+ * values — the session adapter requires it to keep `useSyncExternalStore`
+ * from notifying on every fresh `getState()` object.
  */
-export default function QuickMathScreen() {
-  const boardRef = useRef<HTMLDivElement>(null)
-  const initRef = useRef<QuickMathInitResult | null>(null)
-  const [session, setSession] =
-    useState<GameSession<QuickMathProjected> | null>(null)
-  const { snapshot, actions } = useGameSession(
-    session,
-    IDLE_QUICK_MATH_SNAPSHOT
-  )
-
-  useEffect(() => {
-    let disposed = false
-    let createdSession: GameSession<QuickMathProjected> | null = null
-    let init: QuickMathInitResult | null = null
-
-    const mount = async () => {
-      const container = boardRef.current
-      if (!container) {
-        return
-      }
-      const { initQuickMathFramework } =
-        await import('@/lib/games/quick-math/init')
-      if (disposed) {
-        return
-      }
-      try {
-        const result = await initQuickMathFramework(container)
-        if (disposed) {
-          result.cleanup()
-          return
-        }
-        init = result
-        initRef.current = result
-        createdSession = createBaseGameSession(
-          result.game,
-          createQuickMathProjector()
-        )
-        ;(window as WindowWithQuickMathGame).quickMathGame = result
-        setSession(createdSession)
-      } catch (error) {
-        console.error('Failed to initialize Quick Math game:', error)
-        const questionEl = document.getElementById('question')
-        if (questionEl) {
-          questionEl.textContent = 'Failed to load game'
-        }
-        const inputEl = document.getElementById(
-          'answer-input'
-        ) as HTMLInputElement | null
-        if (inputEl) {
-          inputEl.placeholder = 'Game unavailable'
-        }
-        const submitBtn = document.getElementById(
-          'submit-answer'
-        ) as HTMLButtonElement | null
-        if (submitBtn) {
-          submitBtn.disabled = true
-        }
+function createQuickMathProjector() {
+  let cached: QuickMathProjected = IDLE_QUICK_MATH_SNAPSHOT.projected
+  return (state: BaseGameState): QuickMathProjected => {
+    const quickMathState = state as QuickMathState
+    if (
+      cached.questions !== quickMathState.questionsAnswered ||
+      cached.correct !== quickMathState.correctAnswers
+    ) {
+      cached = {
+        questions: quickMathState.questionsAnswered,
+        correct: quickMathState.correctAnswers,
       }
     }
-    void mount()
-
-    return () => {
-      disposed = true
-      createdSession?.dispose()
-      init?.cleanup()
-      initRef.current = null
-      const debugHandle = (window as WindowWithQuickMathGame).quickMathGame
-      if (debugHandle === init) {
-        delete (window as WindowWithQuickMathGame).quickMathGame
-      }
-    }
-  }, [])
-
-  const running = snapshot.status === 'running' || snapshot.status === 'paused'
-  // BaseGame.start() clears a completed run itself, so a single start
-  // covers both first run and post-game-over restart (legacy behavior).
-  const startRun = () => {
-    actions.start()
+    return cached
   }
-  const handleEnd = () => {
-    void initRef.current?.game.end()
-  }
-  // Legacy play-again reset to idle (game.reset()); it never auto-restarted.
-  const resetRun = () => {
-    actions.reset()
+}
+
+const QUICK_MATH_RULES = [
+  'Solve math problems as fast as you can',
+  '60 seconds to get the highest score',
+  'Each correct answer = 20 points',
+]
+
+// Help content lifted from the legacy sidebar cards (Rules / Tips /
+// Controls); Quick Math is nonpausable, so the note slot warns while a
+// run is live.
+const QUICK_MATH_HELP_SECTIONS: HelpSection[] = [
+  {
+    title: 'Rules',
+    content: (
+      <ul className="std-rules">
+        <li>
+          <span className="std-rule-no">01</span>
+          <span>Solve math problems as fast as you can</span>
+        </li>
+        <li>
+          <span className="std-rule-no">02</span>
+          <span>60 seconds to get the highest score</span>
+        </li>
+        <li>
+          <span className="std-rule-no">03</span>
+          <span>Each correct answer = 20 points</span>
+        </li>
+        <li>
+          <span className="std-rule-no">04</span>
+          <span>Numbers range from 1 to 999</span>
+        </li>
+        <li>
+          <span className="std-rule-no">05</span>
+          <span>Addition and subtraction only</span>
+        </li>
+      </ul>
+    ),
+  },
+  {
+    title: 'Scoring',
+    content: (
+      <p>
+        Each correct answer adds 20 points — there is no time bonus, speed just
+        means more answers. All subtraction results are positive, and a wrong
+        answer never costs points.
+      </p>
+    ),
+  },
+  {
+    title: 'Controls',
+    content: (
+      <p>
+        Type your answer and press Enter to submit (fastest gameplay) · Numbers
+        only (0-9).
+      </p>
+    ),
+  },
+]
+
+/**
+ * Quick Math route island on the standard game shell (HPA-1292). React
+ * owns the HUD, sheets and tools; the shared `useBaseGameScreen`
+ * lifecycle imports the browser initializer, mounts it on the shell's
+ * board host and publishes `window.quickMathGame`. The answer
+ * input/submit button and the question display stay initializer-driven
+ * (the QuickMathRenderer enables/focuses them per question and disables
+ * them on end — bespoke input UX preserved). The game is nonpausable —
+ * Help/Records never pause, time keeps running — and the legacy End Game
+ * control survives as the "End run" title-row tool (the shell's one
+ * intentional exception, Circuit Hacker precedent). Teardown disposes
+ * the session, runs the initializer cleanup once and clears the debug
+ * handle only if it still points at this instance.
+ */
+export default function QuickMathScreen({ signedIn }: { signedIn: boolean }) {
+  const {
+    boardRef,
+    game,
+    snapshot,
+    sheetState,
+    send,
+    records,
+    initError,
+    startError,
+    retryInit,
+    handleStart,
+    handleRestart,
+    handleEndGame,
+  } = useBaseGameScreen({
+    gameId: GameID.QUICK_MATH,
+    signedIn,
+    idleSnapshot: IDLE_QUICK_MATH_SNAPSHOT,
+    createProjector: createQuickMathProjector,
+    importInit: async () =>
+      (await import('@/lib/games/quick-math/init')).initQuickMathFramework,
+    windowKey: 'quickMathGame',
+  })
+  const { best, leaderboard, startBest, recordDisplay } = records
+  const openRecords = () => {
+    send({ type: 'openRecords' })
   }
 
+  const running = snapshot.status === 'running'
   const resultStats = snapshot.result?.stats as QuickMathStats | undefined
+  const sheet = sheetState.sheet
+  // With no active sheet the dialog stays mounted (open={false}) for close
+  // and focus handling, but renders no sheet content and no title.
+  let sheetTitle: ReactNode = null
+  let sheetContent: ReactNode = null
+  if (sheet !== null) {
+    switch (sheet) {
+      case 'start':
+        sheetTitle = 'Quick Math'
+        sheetContent = (
+          <StartSheet
+            gameTitle="Quick Math"
+            rules={QUICK_MATH_RULES}
+            onStart={handleStart}
+            startDisabled={game === null}
+            onHelp={() => send({ type: 'openHelp' })}
+            onRecords={openRecords}
+            error={
+              initError ? (
+                <>
+                  Could not load the game.{' '}
+                  <button type="button" onClick={retryInit}>
+                    Retry
+                  </button>
+                </>
+              ) : startError ? (
+                <>
+                  Could not start the run.{' '}
+                  <button type="button" onClick={handleStart}>
+                    Retry
+                  </button>
+                </>
+              ) : undefined
+            }
+          />
+        )
+        break
+      case 'results':
+        sheetTitle = "TIME'S UP!"
+        sheetContent = (
+          <ResultsSheet
+            outcome="TIME'S UP!"
+            score={snapshot.result?.score ?? snapshot.score}
+            stats={[
+              {
+                label: 'Questions',
+                value:
+                  resultStats?.totalQuestions ?? snapshot.projected.questions,
+              },
+              {
+                label: 'Correct',
+                value:
+                  resultStats?.correctAnswers ?? snapshot.projected.correct,
+              },
+              {
+                label: 'Accuracy',
+                value: resultStats ? `${resultStats.accuracy}%` : '0%',
+              },
+            ]}
+            // The pre-run baseline only — a post-submit best refresh or a
+            // stale-mark error never changes this line.
+            record={
+              <RecordLine
+                display={recordDisplay(snapshot.result)}
+                score={snapshot.result?.score ?? snapshot.score}
+              />
+            }
+            saveStatus={
+              <SaveStatusLine
+                status={snapshot.result?.saveStatus}
+                code={snapshot.result?.saveCode}
+                signedIn={signedIn}
+              />
+            }
+            onPlayAgain={handleRestart}
+            onRecords={openRecords}
+          />
+        )
+        break
+      case 'pause':
+        // Unreachable for a nonpausable game; a typed no-op keeps the
+        // switch exhaustive without rendering a Pause tool.
+        sheetContent = null
+        break
+      case 'help':
+        sheetTitle = HELP_SHEET_DEFAULT_TITLE
+        sheetContent = (
+          <HelpSheet
+            // Nonpausable: warn only while a run is live (Help also opens
+            // from Start where no timer runs).
+            note={
+              running
+                ? 'Time keeps running while this sheet is open.'
+                : undefined
+            }
+            sections={QUICK_MATH_HELP_SECTIONS}
+            onBack={() => send({ type: 'back' })}
+          />
+        )
+        break
+      case 'records':
+        sheetTitle = 'Records'
+        sheetContent = (
+          <RecordsSheet
+            signedIn={signedIn}
+            best={signedIn ? best : null}
+            leaderboard={leaderboard}
+            // Nonpausable: the clock keeps going behind the sheet — warn
+            // only while a run is actually live (Records also opens from
+            // Start/Results where it is not).
+            note={
+              running
+                ? 'Time keeps running while this sheet is open.'
+                : undefined
+            }
+            onBack={() => send({ type: 'back' })}
+          />
+        )
+        break
+    }
+  }
 
   return (
-    <GameScreen
-      gameId="quick-math"
+    <StandardGameShell
+      gameId={GameID.QUICK_MATH}
       title="Quick Math"
-      description="Solve as many math problems as you can in 60 seconds!"
-      icon="🧮"
-      board={
-        <div
-          ref={boardRef}
-          id="quick-math-container"
-          className="p-8 w-full max-w-lg"
-        >
-          <div className="flex flex-col items-center space-y-6">
-            {/* Question Display */}
-            <div className="text-center mb-6">
-              <div
-                className="text-6xl font-bold text-white mb-4 min-h-20 flex items-center justify-center cetus-wordmark cetus-wordmark--glow"
-                style={{ fontFamily: 'var(--cetus-display-font)' }}
+      phase={snapshot.status}
+      tools={
+        <>
+          <ShellTools
+            onHelp={() => send({ type: 'openHelp' })}
+            onRecords={openRecords}
+            running={running}
+            pausable={false}
+          />
+          {/* End run ONLY while a run is live: preserves the legacy End
+              Game manual stop (the shell's one intentional exception). No
+              Pause tool and no dock — the game is nonpausable. */}
+          {running && (
+            <button type="button" aria-label="End run" onClick={handleEndGame}>
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                aria-hidden="true"
               >
-                <span id="question">Ready?</span>
-              </div>
-              <div className="text-lg text-cetus-ink-muted">
-                What's the answer?
-              </div>
+                <rect
+                  x="7"
+                  y="7"
+                  width="10"
+                  height="10"
+                  rx="1.5"
+                  fill="currentColor"
+                  stroke="none"
+                />
+              </svg>
+            </button>
+          )}
+        </>
+      }
+      hud={[
+        { label: 'Score', value: snapshot.score, id: 'quick-math-score' },
+        {
+          label: 'Time',
+          value: `${Math.ceil(snapshot.timeRemaining)}s`,
+          id: 'quick-math-time',
+        },
+        {
+          label: 'Correct',
+          value: snapshot.projected.correct,
+          id: 'quick-math-correct',
+        },
+        {
+          label: 'Questions',
+          value: snapshot.projected.questions,
+          id: 'quick-math-questions',
+        },
+      ]}
+      timerFraction={snapshot.timeRemaining / INITIAL_TIME}
+      board={
+        /* The frozen e2e ids stay initializer-driven: the renderer
+           enables/focuses the trio per question and disables on end. The
+           in-board counter strip is gone — the HUD shows Questions and
+           Correct now. Tight padding keeps the column inside the square
+           board host (Ruling R1: ~272px column, fits the 288px floor).
+           The question sizes responsively so "999 + 999" never overflows
+           a narrow host. */
+        <div className="flex h-full w-full flex-col items-center justify-center gap-4 p-4">
+          {/* Question Display */}
+          <div className="text-center">
+            <div
+              className="mb-4 flex min-h-16 items-center justify-center font-bold text-white cetus-wordmark cetus-wordmark--glow text-[clamp(2.5rem,10vw,3.75rem)]"
+              style={{ fontFamily: 'var(--cetus-display-font)' }}
+            >
+              <span id="question">Ready?</span>
             </div>
-
-            {/* Answer Input (enabled/focused/disabled by the renderer) */}
-            <div className="w-full max-w-xs">
-              <input
-                id="answer-input"
-                type="text"
-                className="w-full px-4 py-3 text-2xl font-mono text-center bg-black/50 border-2 border-cetus-hairline rounded-lg focus:border-cetus-accent focus:outline-none text-white placeholder-cetus-ink-muted disabled:opacity-50"
-                placeholder="Enter answer"
-                disabled
-                autoComplete="off"
-              />
-            </div>
-
-            {/* Submit Button (enabled/disabled by the renderer) */}
-            <Button id="submit-answer" variant="primary" size="lg" disabled>
-              Submit Answer
-            </Button>
-
-            {/* Current Session Stats (renderer-written) */}
-            <div className="flex space-x-6 text-sm mt-4">
-              <div className="text-center">
-                <div className="text-cetus-ink-muted">Questions</div>
-                <div id="current-questions" className="text-white font-bold">
-                  0
-                </div>
-              </div>
-              <div className="text-center">
-                <div className="text-cetus-ink-muted">Correct</div>
-                <div id="current-correct" className="text-green-400 font-bold">
-                  0
-                </div>
-              </div>
-              <div className="text-center">
-                <div className="text-cetus-ink-muted">Score</div>
-                <div id="current-score" className="text-cetus-accent font-bold">
-                  0
-                </div>
-              </div>
+            <div className="text-lg text-cetus-ink-muted">
+              What's the answer?
             </div>
           </div>
+
+          {/* Answer Input (enabled/focused/disabled by the renderer) */}
+          <div className="w-full max-w-xs">
+            <input
+              id="answer-input"
+              type="text"
+              className="w-full px-4 py-3 text-2xl font-mono text-center bg-black/50 border-2 border-cetus-hairline rounded-lg focus:border-cetus-accent focus:outline-none text-white placeholder-cetus-ink-muted disabled:opacity-50"
+              placeholder="Enter answer"
+              disabled
+              autoComplete="off"
+            />
+          </div>
+
+          {/* Submit Button (enabled/disabled by the renderer) */}
+          <Button id="submit-answer" variant="primary" size="lg" disabled>
+            Submit Answer
+          </Button>
         </div>
       }
-      statsProps={{
-        score: snapshot.score,
-        time: snapshot.timeRemaining,
-        initialTime: INITIAL_TIME,
-      }}
-      controls={
-        /* Control card mirroring GameControls (showPause/showReset false,
-           same markup) so #start-btn can START disabled: the island owns
-           the run only after its async mount (dynamic import + renderer
-           init), so an eager pre-hydration click would be silently lost —
-           the gate makes Playwright's actionability wait deterministic
-           (Mine Grid precedent). */
-        <Card variant="glass" className="p-6">
-          <div className="flex flex-col items-center space-y-4">
-            <div className="flex space-x-2">
-              <Button
-                id="start-btn"
-                variant="primary"
-                size="sm"
-                disabled={!session}
-                style={running ? { display: 'none' } : undefined}
-                onClick={startRun}
-              >
-                Start Game
-              </Button>
-              <Button
-                id="end-btn"
-                variant="outline"
-                size="sm"
-                style={running ? undefined : { display: 'none' }}
-                onClick={handleEnd}
-              >
-                End Game
-              </Button>
-            </div>
-          </div>
-        </Card>
-      }
-      sidebarExtras={
-        <>
-          {/* Game Rules */}
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ GAME RULES
-            </h3>
-            <div className="space-y-3 text-sm text-cetus-ink">
-              <div className="flex items-center space-x-2">
-                <span className="text-green-400">✓</span>
-                <span>Solve math problems as fast as you can</span>
-              </div>
-              <div className="flex items-center space-x-2">
-                <span className="text-green-400">✓</span>
-                <span>60 seconds to get the highest score</span>
-              </div>
-              <div className="flex items-center space-x-2">
-                <span className="text-green-400">✓</span>
-                <span>Each correct answer = 20 points</span>
-              </div>
-              <div className="flex items-center space-x-2">
-                <span className="text-green-400">✓</span>
-                <span>Numbers range from 1 to 999</span>
-              </div>
-              <div className="flex items-center space-x-2">
-                <span className="text-green-400">✓</span>
-                <span>Addition and subtraction only</span>
-              </div>
-            </div>
-          </Card>
-
-          {/* Tips */}
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ TIPS
-            </h3>
-            <div className="space-y-3 text-sm text-cetus-ink">
-              <div className="flex items-start space-x-2">
-                <span className="text-yellow-400 mt-0.5">💡</span>
-                <span>Use mental math techniques for speed</span>
-              </div>
-              <div className="flex items-start space-x-2">
-                <span className="text-yellow-400 mt-0.5">💡</span>
-                <span>Press Enter to submit your answer quickly</span>
-              </div>
-              <div className="flex items-start space-x-2">
-                <span className="text-yellow-400 mt-0.5">💡</span>
-                <span>Don't worry about mistakes - speed matters!</span>
-              </div>
-              <div className="flex items-start space-x-2">
-                <span className="text-yellow-400 mt-0.5">💡</span>
-                <span>All subtraction results are positive</span>
-              </div>
-            </div>
-          </Card>
-
-          {/* Controls */}
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ CONTROLS
-            </h3>
-            <div className="space-y-4 text-sm">
-              <div className="flex justify-between items-center">
-                <span className="text-cetus-ink-muted">Submit Answer:</span>
-                <Badge variant="outline" className="px-2 py-1 text-xs">
-                  Enter
-                </Badge>
-              </div>
-              <div className="flex justify-between items-center">
-                <span className="text-cetus-ink-muted">Numbers Only:</span>
-                <Badge variant="outline" className="px-2 py-1 text-xs">
-                  0-9
-                </Badge>
-              </div>
-              <div className="pt-2 border-t border-cetus-hairline">
-                <div className="text-cetus-ink-muted text-xs">
-                  💡 Type your answer and press Enter for fastest gameplay
-                </div>
-              </div>
-            </div>
-          </Card>
-        </>
-      }
-      overlayProps={{
-        open: snapshot.status === 'finished',
-        score: snapshot.result?.score ?? 0,
-        defaultTitle: "TIME'S UP!",
-        onButtonClick: resetRun,
-      }}
-      finalStats={
-        <>
-          <div className="text-lg text-cetus-ink">
-            Questions Answered:{' '}
-            <span id="total-questions" className="text-cetus-accent">
-              {resultStats?.totalQuestions ?? 0}
-            </span>
-          </div>
-          <div className="text-lg text-cetus-ink">
-            Accuracy:{' '}
-            <span id="accuracy" className="text-green-400">
-              {resultStats ? `${resultStats.accuracy}%` : '0%'}
-            </span>
-          </div>
-        </>
-      }
-    />
+      boardHostRef={boardRef}
+      // The frozen container id the renderer resolves by (init derives the
+      // selector from the host element's id).
+      boardId="quick-math-container"
+      hint="Type the answer · Enter submits"
+    >
+      {/* One persistent sheet dialog: content/title swap in place, the
+          board is never unmounted. Start/Results are mandatory. */}
+      <GameSheet
+        open={sheet !== null}
+        sheet={sheet ?? 'start'}
+        title={sheetTitle}
+        eyebrow={
+          sheet === 'start' ? (
+            <StartEyebrow best={startBest === null ? '—' : String(startBest)} />
+          ) : undefined
+        }
+        mandatory={sheet === 'start' || sheet === 'results'}
+        onDismiss={
+          sheet === 'pause' || sheet === 'help' || sheet === 'records'
+            ? () => send({ type: 'back' })
+            : undefined
+        }
+      >
+        {sheetContent}
+      </GameSheet>
+    </StandardGameShell>
   )
 }
