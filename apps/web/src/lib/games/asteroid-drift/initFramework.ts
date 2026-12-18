@@ -16,7 +16,7 @@ import type {
     BaseGameStats,
 } from '@cetus/games/core/types'
 import { handleGameError } from '@cetus/games/core/errors'
-import { isEditableTarget } from '@/lib/keyboard'
+import { isGameKeyBlocked } from '@/lib/keyboard'
 import { forwardBaseGameResults } from '@/lib/games/core/notificationForwarder'
 import { submitScore } from '@/lib/services/scoreService'
 
@@ -143,10 +143,9 @@ export async function initAsteroidDriftGameFramework(
     // toasts (HPA-393); replaces the former per-game toast bridge.
     const removeForwarder = forwardBaseGameResults(game)
 
-    // React owns the start/reset/play-again buttons (HPA-393); the touch
-    // D-pad stays initializer-wired (looked up by its frozen id in the
-    // React-owned controls card, outside the board host).
-    const dpad = document.getElementById('asteroid-drift-dpad')
+    // React owns the start/reset/play-again buttons and the touch D-pad
+    // dock (HPA-1292): the dock is the shared DirectionPad component, whose
+    // buttons call game.pressDirection/releaseDirection directly.
     const canvas = renderer.getApp()?.canvas ?? null
 
     // PixiJSRenderer uses autoDensity: true, which writes inline
@@ -162,6 +161,9 @@ export async function initAsteroidDriftGameFramework(
 
     // Keyboard: arrows/WASD press on keydown while active; keyup always
     // releases the mapped direction so a direction can never stay stuck.
+    // The keydown guard is the modal guard (HPA-1292): an open Help,
+    // Records, Results or reward dialog owns the keyboard — its keys must
+    // never thrust. keyup stays unguarded so held inputs cannot stick.
     const keyboardDownHandler: EventListener = event => {
         const keyboardEvent = event as KeyboardEvent
         if (
@@ -169,7 +171,7 @@ export async function initAsteroidDriftGameFramework(
             keyboardEvent.ctrlKey ||
             keyboardEvent.metaKey ||
             keyboardEvent.altKey ||
-            isEditableTarget(keyboardEvent.target)
+            isGameKeyBlocked(keyboardEvent)
         ) {
             return
         }
@@ -196,8 +198,8 @@ export async function initAsteroidDriftGameFramework(
     // a movement key, switches tabs/windows, then releases it while the
     // page is unfocused. On return the held direction would persist with
     // no key physically held and the ship would resume thrusting. Blur
-    // releases every direction from both sources and clears the active
-    // D-pad classes for symmetry. Kept local — no shared input framework.
+    // releases every direction from both sources (the React dock clears
+    // its own pressed visuals). Kept local — no shared input framework.
     const blurHandler: EventListener = () => {
         for (const direction of [
             'up',
@@ -208,58 +210,6 @@ export async function initAsteroidDriftGameFramework(
             game.releaseDirection(direction, 'keyboard')
             game.releaseDirection(direction, 'touch')
         }
-        for (const button of dpadButtons) {
-            button.classList.remove('active')
-        }
-    }
-
-    // Touch/pointer D-pad, copied Evader-shaped: pointerdown presses (gated
-    // on an active run so no latent input survives a pre-start press) and
-    // defensively releases the implicit pointer capture touch pointers get,
-    // otherwise pointerleave never fires while the finger is down.
-    const isDpadDirection = (
-        value: string | undefined
-    ): value is AsteroidDriftDirection =>
-        value === 'up' ||
-        value === 'down' ||
-        value === 'left' ||
-        value === 'right'
-
-    const dpadButtons = dpad
-        ? Array.from(
-              dpad.querySelectorAll<HTMLButtonElement>('button[data-direction]')
-          )
-        : []
-    for (const button of dpadButtons) {
-        const direction = button.dataset.direction
-        if (!isDpadDirection(direction)) {
-            continue
-        }
-
-        const press: EventListener = event => {
-            const pointerEvent = event as PointerEvent
-            pointerEvent.preventDefault()
-            button.classList.add('active')
-            try {
-                button.releasePointerCapture(pointerEvent.pointerId)
-            } catch {
-                // No-op: pointer not captured (mouse) or pointerId unavailable.
-            }
-            if (game.getState().isActive) {
-                game.pressDirection(direction, 'touch')
-            }
-        }
-        const release: EventListener = event => {
-            const pointerEvent = event as PointerEvent
-            pointerEvent.preventDefault()
-            button.classList.remove('active')
-            game.releaseDirection(direction, 'touch')
-        }
-
-        listen(button, 'pointerdown', press)
-        listen(button, 'pointerup', release)
-        listen(button, 'pointerleave', release)
-        listen(button, 'pointercancel', release)
     }
 
     const beforeUnloadHandler: EventListener = event => {
