@@ -340,6 +340,52 @@ describe('MineGridScreen', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
+  // Restored from the pre-extraction suite (HPA-1292 review): this is the
+  // DISTINCT failure path where the half-started state is announced through
+  // a raw `state-change` emit (the hook suite covers plain throw, silent
+  // throw and post-`start` throw) — and the game-specific Flag dock assertion
+  // stays in this suite, where the dock lives.
+  it('a thrown start keeps the Start sheet with a Retry that restarts cleanly', async () => {
+    await renderReady()
+
+    const gameInternals = stubGame as unknown as {
+      state: BaseGameState
+      emit: (type: string, data?: unknown) => void
+    }
+    vi.spyOn(stubGame, 'start').mockImplementationOnce(() => {
+      // Mimic the BaseGame.start hazard: the run is marked active BEFORE
+      // the start-path callback that throws.
+      gameInternals.state.isActive = true
+      gameInternals.state.gameStarted = true
+      gameInternals.emit('state-change', { state: stubGame.getState() })
+      throw new Error('start failed')
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+
+    // No `started` send: the Start sheet stays open with the recovery.
+    expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    expect(sheetDialog().open).toBe(true)
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Could not start the run.'
+    )
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
+
+    // Retry (the once-mock is consumed → the real start): running, sheet
+    // closed, board focused.
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(stubGame.getState().isActive).toBe(true)
+    // The session actually went running (dock enabled = running + open);
+    // a surviving half-started run could never produce this.
+    expect(screen.getByRole('button', { name: 'Flag' })).toBeEnabled()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(boardHost()).toHaveFocus()
+  })
+
   it('selecting Hard while idle calls selectDifficulty and updates denominators + timer', async () => {
     const { container } = await renderReady()
 
