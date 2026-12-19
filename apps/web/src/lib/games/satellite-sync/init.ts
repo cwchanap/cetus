@@ -60,7 +60,6 @@ export interface SatelliteSyncUICallbacks extends SatelliteSyncCallbacks {
      * Display-only; persistence stays inside saveGameScore.
      */
     onRunEnded?: (outcome: SatelliteSyncRunOutcome) => void
-    onError?: (title: string, message: string) => void
 }
 
 const KEYBOARD_STEP_DEG = 3

@@ -652,38 +652,56 @@ describe('Circuit Hacker island markup', () => {
 })
 
 describe('Satellite Sync island markup', () => {
-    it('keeps the thin route with the island import and no root script', () => {
+    it('keeps the shell route thin: GameBar, rewardModal, signedIn and no root script', () => {
         expect(satelliteSyncRouteMarkup).toContain(
             "import SatelliteSyncScreen from '@/components/islands/games/SatelliteSyncScreen'"
         )
         expect(satelliteSyncRouteMarkup).toContain('client:load')
+        expect(satelliteSyncRouteMarkup).toContain('GameBar')
+        expect(satelliteSyncRouteMarkup).toContain('rewardModal')
+        expect(satelliteSyncRouteMarkup).toContain('signedIn={Boolean(user)}')
         expect(satelliteSyncRouteMarkup).not.toMatch(/<script[^>]*>/)
+        expect(satelliteSyncRouteMarkup).not.toContain('navigation={[')
     })
 
-    it('keeps the canvas container, HUD badges, error banner, and control ids in the island', () => {
-        // Board, HUD badges (level/combo), error banner, start/end pair
-        // and overlay ids moved into the island (HPA-393) with the class
-        // attribute spelled className in TSX.
+    it('renders the standard shell with the End run tool and no legacy chrome', () => {
+        // Handle-based StandardGameShell island (HPA-1292): the square
+        // 520px board host, the nonpausable End run tool, HUD ids and the
+        // legacy overlay headlines. No legacy GameScreen wrapper, no
+        // pre-start prompt, no error banner, no start/end button pair, no
+        // legacy overlay ids (the shell renders #start-btn and
+        // #final-score through its sheets).
+        expect(satelliteSyncIslandMarkup).toContain('StandardGameShell')
+        expect(satelliteSyncIslandMarkup).not.toContain('GameScreen')
+        expect(satelliteSyncIslandMarkup).toContain('aria-label="End run"')
+        expect(satelliteSyncIslandMarkup).toContain('boardAspect={1}')
+        expect(satelliteSyncIslandMarkup).toContain('boardMaxPx={520}')
         for (const id of [
             'game-canvas-container',
-            'game-status',
-            'game-error',
-            'level',
-            'combo',
-            'start-btn',
-            'end-btn',
+            'satellite-sync-score',
+            'satellite-sync-time',
+            'satellite-sync-level',
+            'satellite-sync-combo',
         ]) {
-            expect(satelliteSyncIslandMarkup).toContain(`id="${id}"`)
+            expect(satelliteSyncIslandMarkup).toContain(id)
         }
-        // The frozen overlay contract: legacy GamePage props preserved
-        // (overlayTitle, Play Again) and the built-in final-score span.
+        // The frozen overlay headlines survive as Results headings.
         expect(satelliteSyncIslandMarkup).toContain('MISSION COMPLETE!')
         expect(satelliteSyncIslandMarkup).toContain("TIME'S UP!")
-        expect(satelliteSyncIslandMarkup).toContain("buttonText: 'Play Again'")
-        // The manual end button returns to the pre-start prompt via the
-        // seam's onIdle transition (no shared reset button).
-        expect(satelliteSyncIslandMarkup).toContain('onIdle')
-        expect(satelliteSyncIslandMarkup).not.toContain('id="reset-btn"')
+        // Removed legacy chrome stays removed.
+        for (const id of [
+            'game-status',
+            'game-error',
+            'start-btn',
+            'end-btn',
+            'game-over-overlay',
+            'final-score',
+        ]) {
+            expect(satelliteSyncIslandMarkup).not.toContain(id)
+        }
+        // The active level's budget divides the timer bar — the levels
+        // array is imported, never hardcoded.
+        expect(satelliteSyncIslandMarkup).toContain('SATELLITE_SYNC_LEVELS')
     })
 })
 
