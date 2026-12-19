@@ -903,44 +903,127 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
     }
   })
 
-  it('renders the run summaries inside the Results sheet (R21) and refreshes them on open', async () => {
-    // The mock mirrors init.ts's setVisible('run-final-stage-result',
-    // true) — the initializer owns the writes; the island's contract is
-    // to call the refresh once the sheet content exists.
-    fakeHandle.refreshRunSummaries.mockImplementation(() => {
-      document
-        .getElementById('run-final-stage-result')
-        ?.classList.remove('hidden')
+  // Drives a Daily run through the real screen with a FAITHFUL stand-in
+  // for init.ts's summary writer — never an unconditional mock. The
+  // `run-final-stage-result` stars un-hide ONLY when the finish callback
+  // (onRunEnded) carried `completed: true` — the real code shows them
+  // solely from the won branch (populateFinalStageResult) — with the
+  // heading following the started run's mode. A stopped run's outcome
+  // never shows them, so the assertions below track completion state.
+  async function renderDailyRun(gameStatus = 'won') {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.setSystemTime(new Date('2026-08-12T10:00:00Z'))
+    let startedMode: string | null = null
+    let finishCompleted: boolean | null = null
+    fakeHandle.start.mockImplementation(async (mode: string) => {
+      startedMode = mode
     })
-    const { callbacks } = await renderStarted()
+    fakeHandle.getGame.mockReturnValue({
+      getState: (): FakeGameState => ({
+        mode: 'daily',
+        runKey: 'ice-slide:daily:2026-08-12:g1:r1',
+        status: gameStatus,
+      }),
+    })
+    fakeHandle.refreshRunSummaries.mockImplementation(() => {
+      // Faithful completion conditional (init.ts): visibility comes
+      // from the finish callback's `completed`, nothing else.
+      if (finishCompleted) {
+        const heading = document.getElementById('run-final-heading')
+        if (heading && startedMode === 'expedition') {
+          heading.textContent = 'Expedition stars'
+        }
+        document
+          .getElementById('run-final-stage-result')
+          ?.classList.remove('hidden')
+      }
+    })
+    const view = render(<IceSlideScreen signedIn={false} initialMode="daily" />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    const [, callbacks] = initializeIceSlideMock.mock.calls[0] as [
+      unknown,
+      IceSlideCallbacks,
+    ]
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
     act(() => {
-      callbacks.onRunEnded?.(outcome())
+      callbacks.onGameStart()
     })
     await waitFor(() => {
-      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+      expect(sheetDialog().open).toBe(false)
+      expect(boardHost()).toHaveFocus()
     })
-    // End-of-run summaries live in the Results sheet content, above the
-    // stats — never in the board behind the mandatory modal.
-    const results = within(sheetDialog())
-    expect(results.getByText('Daily stars')).toBeInTheDocument()
-    const stars = document.getElementById('run-final-stage-result')
-    expect(stars).not.toBeNull()
-    // A COMPLETED Daily run renders the stars visible, not just
-    // present-but-hidden: jsdom cannot compute the Tailwind `hidden`
-    // class, so the class that drives visibility is the assertion.
-    expect(stars).not.toHaveClass('hidden')
-    expect(
-      sheetDialog().contains(document.getElementById('expedition-summary'))
-    ).toBe(true)
-    expect(
-      boardHost().contains(document.getElementById('run-final-stage-result'))
-    ).toBe(false)
-    expect(
-      boardHost().contains(document.getElementById('expedition-summary'))
-    ).toBe(false)
-    // The initializer re-issues its finish-time summary writes once the
-    // sheet content exists (they land before the sheet mounts).
-    expect(fakeHandle.refreshRunSummaries).toHaveBeenCalled()
+    return {
+      view,
+      deliverOutcome(o: IceSlideRunOutcome) {
+        // The stub reads exactly what the finish callback carried.
+        finishCompleted = o.completed
+        act(() => {
+          callbacks.onRunEnded?.(o)
+        })
+      },
+    }
+  }
+
+  it('a completed Daily run shows the Daily stars visible inside the Results sheet (R21)', async () => {
+    try {
+      const { view, deliverOutcome } = await renderDailyRun()
+      deliverOutcome(outcome())
+      await waitFor(() => {
+        expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+      })
+      // End-of-run summaries live in the Results sheet content, above
+      // the stats — never in the board behind the mandatory modal.
+      const results = within(sheetDialog())
+      expect(results.getByText('Daily stars')).toBeInTheDocument()
+      const stars = document.getElementById('run-final-stage-result')
+      expect(stars).not.toBeNull()
+      expect(sheetDialog().contains(stars)).toBe(true)
+      // A COMPLETED Daily run renders the stars visible, not just
+      // present-but-hidden: jsdom cannot compute the Tailwind `hidden`
+      // class, so the class that drives visibility is the assertion.
+      expect(stars).not.toHaveClass('hidden')
+      expect(
+        sheetDialog().contains(document.getElementById('expedition-summary'))
+      ).toBe(true)
+      expect(
+        boardHost().contains(document.getElementById('run-final-stage-result'))
+      ).toBe(false)
+      expect(
+        boardHost().contains(document.getElementById('expedition-summary'))
+      ).toBe(false)
+      // The initializer re-issues its finish-time summary writes once
+      // the sheet content exists (they land before the sheet mounts).
+      expect(fakeHandle.refreshRunSummaries).toHaveBeenCalled()
+      view.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a stopped Daily run keeps the Daily stars hidden inside the Results sheet', async () => {
+    try {
+      const { view, deliverOutcome } = await renderDailyRun('playing')
+      deliverOutcome(
+        outcome({ title: 'RUN ENDED', completed: false, score: 0 })
+      )
+      await waitFor(() => {
+        expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+      })
+      // The stopped run still opens Results — but the stars summary
+      // stays hidden: only a won branch may un-hide it.
+      expect(
+        screen.getByRole('heading', { level: 2, name: 'RUN ENDED' })
+      ).toBeInTheDocument()
+      const stars = document.getElementById('run-final-stage-result')
+      expect(stars).not.toBeNull()
+      expect(sheetDialog().contains(stars)).toBe(true)
+      expect(stars).toHaveClass('hidden')
+      view.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('selecting a different mode clears the same-run replay offer (R22)', async () => {
