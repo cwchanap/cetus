@@ -10,6 +10,7 @@ import {
 import '@testing-library/jest-dom/vitest'
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -247,7 +248,7 @@ describe('SatelliteSyncScreen (standard game shell, handle pattern)', () => {
     delete (window as WindowWithToasts).showAchievementAward
     delete (window as WindowWithToasts).showChallengeComplete
     restoreDialogStubs()
-    document.body.innerHTML = ''
+    cleanup()
   })
 
   it('mounts the initializer on the shell board host, keeps #game-canvas-container and publishes the debug handle', async () => {
