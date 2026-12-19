@@ -322,21 +322,21 @@ describe('initializeSatelliteSync', () => {
             onWin: vi.fn(),
             onRunEnded,
         })
+        const captured: {
+            opts: {
+                onStaleSettled: (s: {
+                    success: boolean
+                    result?: unknown
+                }) => void
+            } | null
+        } = { opts: null }
         vi.mocked(saveGameScore).mockImplementationOnce(
             (_id, _score, _onSuccess, _onError, _data, options) => {
                 // Capture the stale hook — the save settles only later.
-                capturedOpts = options as {
-                    onStaleSettled: (s: {
-                        success: boolean
-                        result?: unknown
-                    }) => void
-                }
+                captured.opts = options as NonNullable<typeof captured.opts>
                 return Promise.resolve()
             }
         )
-        let capturedOpts: {
-            onStaleSettled: (s: { success: boolean; result?: unknown }) => void
-        } | null = null
         await handle.start()
         lockFirstTarget(handle)
         vi.advanceTimersByTime(61_000)
@@ -350,9 +350,11 @@ describe('initializeSatelliteSync', () => {
         // lands: it must reach onRunEnded with the OLD run token so the
         // page can gate it away from Results and refresh Records.
         await handle.start()
-        const staleOpts = capturedOpts
-        expect(staleOpts).not.toBeNull()
-        staleOpts?.onStaleSettled({ success: true })
+        const staleOpts = captured.opts
+        if (!staleOpts) {
+            throw new Error('save options were not captured')
+        }
+        staleOpts.onStaleSettled({ success: true })
         expect(onRunEnded).toHaveBeenCalledTimes(2)
         const settled = onRunEnded.mock.calls[1][0] as {
             runToken: number

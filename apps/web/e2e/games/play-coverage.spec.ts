@@ -113,24 +113,10 @@ const expeditionRouteAStage1 = findExpeditionRoute(expeditionSeedARun, 1)
 const expeditionRouteAStage2 = findExpeditionRoute(expeditionSeedARun, 2)
 const expeditionRouteAStage3 = findExpeditionRoute(expeditionSeedARun, 3)
 
-/**
- * One happy-path play test per game. Each game's "Start" listener attaches
- * inside an async init (PixiJS or dynamic import), so we retry the click
- * until the visible start-button state actually toggles. After that the
- * listener is wired and further input is reliable.
- */
-async function startGameWhenReady(
-    page: Page,
-    startSelector: string = '#start-btn'
-): Promise<void> {
-    await expect(async () => {
-        await page.locator(startSelector).click()
-        await expect(page.locator(startSelector)).toHaveCSS('display', 'none', {
-            timeout: 500,
-        })
-    }).toPass({ timeout: 10000 })
-}
-
+/* One happy-path play test per game. Legacy GameScreen routes retried the
+ * start click until the button's display toggled (startGameWhenReady);
+ * shell routes park the click in the Start sheet instead, so each game's
+ * describe defines its own ready helper against its sheet selector. */
 async function expectIceSlideReadyAndIdle(page: Page): Promise<void> {
     await expect
         .poll(
@@ -165,10 +151,6 @@ async function expectVisibleGameSurface(
     const box = await surface.boundingBox()
     expect(box?.width ?? 0).toBeGreaterThan(100)
     expect(box?.height ?? 0).toBeGreaterThan(100)
-}
-
-async function expectStatusOverlayHidden(page: Page): Promise<void> {
-    await expect(page.locator('#game-status')).toHaveCSS('display', 'none')
 }
 
 async function clickGameSurface(page: Page, selector: string): Promise<void> {
@@ -1724,34 +1706,223 @@ test.describe('Circuit Hacker', () => {
 })
 
 test.describe('Satellite Sync', () => {
-    test('renders, starts, runs the timer, and can be ended', async ({
+    /** Waits for the Start sheet, then clicks #start-btn ONCE: the button
+     *  enables only when the async initializer has mounted, and the sheet
+     *  closes when the actual start reports (the Circuit Hacker pilot
+     *  pattern — a retry loop would wedge on a button that is
+     *  mid-start disabled). The initial waits are generous: a cold Astro
+     *  dev server compiles the route and hydrates the island lazily. */
+    async function startSatelliteSyncWhenReady(page: Page): Promise<void> {
+        const startSheet = page.locator('dialog[data-sheet="start"]')
+        await expect(startSheet).toBeVisible({ timeout: 15_000 })
+        const startButton = page.locator('#start-btn')
+        await expect(startButton).toBeEnabled({ timeout: 15_000 })
+        await startButton.click()
+        await expect(startSheet).not.toBeVisible({ timeout: 10_000 })
+    }
+
+    test('renders on the shell, starts, runs the timer, and End run returns to Start with zero POSTs', async ({
+        page,
+    }) => {
+        let scoresRequests = 0
+        await page.route('**/api/scores', async route => {
+            scoresRequests += 1
+            await route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                body: JSON.stringify({ success: true, newAchievements: [] }),
+            })
+        })
+        await page.goto('/satellite-sync')
+        // Standard shell (HPA-1292): the Start sheet opens over the board.
+        // Pre-start the container id stays frozen but is empty — Satellite
+        // Sync sets PixiJS up inside start(), not at page load.
+        // Idle HUD: score 0, the level-1 budget, level 1, combo ×1 (the
+        // SSR pass already renders it; hydration only opens the sheet).
+        await expect(page.locator('#satellite-sync-score')).toHaveText('0')
+        await expect(page.locator('#satellite-sync-time')).toHaveText('60s')
+        await expect(page.locator('#satellite-sync-level')).toHaveText('1')
+        await expect(page.locator('#satellite-sync-combo')).toHaveText('×1')
+        await expect(page.locator('#game-canvas-container')).toBeAttached()
+
+        await startSatelliteSyncWhenReady(page)
+        // Canvas is created during start(); wait for it to appear.
+        await expectVisibleGameSurface(page, '#game-canvas-container canvas')
+
+        // Timer ticks off the initial value once the loop is running.
+        await expect(page.locator('#satellite-sync-time')).not.toHaveText(
+            '60s',
+            { timeout: 5000 }
+        )
+
+        // The manual stop survives as the title-row End run tool (only
+        // visible while running — the shell's one intentional exception).
+        const endRun = page.getByRole('button', { name: 'End run' })
+        await expect(endRun).toBeVisible()
+
+        // A manual stop never fires an end outcome and never submits:
+        // the run returns straight to the Start sheet, zero POSTs.
+        await endRun.click()
+        await expect(page.locator('dialog[data-sheet="start"]')).toBeVisible()
+        await expect(endRun).not.toBeVisible()
+        expect(scoresRequests).toBe(0)
+    })
+
+    test('a zero-point timeout shows local Results with no save-status line and zero POSTs', async ({
+        page,
+    }) => {
+        let scoresRequests = 0
+        await page.route('**/api/scores', async route => {
+            scoresRequests += 1
+            await route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                body: JSON.stringify({ success: true, newAchievements: [] }),
+            })
+        })
+        await page.goto('/satellite-sync')
+        await startSatelliteSyncWhenReady(page)
+        await expectVisibleGameSurface(page, '#game-canvas-container canvas')
+
+        // The level timer reads Date.now() on a 1s interval; skewing it
+        // forward 55s expires level 1 without a fake-clock burst (a
+        // clock.runFor burst renders 60s of PixiJS frames in one turn and
+        // crashes the WebGL page).
+        await page.evaluate(() => {
+            const realNow = Date.now
+            Date.now = () => realNow() + 55_000
+        })
+        const results = page.locator('dialog[data-sheet="results"]')
+        await expect(results).toBeVisible({ timeout: 10_000 })
+        await expect(
+            page.getByRole('heading', { level: 2, name: "TIME'S UP!" })
+        ).toBeVisible()
+        await expect(results.locator('.std-save-status')).toHaveCount(0)
+        expect(scoresRequests).toBe(0)
+    })
+
+    test('an eligible timeout locks exactly one POST and settles Score saved', async ({
+        page,
+    }) => {
+        let scoresRequests = 0
+        await page.route('**/api/scores', async route => {
+            scoresRequests += 1
+            await route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                body: JSON.stringify({ success: true, newAchievements: [] }),
+            })
+        })
+        await page.goto('/satellite-sync')
+        await startSatelliteSyncWhenReady(page)
+        await expectVisibleGameSurface(page, '#game-canvas-container canvas')
+
+        // Pre-aim satellite 0 at target 0 through the debug handle so the
+        // keyboard path has a live snap candidate, then lock it (q
+        // selects, Enter commits): the run carries a positive score.
+        await page.evaluate(() => {
+            const game = (
+                window as Window & {
+                    satelliteSyncGame?: {
+                        getGame: () => {
+                            update: (dt: number) => void
+                            aimAtTarget: (
+                                satId: string,
+                                targetId: string
+                            ) => unknown
+                        } | null
+                    }
+                }
+            ).satelliteSyncGame?.getGame()
+            game?.update(0)
+            game?.aimAtTarget('sat-0', 'target-0')
+        })
+        await page.keyboard.press('q')
+        await page.keyboard.press('Enter')
+        await expect(page.locator('#satellite-sync-score')).toHaveText('100')
+
+        // Expire the level timer (see the zero-point test for the skew).
+        await page.evaluate(() => {
+            const realNow = Date.now
+            Date.now = () => realNow() + 55_000
+        })
+        const results = page.locator('dialog[data-sheet="results"]')
+        await expect(results).toBeVisible({ timeout: 10_000 })
+        await expect(results.locator('.std-save-status')).toHaveText(
+            'Score saved'
+        )
+        await expect.poll(() => scoresRequests, { timeout: 10_000 }).toBe(1)
+    })
+
+    test('target-lock keys are blocked behind an open sheet', async ({
         page,
     }) => {
         await page.goto('/satellite-sync')
-        // Pre-start: container and status prompt are visible, but no canvas
-        // yet — Satellite Sync sets PixiJS up inside start(), not at load.
-        await expect(page.locator('#game-canvas-container')).toBeVisible()
-        await expect(page.locator('#game-status')).toBeVisible()
-        await expect(page.locator('#score')).toHaveText('0')
-        await expect(page.locator('#time-remaining')).toHaveText('60')
-
-        await startGameWhenReady(page)
-        // Canvas is created during start(); wait for it to appear.
+        await startSatelliteSyncWhenReady(page)
         await expectVisibleGameSurface(page, '#game-canvas-container canvas')
-        await expectStatusOverlayHidden(page)
-        await expect(page.locator('#end-btn')).toBeVisible()
 
-        // Timer ticks off the initial value once the loop is running.
-        await expect(page.locator('#time-remaining')).not.toHaveText('60', {
-            timeout: 5000,
+        const lockedState = () =>
+            page.evaluate(() => {
+                const game = (
+                    window as Window & {
+                        satelliteSyncGame?: {
+                            getGame: () => {
+                                getState: () => {
+                                    targets: { locked: boolean }[]
+                                }
+                            } | null
+                        }
+                    }
+                ).satelliteSyncGame?.getGame()
+                return game ? game.getState().targets[0].locked : null
+            })
+
+        // Pre-aim satellite 0 at target 0 through the debug handle so the
+        // keyboard path has a live snap candidate.
+        await page.evaluate(() => {
+            const game = (
+                window as Window & {
+                    satelliteSyncGame?: {
+                        getGame: () => {
+                            update: (dt: number) => void
+                            aimAtTarget: (
+                                satId: string,
+                                targetId: string
+                            ) => unknown
+                        } | null
+                    }
+                }
+            ).satelliteSyncGame?.getGame()
+            game?.update(0)
+            game?.aimAtTarget('sat-0', 'target-0')
         })
 
-        // Manual end returns to the pre-start state. Unlike most games,
-        // Satellite Sync only shows the game-over overlay on win/fail, not on
-        // a manual stop — so we assert the start button comes back instead.
-        await page.locator('#end-btn').click()
-        await expect(page.locator('#start-btn')).toBeVisible()
-        await expect(page.locator('#end-btn')).toHaveCSS('display', 'none')
+        // Open Help over the live run: an open dialog owns the keyboard —
+        // q/Enter must not select or lock beneath it.
+        await page
+            .locator('.std-tools')
+            .getByRole('button', { name: 'How to play' })
+            .click()
+        const help = page.locator('dialog[data-sheet="help"]')
+        await expect(help).toBeVisible()
+        await page.keyboard.press('q')
+        await page.keyboard.press('Enter')
+        expect(await lockedState()).toBe(false)
+
+        await help.getByRole('button', { name: 'Got it' }).click()
+        await expect(help).not.toBeVisible()
+        // Chrome restores focus to the dialog trigger asynchronously after
+        // the close (overriding the shell's board-host return), so a
+        // keyboard player returns to the board explicitly before playing.
+        await page.evaluate(() =>
+            (
+                document.querySelector('.std-board-host') as HTMLElement | null
+            )?.focus()
+        )
+        // Without the sheet the same keys lock the target.
+        await page.keyboard.press('q')
+        await page.keyboard.press('Enter')
+        await expect.poll(() => lockedState()).toBe(true)
     })
 })
 
