@@ -118,8 +118,9 @@ const MEMORY_MATRIX_HELP_SECTIONS: HelpSection[] = [
     title: 'Controls',
     content: (
       <p>
-        Click or tap a card to flip it · no keyboard controls · the matrix is
-        nonpausable — the 60-second timer keeps running.
+        Click or tap a card to flip it · Tab to a card and press Enter or Space
+        to flip it · the matrix is nonpausable — the 60-second timer keeps
+        running.
       </p>
     ),
   },
