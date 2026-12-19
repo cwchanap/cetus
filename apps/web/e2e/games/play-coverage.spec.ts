@@ -1993,10 +1993,9 @@ test.describe('Satellite Sync', () => {
 
         await help.getByRole('button', { name: 'Got it' }).click()
         await expect(help).not.toBeVisible()
-        // R25: the Help trigger owns its own Enter/Space now, so a
-        // keyboard player Tabs back into the game before aiming — focus
-        // the board host explicitly, then the same keys lock the target.
-        await page.locator('.std-board-host').focus()
+        // R26: the confirmed close deterministically returns focus to the
+        // board host (GameSheet reports it synchronously now), so the same
+        // keys lock the target with no programmatic focus.
         await page.keyboard.press('q')
         await page.keyboard.press('Enter')
         await expect.poll(() => lockedState()).toBe(true)
