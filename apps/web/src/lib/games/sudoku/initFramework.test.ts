@@ -3,25 +3,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { initSudokuGameFramework } from './initFramework'
 
 function setupDOM(): void {
+    // The shell board host is the only DOM the initializer touches now:
+    // HUD, sheets and difficulty live in the React island (HPA-1292).
     document.body.innerHTML = `
-        <div id="sudoku-container" style="width: 450px; height: 450px;"></div>
-        <span id="game-time">00:00</span>
-        <span id="difficulty">Medium</span>
-        <span id="score">0</span>
-        <div id="game-over-overlay" class="hidden">
-            <h3 id="game-over-title">GAME OVER</h3>
-        </div>
-        <span id="final-time">00:00</span>
-        <span id="final-score">0</span>
-        <span id="final-difficulty">Medium</span>
-        <button id="start-btn" style="display:inline-flex">Start Game</button>
-        <button id="end-btn" style="display:none">End Game</button>
-        <button id="pause-btn">Pause</button>
-        <button id="reset-btn">Reset</button>
-        <button id="restart-btn">Play Again</button>
-        <button id="easy-btn">Easy</button>
-        <button id="medium-btn">Medium</button>
-        <button id="hard-btn">Hard</button>
+        <div id="sudoku-container"></div>
     `
 }
 
@@ -106,16 +91,6 @@ describe('initSudokuGameFramework', () => {
             result!.game.start()
 
             expect(result!.game.getState().gameStarted).toBe(true)
-        })
-
-        it('disables difficulty buttons on start', async () => {
-            result = await initFramework()
-            result!.game.start()
-
-            expect(
-                (document.getElementById('easy-btn') as HTMLButtonElement)
-                    .disabled
-            ).toBe(true)
         })
     })
 
@@ -286,44 +261,6 @@ describe('initSudokuGameFramework', () => {
             const state = result!.game.getState()
             expect(state.gameStarted).toBe(false)
         })
-
-        it('re-enables the difficulty buttons after a mid-run reset', async () => {
-            // The screen's Reset goes through game.reset(); the difficulty
-            // lock must follow live state rather than only onStart/onEnd.
-            result = await initFramework()
-            result!.game.start()
-
-            const buttons = () =>
-                ['easy-btn', 'medium-btn', 'hard-btn'].map(
-                    id => document.getElementById(id) as HTMLButtonElement
-                )
-            expect(buttons().every(btn => btn.disabled)).toBe(true)
-
-            result!.game.reset()
-
-            expect(result!.game.getState().gameStarted).toBe(false)
-            expect(buttons().every(btn => btn.disabled)).toBe(false)
-        })
-    })
-
-    describe('difficulty buttons', () => {
-        it('changes difficulty when easy button is clicked', async () => {
-            result = await initFramework()
-            document
-                .getElementById('easy-btn')!
-                .dispatchEvent(new MouseEvent('click', { bubbles: true }))
-
-            expect(result!.game.getState().difficulty).toBe('easy')
-        })
-
-        it('changes difficulty when hard button is clicked', async () => {
-            result = await initFramework()
-            document
-                .getElementById('hard-btn')!
-                .dispatchEvent(new MouseEvent('click', { bubbles: true }))
-
-            expect(result!.game.getState().difficulty).toBe('hard')
-        })
     })
 
     describe('pause', () => {
@@ -338,6 +275,69 @@ describe('initSudokuGameFramework', () => {
 
             result!.game.resume()
             expect(result!.game.getState().isPaused).toBe(false)
+        })
+    })
+
+    describe('modal key guard', () => {
+        // The sheet/reward dialogs are native <dialog open> elements: any
+        // open dialog must own the keyboard — number placement, arrow
+        // navigation, erase and P-resume must never act beneath it.
+        function openDialog(): void {
+            const dialog = document.createElement('dialog')
+            dialog.setAttribute('open', '')
+            document.body.appendChild(dialog)
+        }
+
+        it('an open dialog blocks numbers, arrows, erase and P (nothing acts)', async () => {
+            const handle = await initFramework()
+            if (!handle) {
+                throw new Error('initializer returned undefined')
+            }
+            result = handle
+            handle.game.start()
+            handle.game.pause()
+            const placeSpy = vi.spyOn(handle.game, 'placeNumber')
+            const clearSpy = vi.spyOn(handle.game, 'clearSelectedCell')
+            const selectSpy = vi.spyOn(handle.game, 'selectCell')
+            const resumeSpy = vi.spyOn(handle.game, 'resume')
+
+            openDialog()
+            for (const key of [
+                '1',
+                '5',
+                '9',
+                'ArrowLeft',
+                'ArrowRight',
+                'ArrowUp',
+                'ArrowDown',
+                'Backspace',
+                'Delete',
+                'p',
+                'P',
+            ]) {
+                document.dispatchEvent(new KeyboardEvent('keydown', { key }))
+            }
+
+            expect(placeSpy).not.toHaveBeenCalled()
+            expect(clearSpy).not.toHaveBeenCalled()
+            expect(selectSpy).not.toHaveBeenCalled()
+            expect(resumeSpy).not.toHaveBeenCalled()
+            // P behind the dialog must not resume the paused run.
+            expect(handle.game.getState().isPaused).toBe(true)
+        })
+
+        it('without a dialog the same keys still reach the game', async () => {
+            const handle = await initFramework()
+            if (!handle) {
+                throw new Error('initializer returned undefined')
+            }
+            result = handle
+            handle.game.start()
+            handle.game.pause()
+
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'p' }))
+
+            expect(handle.game.getState().isPaused).toBe(false)
         })
     })
 })
