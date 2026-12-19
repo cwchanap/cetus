@@ -363,20 +363,34 @@ describe('initSudokuGameFramework', () => {
             const handle = await startRunningWithSelection()
             const placeSpy = vi.spyOn(handle.game, 'placeNumber')
             const clearSpy = vi.spyOn(handle.game, 'clearSelectedCell')
+            // The arrow handler's only mutation path is selectCell: spying
+            // on it proves no arrow acted even though an unblocked
+            // Up/Down/Left/Right round trip would land the selection back
+            // on its starting cell.
+            const selectSpy = vi.spyOn(handle.game, 'selectCell')
 
             openDialog()
+            // Arrows first, asserted one at a time — only a per-arrow
+            // check can prove none of them moved anything.
             for (const key of [
-                ...DIGITS,
                 'ArrowUp',
                 'ArrowDown',
                 'ArrowLeft',
                 'ArrowRight',
-                'Backspace',
-                'Delete',
             ]) {
+                pressKey(key)
+                expect(selectSpy).not.toHaveBeenCalled()
+                expect(handle.game.getState().grid.selectedCell).toEqual({
+                    row: 4,
+                    col: 4,
+                })
+            }
+
+            for (const key of [...DIGITS, 'Backspace', 'Delete']) {
                 pressKey(key)
             }
 
+            expect(selectSpy).not.toHaveBeenCalled()
             expect(placeSpy).not.toHaveBeenCalled()
             expect(clearSpy).not.toHaveBeenCalled()
             // The selection never moved and the run never paused.
