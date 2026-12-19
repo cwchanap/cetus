@@ -109,7 +109,9 @@ export async function setupScene(
         app.canvas.style.borderRadius = '12px'
         app.canvas.style.boxShadow = '0 0 30px rgba(6, 182, 212, 0.3)'
         app.canvas.style.touchAction = 'none'
-        app.canvas.style.maxWidth = '100%'
+        // Shell board-host fit (HPA-1292): the canvas scales to the host
+        // width (boardMaxPx caps it) and keeps its aspect via height auto.
+        app.canvas.style.width = '100%'
         app.canvas.style.height = 'auto'
 
         const scene = new Graphics()

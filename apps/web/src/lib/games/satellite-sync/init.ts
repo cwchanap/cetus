@@ -10,7 +10,10 @@ import {
 import { polarToWorld, bearing } from '@cetus/games/satellite-sync/geometry'
 import { SATELLITE_SYNC_LEVELS } from '@cetus/games/satellite-sync/levels'
 import { saveGameScore } from '@/lib/services/scoreService'
+import { isGameKeyBlocked } from '@/lib/keyboard'
 import { GameID } from '@cetus/shared/games'
+import type { ScoreSubmissionResult } from '@cetus/shared/scores'
+import type { SatelliteSyncGameData } from '@cetus/shared/game-data'
 import { createRunGuard } from '@cetus/games'
 import type { SatelliteSyncCallbacks } from '@cetus/games/satellite-sync/types'
 
@@ -25,7 +28,38 @@ export interface SatelliteSyncHandle {
     getGame: () => SatelliteSyncGame | null
 }
 
+/** The Results-sheet stats a finished run reports (HPA-1292). */
+export interface SatelliteSyncResultStats {
+    targetsLocked: number
+    bestCombo: number
+    levelReached: number
+}
+
+/**
+ * How a run finished, for the page's React-owned Results sheet (the
+ * Circuit Hacker outcome shape). Emitted once at the end — `saveStatus`
+ * pending when the run's score was submitted, ABSENT on non-posting
+ * completions (zero-point finish) so the sheet renders no save-status
+ * line — and re-emitted once per save settlement with the SAME runToken,
+ * so the page can gate superseded runs by token. The outcome carries no
+ * side effects — persistence and reward toasts stay owned by the
+ * saveGameScore path.
+ */
+export interface SatelliteSyncRunOutcome {
+    completed: boolean
+    score: number
+    runToken: number
+    saveStatus?: 'pending' | 'saved' | 'unconfirmed'
+    saveCode?: ScoreSubmissionResult['code']
+    resultStats: SatelliteSyncResultStats
+}
+
 export interface SatelliteSyncUICallbacks extends SatelliteSyncCallbacks {
+    /**
+     * The run finished (first emission, then once per save settlement).
+     * Display-only; persistence stays inside saveGameScore.
+     */
+    onRunEnded?: (outcome: SatelliteSyncRunOutcome) => void
     onError?: (title: string, message: string) => void
 }
 
@@ -105,20 +139,60 @@ export async function initializeSatelliteSync(
         }
     }
 
-    const submitScore = async (score: number): Promise<void> => {
+    /**
+     * One shared finish path: emit the run outcome (pending when the
+     * score will be submitted, absent on a zero-point finish —
+     * saveGameScore would no-op anyway) and fire the save. The settlement
+     * re-emits the SAME outcome with the SAME runToken plus the final
+     * save status — the page gates it (status replacement for the
+     * displayed run, records-only refresh for a superseded one).
+     */
+    const finishRun = (completed: boolean): void => {
         if (!game) {
             return
         }
+        const state = game.getState()
+        const gameData = game.getGameData()
+        const outcome: SatelliteSyncRunOutcome = {
+            completed,
+            score: state.score,
+            runToken: runGuard.current(),
+            resultStats: {
+                targetsLocked: gameData.totalLocks,
+                bestCombo: gameData.maxCombo,
+                levelReached: state.levelIndex + 1,
+            },
+        }
+        if (outcome.score <= 0) {
+            // Zero-point finish: local Results with no save-status line,
+            // zero POSTs.
+            callbacks.onRunEnded?.(outcome)
+            return
+        }
+        outcome.saveStatus = 'pending'
+        callbacks.onRunEnded?.(outcome)
+        void submitScore(outcome, gameData)
+    }
+
+    const submitScore = async (
+        base: SatelliteSyncRunOutcome,
+        gameData: SatelliteSyncGameData
+    ): Promise<void> => {
         const runId = runGuard.current()
-        const surfaceError = (message: string) =>
-            callbacks.onError?.(
-                'Score Not Saved',
-                `Score could not be submitted: ${message}`
-            )
+        const settled = (
+            saveStatus: 'saved' | 'unconfirmed',
+            saveCode?: ScoreSubmissionResult['code']
+        ): void => {
+            callbacks.onRunEnded?.({
+                ...base,
+                saveStatus,
+                ...(saveCode ? { saveCode } : {}),
+            })
+        }
         try {
             await saveGameScore(
                 GameID.SATELLITE_SYNC,
-                score,
+                base.score,
                 result => {
                     if (result.newAchievements?.length) {
                         window.dispatchEvent(
@@ -129,18 +203,31 @@ export async function initializeSatelliteSync(
                             })
                         )
                     }
+                    settled('saved')
                 },
-                error =>
-                    surfaceError(
-                        typeof error === 'string' ? error : 'Unknown error'
-                    ),
-                game.getGameData(),
-                { isStale: () => runGuard.isStale(runId) }
+                (_error, result) => {
+                    // Save failures stay inline in Results (HPA-1292): the
+                    // public failure code — UNAUTHENTICATED included —
+                    // rides along; there is no second banner path.
+                    settled('unconfirmed', result?.code)
+                },
+                gameData,
+                {
+                    isStale: () => runGuard.isStale(runId),
+                    // Superseded settlement: the stale guard keeps the
+                    // rewards above suppressed, but the outcome still
+                    // reaches the page (old runToken) so its records
+                    // lifecycle can retire/refresh — the page gates it
+                    // away from Results.
+                    onStaleSettled: ({ success, result }) => {
+                        settled(success ? 'saved' : 'unconfirmed', result?.code)
+                    },
+                }
             )
-        } catch (error) {
-            const message =
-                error instanceof Error ? error.message : 'Unknown error'
-            surfaceError(message)
+        } catch {
+            // saveGameScore threw: unconfirmed without a code (a throw
+            // carries no transport result).
+            settled('unconfirmed')
         }
     }
 
@@ -177,7 +264,7 @@ export async function initializeSatelliteSync(
                     rafId = null
                 }
                 callbacks.onFail(level, finalScore)
-                void submitScore(finalScore)
+                finishRun(false)
             },
             onWin: finalScore => {
                 if (rafId !== null) {
@@ -185,7 +272,7 @@ export async function initializeSatelliteSync(
                     rafId = null
                 }
                 callbacks.onWin(finalScore)
-                void submitScore(finalScore)
+                finishRun(true)
             },
         })
 
@@ -256,6 +343,11 @@ export async function initializeSatelliteSync(
         }
 
         keyboardHandlers.keydown = (event: KeyboardEvent) => {
+            // Modal keyboard guard: an open sheet/reward dialog owns the
+            // keyboard — target-lock keys must not commit beneath it.
+            if (isGameKeyBlocked(event)) {
+                return
+            }
             if (!game || game.getState().status !== 'playing') {
                 return
             }
