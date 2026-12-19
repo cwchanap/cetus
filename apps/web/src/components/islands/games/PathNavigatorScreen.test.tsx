@@ -366,7 +366,54 @@ describe('PathNavigatorScreen', () => {
     }
   })
 
-  it('shows the Start sheet first and keeps Start disabled until ready', () => {
+  it('a release only stops the repeat of the direction that owns the hold', async () => {
+    const { container } = await renderStarted()
+
+    vi.useFakeTimers()
+    try {
+      const dock = container.querySelector('.std-dock') as HTMLElement
+      const right = within(dock).getByRole('button', { name: 'Right' })
+      const up = within(dock).getByRole('button', { name: 'Up' })
+
+      // Hold Right: immediate step + 2 repeats.
+      fireEvent.pointerDown(right)
+      act(() => {
+        vi.advanceTimersByTime(REPEAT_MS * 2)
+      })
+      expect(movePlayerMock).toHaveBeenCalledTimes(3)
+      expect(movePlayerMock).toHaveBeenNthCalledWith(3, 'right')
+
+      // Pressing Up takes over the hold (a fresh press supersedes it).
+      fireEvent.pointerDown(up)
+      expect(movePlayerMock).toHaveBeenCalledTimes(4)
+      expect(movePlayerMock).toHaveBeenNthCalledWith(4, 'up')
+
+      // Releasing Right must NOT stop Up's repeat (R14: only the held
+      // direction's release owns the interval).
+      fireEvent.pointerUp(right)
+      act(() => {
+        vi.advanceTimersByTime(REPEAT_MS * 3)
+      })
+      expect(movePlayerMock).toHaveBeenCalledTimes(7)
+      expect(movePlayerMock.mock.calls.slice(4).map(call => call[0])).toEqual([
+        'up',
+        'up',
+        'up',
+      ])
+
+      // Releasing Up stops everything.
+      fireEvent.pointerUp(up)
+      const callsAtRelease = movePlayerMock.mock.calls.length
+      act(() => {
+        vi.advanceTimersByTime(REPEAT_MS * 5)
+      })
+      expect(movePlayerMock).toHaveBeenCalledTimes(callsAtRelease)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('shows the Start sheet first and keeps Start disabled until ready', async () => {
     render(<PathNavigatorScreen signedIn={false} />)
 
     expect(sheetDialog().open).toBe(true)
@@ -377,7 +424,7 @@ describe('PathNavigatorScreen', () => {
     expect(screen.getAllByRole('listitem')).toHaveLength(3)
     expect(screen.getByRole('button', { name: 'Start' })).toBeDisabled()
 
-    waitFor(() => {
+    await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
     })
   })
@@ -401,6 +448,10 @@ describe('PathNavigatorScreen', () => {
     expect(details).toHaveLength(3)
     expect(details[0].querySelector('summary')).toHaveTextContent('Rules')
     expect(details[1].querySelector('summary')).toHaveTextContent('Scoring')
+    // Scoring mirrors completeLevel(): (15 − level time) × the level's
+    // multiplier, floored, minimum 0 — a level over 15 seconds earns no
+    // bonus (not a negative one).
+    expect(details[1].textContent).toContain('earns no bonus')
     expect(details[2].querySelector('summary')).toHaveTextContent('Controls')
     // Controls names the real inputs; the stale "mouse" text is gone.
     expect(details[2].textContent).toContain(
