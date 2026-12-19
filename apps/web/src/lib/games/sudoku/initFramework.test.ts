@@ -281,52 +281,113 @@ describe('initSudokuGameFramework', () => {
     describe('modal key guard', () => {
         // The sheet/reward dialogs are native <dialog open> elements: any
         // open dialog must own the keyboard — number placement, arrow
-        // navigation, erase and P-resume must never act beneath it.
+        // navigation and erase must never act beneath it (P is covered in
+        // its own paused-game pair below). The gameplay cases run against a
+        // RUNNING game with a live selection: the paused-state guard stays
+        // out of the way, so these assert the dialog guard alone.
         function openDialog(): void {
             const dialog = document.createElement('dialog')
             dialog.setAttribute('open', '')
             document.body.appendChild(dialog)
         }
 
-        it('an open dialog blocks numbers, arrows, erase and P (nothing acts)', async () => {
+        function pressKey(key: string): void {
+            document.dispatchEvent(new KeyboardEvent('keydown', { key }))
+        }
+
+        const DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9']
+
+        // Running game, centre cell selected — every arrow stays in-bounds.
+        // Returns the narrowed handle so the assertions below carry no
+        // non-null-assertion diagnostics on these lines.
+        async function startRunningWithSelection() {
             const handle = await initFramework()
             if (!handle) {
                 throw new Error('initializer returned undefined')
             }
             result = handle
             handle.game.start()
-            handle.game.pause()
+            handle.game.selectCell(4, 4)
+            expect(handle.game.getState().isPaused).toBe(false)
+            expect(handle.game.getState().grid.selectedCell).toEqual({
+                row: 4,
+                col: 4,
+            })
+            return handle
+        }
+
+        it('no dialog: every digit 1-9 places its number, arrows move the selection, Backspace/Delete clear', async () => {
+            const handle = await startRunningWithSelection()
             const placeSpy = vi.spyOn(handle.game, 'placeNumber')
             const clearSpy = vi.spyOn(handle.game, 'clearSelectedCell')
-            const selectSpy = vi.spyOn(handle.game, 'selectCell')
-            const resumeSpy = vi.spyOn(handle.game, 'resume')
+
+            // Arrows first: each placement releases the selection, so the
+            // arrow leg runs while the selection is still live.
+            pressKey('ArrowUp')
+            expect(handle.game.getState().grid.selectedCell).toEqual({
+                row: 3,
+                col: 4,
+            })
+            pressKey('ArrowDown')
+            expect(handle.game.getState().grid.selectedCell).toEqual({
+                row: 4,
+                col: 4,
+            })
+            pressKey('ArrowLeft')
+            expect(handle.game.getState().grid.selectedCell).toEqual({
+                row: 4,
+                col: 3,
+            })
+            pressKey('ArrowRight')
+            expect(handle.game.getState().grid.selectedCell).toEqual({
+                row: 4,
+                col: 4,
+            })
+
+            for (const digit of DIGITS) {
+                pressKey(digit)
+            }
+            for (const [index, digit] of DIGITS.entries()) {
+                expect(placeSpy).toHaveBeenNthCalledWith(
+                    index + 1,
+                    Number(digit)
+                )
+            }
+
+            pressKey('Backspace')
+            pressKey('Delete')
+            expect(clearSpy).toHaveBeenCalledTimes(2)
+        })
+
+        it('a dialog[open] present: the same keys do nothing', async () => {
+            const handle = await startRunningWithSelection()
+            const placeSpy = vi.spyOn(handle.game, 'placeNumber')
+            const clearSpy = vi.spyOn(handle.game, 'clearSelectedCell')
 
             openDialog()
             for (const key of [
-                '1',
-                '5',
-                '9',
-                'ArrowLeft',
-                'ArrowRight',
+                ...DIGITS,
                 'ArrowUp',
                 'ArrowDown',
+                'ArrowLeft',
+                'ArrowRight',
                 'Backspace',
                 'Delete',
-                'p',
-                'P',
             ]) {
-                document.dispatchEvent(new KeyboardEvent('keydown', { key }))
+                pressKey(key)
             }
 
             expect(placeSpy).not.toHaveBeenCalled()
             expect(clearSpy).not.toHaveBeenCalled()
-            expect(selectSpy).not.toHaveBeenCalled()
-            expect(resumeSpy).not.toHaveBeenCalled()
-            // P behind the dialog must not resume the paused run.
-            expect(handle.game.getState().isPaused).toBe(true)
+            // The selection never moved and the run never paused.
+            expect(handle.game.getState().grid.selectedCell).toEqual({
+                row: 4,
+                col: 4,
+            })
+            expect(handle.game.getState().isPaused).toBe(false)
         })
 
-        it('without a dialog the same keys still reach the game', async () => {
+        it('paused game without a dialog: P resumes', async () => {
             const handle = await initFramework()
             if (!handle) {
                 throw new Error('initializer returned undefined')
@@ -335,9 +396,27 @@ describe('initSudokuGameFramework', () => {
             handle.game.start()
             handle.game.pause()
 
-            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'p' }))
+            pressKey('p')
 
             expect(handle.game.getState().isPaused).toBe(false)
+        })
+
+        it('paused game behind a dialog: P does nothing', async () => {
+            const handle = await initFramework()
+            if (!handle) {
+                throw new Error('initializer returned undefined')
+            }
+            result = handle
+            handle.game.start()
+            handle.game.pause()
+            const resumeSpy = vi.spyOn(handle.game, 'resume')
+
+            openDialog()
+            pressKey('p')
+            pressKey('P')
+
+            expect(resumeSpy).not.toHaveBeenCalled()
+            expect(handle.game.getState().isPaused).toBe(true)
         })
     })
 })

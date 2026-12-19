@@ -149,6 +149,15 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
     this.clearCallCount += 1
   }
 
+  // The paused-aware accessor the island's projector consumes (the real
+  // SudokuGame derives it from its timer; the stub mirrors it from state).
+  getElapsedTime(): number {
+    return Math.max(
+      0,
+      DEFAULT_SUDOKU_CONFIG.duration - this.state.timeRemaining
+    )
+  }
+
   getGameStats(): BaseGameStats {
     return {
       finalScore: this.state.score,
@@ -502,6 +511,56 @@ describe('SudokuScreen', () => {
     }
   })
 
+  it('shows the synced elapsed HUD clock at fractional-second pauses and at finish (real timer)', async () => {
+    const realGame = makeRealGame()
+    mountRealGame(realGame, cleanupMock)
+    await renderReady()
+
+    vi.useFakeTimers()
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+      await act(async () => {})
+      expect(sheetDialog().open).toBe(false)
+
+      const hudTime = () => document.querySelector('#sudoku-time')?.textContent
+
+      // 0.9s in: no whole second has passed and no 1s tick has fired.
+      act(() => {
+        vi.advanceTimersByTime(900)
+      })
+      expect(hudTime()).toBe('00:00')
+
+      // Pause at 0.9s — still 00:00.
+      fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+      await act(async () => {})
+      expect(hudTime()).toBe('00:00')
+
+      // Resume, run 0.2s more (true elapsed 1.1s, the restarted tick has
+      // not fired) and pause again: the HUD must read the game's own
+      // paused-aware clock (00:01), not the stale last-tick value (00:00).
+      fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
+      await act(async () => {})
+      act(() => {
+        vi.advanceTimersByTime(200)
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+      await act(async () => {})
+      expect(hudTime()).toBe('00:01')
+
+      // End the paused run: the HUD clock stays at the finished elapsed.
+      fireEvent.click(screen.getByRole('button', { name: 'End Game' }))
+      await act(async () => {})
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+      expect(
+        within(sheetDialog()).getByRole('heading', { name: 'Game Over' })
+      ).toBeInTheDocument()
+      expect(hudTime()).toBe('00:01')
+    } finally {
+      realGame.destroy()
+      vi.useRealTimers()
+    }
+  })
+
   it('Start-contract leg 2: selecting Hard then Start runs the REAL hard preset', async () => {
     const realGame = makeRealGame()
     mountRealGame(realGame, cleanupMock)
@@ -603,7 +662,7 @@ describe('SudokuScreen', () => {
     expect(statValues).toEqual(['01:35', 'Easy', '120'])
   })
 
-  it('opens the Results sheet for an unfinished run with the time played', async () => {
+  it('opens the Results sheet for an unfinished run with Unsolved in place of the time', async () => {
     await renderStarted()
 
     stubGame.addScore(40, 'placement')
@@ -612,14 +671,14 @@ describe('SudokuScreen', () => {
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
-    // The legacy panel showed the time played for an unfinished game.
     expect(
       within(sheetDialog()).getByRole('heading', { name: 'Game Over' })
     ).toBeInTheDocument()
+    // The run did not complete: "Solved in" must not show elapsed time.
     const statValues = Array.from(
       sheetDialog().querySelectorAll('.std-rows dd')
     ).map(el => el.textContent)
-    expect(statValues).toEqual(['01:35', 'Easy', '40'])
+    expect(statValues).toEqual(['Unsolved', 'Easy', '40'])
     expect(sheetDialog().querySelector('#final-score')?.textContent).toBe('40')
   })
 
