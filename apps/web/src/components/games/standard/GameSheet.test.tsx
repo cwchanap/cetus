@@ -435,6 +435,56 @@ describe('GameSheet', () => {
       expect(screen.getByRole('button', { name: 'Help' })).not.toHaveFocus()
     })
 
+    it("returns board focus synchronously on the prop-driven close, over Chromium's restore-inside-close (R26)", () => {
+      // Chromium fires the native `close` event as a LATER task, after
+      // close() itself restored focus to the opener (the Help tool the
+      // sheet was opened from). Simulate that restore the only place an
+      // engine puts it — a native-close listener re-focusing the opener —
+      // and hold the sheet closed via the open prop: the confirmed-close
+      // report must be SYNCHRONOUS, so the shell's host focus lands after
+      // the restore and wins, before any keypress can hit the opener.
+      const tools = (
+        <>
+          <button type="button">Help</button>
+          <button type="button">Records</button>
+        </>
+      )
+      const { rerender } = render(
+        <SheetHarness phase="running" tools={tools} />
+      )
+      const helpBtn = screen.getByRole('button', { name: 'Help' })
+      // The opener owns focus before the sheet opens (it was clicked).
+      act(() => {
+        helpBtn.focus()
+      })
+      rerender(<SheetHarness open phase="running" tools={tools} />)
+      expect(sheetDialog().querySelector('.std-sheet-title')).toHaveFocus()
+      const dialog = sheetDialog()
+      const board = document.getElementById('game-board')
+      if (!board) {
+        throw new Error('board host missing')
+      }
+      const restoreOpener = () => {
+        helpBtn.focus()
+      }
+      dialog.addEventListener('close', restoreOpener)
+      rerender(<SheetHarness open={false} phase="running" tools={tools} />)
+      dialog.removeEventListener('close', restoreOpener)
+      // The restore ran inside close(); the synchronous confirmed-close
+      // report then sent focus to the board host — the opener never keeps
+      // it past the close.
+      expect(board).toHaveFocus()
+      expect(helpBtn).not.toHaveFocus()
+      // Chromium's late native close arrives afterwards — whether deduped
+      // (Chromium, pending flag) or idempotently re-reported (jsdom, where
+      // the stubbed close already consumed the flag), the host keeps
+      // focus either way.
+      act(() => {
+        dialog.dispatchEvent(new Event('close'))
+      })
+      expect(board).toHaveFocus()
+    })
+
     it('does not move focus while a foreign dialog is open', () => {
       const foreign = document.createElement('dialog')
       foreign.tabIndex = -1
