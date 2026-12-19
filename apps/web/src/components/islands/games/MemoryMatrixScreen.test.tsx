@@ -8,7 +8,13 @@ import {
   afterEach,
 } from 'vitest'
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import {
   BaseGame,
   type BaseGameConfig,
@@ -16,14 +22,28 @@ import {
   type BaseGameStats,
 } from '@cetus/games'
 import { GameID } from '@cetus/shared/games'
+import { installDialogStubs } from '@/test/dialog-stubs'
 
-const { initMemoryMatrixGameFrameworkMock } = vi.hoisted(() => ({
+const { initMemoryMatrixGameFrameworkMock, recordsClient } = vi.hoisted(() => ({
   initMemoryMatrixGameFrameworkMock: vi.fn(),
+  recordsClient: {
+    getBestScore: vi.fn(),
+    getLeaderboard: vi.fn(),
+  },
 }))
 
 vi.mock('@/lib/games/memory-matrix/initFramework', () => ({
   initMemoryMatrixGameFramework: initMemoryMatrixGameFrameworkMock,
 }))
+
+// The island's records hook builds its default client from this factory;
+// tests observe fetches through the shared fake and keep every real
+// fetch/HTTP behavior out of jsdom.
+vi.mock('@cetus/api-client/api-client', async importOriginal => {
+  const actual =
+    await importOriginal<typeof import('@cetus/api-client/api-client')>()
+  return { ...actual, createApiClient: () => recordsClient }
+})
 
 import MemoryMatrixScreen from './MemoryMatrixScreen'
 
@@ -83,7 +103,7 @@ function mutateState(
 ): void {
   const state = (
     game as unknown as {
-      state: Record<string, number>
+      state: Record<string, unknown>
     }
   ).state
   Object.assign(state, patch)
@@ -96,15 +116,57 @@ function mutateState(
   ).emit('state-change', { state: game.getState() })
 }
 
+function sheetDialog(): HTMLDialogElement {
+  const dialog = document.querySelector('dialog[data-game-sheet]')
+  if (!dialog) {
+    throw new Error('sheet dialog missing')
+  }
+  return dialog as HTMLDialogElement
+}
+
+function boardHost(): HTMLElement {
+  const host = document.querySelector('.std-board-host')
+  if (!host) {
+    throw new Error('board host missing')
+  }
+  return host as HTMLElement
+}
+
+async function renderReady(signedIn = false) {
+  const view = render(<MemoryMatrixScreen signedIn={signedIn} />)
+  await waitFor(() => {
+    expect(initMemoryMatrixGameFrameworkMock).toHaveBeenCalledTimes(1)
+  })
+  // The session commits a tick after init resolves — wait, never assume.
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+  })
+  return view
+}
+
+async function renderStarted(signedIn = false) {
+  const view = await renderReady(signedIn)
+  fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+  await waitFor(() => {
+    expect(sheetDialog().open).toBe(false)
+    expect(boardHost()).toHaveFocus()
+  })
+  return view
+}
+
 describe('MemoryMatrixScreen', () => {
   let stubGame: StubGame
   let cleanupMock: Mock
+  let restoreDialogStubs: () => void
 
   beforeEach(() => {
     vi.clearAllMocks()
+    recordsClient.getBestScore.mockReset()
+    recordsClient.getLeaderboard.mockReset()
+    restoreDialogStubs = installDialogStubs()
     stubGame = new StubGame(GameID.MEMORY_MATRIX, {
       duration: 60,
-      pausable: true,
+      pausable: false,
       resettable: true,
       submitScore: vi.fn(async () => ({ success: true })),
     })
@@ -121,14 +183,16 @@ describe('MemoryMatrixScreen', () => {
   afterEach(() => {
     // Stops any timer interval a test started.
     stubGame?.destroy()
+    restoreDialogStubs()
+    document.body.innerHTML = ''
   })
 
-  it('mounts the initializer on the ref host element and publishes the debug handle', async () => {
-    const { container } = render(<MemoryMatrixScreen />)
+  it('mounts the initializer on the shell board host and publishes the debug handle', async () => {
+    const { container } = render(<MemoryMatrixScreen signedIn={false} />)
 
-    // SSR/host markup keeps the frozen e2e selectors.
-    const host = container.querySelector('#memory-matrix-container')
-    expect(host).not.toBeNull()
+    // The shell host keeps the ref and the frozen e2e board id.
+    const host = container.querySelector('.std-board-host')
+    expect(host).toHaveAttribute('id', 'memory-matrix-container')
     expect(container.querySelector('#memory-board')).not.toBeNull()
 
     await waitFor(() => {
@@ -140,142 +204,139 @@ describe('MemoryMatrixScreen', () => {
     ).toBeDefined()
   })
 
-  it('renders the idle HUD projection byte-equal to the legacy spans', async () => {
-    const { container } = render(<MemoryMatrixScreen />)
+  it('sizes the 4/3 board with a 640px cap and no fixed 640×480 style', () => {
+    const { container } = render(<MemoryMatrixScreen signedIn={false} />)
 
-    expect(container.querySelector('#game-score')?.textContent).toBe('0')
-    expect(container.querySelector('#game-time')?.textContent).toBe('1:00')
-    expect(container.querySelector('#game-pairs')?.textContent).toBe('0/24')
-    expect(container.querySelector('#game-accuracy')?.textContent).toBe('0%')
-    expect(container.querySelector('#pairs-found')?.textContent).toBe('0')
-    expect(container.querySelector('#total-attempts')?.textContent).toBe('0')
+    const host = container.querySelector('.std-board-host') as HTMLElement
+    // boardAspect={4 / 3} + boardMaxPx={640} ride the host's CSS vars.
+    expect(host.style.getPropertyValue('--std-board-aspect')).toBe(
+      '1.3333333333333333'
+    )
+    expect(host.style.getPropertyValue('--std-board-max')).toBe('640px')
+
+    // The fixed 640×480 inline style is gone: the card grid sizes fluidly.
+    const board = container.querySelector('#memory-board') as HTMLElement
+    expect(board.getAttribute('style')).toBeNull()
+    expect(
+      board.className.includes('grid-cols-8') &&
+        board.className.includes('grid-rows-6')
+    ).toBe(true)
   })
 
-  it('starts the run through session actions and swaps start for end', async () => {
-    const { container } = render(<MemoryMatrixScreen />)
-    await waitFor(() => {
-      expect(initMemoryMatrixGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
+  it('renders the 4-stat HUD in order (Score, Time, Pairs, Accuracy) with the 60s timer bar', async () => {
+    const { container } = await renderStarted()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
+    const labels = Array.from(
+      container.querySelectorAll('.std-stat-label')
+    ).map(el => el.textContent)
+    expect(labels).toEqual(['Score', 'Time', 'Pairs', 'Accuracy'])
+    expect(container.querySelector('#memory-matrix-score')?.textContent).toBe(
+      '0'
+    )
+    expect(container.querySelector('#memory-matrix-time')?.textContent).toBe(
+      '1:00'
+    )
+    expect(container.querySelector('#memory-matrix-pairs')?.textContent).toBe(
+      '0/24'
+    )
+    expect(
+      container.querySelector('#memory-matrix-accuracy')?.textContent
+    ).toBe('0%')
 
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-      expect(container.querySelector('#start-btn')).toHaveStyle({
-        display: 'none',
-      })
-    })
-    expect(screen.getByRole('button', { name: 'End Game' })).toBeVisible()
-  })
-
-  it('projects HUD-only state-change mutations into the stats spans', async () => {
-    const { container } = render(<MemoryMatrixScreen />)
-    await waitFor(() => {
-      expect(initMemoryMatrixGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
-
+    // 60s timer bar at full; live flips follow the projected state.
+    expect(container.querySelector('.std-tbar')).toHaveAttribute(
+      'aria-valuenow',
+      '100'
+    )
     mutateState(stubGame, {
-      matchedPairs: 2,
-      accuracy: 50,
-      matchesFound: 2,
-      totalAttempts: 4,
+      matchedPairs: 3,
+      accuracy: 62.5,
+      totalAttempts: 8,
     })
-    stubGame.addScore(200, 'test')
-
     await waitFor(() => {
-      expect(container.querySelector('#game-score')?.textContent).toBe('200')
+      expect(container.querySelector('#memory-matrix-pairs')?.textContent).toBe(
+        '3/24'
+      )
+      expect(
+        container.querySelector('#memory-matrix-accuracy')?.textContent
+      ).toBe('62.5%')
     })
-    expect(container.querySelector('#game-pairs')?.textContent).toBe('2/24')
-    expect(container.querySelector('#game-accuracy')?.textContent).toBe('50%')
-    expect(container.querySelector('#pairs-found')?.textContent).toBe('2')
-    expect(container.querySelector('#total-attempts')?.textContent).toBe('4')
   })
 
-  it('opens the overlay with the structured result stats after ending', async () => {
-    render(<MemoryMatrixScreen />)
-    await waitFor(() => {
-      expect(initMemoryMatrixGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
+  it('keeps the legacy End run tool for live runs only', async () => {
+    await renderReady()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-    })
-    stubGame.addScore(300, 'test')
-    fireEvent.click(screen.getByRole('button', { name: 'End Game' }))
+    // Idle: no End run tool.
+    expect(screen.queryByRole('button', { name: 'End run' })).toBeNull()
 
-    const overlay = document.querySelector('#game-over-overlay')
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
     await waitFor(() => {
-      expect(overlay).not.toHaveClass('hidden')
+      expect(sheetDialog().open).toBe(false)
+      expect(boardHost()).toHaveFocus()
     })
-    expect(document.querySelector('#game-over-title')?.textContent).toBe(
-      "TIME'S UP!"
-    )
-    expect(document.querySelector('#final-score')?.textContent).toBe('300')
-    expect(document.querySelector('#final-pairs')?.textContent).toBe('2/24')
-    expect(document.querySelector('#final-accuracy')?.textContent).toBe('50%')
-    expect(document.querySelector('#final-time')?.textContent).toBe('60s')
-    expect(document.querySelector('#final-attempts')?.textContent).toBe('4')
-  })
+    const endRun = screen.getByRole('button', { name: 'End run' })
+    expect(endRun).toBeEnabled()
 
-  it('replays from the overlay play-again button through one session reset', async () => {
-    render(<MemoryMatrixScreen />)
+    const endSpy = vi.spyOn(stubGame, 'end')
+    fireEvent.click(endRun)
     await waitFor(() => {
-      expect(initMemoryMatrixGameFrameworkMock).toHaveBeenCalledTimes(1)
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
+    expect(endSpy).toHaveBeenCalledTimes(1)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'End Game' }))
-    await waitFor(() => {
-      expect(stubGame.getState().isGameOver).toBe(true)
-    })
-
-    const resetSpy = vi.spyOn(stubGame, 'reset')
+    // Results → Play again re-arms the Start sheet; the tool is gone.
     fireEvent.click(
-      document.querySelector('#play-again-btn') as HTMLButtonElement
+      within(sheetDialog()).getByRole('button', { name: 'Play again' })
     )
-
-    // One reset per click: restart()+actions.reset() used to reset twice.
-    expect(resetSpy).toHaveBeenCalledTimes(1)
     await waitFor(() => {
-      expect(stubGame.getState().isGameOver).toBe(false)
-      expect(stubGame.getState().isActive).toBe(false)
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
     })
-    await waitFor(() => {
-      expect(document.querySelector('#game-over-overlay')).toHaveClass('hidden')
-    })
+    expect(screen.queryByRole('button', { name: 'End run' })).toBeNull()
   })
 
-  it('resets through the Reset button with one reset per click', async () => {
-    render(<MemoryMatrixScreen />)
+  it('opens the Results sheet with Pairs found, Accuracy, and Attempts', async () => {
+    await renderStarted()
+
+    stubGame.addScore(450, 'match')
+    stubGame.end()
+
     await waitFor(() => {
-      expect(initMemoryMatrixGameFrameworkMock).toHaveBeenCalledTimes(1)
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    // A non-won run keeps the legacy timeout headline.
+    expect(
+      within(sheetDialog()).getByRole('heading', { name: "Time's up" })
+    ).toBeInTheDocument()
+    const results = within(sheetDialog())
+    expect(results.getByText('Pairs found')).toBeInTheDocument()
+    expect(results.getByText('2/24')).toBeInTheDocument()
+    expect(results.getByText('Accuracy')).toBeInTheDocument()
+    expect(results.getByText('50%')).toBeInTheDocument()
+    expect(results.getByText('Attempts')).toBeInTheDocument()
+    expect(results.getByText('4')).toBeInTheDocument()
+  })
+
+  it('keeps the Help sheet to the three legacy sections', async () => {
+    await renderReady()
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'How to play' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
     })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-    })
-
-    const resetSpy = vi.spyOn(stubGame, 'reset')
-    fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
-
-    // One reset per click: restart()+actions.reset() used to reset twice.
-    expect(resetSpy).toHaveBeenCalledTimes(1)
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(false)
-      expect(stubGame.getState().gameStarted).toBe(false)
-    })
+    const headings = Array.from(
+      sheetDialog().querySelectorAll('h3, h4, summary')
+    ).map(el => el.textContent)
+    expect(headings).toEqual(['Rules', 'Scoring', 'Controls'])
+    // The legacy scoring table copy carries over.
+    expect(sheetDialog().textContent).toContain('+100')
+    expect(sheetDialog().textContent).toContain('+5 per second left')
   })
 
   it('cleans up listeners, debug handle and initializer on unmount', async () => {
-    const { unmount } = render(<MemoryMatrixScreen />)
-    await waitFor(() => {
-      expect(initMemoryMatrixGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
+    const { unmount } = await renderReady()
 
     unmount()
 
@@ -287,7 +348,6 @@ describe('MemoryMatrixScreen', () => {
     // forwarder's end listener are gone.
     expect(stubGame.listenerCount('start')).toBe(0)
     expect(stubGame.listenerCount('end')).toBe(0)
-    expect(stubGame.listenerCount('score-update')).toBe(0)
     expect(stubGame.listenerCount('state-change')).toBe(0)
   })
 })
