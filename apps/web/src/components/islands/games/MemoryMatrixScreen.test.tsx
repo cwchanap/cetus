@@ -94,6 +94,7 @@ type WindowWithMemoryMatrixGame = Window & {
 function mutateState(
   game: StubGame,
   patch: Partial<{
+    timeRemaining: number
     matchedPairs: number
     totalPairs: number
     accuracy: number
@@ -248,6 +249,14 @@ describe('MemoryMatrixScreen', () => {
       'aria-valuenow',
       '100'
     )
+    // Partial timer: 30s of 60 renders the halfway bar.
+    mutateState(stubGame, { timeRemaining: 30 })
+    await waitFor(() => {
+      expect(container.querySelector('.std-tbar')).toHaveAttribute(
+        'aria-valuenow',
+        '50'
+      )
+    })
     mutateState(stubGame, {
       matchedPairs: 3,
       accuracy: 62.5,
@@ -333,6 +342,10 @@ describe('MemoryMatrixScreen', () => {
     // The legacy scoring table copy carries over.
     expect(sheetDialog().textContent).toContain('+100')
     expect(sheetDialog().textContent).toContain('+5 per second left')
+    // Controls must describe the real card keyboard support (the renderer
+    // binds Enter and Space on the focusable cards) — never claim none.
+    expect(sheetDialog().textContent).toContain('Enter or Space')
+    expect(sheetDialog().textContent).not.toContain('no keyboard controls')
   })
 
   it('cleans up listeners, debug handle and initializer on unmount', async () => {
