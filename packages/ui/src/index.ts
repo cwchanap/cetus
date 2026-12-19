@@ -40,17 +40,6 @@ export { Section, type SectionProps } from './components/ui/section'
 export { Pagination, type PaginationProps } from './components/ui/pagination'
 export { Select, type SelectProps } from './components/ui/select'
 export { Toggle, type ToggleProps } from './components/ui/toggle'
-export { GameOverlay, type GameOverlayProps } from './components/game-overlay'
-export { GameTitle, type GameTitleProps } from './components/game-title'
-export {
-    GameBreadcrumb,
-    type GameBreadcrumbProps,
-} from './components/game-breadcrumb'
-export { GameStats, type GameStatsProps } from './components/game-stats'
-export {
-    GameControls,
-    type GameControlsProps,
-} from './components/game-controls'
 export {
     DailyMissionsPanel,
     type DailyMissionsPanelProps,
