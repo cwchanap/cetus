@@ -904,6 +904,14 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
   })
 
   it('renders the run summaries inside the Results sheet (R21) and refreshes them on open', async () => {
+    // The mock mirrors init.ts's setVisible('run-final-stage-result',
+    // true) — the initializer owns the writes; the island's contract is
+    // to call the refresh once the sheet content exists.
+    fakeHandle.refreshRunSummaries.mockImplementation(() => {
+      document
+        .getElementById('run-final-stage-result')
+        ?.classList.remove('hidden')
+    })
     const { callbacks } = await renderStarted()
     act(() => {
       callbacks.onRunEnded?.(outcome())
@@ -915,7 +923,12 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
     // stats — never in the board behind the mandatory modal.
     const results = within(sheetDialog())
     expect(results.getByText('Daily stars')).toBeInTheDocument()
-    expect(document.getElementById('run-final-stage-result')).not.toBeNull()
+    const stars = document.getElementById('run-final-stage-result')
+    expect(stars).not.toBeNull()
+    // A COMPLETED Daily run renders the stars visible, not just
+    // present-but-hidden: jsdom cannot compute the Tailwind `hidden`
+    // class, so the class that drives visibility is the assertion.
+    expect(stars).not.toHaveClass('hidden')
     expect(
       sheetDialog().contains(document.getElementById('expedition-summary'))
     ).toBe(true)
