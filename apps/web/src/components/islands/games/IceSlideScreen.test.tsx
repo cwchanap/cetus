@@ -41,6 +41,37 @@ vi.mock('@/lib/games/ice-slide/init', () => ({
   initializeIceSlide: initializeIceSlideMock,
 }))
 
+// The REAL initializer (mounted by the integrated round-4 tests via
+// vi.importActual) loads PixiJS through this module — jsdom gets the same
+// fake renderer init.test.ts uses. Every other test stubs init itself and
+// never loads this module.
+vi.mock('@/lib/games/ice-slide/renderer', () => ({
+  setupPixiJS: vi.fn(async () => ({
+    app: {
+      canvas: document.createElement('canvas'),
+      renderer: { resolution: 1 },
+      destroy: vi.fn(),
+    },
+    gridGraphic: { clear: vi.fn(), destroy: vi.fn() },
+    cellSize: 48,
+  })),
+  renderGrid: vi.fn(),
+  cleanup: vi.fn(),
+  swipeToDirection: vi.fn(() => null),
+  keyToDirection: vi.fn(() => null),
+}))
+
+// The REAL initializer submits through saveGameScore — mocked like
+// init.test.ts so jsdom never issues a real POST (the mock never invokes
+// the callback, so a pending save simply never settles; the visibility
+// assertions under test do not depend on settlement).
+vi.mock('@/lib/services/scoreService', () => ({
+  submitScore: vi
+    .fn()
+    .mockResolvedValue({ success: true, newAchievements: [] }),
+  saveGameScore: vi.fn(),
+}))
+
 vi.mock('@/lib/games/ice-slide/daily-leaderboard', () => ({
   createDailyLeaderboardController: createLeaderboardControllerMock,
 }))
@@ -80,7 +111,16 @@ vi.mock('@/components/games/standard/useGameRecords', async importOriginal => {
 
 import IceSlideScreen from './IceSlideScreen'
 import { installDialogStubs } from '@/test/dialog-stubs'
-import type { IceSlideRunOutcome } from '@/lib/games/ice-slide/init'
+import type {
+  IceSlideHandle,
+  IceSlideRunOutcome,
+} from '@/lib/games/ice-slide/init'
+import { cloneGrid, slide } from '@cetus/games/ice-slide/physics'
+import {
+  DIRECTION_DELTA,
+  type CellType,
+  type Direction,
+} from '@cetus/games/ice-slide/types'
 
 interface IceSlideCallbacks {
   onGameStart: () => void
@@ -1203,6 +1243,204 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
     await act(async () => {})
     expect(initializeIceSlideMock).not.toHaveBeenCalled()
     expect((window as WindowWithIceSlideGame).iceSlideGame).toBeUndefined()
+  })
+
+  // ─── Integrated: the REAL initializer (round 4) ───
+  //
+  // These tests mount initializeIceSlide for real (vi.importActual) so
+  // Daily-stars visibility is proven through the production finish path:
+  // onLevelClear's won branch → populateFinalStageResult → the island's
+  // refreshRunSummaries call once the Results sheet mounts. The renderer
+  // and scoreService modules are faked (same shape as init.test.ts) so
+  // jsdom never loads PixiJS or issues a POST.
+  describe('with the REAL initializer (integrated)', () => {
+    type RealIceSlideGame = NonNullable<ReturnType<IceSlideHandle['getGame']>>
+    type WindowWithRealIceSlideHandle = Window & {
+      iceSlideGame?: IceSlideHandle
+    }
+
+    async function installRealInitializer(): Promise<() => void> {
+      const actual = await vi.importActual<
+        typeof import('@/lib/games/ice-slide/init')
+      >('@/lib/games/ice-slide/init')
+      initializeIceSlideMock.mockImplementation(actual.initializeIceSlide)
+      return () => {
+        // Drop the real implementation; the outer beforeEach re-arms the
+        // default stub (mockResolvedValue(fakeHandle)) for every other test.
+        initializeIceSlideMock.mockReset()
+      }
+    }
+
+    function resultsDialog(): HTMLDialogElement | null {
+      return document.querySelector(
+        'dialog[data-game-sheet][data-sheet="results"]'
+      )
+    }
+
+    /** BFS solution over the real grid (same shape as init.test.ts). */
+    function findSolution(
+      grid: CellType[][],
+      start: { row: number; col: number }
+    ): Direction[] | null {
+      type Node = {
+        grid: CellType[][]
+        position: { row: number; col: number }
+        path: Direction[]
+      }
+      const queue: Node[] = [
+        { grid: cloneGrid(grid), position: { ...start }, path: [] },
+      ]
+      const seen = new Set<string>()
+      while (queue.length) {
+        const current = queue.shift()
+        if (!current) {
+          continue
+        }
+        const key = `${current.position.row},${current.position.col}:${current.grid
+          .map(row => row.join(''))
+          .join('/')}`
+        if (seen.has(key)) {
+          continue
+        }
+        seen.add(key)
+        for (const direction of ['N', 'E', 'S', 'W'] as Direction[]) {
+          const nextGrid = cloneGrid(current.grid)
+          const outcome = slide(
+            nextGrid,
+            current.position,
+            DIRECTION_DELTA[direction]
+          )
+          if (outcome.kind === 'noop' || outcome.kind === 'hazard') {
+            continue
+          }
+          const path = [...current.path, direction]
+          if (outcome.reachedGoal) {
+            return path
+          }
+          if (path.length < 40) {
+            queue.push({ grid: nextGrid, position: outcome.end, path })
+          }
+        }
+      }
+      return null
+    }
+
+    /** Solves the CURRENT stage through the real move API — no shortcuts. */
+    function solveStage(game: RealIceSlideGame): void {
+      const state = game.getState()
+      const path = findSolution(state.grid, state.player)
+      if (!path) {
+        throw new Error('no solution found for the current stage')
+      }
+      for (const direction of path) {
+        game.move(direction)
+      }
+    }
+
+    /** Renders with initialMode=daily and starts a real Daily run. */
+    async function startRealDailyRun() {
+      const view = render(
+        <IceSlideScreen signedIn={false} initialMode="daily" />
+      )
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+      await waitFor(() => {
+        expect(sheetDialog().open).toBe(false)
+      })
+      const handle = (window as WindowWithRealIceSlideHandle).iceSlideGame
+      if (!handle) {
+        throw new Error('debug handle missing')
+      }
+      const game = handle.getGame()
+      if (!game) {
+        throw new Error('real game missing')
+      }
+      expect(game.getState().mode).toBe('daily')
+      return { view, game }
+    }
+
+    function teardownRealRun(
+      view: { unmount(): void } | undefined,
+      restore: () => void
+    ): void {
+      view?.unmount()
+      // Leftover real handle (failed assertion before unmount): clean it
+      // the same way init.test.ts's afterEach does.
+      ;(window as WindowWithRealIceSlideHandle).iceSlideGame?.cleanup()
+      restore()
+    }
+
+    it('a completed Daily run shows the Daily stars visible inside the Results sheet through the real initializer', async () => {
+      const restore = await installRealInitializer()
+      let view: { unmount(): void } | undefined
+      try {
+        const started = await startRealDailyRun()
+        view = started.view
+        const { game } = started
+
+        // Drive ALL Daily stages to completion through the REAL move API,
+        // so the final clear runs onLevelClear's won branch
+        // (populateFinalStageResult) exactly as in production.
+        const stagesTotal = game.getState().stagesTotal
+        for (let stage = 1; stage <= stagesTotal; stage++) {
+          act(() => {
+            solveStage(game)
+          })
+          if (stage < stagesTotal) {
+            const continueBtn = document.getElementById(
+              'stage-clear-continue-btn'
+            )
+            expect(continueBtn).not.toBeNull()
+            act(() => {
+              ;(continueBtn as HTMLElement).click()
+            })
+          }
+        }
+        expect(game.getState().status).toBe('won')
+
+        await waitFor(() => {
+          expect(resultsDialog()?.open).toBe(true)
+        })
+        const stars = document.getElementById('run-final-stage-result')
+        expect(stars).not.toBeNull()
+        expect(resultsDialog()?.contains(stars)).toBe(true)
+        // VISIBLE: the real won branch wrote the summary and the island's
+        // refreshRunSummaries re-issued it once the sheet content existed.
+        expect(stars).not.toHaveClass('hidden')
+        expect(document.getElementById('run-final-heading')?.textContent).toBe(
+          'Daily stars'
+        )
+      } finally {
+        teardownRealRun(view, restore)
+      }
+    })
+
+    it('the real End run tool opens Results with the Daily stars hidden (no won branch ran)', async () => {
+      const restore = await installRealInitializer()
+      let view: { unmount(): void } | undefined
+      try {
+        const started = await startRealDailyRun()
+        view = started.view
+
+        // The REAL title-row tool → real handle.stop() → Daily early stop.
+        fireEvent.click(screen.getByRole('button', { name: 'End run' }))
+        await waitFor(() => {
+          expect(resultsDialog()?.open).toBe(true)
+        })
+        expect(
+          screen.getByRole('heading', { level: 2, name: 'RUN ENDED' })
+        ).toBeInTheDocument()
+        const stars = document.getElementById('run-final-stage-result')
+        expect(stars).not.toBeNull()
+        expect(resultsDialog()?.contains(stars)).toBe(true)
+        // populateFinalStageResult never ran: the stars stay hidden.
+        expect(stars).toHaveClass('hidden')
+      } finally {
+        teardownRealRun(view, restore)
+      }
+    })
   })
 })
 
