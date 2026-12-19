@@ -8,7 +8,13 @@ import {
   afterEach,
 } from 'vitest'
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import {
   BaseGame,
   type BaseGameConfig,
@@ -16,22 +22,71 @@ import {
   type BaseGameStats,
 } from '@cetus/games'
 import { GameID } from '@cetus/shared/games'
-import type { PotionSorterDifficulty } from '@cetus/games/potion-sorter/types'
+import { POTION_SORTER_PRESETS } from '@cetus/games/potion-sorter/levels'
+import type {
+  PotionSorterDifficulty,
+  PotionTube,
+} from '@cetus/games/potion-sorter/types'
+import { installDialogStubs } from '@/test/dialog-stubs'
 
-const { initPotionSorterGameFrameworkMock } = vi.hoisted(() => ({
+const {
+  initPotionSorterGameFrameworkMock,
+  recordsClient,
+  captureBestBaselineMock,
+} = vi.hoisted(() => ({
   initPotionSorterGameFrameworkMock: vi.fn(),
+  recordsClient: {
+    getBestScore: vi.fn(),
+    getLeaderboard: vi.fn(),
+  },
+  captureBestBaselineMock: vi.fn(),
 }))
 
 vi.mock('@/lib/games/potion-sorter/initFramework', () => ({
   initPotionSorterGameFramework: initPotionSorterGameFrameworkMock,
 }))
 
+// The island's records hook builds its default client from this factory;
+// tests observe fetches through the shared fake and keep every real
+// fetch/HTTP behavior out of jsdom.
+vi.mock('@cetus/api-client/api-client', async importOriginal => {
+  const actual =
+    await importOriginal<typeof import('@cetus/api-client/api-client')>()
+  return { ...actual, createApiClient: () => recordsClient }
+})
+
+// Spy wrapper around the real captureBestBaseline: the shared records
+// hook calls it when the island's Start handler invokes captureBaseline.
+vi.mock('@/components/games/standard/useGameRecords', async importOriginal => {
+  const actual =
+    await importOriginal<
+      typeof import('@/components/games/standard/useGameRecords')
+    >()
+  return {
+    ...actual,
+    captureBestBaseline: (
+      best: Parameters<typeof actual.captureBestBaseline>[0]
+    ) => {
+      captureBestBaselineMock(best)
+      return actual.captureBestBaseline(best)
+    },
+  }
+})
+
 import PotionSorterScreen from './PotionSorterScreen'
+
+// A dead-end board: two mismatched tubes, no empty tube — hasLegalMove is
+// false while the run is still playable.
+const DEAD_END_TUBES: PotionTube[] = [['cyan'], ['magenta']]
 
 // Minimal portable BaseGame stub (same shape as the app-core tests): real
 // lifecycle/event machinery, no DOM — the mocked initializer hands it to the
 // island and the session adapter drives it for real.
 class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
+  // Mirrors the real game's retained preset: newGame() updates the
+  // difficulty and every reset re-derives the state from it.
+  currentDifficulty: PotionSorterDifficulty = 'medium'
+
   createInitialState(): BaseGameState {
     return {
       score: 0,
@@ -40,23 +95,51 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
       isPaused: false,
       isGameOver: false,
       gameStarted: false,
-      // Potion-Sorter-projected fields the island's projector reads.
-      difficulty: 'medium',
+      // Potion-Sorter-projected fields the island's projector reads (real
+      // PotionSorterState shape: 'playing' until the run ends). The ??
+      // keeps the first construction safe: the base constructor runs
+      // BEFORE the currentDifficulty field initializer.
+      difficulty: this.currentDifficulty ?? 'medium',
+      tubes: POTION_SORTER_PRESETS.medium.initialTubes.map(tube => [...tube]),
+      selectedTubeIndex: null,
       movesMade: 0,
       undosUsed: 0,
       result: 'playing',
     } as BaseGameState
   }
 
+  // Mirrors the portable handle the dock/Start option call: rejects live
+  // runs, retains the preset, announces through the shared state-change.
+  newGame(difficulty: PotionSorterDifficulty): boolean {
+    if (this.state.isActive) {
+      return false
+    }
+    this.currentDifficulty = difficulty
+    ;(
+      this.state as unknown as { difficulty: PotionSorterDifficulty }
+    ).difficulty = difficulty
+    this.emit('state-change', { state: this.getState() })
+    return true
+  }
+
   update(): void {}
 
   render(): void {}
+
+  // The dock calls this directly (Mine Grid stub keeps the same shape:
+  // enough contract for the island, no puzzle machinery).
+  undoCallCount = 0
+
+  undo(): boolean {
+    this.undoCallCount += 1
+    return true
+  }
 
   getGameStats(): BaseGameStats {
     return {
       finalScore: this.state.score,
       timeElapsed: 8,
-      gameCompleted: false,
+      gameCompleted: this.state.isGameOver,
       difficulty: 'easy',
       solved: true,
       result: 'solved',
@@ -69,17 +152,21 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
 }
 
 type WindowWithPotionSorterGame = Window & {
-  potionSorterGame?: { cleanup: () => void }
+  potionSorterGame?: {
+    cleanup: () => void
+    getResult?: () => unknown
+  }
 }
 
-function mutateState(
-  game: StubGame,
-  patch: Partial<{
-    difficulty: PotionSorterDifficulty
-    movesMade: number
-    undosUsed: number
-  }>
-): void {
+type StubPatch = {
+  difficulty?: PotionSorterDifficulty
+  movesMade?: number
+  undosUsed?: number
+  timeRemaining?: number
+  tubes?: PotionTube[]
+}
+
+function mutateState(game: StubGame, patch: StubPatch): void {
   const state = (
     game as unknown as {
       state: Record<string, unknown>
@@ -95,14 +182,63 @@ function mutateState(
   ).emit('state-change', { state: game.getState() })
 }
 
+function sheetDialog(): HTMLDialogElement {
+  const dialog = document.querySelector('dialog[data-game-sheet]')
+  if (!dialog) {
+    throw new Error('sheet dialog missing')
+  }
+  return dialog as HTMLDialogElement
+}
+
+function boardHost(): HTMLElement {
+  const host = document.querySelector('.std-board-host')
+  if (!host) {
+    throw new Error('board host missing')
+  }
+  return host as HTMLElement
+}
+
+function dockButtons(container: HTMLElement): HTMLButtonElement[] {
+  return Array.from(
+    container.querySelectorAll<HTMLButtonElement>('.std-dock button')
+  )
+}
+
+async function renderReady(signedIn = false) {
+  const view = render(<PotionSorterScreen signedIn={signedIn} />)
+  await waitFor(() => {
+    expect(initPotionSorterGameFrameworkMock).toHaveBeenCalledTimes(1)
+  })
+  // The session commits a tick after init resolves — wait, never assume.
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+  })
+  return view
+}
+
+async function renderStarted(signedIn = false) {
+  const view = await renderReady(signedIn)
+  fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+  await waitFor(() => {
+    expect(sheetDialog().open).toBe(false)
+    expect(boardHost()).toHaveFocus()
+  })
+  return view
+}
+
 describe('PotionSorterScreen', () => {
   let stubGame: StubGame
   let cleanupMock: Mock
+  let restoreDialogStubs: () => void
 
   beforeEach(() => {
     vi.clearAllMocks()
+    recordsClient.getBestScore.mockReset()
+    recordsClient.getLeaderboard.mockReset()
+    captureBestBaselineMock.mockReset()
+    restoreDialogStubs = installDialogStubs()
     stubGame = new StubGame(GameID.POTION_SORTER, {
-      duration: 300,
+      duration: POTION_SORTER_PRESETS.medium.duration,
       pausable: false,
       resettable: true,
       submitScore: vi.fn(async () => ({ success: true })),
@@ -114,38 +250,25 @@ describe('PotionSorterScreen', () => {
       getGame: () => stubGame,
       cleanup: cleanupMock,
       getState: () => stubGame.getState(),
+      restart: () => stubGame.reset(),
     })
   })
 
   afterEach(() => {
     // Stops any timer interval a test started.
     stubGame?.destroy()
+    restoreDialogStubs()
+    document.body.innerHTML = ''
   })
 
-  it('mounts the initializer on the ref host element and publishes the debug handle', async () => {
-    const { container } = render(<PotionSorterScreen />)
+  it('mounts the initializer on the shell board host and publishes the debug handle', async () => {
+    const { container } = render(<PotionSorterScreen signedIn={false} />)
 
-    // SSR/host markup keeps the frozen e2e selectors.
-    const host = container.querySelector('#potion-sorter-container')
-    expect(host).not.toBeNull()
+    // The shell host keeps the ref; the frozen e2e ids ride the board slot.
+    const host = container.querySelector('.std-board-host')
+    expect(host).toHaveAttribute('id', 'potion-sorter-container')
     expect(container.querySelector('#potion-sorter-board')).not.toBeNull()
     expect(container.querySelector('#potion-sorter-status')).not.toBeNull()
-    for (const id of [
-      'easy-btn',
-      'medium-btn',
-      'hard-btn',
-      'undo-btn',
-      'difficulty',
-      'moves',
-      'undos',
-    ]) {
-      expect(container.querySelector(`#${id}`)).not.toBeNull()
-    }
-    // The undo button starts disabled with the dead-end flag cleared
-    // (legacy static markup); the initializer re-syncs it after mounting.
-    const undoButton = container.querySelector('#undo-btn') as HTMLButtonElement
-    expect(undoButton.disabled).toBe(true)
-    expect(undoButton.dataset.deadEnd).toBe('false')
 
     await waitFor(() => {
       expect(initPotionSorterGameFrameworkMock).toHaveBeenCalledTimes(1)
@@ -156,143 +279,226 @@ describe('PotionSorterScreen', () => {
     ).toBeDefined()
   })
 
-  it('renders the idle HUD projection byte-equal to the legacy spans', async () => {
-    const { container } = render(<PotionSorterScreen />)
+  it('renders the 4-stat HUD in order (Score, Time, Moves, Undos)', async () => {
+    const { container } = await renderStarted()
 
-    expect(container.querySelector('#score')?.textContent).toBe('0')
-    expect(container.querySelector('#time-remaining')?.textContent).toBe('300')
-    expect(container.querySelector('#difficulty')?.textContent).toBe('Medium')
-    expect(container.querySelector('#moves')?.textContent).toBe('0')
-    expect(container.querySelector('#undos')?.textContent).toBe('0')
+    const labels = Array.from(
+      container.querySelectorAll('.std-stat-label')
+    ).map(el => el.textContent)
+    expect(labels).toEqual(['Score', 'Time', 'Moves', 'Undos'])
+    // Score first and big; time formatted from the active medium preset.
+    expect(container.querySelector('#potion-sorter-score')?.textContent).toBe(
+      '0'
+    )
+    expect(container.querySelector('#potion-sorter-time')?.textContent).toBe(
+      '05:00'
+    )
+    expect(container.querySelector('#potion-sorter-moves')?.textContent).toBe(
+      '0'
+    )
+    expect(container.querySelector('#potion-sorter-undos')?.textContent).toBe(
+      '0'
+    )
   })
 
-  it('starts the run through session actions; no end/pause buttons exist', async () => {
-    const { container } = render(<PotionSorterScreen />)
+  it('drives the timer bar with the ACTIVE preset duration (180 → 300 → 480)', async () => {
+    const { container } = await renderReady()
+
+    const timerValue = () =>
+      container.querySelector('.std-tbar')?.getAttribute('aria-valuenow')
+
+    // 90s remaining: Easy 90/180 = 50%.
+    mutateState(stubGame, { difficulty: 'easy', timeRemaining: 90 })
     await waitFor(() => {
-      expect(initPotionSorterGameFrameworkMock).toHaveBeenCalledTimes(1)
+      expect(timerValue()).toBe('50')
     })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
+    // Same 90s over the 300s medium preset → 30%.
+    fireEvent.click(screen.getByRole('radio', { name: /Medium/ }))
+    await waitFor(() => {
+      expect(timerValue()).toBe('30')
+    })
+
+    // Same 90s over the 480s hard preset → 18.75% → rounded 19%.
+    fireEvent.click(screen.getByRole('radio', { name: /Hard/ }))
+    await waitFor(() => {
+      expect(timerValue()).toBe('19')
+    })
+  })
+
+  it('starts the selected difficulty through the Start sheet (newGame on the handle)', async () => {
+    await renderReady()
+
+    const newGame = vi.spyOn(stubGame, 'newGame')
+    fireEvent.click(screen.getByRole('radio', { name: /Easy/ }))
+    await waitFor(() => {
+      expect(newGame).toHaveBeenCalledWith('easy')
+    })
+    expect(screen.getByRole('radio', { name: /Easy/ })).toBeChecked()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
 
     await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
       expect(stubGame.getState().isActive).toBe(true)
-      expect(container.querySelector('#start-btn')).toHaveStyle({
-        display: 'none',
-      })
     })
-    expect(screen.getByRole('button', { name: 'Reset' })).toBeVisible()
-    expect(screen.queryByRole('button', { name: 'End Game' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull()
+    // The run keeps the selected preset (stub retains the difficulty).
+    expect(
+      (stubGame.getState() as unknown as { difficulty: PotionSorterDifficulty })
+        .difficulty
+    ).toBe('easy')
+    expect(boardHost()).toHaveFocus()
   })
 
-  it('projects difficulty/move/undo mutations into the stats spans', async () => {
-    const { container } = render(<PotionSorterScreen />)
+  it('renders the always-visible Undo dock with hintLast order and the dead-end signal', async () => {
+    const { container } = await renderStarted()
+
+    const dock = container.querySelector('.std-dock')
+    expect(dock).not.toBeNull()
+    // Always visible: no touch-only modifier.
+    expect(dock).not.toHaveClass('std-dock-touch-only')
+    const undo = dockButtons(container)[0]
+    expect(undo).toBeEnabled()
+    expect(undo.textContent).toBe('Undo')
+    expect(undo).toHaveAttribute('data-game-key-passthrough', '')
+    expect(undo.dataset.deadEnd).toBe('false')
+
+    // hintLast: the desktop hint row renders AFTER the dock row.
+    const rows = Array.from(
+      container.querySelector('.std-stage')?.children ?? []
+    ).map(el => el.className)
+    expect(rows.indexOf('std-dock')).toBeGreaterThan(
+      rows.indexOf('std-board-host')
+    )
+    expect(rows.indexOf('std-hint')).toBeGreaterThan(rows.indexOf('std-dock'))
+
+    // The dead-end signal rides the projected state: a playable board with
+    // no legal pour flags the button, restoring the board clears it.
+    mutateState(stubGame, { tubes: DEAD_END_TUBES })
     await waitFor(() => {
-      expect(initPotionSorterGameFrameworkMock).toHaveBeenCalledTimes(1)
+      expect(dockButtons(container)[0].dataset.deadEnd).toBe('true')
     })
+    expect(dockButtons(container)[0]).toHaveAttribute(
+      'aria-label',
+      'Undo last pour — dead end detected'
+    )
 
     mutateState(stubGame, {
-      difficulty: 'easy',
-      movesMade: 3,
-      undosUsed: 2,
+      tubes: POTION_SORTER_PRESETS.medium.initialTubes.map(tube => [...tube]),
     })
-
     await waitFor(() => {
-      expect(container.querySelector('#difficulty')?.textContent).toBe('Easy')
+      expect(dockButtons(container)[0].dataset.deadEnd).toBe('false')
     })
-    expect(container.querySelector('#moves')?.textContent).toBe('3')
-    expect(container.querySelector('#undos')?.textContent).toBe('2')
   })
 
-  it('opens the overlay with the structured result stats after ending', async () => {
-    render(<PotionSorterScreen />)
-    await waitFor(() => {
-      expect(initPotionSorterGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
+  it('dock Undo clicks call undo() and announce the parity status', async () => {
+    const undo = vi.spyOn(stubGame, 'undo')
+    const { container } = await renderStarted()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
+    fireEvent.click(dockButtons(container)[0])
+
+    expect(undo).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('#potion-sorter-status')?.textContent).toBe(
+      'Last pour undone.'
+    )
+  })
+
+  it('dock Undo is disabled while idle and while a sheet covers the run', async () => {
+    const { container } = await renderReady()
+
+    // Idle: disabled.
+    expect(dockButtons(container)[0]).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
     await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
+      expect(sheetDialog().open).toBe(false)
     })
+    expect(dockButtons(container)[0]).toBeEnabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    expect(dockButtons(container)[0]).toBeDisabled()
+  })
+
+  it('Space activates a focused dock Undo exactly once — keyup cannot re-fire', async () => {
+    const undo = vi.spyOn(stubGame, 'undo')
+    const { container } = await renderStarted()
+    const button = dockButtons(container)[0]
+
+    button.focus()
+    // Firefox can synthesize a Space click on keyup even when the keydown
+    // default was prevented — the button's keyup guard must keep the
+    // activation at exactly one.
+    fireEvent.keyDown(button, { key: ' ' })
+    expect(undo).toHaveBeenCalledTimes(1)
+    fireEvent.keyUp(button, { key: ' ' })
+    expect(undo).toHaveBeenCalledTimes(1)
+
+    // jsdom does not synthesize Firefox's keyup click, so the guard's
+    // preventDefault itself is pinned: a cancelable keyup for Space and
+    // Enter must arrive default-prevented on the dock button.
+    for (const key of [' ', 'Enter']) {
+      const up = fireEvent.keyUp(button, { key, cancelable: true })
+      expect(up).toBe(false)
+    }
+  })
+
+  it('opens the Results sheet with Moves, Undos, and Time left', async () => {
+    await renderStarted()
+
     stubGame.addScore(2500, 'solve')
-
+    mutateState(stubGame, { timeRemaining: 95 })
     stubGame.end()
 
-    const overlay = document.querySelector('#game-over-overlay')
     await waitFor(() => {
-      expect(overlay).not.toHaveClass('hidden')
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
-    expect(document.querySelector('#game-over-title')?.textContent).toBe(
-      'SOLVED!'
-    )
-    expect(document.querySelector('#final-score')?.textContent).toBe('2500')
-    expect(document.querySelector('#final-outcome')?.textContent).toBe('Solved')
-    expect(document.querySelector('#final-difficulty')?.textContent).toBe(
-      'Easy'
-    )
-    expect(document.querySelector('#final-moves')?.textContent).toBe('10')
-    expect(document.querySelector('#final-undos')?.textContent).toBe('1')
-    expect(document.querySelector('#final-time')?.textContent).toBe('00:08')
+    const results = within(sheetDialog())
+    expect(results.getByText('Moves')).toBeInTheDocument()
+    expect(results.getByText('10')).toBeInTheDocument()
+    expect(results.getByText('Undos')).toBeInTheDocument()
+    expect(results.getByText('1')).toBeInTheDocument()
+    expect(results.getByText('Time left')).toBeInTheDocument()
+    expect(results.getByText('01:35')).toBeInTheDocument()
   })
 
-  it('replays from the overlay play-again button through one session reset', async () => {
-    render(<PotionSorterScreen />)
-    await waitFor(() => {
-      expect(initPotionSorterGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
+  it('keeps the Help sheet to the three legacy sections', async () => {
+    await renderReady()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-    })
-    stubGame.end()
-    await waitFor(() => {
-      expect(stubGame.getState().isGameOver).toBe(true)
-    })
-
-    const resetSpy = vi.spyOn(stubGame, 'reset')
     fireEvent.click(
-      document.querySelector('#play-again-btn') as HTMLButtonElement
+      within(sheetDialog()).getByRole('button', { name: 'How to play' })
     )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
 
-    // One reset per click: restart()+actions.reset() used to reset twice.
-    expect(resetSpy).toHaveBeenCalledTimes(1)
-    await waitFor(() => {
-      expect(stubGame.getState().isGameOver).toBe(false)
-      expect(stubGame.getState().isActive).toBe(false)
-    })
-    await waitFor(() => {
-      expect(document.querySelector('#game-over-overlay')).toHaveClass('hidden')
-    })
+    const headings = Array.from(
+      sheetDialog().querySelectorAll('h3, h4, summary')
+    ).map(el => el.textContent)
+    expect(headings).toEqual(['Rules', 'Scoring', 'Controls'])
   })
 
-  it('resets through the Reset button', async () => {
-    render(<PotionSorterScreen />)
-    await waitFor(() => {
-      expect(initPotionSorterGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
+  it('has no legacy difficulty/undo chrome ids', () => {
+    const { container } = render(<PotionSorterScreen signedIn={false} />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-    })
-
-    const resetSpy = vi.spyOn(stubGame, 'reset')
-    fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
-
-    // One reset per click: restart()+actions.reset() used to reset twice.
-    expect(resetSpy).toHaveBeenCalledTimes(1)
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(false)
-      expect(stubGame.getState().gameStarted).toBe(false)
-    })
+    for (const id of [
+      'easy-btn',
+      'medium-btn',
+      'hard-btn',
+      'undo-btn',
+      'difficulty',
+      'moves',
+      'undos',
+      'game-over-overlay',
+    ]) {
+      expect(container.querySelector(`#${id}`)).toBeNull()
+    }
   })
 
   it('cleans up listeners, debug handle and initializer on unmount', async () => {
-    const { unmount } = render(<PotionSorterScreen />)
-    await waitFor(() => {
-      expect(initPotionSorterGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
+    const { unmount } = await renderReady()
 
     unmount()
 
