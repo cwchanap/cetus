@@ -107,6 +107,14 @@ const memoryMatrixRouteMarkup = readFileSync(
     resolve(appRoot, 'src/pages/memory-matrix/index.astro'),
     'utf-8'
 )
+const sudokuIslandMarkup = readFileSync(
+    resolve(appRoot, 'src/components/islands/games/SudokuScreen.tsx'),
+    'utf-8'
+)
+const sudokuRouteMarkup = readFileSync(
+    resolve(appRoot, 'src/pages/sudoku/index.astro'),
+    'utf-8'
+)
 
 describe('Game board page markup', () => {
     it('moves Reflex and Evader onto the standard shell with no legacy chrome', () => {
@@ -1010,5 +1018,50 @@ describe('Potion Sorter island markup', () => {
         }
         expect(potionSorterIslandMarkup).not.toContain('id="end-btn"')
         expect(potionSorterIslandMarkup).toContain('boardFit="auto"')
+    })
+})
+
+describe('Sudoku island markup', () => {
+    it('keeps the thin shell route with GameBar, rewardModal and signedIn', () => {
+        expect(sudokuRouteMarkup).toContain(
+            "import SudokuScreen from '@/components/islands/games/SudokuScreen'"
+        )
+        expect(sudokuRouteMarkup).toContain('client:load')
+        expect(sudokuRouteMarkup).toContain('signedIn={Boolean(user)}')
+        expect(sudokuRouteMarkup).toContain('<GameBar />')
+        expect(sudokuRouteMarkup).toContain('rewardModal')
+        // The legacy breadcrumb navigation and page-scoped board styles
+        // are gone with the chrome.
+        expect(sudokuRouteMarkup).not.toContain('navigation=')
+        expect(sudokuRouteMarkup).not.toMatch(/<style[^>]*>/)
+        expect(sudokuRouteMarkup).not.toMatch(/<script[^>]*>/)
+    })
+
+    it('keeps the fluid square board, the difficulty segments and the touch-only pad, no fixed 450px or legacy chrome', () => {
+        expect(sudokuIslandMarkup).toContain('boardId="sudoku-container"')
+        // The square host owns the size: natural aspect 1 capped at the
+        // legacy 450px — no hardcoded island container remains.
+        expect(sudokuIslandMarkup).toContain('boardAspect={1}')
+        expect(sudokuIslandMarkup).toContain('boardMaxPx={450}')
+        expect(sudokuIslandMarkup).not.toContain('width: 450')
+        expect(sudokuIslandMarkup).not.toContain('height: 450')
+        expect(sudokuIslandMarkup).toContain('std-dock-touch-only')
+        expect(sudokuIslandMarkup).toContain('placeNumber')
+        expect(sudokuIslandMarkup).toContain('clearSelectedCell')
+        expect(sudokuIslandMarkup).toContain('game.newGame(difficulty)')
+        // Elapsed clock only — no countdown timer fraction.
+        expect(sudokuIslandMarkup).not.toContain('timerFraction')
+        for (const id of [
+            'easy-btn',
+            'medium-btn',
+            'hard-btn',
+            'difficulty',
+            'game-time',
+            'game-over-overlay',
+            'end-btn',
+            'reset-btn',
+        ]) {
+            expect(sudokuIslandMarkup).not.toContain(`id="${id}"`)
+        }
     })
 })
