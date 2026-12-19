@@ -1,4 +1,10 @@
-import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from 'react'
 import type { GameSessionSnapshot } from '@cetus/app-core'
 import { GameID } from '@cetus/shared/games'
 import type { BaseGameState } from '@cetus/games'
@@ -28,14 +34,17 @@ import { useBaseGameScreen } from '@/components/games/standard/useBaseGameScreen
 
 interface SudokuProjected {
   difficulty: 'easy' | 'medium' | 'hard'
-  /** Whole seconds elapsed — duration − timeRemaining is exact integer math. */
+  /** Whole seconds elapsed — the game's own paused-aware clock. */
   elapsedSeconds: number
   filledCells: number
 }
 
+/** The one game accessor the projector consumes (SudokuGame exposes it). */
+type ElapsedSource = { getElapsedTime(): number }
+
 // Sudoku has no countdown: the timer counts up toward an effectively
-// infinite duration, so the elapsed clock derives from the remaining time
-// the timer publishes each second.
+// infinite duration, so the elapsed clock reads the game's own
+// getElapsedTime() accessor (see the projector below).
 const INITIAL_TIME = DEFAULT_SUDOKU_CONFIG.duration
 
 /** Start-sheet option labels carry the clue count (HPA-1292 spec table). */
@@ -61,15 +70,22 @@ const IDLE_SUDOKU_SNAPSHOT: GameSessionSnapshot<SudokuProjected> = {
 /**
  * Project the Sudoku HUD fields with a stable reference for unchanged
  * values — the session adapter requires it to keep `useSyncExternalStore`
- * from notifying on every fresh `getState()`. The session refreshes on the
- * timer's own `time-update` events, so the elapsed clock follows each
- * second without a bespoke DOM writer.
+ * from notifying on every fresh `getState()`. The elapsed clock reads the
+ * game's own paused-aware `getElapsedTime()` (the timer floors against its
+ * frozen `pausedTime` while paused and against the final snapshot after
+ * end) — never the screen's `Date.now()` — so a pause between ticks shows
+ * the true whole seconds. The session refreshes on the timer's
+ * `time-update` plus the pause/resume/end events, so each of those moments
+ * re-projects. Before the mount effect links the game, the state-derived
+ * whole seconds serve (0 while idle).
  */
-function createSudokuProjector() {
+function createSudokuProjector(getGame: () => ElapsedSource | null) {
   let cached: SudokuProjected = IDLE_SUDOKU_SNAPSHOT.projected
   return (state: BaseGameState): SudokuProjected => {
     const sudokuState = state as SudokuState
-    const elapsedSeconds = Math.max(0, INITIAL_TIME - sudokuState.timeRemaining)
+    const elapsedSeconds =
+      getGame()?.getElapsedTime() ??
+      Math.max(0, INITIAL_TIME - sudokuState.timeRemaining)
     const filledCells = sudokuState.grid.cells
       .flat()
       .filter(cell => cell.value !== null).length
@@ -219,6 +235,10 @@ function PadButton({ label, disabled, onPress, children }: PadButtonProps) {
  * and clears the debug handle only if it still points at this instance.
  */
 export default function SudokuScreen({ signedIn }: { signedIn: boolean }) {
+  // Live-clock source for the projector — kept pointed at the mounted game
+  // below (null until the mount effect resolves; the fallback path serves
+  // those first projections).
+  const gameRef = useRef<ElapsedSource | null>(null)
   const {
     boardRef,
     game,
@@ -239,7 +259,10 @@ export default function SudokuScreen({ signedIn }: { signedIn: boolean }) {
     gameId: GameID.SUDOKU,
     signedIn,
     idleSnapshot: IDLE_SUDOKU_SNAPSHOT,
-    createProjector: createSudokuProjector,
+    createProjector: useCallback(
+      () => createSudokuProjector(() => gameRef.current),
+      []
+    ),
     importInit: async () =>
       (await import('@/lib/games/sudoku/initFramework'))
         .initSudokuGameFramework,
@@ -249,6 +272,11 @@ export default function SudokuScreen({ signedIn }: { signedIn: boolean }) {
   const openRecords = () => {
     send({ type: 'openRecords' })
   }
+  // After every render (the hook sets its init ref before committing the
+  // session), re-point the projector's clock at the mounted game.
+  useEffect(() => {
+    gameRef.current = init.current?.game ?? null
+  })
   const handlePause = () => {
     // The reducer never pauses on its own; the Pause tool pairs the sheet
     // event with its own pause call. Keyboard P reconciles instead.
@@ -342,10 +370,14 @@ export default function SudokuScreen({ signedIn }: { signedIn: boolean }) {
             score={snapshot.result?.score ?? snapshot.score}
             stats={[
               {
-                // The elapsed clock at completion — the legacy panel showed
-                // the time played for an unfinished game the same way.
+                // Solved runs show the elapsed clock at completion; an
+                // unfinished run never claims a solve time.
                 label: 'Solved in',
-                value: resultStats ? formatTime(resultStats.timeElapsed) : '—',
+                value: resultStats
+                  ? resultStats.isComplete
+                    ? formatTime(resultStats.timeElapsed)
+                    : 'Unsolved'
+                  : '—',
               },
               {
                 label: 'Difficulty',
