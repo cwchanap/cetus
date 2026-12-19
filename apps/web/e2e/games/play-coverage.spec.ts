@@ -706,16 +706,29 @@ test.describe('Memory Matrix', () => {
         await page.goto('/memory-matrix')
         await expect(page.locator('#memory-board')).toBeVisible()
 
-        await startGameWhenReady(page)
-        await expect(page.locator('#end-btn')).toBeVisible()
+        // Standard shell (HPA-1292): the Start sheet gates the run; the
+        // legacy End Game control survives as the End run title-row tool.
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
+        )
+        await expect(async () => {
+            const start = startSheet.getByRole('button', { name: 'Start' })
+            await expect(start).toBeEnabled({ timeout: 500 })
+            await start.click()
+            await expect(startSheet).not.toBeVisible({ timeout: 500 })
+        }).toPass({ timeout: 10000 })
 
         // The renderer creates 48 .memory-card elements (6×8 grid) during init.
         await expect(page.locator('#memory-board .memory-card')).toHaveCount(48)
 
-        await page.locator('#end-btn').click()
-        await expect(page.locator('#game-over-overlay')).not.toHaveClass(
-            /hidden/
+        await page.getByRole('button', { name: 'End run' }).click()
+        const results = page.locator(
+            'dialog[data-game-sheet][data-sheet="results"]'
         )
+        await expect(results).toBeVisible()
+        await expect(
+            results.getByRole('heading', { name: "Time's up" })
+        ).toBeVisible()
     })
 })
 

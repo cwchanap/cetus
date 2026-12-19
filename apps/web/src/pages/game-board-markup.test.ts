@@ -99,6 +99,14 @@ const chromaticTideRouteMarkup = readFileSync(
     resolve(appRoot, 'src/pages/chromatic-tide/index.astro'),
     'utf-8'
 )
+const memoryMatrixIslandMarkup = readFileSync(
+    resolve(appRoot, 'src/components/islands/games/MemoryMatrixScreen.tsx'),
+    'utf-8'
+)
+const memoryMatrixRouteMarkup = readFileSync(
+    resolve(appRoot, 'src/pages/memory-matrix/index.astro'),
+    'utf-8'
+)
 
 describe('Game board page markup', () => {
     it('moves Reflex and Evader onto the standard shell with no legacy chrome', () => {
@@ -799,6 +807,32 @@ describe('Chromatic Tide island markup', () => {
         expect(boardTag).toBeDefined()
         expect(boardTag).not.toContain('role="grid"')
         expect(boardTag).toContain('aria-hidden="true"')
+    })
+})
+
+describe('Memory Matrix island markup', () => {
+    it('keeps the shell route thin and the card grid fluid (no fixed 640×480)', () => {
+        expect(memoryMatrixRouteMarkup).toContain(
+            "import MemoryMatrixScreen from '@/components/islands/games/MemoryMatrixScreen'"
+        )
+        expect(memoryMatrixRouteMarkup).toContain('client:load')
+        expect(memoryMatrixRouteMarkup).toContain('signedIn={Boolean(user)}')
+        expect(memoryMatrixRouteMarkup).toContain('<GameBar />')
+        expect(memoryMatrixRouteMarkup).toContain('rewardModal')
+        expect(memoryMatrixRouteMarkup).not.toMatch(/<script[^>]*>/)
+
+        expect(memoryMatrixIslandMarkup).toContain('StandardGameShell')
+        expect(memoryMatrixIslandMarkup).toContain(
+            'boardId="memory-matrix-container"'
+        )
+        expect(memoryMatrixIslandMarkup).toContain('id="memory-board"')
+        expect(memoryMatrixIslandMarkup).toContain('boardAspect={4 / 3}')
+        expect(memoryMatrixIslandMarkup).toContain('boardMaxPx={640}')
+        // The fixed inline style that overflowed 390px phones is gone; the
+        // grid sizes fluidly inside the 4/3 host.
+        expect(memoryMatrixIslandMarkup).not.toContain('width: 640')
+        expect(memoryMatrixIslandMarkup).not.toContain('height: 480')
+        expect(memoryMatrixIslandMarkup).not.toContain('game-over-overlay')
     })
 })
 
