@@ -1,13 +1,12 @@
 import type { BaseGameCallbacks, BaseGameState } from '@cetus/games/core/types'
 import { handleGameError } from '@cetus/games/core/errors'
-import { isEditableTarget } from '@/lib/keyboard'
+import { isGameKeyBlocked } from '@/lib/keyboard'
 import { ChromaticTideGame } from '@cetus/games/chromatic-tide/ChromaticTideGame'
 import {
     ChromaticTideRenderer,
     createChromaticTideRendererConfig,
 } from './ChromaticTideRenderer'
 import {
-    CHROMATIC_TIDE_PALETTE,
     CHROMATIC_TIDE_RULES,
     type ChromaticTideColor,
     type ChromaticTideOutcome,
@@ -34,10 +33,11 @@ const KEYBOARD_COLORS: Record<string, ChromaticTideColor> = {
 }
 
 export async function initChromaticTideGameFramework(
-    // The island-owned board host (#chromatic-tide-container). The renderer
-    // mounts into the frozen inner #chromatic-tide-board grid and the color
-    // buttons live beside it inside the host (HPA-393).
-    container: HTMLElement
+    // The island-owned board host (the shell's .std-board-host, HPA-1292);
+    // the renderer mounts into the frozen inner #chromatic-tide-board grid
+    // and the color dock is React-owned, so the host itself is only passed
+    // for parity with the island mount contract.
+    _container: HTMLElement
 ): Promise<ChromaticTideInitResult | undefined> {
     const renderer = new ChromaticTideRenderer(
         createChromaticTideRendererConfig()
@@ -71,24 +71,9 @@ export async function initChromaticTideGameFramework(
         trackedListeners.push({ target, type, handler })
     }
 
-    const colorButtons = (): HTMLButtonElement[] =>
-        Array.from(
-            container.querySelectorAll<HTMLButtonElement>(
-                'button[data-tide-color]'
-            )
-        )
-
-    const syncColorControls = (state: ChromaticTideState): void => {
-        const canChoose = state.isActive && state.outcome === 'playing'
-        for (const button of colorButtons()) {
-            const color = button.dataset.tideColor
-            button.disabled = !canChoose
-            button.setAttribute(
-                'aria-pressed',
-                String(color === state.territoryColor)
-            )
-        }
-    }
+    // Color choices moved into the React island dock (HPA-1292): the
+    // initializer keeps only the keyboard shortcuts (1–5), the board
+    // rendering and the polite live announcer.
 
     const stateSummary = (state: ChromaticTideState): string => {
         const moveLabel = state.movesUsed === 1 ? 'move' : 'moves'
@@ -103,24 +88,20 @@ export async function initChromaticTideGameFramework(
         }
     }
 
-    // React owns the HUD/buttons/overlay (HPA-393): the callbacks only keep
-    // the bespoke control state (color availability/pressed state) and the
-    // polite live announcer.
+    // React owns the HUD/dock/sheets (HPA-1292): the callbacks only keep
+    // the board rendering and the polite live announcer.
     const enhancedCallbacks: BaseGameCallbacks = {
         onStateChange: (state: BaseGameState) => {
             const tideState = state as ChromaticTideState
             renderer.render(tideState)
-            syncColorControls(tideState)
             announceState(tideState)
         },
         onStart: () => {
             const state = game.getState()
-            syncColorControls(state)
             announceState(state)
         },
         onEnd: () => {
             const state = game.getState()
-            syncColorControls(state)
             const outcomeAnnouncement = getOutcomeAnnouncement(state.outcome)
             const status = document.getElementById('chromatic-tide-status')
             if (status) {
@@ -140,16 +121,6 @@ export async function initChromaticTideGameFramework(
     const chooseColor = (color: ChromaticTideColor): boolean =>
         game.chooseColor(color)
 
-    for (const button of colorButtons()) {
-        const color = button.dataset.tideColor
-        if (!isChromaticTideColor(color)) {
-            continue
-        }
-        listen(button, 'click', () => {
-            chooseColor(color)
-        })
-    }
-
     const keyboardHandler: EventListener = event => {
         const keyboardEvent = event as KeyboardEvent
         if (
@@ -157,7 +128,9 @@ export async function initChromaticTideGameFramework(
             keyboardEvent.ctrlKey ||
             keyboardEvent.metaKey ||
             keyboardEvent.altKey ||
-            isEditableTarget(keyboardEvent.target)
+            // Open sheets/reward dialogs and button targets own their keys;
+            // already-handled events are never reinterpreted as game input.
+            isGameKeyBlocked(keyboardEvent)
         ) {
             return
         }
@@ -189,7 +162,6 @@ export async function initChromaticTideGameFramework(
 
     const initialState = game.getState()
     renderer.render(initialState)
-    syncColorControls(initialState)
     announceState(initialState)
 
     let cleanedUp = false
@@ -217,14 +189,6 @@ export async function initChromaticTideGameFramework(
         restart: () => game.reset(),
         cleanup,
     }
-}
-
-function isChromaticTideColor(
-    value: string | undefined
-): value is ChromaticTideColor {
-    return Boolean(
-        value && CHROMATIC_TIDE_PALETTE.includes(value as ChromaticTideColor)
-    )
 }
 
 function getOutcomeAnnouncement(outcome: ChromaticTideOutcome): string {
