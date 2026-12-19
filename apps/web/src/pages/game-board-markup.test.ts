@@ -756,12 +756,21 @@ describe('Asteroid Drift island markup', () => {
 })
 
 describe('Chromatic Tide island markup', () => {
-    it('keeps the flood-fill board, color controls, and live status in the island and the route thin', () => {
+    it('keeps the flood-fill board and live status in the island, the dock color buttons, and the route thin', () => {
         expect(chromaticTideRouteMarkup).toContain(
             "import ChromaticTideScreen from '@/components/islands/games/ChromaticTideScreen'"
         )
         expect(chromaticTideRouteMarkup).toContain('client:load')
+        expect(chromaticTideRouteMarkup).toContain('signedIn={Boolean(user)}')
+        expect(chromaticTideRouteMarkup).toContain('<GameBar />')
+        expect(chromaticTideRouteMarkup).toContain('rewardModal')
         expect(chromaticTideRouteMarkup).not.toMatch(/<script[^>]*>/)
+        // The color-button CSS is gone with the in-board control strip; the
+        // board-cell identity styles stay (renderer-created elements).
+        expect(chromaticTideRouteMarkup).toContain('.chromatic-tide-cell')
+        expect(chromaticTideRouteMarkup).not.toContain('.chromatic-tide-color')
+
+        expect(chromaticTideIslandMarkup).toContain('StandardGameShell')
         expect(chromaticTideIslandMarkup).toContain('id="chromatic-tide-board"')
         expect(chromaticTideIslandMarkup).toContain(
             'id="chromatic-tide-status"'
@@ -772,7 +781,17 @@ describe('Chromatic Tide island markup', () => {
                 /color: '(teal|amber|magenta|ice|green)'/g
             )
         ).toHaveLength(5)
+        // The five dock color buttons replace the in-board control strip.
         expect(chromaticTideIslandMarkup).toContain('data-tide-color={color}')
+        expect(chromaticTideIslandMarkup).toContain('data-game-key-passthrough')
+        expect(chromaticTideIslandMarkup).toContain('game?.chooseColor(color)')
+        expect(chromaticTideIslandMarkup).toContain('boardAspect={1}')
+        expect(chromaticTideIslandMarkup).toContain('boardMaxPx={560}')
+        expect(chromaticTideIslandMarkup).not.toContain(
+            'id="chromatic-tide-colors"'
+        )
+        expect(chromaticTideIslandMarkup).not.toContain('chromatic-tide-color"')
+        expect(chromaticTideIslandMarkup).not.toContain('game-over-overlay')
 
         const boardTag = chromaticTideIslandMarkup.match(
             /<div[^>]*id="chromatic-tide-board"[^>]*>/
@@ -780,13 +799,6 @@ describe('Chromatic Tide island markup', () => {
         expect(boardTag).toBeDefined()
         expect(boardTag).not.toContain('role="grid"')
         expect(boardTag).toContain('aria-hidden="true"')
-
-        const colorsTag = chromaticTideIslandMarkup.match(
-            /<div[^>]*id="chromatic-tide-colors"[^>]*>/
-        )?.[0]
-        expect(colorsTag).toBeDefined()
-        expect(colorsTag).toContain('role="group"')
-        expect(colorsTag).toContain('aria-label="Choose territory color"')
     })
 })
 

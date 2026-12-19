@@ -1,40 +1,52 @@
-import { useEffect, useRef, useState } from 'react'
-import {
-  createBaseGameSession,
-  useGameSession,
-  type GameSession,
-  type GameSessionSnapshot,
-} from '@cetus/app-core'
-import { Badge, Button, Card } from '@cetus/ui'
+import type { ReactNode } from 'react'
+import type { GameSessionSnapshot } from '@cetus/app-core'
+import { GameID } from '@cetus/shared/games'
 import type { BaseGameState } from '@cetus/games'
 import {
   CHROMATIC_TIDE_RULES,
   type ChromaticTideColor,
+  type ChromaticTideOutcome,
   type ChromaticTideState,
   type ChromaticTideStats,
 } from '@cetus/games/chromatic-tide/types'
-import { GameScreen } from '@/components/games/GameScreen'
-import type { ChromaticTideInitResult } from '@/lib/games/chromatic-tide/initFramework'
+import { cn } from '@/lib/utils'
+import { ShellTools } from '@/components/games/standard/ShellTools'
+import { GameSheet } from '@/components/games/standard/GameSheet'
+import {
+  HELP_SHEET_DEFAULT_TITLE,
+  HelpSheet,
+  RecordLine,
+  RecordsSheet,
+  ResultsSheet,
+  SaveStatusLine,
+  StartEyebrow,
+  StartSheet,
+  type HelpSection,
+} from '@/components/games/standard/GameSheets'
+import { StandardGameShell } from '@/components/games/standard/StandardGameShell'
+import { useBaseGameScreen } from '@/components/games/standard/useBaseGameScreen'
 
 interface ChromaticTideProjected {
   movesUsed: number
   capturedCells: number
+  territoryColor: ChromaticTideColor
 }
 
-type WindowWithChromaticTideGame = Window & {
-  chromaticTideGame?: ChromaticTideInitResult
-}
-
-const INITIAL_TIME = 90
+const INITIAL_TIME = CHROMATIC_TIDE_RULES.duration
 
 const TOTAL_CELLS = CHROMATIC_TIDE_RULES.rows * CHROMATIC_TIDE_RULES.cols
 
-const TIDE_COLORS: Array<{ color: ChromaticTideColor; label: string }> = [
-  { color: 'teal', label: '1 Teal' },
-  { color: 'amber', label: '2 Amber' },
-  { color: 'magenta', label: '3 Magenta' },
-  { color: 'ice', label: '4 Ice' },
-  { color: 'green', label: '5 Green' },
+/** Dock color identity — the same hexes the route CSS paints cells with. */
+const TIDE_DOCK_COLORS: Array<{
+  color: ChromaticTideColor
+  label: string
+  swatch: string
+}> = [
+  { color: 'teal', label: 'Teal', swatch: '#1fe3c0' },
+  { color: 'amber', label: 'Amber', swatch: '#f2b33d' },
+  { color: 'magenta', label: 'Magenta', swatch: '#ff3d8a' },
+  { color: 'ice', label: 'Ice', swatch: '#6fe3ff' },
+  { color: 'green', label: 'Green', swatch: '#5dff9f' },
 ]
 
 /** Stable null-session default so SSR markup matches the legacy route. */
@@ -43,12 +55,12 @@ const IDLE_CHROMATIC_TIDE_SNAPSHOT: GameSessionSnapshot<ChromaticTideProjected> 
     status: 'idle',
     score: 0,
     timeRemaining: INITIAL_TIME,
-    projected: { movesUsed: 0, capturedCells: 0 },
+    projected: { movesUsed: 0, capturedCells: 0, territoryColor: 'teal' },
     result: null,
   }
 
 /**
- * Project the Chromatic Tide HUD fields with a stable reference for
+ * Project the Chromatic Tide HUD/dock fields with a stable reference for
  * unchanged values — the session adapter requires it to keep
  * `useSyncExternalStore` from notifying on every fresh `getState()`.
  */
@@ -58,24 +70,31 @@ function createChromaticTideProjector() {
     const tideState = state as ChromaticTideState
     if (
       cached.movesUsed !== tideState.movesUsed ||
-      cached.capturedCells !== tideState.capturedCells
+      cached.capturedCells !== tideState.capturedCells ||
+      cached.territoryColor !== tideState.territoryColor
     ) {
       cached = {
         movesUsed: tideState.movesUsed,
         capturedCells: tideState.capturedCells,
+        territoryColor: tideState.territoryColor,
       }
     }
     return cached
   }
 }
 
-function formatTime(seconds: number): string {
-  return `${Math.floor(seconds / 60)
-    .toString()
-    .padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}`
+function outcomeHeading(outcome: ChromaticTideOutcome): string {
+  switch (outcome) {
+    case 'cleared':
+      return 'Tide complete'
+    case 'timeout':
+      return 'Time up'
+    case 'playing':
+      return 'Run complete'
+  }
 }
 
-function getOutcomeLabel(outcome: ChromaticTideStats['outcome']): string {
+function outcomeLabel(outcome: ChromaticTideOutcome): string {
   switch (outcome) {
     case 'cleared':
       return 'Cleared'
@@ -86,117 +105,271 @@ function getOutcomeLabel(outcome: ChromaticTideStats['outcome']): string {
   }
 }
 
-function getOutcomeTitle(outcome: ChromaticTideStats['outcome']): string {
-  switch (outcome) {
-    case 'cleared':
-      return 'TIDE COMPLETE!'
-    case 'timeout':
-      return 'TIME UP!'
-    case 'playing':
-      return 'GAME OVER!'
-  }
-}
+const CHROMATIC_TIDE_RULES_TEXT = [
+  'Your territory begins in the top-left corner',
+  'Choose a new color to absorb matching cells along its edge',
+  'Flood all 144 cells before the 90-second tide expires',
+]
+
+const CHROMATIC_TIDE_HELP_SECTIONS: HelpSection[] = [
+  {
+    title: 'Rules',
+    content: (
+      <ul className="std-rules">
+        <li>
+          <span className="std-rule-no">01</span>
+          <span>Your territory begins in the top-left corner</span>
+        </li>
+        <li>
+          <span className="std-rule-no">02</span>
+          <span>
+            Choose a new color to absorb matching cells along its edge
+          </span>
+        </li>
+        <li>
+          <span className="std-rule-no">03</span>
+          <span>Flood all 144 cells before the 90-second tide expires</span>
+        </li>
+      </ul>
+    ),
+  },
+  {
+    title: 'Scoring',
+    content: (
+      <p>
+        Earn points for every new cell captured, clear efficiently for a move
+        bonus, and remaining time adds to a completed board's score.
+      </p>
+    ),
+  },
+  {
+    title: 'Controls',
+    content: (
+      <p>
+        Press 1–5 to choose a color · the dock buttons (Teal, Amber, Magenta,
+        Ice, Green) choose the same colors · the tide is nonpausable — time
+        keeps running.
+      </p>
+    ),
+  },
+]
+
+// Mockup dock styling (Signal Switch precedent); each of the five buttons
+// fills an equal fifth of the dock row.
+const dockButtonClasses = cn(
+  'flex h-12 min-w-0 flex-1 select-none items-center justify-center gap-1.5 rounded-xl border-2',
+  'border-cetus-accent/50 bg-cetus-accent/10 font-mono text-sm tracking-wide',
+  'text-cetus-accent cursor-pointer touch-none transition-colors',
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cetus-accent/60',
+  'disabled:pointer-events-none disabled:opacity-50'
+)
 
 /**
- * Chromatic Tide route island (HPA-393 Stage 2). React owns the HUD, shared
- * buttons and overlay via `useGameSession`; the effect imports the browser
- * initializer, mounts it on the board ref and publishes
- * `window.chromaticTideGame`. The five color buttons stay initializer-wired
- * bespoke controls (Mine Grid precedent): the island renders their exact
- * legacy markup and the initializer keeps managing `disabled`/`aria-pressed`
- * plus the `#chromatic-tide-status` live announcer and the 1–5 number-key
- * shortcuts. Teardown disposes the session, runs the initializer cleanup
- * (color/keyboard listeners, unload warning, renderer) once and clears the
- * debug handle only if it still points at this instance.
+ * Chromatic Tide route island on the standard game shell (HPA-1292). React
+ * owns the HUD, sheets and the always-visible 5-color dock; the shared
+ * `useBaseGameScreen` lifecycle imports the browser initializer, mounts it
+ * on the shell's board host and publishes `window.chromaticTideGame`
+ * (nonpausable — Help/Records never pause; the number-key 1–5 shortcuts run
+ * through the initializer's document handler guarded by `isGameKeyBlocked`,
+ * so open sheets and the reward dialog never choose a color). The dock
+ * buttons call `game.chooseColor` directly. Teardown disposes the session,
+ * runs the initializer cleanup (keyboard/unload listeners, renderer) once
+ * and clears the debug handle only if it still points at this instance.
  */
-export default function ChromaticTideScreen() {
-  const boardRef = useRef<HTMLDivElement>(null)
-  const [session, setSession] =
-    useState<GameSession<ChromaticTideProjected> | null>(null)
-  const { snapshot, actions } = useGameSession(
-    session,
-    IDLE_CHROMATIC_TIDE_SNAPSHOT
-  )
+export default function ChromaticTideScreen({
+  signedIn,
+}: {
+  signedIn: boolean
+}) {
+  const {
+    boardRef,
+    game,
+    snapshot,
+    capabilities,
+    sheetState,
+    send,
+    records,
+    initError,
+    startError,
+    retryInit,
+    handleStart,
+    handleRestart,
+  } = useBaseGameScreen({
+    gameId: GameID.CHROMATIC_TIDE,
+    signedIn,
+    idleSnapshot: IDLE_CHROMATIC_TIDE_SNAPSHOT,
+    createProjector: createChromaticTideProjector,
+    importInit: async () =>
+      (await import('@/lib/games/chromatic-tide/initFramework'))
+        .initChromaticTideGameFramework,
+    windowKey: 'chromaticTideGame',
+  })
 
-  useEffect(() => {
-    let disposed = false
-    let createdSession: GameSession<ChromaticTideProjected> | null = null
-    let init: ChromaticTideInitResult | null = null
-
-    const mount = async () => {
-      const container = boardRef.current
-      if (!container) {
-        return
-      }
-      const { initChromaticTideGameFramework } =
-        await import('@/lib/games/chromatic-tide/initFramework')
-      if (disposed) {
-        return
-      }
-      const result = await initChromaticTideGameFramework(container)
-      if (disposed) {
-        result?.cleanup()
-        return
-      }
-      if (!result) {
-        return
-      }
-      init = result
-      createdSession = createBaseGameSession(
-        result.game,
-        createChromaticTideProjector()
-      )
-      ;(window as WindowWithChromaticTideGame).chromaticTideGame = result
-      setSession(createdSession)
-    }
-    void mount()
-
-    return () => {
-      disposed = true
-      createdSession?.dispose()
-      init?.cleanup()
-      const debugHandle = (window as WindowWithChromaticTideGame)
-        .chromaticTideGame
-      if (debugHandle === init) {
-        delete (window as WindowWithChromaticTideGame).chromaticTideGame
-      }
-    }
-  }, [])
-
-  const running = snapshot.status === 'running' || snapshot.status === 'paused'
-  // BaseGame.start() clears a completed run itself, so a single start
-  // covers both first run and post-game-over restart (legacy behavior).
-  const startRun = () => {
-    actions.start()
-  }
-  // One reset only: onGameReset emits state-change, so the initializer's
-  // callback re-renders the fresh board while the session adapter refreshes
-  // to idle off the same final state (a second reset would generate a
-  // hidden replacement board).
-  const resetRun = () => {
-    actions.reset()
+  const { best, leaderboard, startBest, recordDisplay } = records
+  const openRecords = () => {
+    send({ type: 'openRecords' })
   }
 
+  const running = snapshot.status === 'running'
+  const sheet = sheetState.sheet
   const resultStats = snapshot.result?.stats as ChromaticTideStats | undefined
-  const overlayTitle = resultStats
-    ? getOutcomeTitle(resultStats.outcome)
-    : 'Game Over'
+  const dockDisabled = !(running && sheet === null)
+  const resultsStats = {
+    moves: resultStats?.movesUsed ?? snapshot.projected.movesUsed,
+    captured: `${resultStats?.capturedCells ?? snapshot.projected.capturedCells} / ${TOTAL_CELLS}`,
+    timeLeft: `${resultStats?.secondsRemaining ?? Math.ceil(snapshot.timeRemaining)}s`,
+  }
+
+  // With no active sheet the dialog stays mounted (open={false}) for close
+  // and focus handling, but renders no sheet content and no title.
+  let sheetTitle: ReactNode = null
+  let sheetContent: ReactNode = null
+  if (sheet !== null) {
+    switch (sheet) {
+      case 'start':
+        sheetTitle = 'Chromatic Tide'
+        sheetContent = (
+          <StartSheet
+            gameTitle="Chromatic Tide"
+            rules={CHROMATIC_TIDE_RULES_TEXT}
+            onStart={handleStart}
+            startDisabled={game === null}
+            onHelp={() => send({ type: 'openHelp' })}
+            onRecords={openRecords}
+            error={
+              initError ? (
+                <>
+                  Could not load the game.{' '}
+                  <button type="button" onClick={retryInit}>
+                    Retry
+                  </button>
+                </>
+              ) : startError ? (
+                <>
+                  Could not start the run.{' '}
+                  <button type="button" onClick={handleStart}>
+                    Retry
+                  </button>
+                </>
+              ) : undefined
+            }
+          />
+        )
+        break
+      case 'help':
+        sheetTitle = HELP_SHEET_DEFAULT_TITLE
+        sheetContent = (
+          <HelpSheet
+            // Nonpausable: warn only while a run is live (Help also opens
+            // from Start where no timer runs), matching RecordsSheet.
+            note={
+              running
+                ? 'Time keeps running while this sheet is open.'
+                : undefined
+            }
+            sections={CHROMATIC_TIDE_HELP_SECTIONS}
+            onBack={() => send({ type: 'back' })}
+          />
+        )
+        break
+      case 'records':
+        sheetTitle = 'Records'
+        sheetContent = (
+          <RecordsSheet
+            signedIn={signedIn}
+            best={signedIn ? best : null}
+            leaderboard={leaderboard}
+            note={
+              running
+                ? 'Time keeps running while this sheet is open.'
+                : undefined
+            }
+            onBack={() => send({ type: 'back' })}
+          />
+        )
+        break
+      case 'results':
+        sheetTitle = resultStats
+          ? outcomeHeading(resultStats.outcome)
+          : 'Run complete'
+        sheetContent = (
+          <ResultsSheet
+            outcome={outcomeLabel(resultStats?.outcome ?? 'playing')}
+            score={snapshot.result?.score ?? snapshot.score}
+            stats={[
+              { label: 'Moves', value: resultsStats.moves },
+              { label: 'Cells captured', value: resultsStats.captured },
+              { label: 'Time left', value: resultsStats.timeLeft },
+            ]}
+            // The pre-run baseline only — a post-submit best refresh or a
+            // stale-mark error never changes this line.
+            record={
+              <RecordLine
+                display={recordDisplay(snapshot.result)}
+                score={snapshot.result?.score ?? snapshot.score}
+              />
+            }
+            saveStatus={
+              <SaveStatusLine
+                status={snapshot.result?.saveStatus}
+                code={snapshot.result?.saveCode}
+                signedIn={signedIn}
+              />
+            }
+            onPlayAgain={handleRestart}
+            onRecords={openRecords}
+          />
+        )
+        break
+      case 'pause':
+        // Unreachable for a nonpausable game; a typed no-op keeps the
+        // switch exhaustive without rendering a Pause tool.
+        sheetContent = null
+        break
+    }
+  }
 
   return (
-    <GameScreen
-      gameId="chromatic-tide"
+    <StandardGameShell
+      gameId={GameID.CHROMATIC_TIDE}
       title="Chromatic Tide"
-      description="Shift your territory color and flood the whole board before time runs out"
-      icon="🌈"
+      phase={snapshot.status}
+      tools={
+        <ShellTools
+          onHelp={() => send({ type: 'openHelp' })}
+          onRecords={openRecords}
+          running={running}
+          pausable={capabilities.pausable}
+        />
+      }
+      hud={[
+        { label: 'Score', value: snapshot.score, id: 'chromatic-tide-score' },
+        {
+          label: 'Time',
+          value: `${Math.ceil(snapshot.timeRemaining)}s`,
+          id: 'chromatic-tide-time',
+        },
+        {
+          label: 'Moves',
+          value: snapshot.projected.movesUsed,
+          id: 'chromatic-tide-moves',
+        },
+        {
+          label: 'Captured',
+          value: `${snapshot.projected.capturedCells} / ${TOTAL_CELLS}`,
+          id: 'chromatic-tide-captured',
+        },
+      ]}
+      // Authored 90s run — never a fixed constant.
+      timerFraction={snapshot.timeRemaining / INITIAL_TIME}
       board={
-        <div
-          ref={boardRef}
-          id="chromatic-tide-container"
-          className="w-[min(560px,calc(100vw-2rem))] space-y-4"
-        >
+        /* The frozen e2e ids stay initializer-driven: the renderer mounts
+           the flood-fill grid into #chromatic-tide-board and the live
+           region carries the territory/outcome announcements. */
+        <>
           <div
             id="chromatic-tide-board"
-            className="grid w-full aspect-square gap-px sm:gap-1"
+            className="grid h-full w-full gap-px sm:gap-1"
             aria-hidden="true"
           />
           <p
@@ -204,121 +377,89 @@ export default function ChromaticTideScreen() {
             className="sr-only"
             aria-live="polite"
           />
-          <div
-            id="chromatic-tide-colors"
-            className="grid grid-cols-2 gap-2 sm:grid-cols-5"
-            role="group"
-            aria-label="Choose territory color"
-          >
-            {/* Wired by the initializer (bespoke custom control): it keeps
-                `disabled`/`aria-pressed` in sync with the run state and
-                territory color. */}
-            {TIDE_COLORS.map(({ color, label }) => (
-              <Button
+        </>
+      }
+      boardHostRef={boardRef}
+      boardId="chromatic-tide-container"
+      hint="Press 1–5 to choose a color · the dock buttons do the same"
+      dock={
+        /* Always-visible color dock on both viewports. DirectionPad
+           precedent: clicked or Tab-focused, the buttons must not swallow
+           1–5 steering; their own keys (Enter/Space) still block via the
+           keydown preventDefault. */
+        <div
+          role="group"
+          aria-label="Choose territory color"
+          className="flex w-full gap-2"
+        >
+          {TIDE_DOCK_COLORS.map(({ color, label, swatch }) => {
+            const isCurrent = snapshot.projected.territoryColor === color
+            return (
+              <button
                 key={color}
-                data-tide-color={color}
                 type="button"
-                aria-pressed="false"
-                disabled
-                className="chromatic-tide-color"
+                data-tide-color={color}
+                data-game-key-passthrough=""
+                className={dockButtonClasses}
+                disabled={dockDisabled}
+                aria-label={isCurrent ? `${label} — current territory` : label}
+                onClick={() => game?.chooseColor(color)}
+                onKeyDown={event => {
+                  if (event.key !== 'Enter' && event.key !== ' ') {
+                    return
+                  }
+                  event.preventDefault()
+                  if (event.repeat || dockDisabled) {
+                    return
+                  }
+                  game?.chooseColor(color)
+                }}
+                onKeyUp={event => {
+                  if (event.key !== 'Enter' && event.key !== ' ') {
+                    return
+                  }
+                  // Firefox can synthesize a Space click on keyup even when
+                  // keydown was prevented (DirectionPad.handleKeyUp
+                  // precedent) — stop it or the color fires twice.
+                  event.preventDefault()
+                }}
               >
+                <span
+                  aria-hidden="true"
+                  data-tide-swatch={color}
+                  className="size-3 shrink-0 rounded-full"
+                  style={{ backgroundColor: swatch }}
+                />
                 {label}
-              </Button>
-            ))}
-          </div>
+              </button>
+            )
+          })}
         </div>
       }
-      statsProps={{
-        score: snapshot.score,
-        time: snapshot.timeRemaining,
-        initialTime: INITIAL_TIME,
-        children: (
-          <>
-            <Badge variant="outline" className="px-4 py-2">
-              <span className="font-mono">
-                Moves: <span id="moves">{snapshot.projected.movesUsed}</span>
-              </span>
-            </Badge>
-            <Badge variant="outline" className="px-4 py-2">
-              <span className="font-mono">
-                Captured:{' '}
-                <span id="captured">
-                  {snapshot.projected.capturedCells} / {TOTAL_CELLS}
-                </span>
-              </span>
-            </Badge>
-          </>
-        ),
-      }}
-      controlsProps={{
-        showPause: false,
-        showEnd: false,
-        running,
-        onStart: startRun,
-        onReset: resetRun,
-      }}
-      sidebarExtras={
-        <>
-          <Card variant="glass" className="p-6">
-            <h3 className="mb-4 font-mono text-sm tracking-wide text-cetus-accent">
-              ▸ HOW TO PLAY
-            </h3>
-            <div className="space-y-2 text-sm text-cetus-ink">
-              <p>Your territory begins in the top-left corner.</p>
-              <p>Choose a new color to absorb matching cells along its edge.</p>
-              <p>Flood all 144 cells before the 90-second tide expires.</p>
-              <p>Use the color buttons or number keys 1–5.</p>
-            </div>
-          </Card>
-
-          <Card variant="glass" className="p-6">
-            <h3 className="mb-4 font-mono text-sm tracking-wide text-cetus-accent">
-              ▸ SCORING
-            </h3>
-            <div className="space-y-2 text-sm text-cetus-ink">
-              <p>Earn points for every new cell captured.</p>
-              <p>Clear efficiently for a move bonus.</p>
-              <p>Remaining time adds to a completed board's score.</p>
-            </div>
-          </Card>
-        </>
-      }
-      overlayProps={{
-        open: snapshot.status === 'finished',
-        score: snapshot.result?.score ?? 0,
-        defaultTitle: overlayTitle,
-        onButtonClick: resetRun,
-      }}
-      finalStats={
-        <>
-          <div className="text-lg text-cetus-ink">
-            Outcome:{' '}
-            <span id="final-outcome" className="text-cetus-accent">
-              {resultStats ? getOutcomeLabel(resultStats.outcome) : '—'}
-            </span>
-          </div>
-          <div className="text-lg text-cetus-ink">
-            Moves:{' '}
-            <span id="final-moves" className="text-cetus-accent-2">
-              {resultStats?.movesUsed ?? 0}
-            </span>
-          </div>
-          <div className="text-lg text-cetus-ink">
-            Captured:{' '}
-            <span id="final-captured" className="text-cetus-accent-3">
-              {resultStats
-                ? `${resultStats.capturedCells} / ${TOTAL_CELLS}`
-                : `0 / ${TOTAL_CELLS}`}
-            </span>
-          </div>
-          <div className="text-lg text-cetus-ink">
-            Time:{' '}
-            <span id="final-time" className="text-cetus-accent">
-              {resultStats ? formatTime(resultStats.timeElapsed) : '00:00'}
-            </span>
-          </div>
-        </>
-      }
-    />
+      hintLast
+      boardAspect={1}
+      boardMaxPx={560}
+    >
+      {/* One persistent sheet dialog: content/title swap in place, the
+          board is never unmounted. Start/Results are mandatory. */}
+      <GameSheet
+        open={sheet !== null}
+        sheet={sheet ?? 'start'}
+        title={sheetTitle}
+        eyebrow={
+          sheet === 'start' ? (
+            <StartEyebrow best={startBest === null ? '—' : String(startBest)} />
+          ) : undefined
+        }
+        mandatory={sheet === 'start' || sheet === 'results'}
+        onDismiss={
+          sheet === 'help' || sheet === 'records'
+            ? () => send({ type: 'back' })
+            : undefined
+        }
+      >
+        {sheetContent}
+      </GameSheet>
+    </StandardGameShell>
   )
 }
