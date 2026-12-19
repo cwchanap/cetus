@@ -107,10 +107,13 @@ export function GameSheet({
   // C5: detach for the deferred RE-ENTRY armed by the native close below
   // (a browser-initiated close while a reward owns the top layer).
   const detachReentryRef = useRef<(() => void) | null>(null)
-  // R26, round 3: a per-close COUNT. Each prop-driven close below reports
+  // R26, round 4: a per-close COUNT. Each prop-driven close below reports
   // the confirmed close SYNCHRONOUSLY and counts one pending native close;
-  // each late native close consumes one count and reports only if the
-  // count was empty — exactly one report per close in every interleaving.
+  // each late native close consumes one count and RETURNS — the event
+  // belongs to an already-reported close, so no branch (C5 included) runs
+  // for it. Only a native close with no outstanding synchronous report
+  // falls through to slipped-Escape / F11 / C5, which may report (R27) —
+  // exactly one report per close in every interleaving.
   // Chromium removes `open` and restores focus to the opener inside
   // dialog.close(), but fires the native `close` event as a LATER task —
   // reporting only there leaves focus on the opener tool for ~2 frames,
@@ -310,15 +313,15 @@ export function GameSheet({
     }
     const onClose = () => {
       if (pendingNativeClosesRef.current > 0) {
-        pendingNativeClosesRef.current -= 1
         // The prop-driven close already reported synchronously (Chromium
         // fires this native close as a later task, after it restored
-        // focus); consuming one count per close keeps the dedupe exact
-        // across a close-reopen-close. A sheet opened again in the
-        // meantime keeps this stale close on the reopen path below.
-        if (!openRef.current) {
-          return
-        }
+        // focus): consume one count per close and return — no report and
+        // no focus-affecting side effect, whatever branches would
+        // otherwise apply (C5 included). A sheet reopened in the meantime
+        // stays out of the way: the NEWER native close is a later queue
+        // entry and finds the count empty (the > 0 guard keeps it >= 0).
+        pendingNativeClosesRef.current -= 1
+        return
       }
       if (openRef.current) {
         // Escape slipped past cancel's preventDefault (Chrome ignores it
@@ -374,6 +377,7 @@ export function GameSheet({
     return () => {
       detachReentryRef.current?.()
       detachReentryRef.current = null
+      pendingNativeClosesRef.current = 0
       dialog.removeEventListener('cancel', onCancel)
       dialog.removeEventListener('close', onClose)
     }

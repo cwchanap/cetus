@@ -231,8 +231,49 @@ describe('GameSheet', () => {
     document.removeEventListener(SHEET_CONFIRMED_CLOSE_EVENT, confirmed)
   })
 
+  it('mixed interleaving: prop close → queued native → reopen → native close with a reward open reports exactly twice', () => {
+    const onClosed = vi.fn()
+    const confirmed = vi.fn()
+    const { rerender } = render(<SheetHarness open onClosed={onClosed} />)
+    document.addEventListener(SHEET_CONFIRMED_CLOSE_EVENT, confirmed)
+    const dialog = sheetDialog()
+    dialog.close = function closeWithoutEvent(this: HTMLDialogElement) {
+      this.open = false
+    }
+    // The reviewer's exact sequence: prop-driven close (report #1) with
+    // its native close still queued → reopen → browser-initiated native
+    // close while a reward dialog owns the top layer → the queued native
+    // events are delivered in order.
+    rerender(<SheetHarness open={false} onClosed={onClosed} />)
+    expect(onClosed).toHaveBeenCalledTimes(1)
+    expect(confirmed).toHaveBeenCalledTimes(1)
+    rerender(<SheetHarness open onClosed={onClosed} />)
+    const foreign = document.createElement('dialog')
+    foreign.setAttribute('open', '')
+    document.body.append(foreign)
+    act(() => {
+      dialog.close()
+    })
+    expect(dialog.open).toBe(false)
+    // Queued events, in order: the first belongs to the ALREADY reported
+    // prop-driven close (consume the count, return — no report, no C5);
+    // the second is the genuine native close (C5 reports it — R27).
+    act(() => {
+      dialog.dispatchEvent(new Event('close'))
+    })
+    act(() => {
+      dialog.dispatchEvent(new Event('close'))
+    })
+    // Exactly 2 reports for 2 closes (the pre-fix fall-through made 3).
+    expect(onClosed).toHaveBeenCalledTimes(2)
+    expect(confirmed).toHaveBeenCalledTimes(2)
+    document.removeEventListener(SHEET_CONFIRMED_CLOSE_EVENT, confirmed)
+    foreign.remove()
+  })
+
   it('defers re-entry behind an open foreign dialog, then re-opens when it closes (C5)', () => {
     const onClosed = vi.fn()
+    const confirmed = vi.fn()
     render(<SheetHarness open onClosed={onClosed} />)
     // The sheet is shown; then a reward dialog opens above it before the
     // browser closes the sheet dialog (the race the guard protects).
@@ -242,11 +283,14 @@ describe('GameSheet', () => {
 
     // No re-show while the reward owns the top layer; the close is
     // reported so the shell's sheet state stays consistent.
+    document.addEventListener(SHEET_CONFIRMED_CLOSE_EVENT, confirmed)
     act(() => {
       sheetDialog().close()
     })
     expect(sheetDialog().open).toBe(false)
     expect(onClosed).toHaveBeenCalledTimes(1)
+    // Pure C5 (no prior synchronous report): exactly one report — R27.
+    expect(confirmed).toHaveBeenCalledTimes(1)
 
     // The reward closes: the deferred re-entry puts the mandatory sheet
     // back (it cannot stay closed with `open` still true) and focuses
@@ -256,13 +300,17 @@ describe('GameSheet', () => {
     })
     expect(sheetDialog().open).toBe(true)
     expect(onClosed).toHaveBeenCalledTimes(1)
+    expect(confirmed).toHaveBeenCalledTimes(1)
     expect(sheetDialog().querySelector('.std-sheet-title')).toHaveFocus()
 
+    document.removeEventListener(SHEET_CONFIRMED_CLOSE_EVENT, confirmed)
     foreign.remove()
   })
 
   it('reopens when the dialog closes natively while still open (slipped Escape)', () => {
     const onClosed = vi.fn()
+    const confirmed = vi.fn()
+    document.addEventListener(SHEET_CONFIRMED_CLOSE_EVENT, confirmed)
     render(<SheetHarness open onClosed={onClosed} />)
     const dialog = sheetDialog()
     const showModal = vi.spyOn(dialog, 'showModal')
@@ -275,6 +323,8 @@ describe('GameSheet', () => {
     expect(dialog.open).toBe(true)
     // The sheet never actually stayed closed, so nothing is reported.
     expect(onClosed).not.toHaveBeenCalled()
+    expect(confirmed).not.toHaveBeenCalled()
+    document.removeEventListener(SHEET_CONFIRMED_CLOSE_EVENT, confirmed)
   })
 
   it('ignores a close event that arrives while the dialog is still open', () => {
