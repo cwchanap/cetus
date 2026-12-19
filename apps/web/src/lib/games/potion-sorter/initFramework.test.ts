@@ -194,9 +194,12 @@ describe('initPotionSorterGameFramework', () => {
 
     it('announces the Hard dead-end path with the same signal', async () => {
         handle = await initFramework()
+        if (!handle) {
+            throw new Error('init handle missing')
+        }
         // React applies the difficulty through the portable handle (the
         // Start sheet's segmented option calls newGame directly).
-        expect(handle!.game.newGame('hard')).toBe(true)
+        expect(handle.game.newGame('hard')).toBe(true)
         handle!.game.start()
 
         playMoves(HARD_DEAD_END)
@@ -208,7 +211,10 @@ describe('initPotionSorterGameFramework', () => {
 
     it('never announces the dead-end path on the clean Easy solve', async () => {
         handle = await initFramework()
-        expect(handle!.game.newGame('easy')).toBe(true)
+        if (!handle) {
+            throw new Error('init handle missing')
+        }
+        expect(handle.game.newGame('easy')).toBe(true)
         handle!.game.start()
         const status = document.getElementById('potion-sorter-status')!
 
@@ -242,7 +248,10 @@ describe('initPotionSorterGameFramework', () => {
         // Overlay/final-stat ownership moved to the PotionSorterScreen island
         // (HPA-393); the initializer contract left here is the restart itself.
         handle = await initFramework()
-        expect(handle!.game.newGame('easy')).toBe(true)
+        if (!handle) {
+            throw new Error('init handle missing')
+        }
+        expect(handle.game.newGame('easy')).toBe(true)
         handle!.game.start()
 
         playMoves(EASY_SOLUTION)
@@ -279,6 +288,9 @@ describe('initPotionSorterGameFramework', () => {
 
     it('cleans up DOM listeners, renderer, and game once', async () => {
         handle = await initFramework()
+        if (!handle) {
+            throw new Error('init handle missing')
+        }
         const rendererDestroy = vi.spyOn(handle!.renderer, 'destroy')
         const gameDestroy = vi.spyOn(handle!.game, 'destroy')
 
@@ -292,7 +304,7 @@ describe('initPotionSorterGameFramework', () => {
         expect(gameDestroy).toHaveBeenCalledTimes(1)
         expect(handle!.game.getState().isActive).toBe(false)
         expect(handle!.game.getState().movesMade).toBe(0)
-        expect(handle!.game.getState().selectedTubeIndex).toBeNull()
+        expect(handle.game.getState().selectedTubeIndex).toBeNull()
         expect(
             document.querySelectorAll(
                 '#potion-sorter-board button[data-tube-index]'

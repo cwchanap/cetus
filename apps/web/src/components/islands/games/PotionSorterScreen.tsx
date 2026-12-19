@@ -102,14 +102,14 @@ function formatTime(seconds: number): string {
     .padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}`
 }
 
-// Start-sheet option labels carry the preset duration (spec decision 3:
-// the timer bar divides by the selected preset's 180/300/480s).
+// Option labels are exactly the preset names (Ruling R17); the per-preset
+// clock (180/300/480s) lives in Help → Scoring.
 const DIFFICULTY_OPTIONS: {
   value: PotionSorterDifficulty
   label: string
 }[] = (['easy', 'medium', 'hard'] as const).map(difficulty => ({
   value: difficulty,
-  label: `${capitalize(difficulty)} · ${POTION_SORTER_PRESETS[difficulty].duration}s`,
+  label: capitalize(difficulty),
 }))
 
 const POTION_SORTER_RULES = [
@@ -153,7 +153,7 @@ const POTION_SORTER_HELP_SECTIONS: HelpSection[] = [
         Solving banks the completion base: Easy 1,000 / Medium 2,000 / Hard
         3,000. Finish under twice the move target for 40 points per unused move,
         and each second remaining on the clock adds 5 points. Timing out scores
-        zero.
+        zero. The clock is 180 seconds on Easy, 300 on Medium, and 480 on Hard.
       </p>
     ),
   },

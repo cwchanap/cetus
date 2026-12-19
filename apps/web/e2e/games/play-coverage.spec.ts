@@ -2777,7 +2777,7 @@ test.describe('Potion Sorter', () => {
     }) => {
         await page.goto('/potion-sorter')
         await expect(page.locator('#potion-sorter-board')).toBeVisible()
-        await selectDifficulty(page, 'Easy · 180s')
+        await selectDifficulty(page, 'Easy')
 
         await startWhenReady(page)
 
@@ -2842,9 +2842,7 @@ test.describe('Potion Sorter', () => {
             'dialog[data-game-sheet][data-sheet="start"]'
         )
         await expect(startSheet).toBeVisible()
-        await expect(
-            page.getByRole('radio', { name: 'Easy · 180s' })
-        ).toBeChecked()
+        await expect(page.getByRole('radio', { name: 'Easy' })).toBeChecked()
         await expect(page.locator('#potion-sorter-moves')).toHaveText('0')
         await expect(page.locator('#potion-sorter-undos')).toHaveText('0')
         // Idle clock shows the exact Easy duration (180s) before starting.
@@ -2859,7 +2857,7 @@ test.describe('Potion Sorter', () => {
         await page.setViewportSize({ width: 375, height: 812 })
         await page.goto('/potion-sorter')
         await expect(page.locator('#potion-sorter-board')).toBeVisible()
-        await selectDifficulty(page, 'Hard · 480s')
+        await selectDifficulty(page, 'Hard')
 
         const tubes = page.locator('[data-tube-index]')
         await expect(tubes).toHaveCount(9)
