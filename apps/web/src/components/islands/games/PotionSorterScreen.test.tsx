@@ -9,6 +9,7 @@ import {
 } from 'vitest'
 import '@testing-library/jest-dom/vitest'
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -22,6 +23,10 @@ import {
   type BaseGameStats,
 } from '@cetus/games'
 import { GameID } from '@cetus/shared/games'
+import {
+  createPotionSorterConfig,
+  PotionSorterGame,
+} from '@cetus/games/potion-sorter/PotionSorterGame'
 import { POTION_SORTER_PRESETS } from '@cetus/games/potion-sorter/levels'
 import type {
   PotionSorterDifficulty,
@@ -181,6 +186,31 @@ function mutateState(game: StubGame, patch: StubPatch): void {
       emit: (type: string, data?: unknown) => void
     }
   ).emit('state-change', { state: game.getState() })
+}
+
+// The REAL portable game for the Start-contract legs: the mocked
+// initializer hands it to the island exactly like production (the portable
+// render() is a no-op, so no renderer machinery is needed). A StubGame
+// proves nothing here — its newGame() swaps a difficulty field without
+// touching the configured duration, so a wrong preset could pass.
+function makeRealGame(): PotionSorterGame {
+  return new PotionSorterGame(
+    {
+      ...createPotionSorterConfig('medium'),
+      submitScore: vi.fn(async () => ({ success: true })),
+    },
+    {}
+  )
+}
+
+function mountRealGame(game: PotionSorterGame, cleanup: () => void): void {
+  initPotionSorterGameFrameworkMock.mockImplementation(async () => ({
+    game,
+    renderer: {},
+    getGame: () => game,
+    getState: () => game.getState(),
+    cleanup,
+  }))
 }
 
 function sheetDialog(): HTMLDialogElement {
@@ -373,31 +403,109 @@ describe('PotionSorterScreen', () => {
     ).toBeInTheDocument()
   })
 
-  it('Start-contract leg 1: Start with the default selection runs the default preset (medium, 300s denominator)', async () => {
+  it('Start-contract leg 1: default Start runs the REAL default preset (medium, 300s on the clock)', async () => {
+    const realGame = makeRealGame()
+    mountRealGame(realGame, cleanupMock)
     const { container } = await renderReady()
     expect(screen.getByRole('radio', { name: 'Medium' })).toBeChecked()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
-    await waitFor(() => {
+    // Freeze the clock BEFORE the Start click so the real GameTimer's 1s
+    // interval becomes a faked, manually advanced timer (SignalSwitch
+    // precedent) — the run is genuinely RUNNING, and every number below
+    // comes from the real game's own countdown.
+    vi.useFakeTimers()
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+      await act(async () => {})
       expect(sheetDialog().open).toBe(false)
-      expect(stubGame.getState().isActive).toBe(true)
-    })
-    // The run divides by the default 300s preset: 90s remaining → 30%.
-    mutateState(stubGame, { timeRemaining: 90 })
-    await waitFor(() => {
+      expect(realGame.getState().isActive).toBe(true)
+
+      // Right after start the real state carries the default preset and
+      // the full default clock (300s, not an injected stub value).
+      expect(realGame.getState().difficulty).toBe('medium')
+      expect(realGame.getState().timeRemaining).toBe(300)
+      expect(container.querySelector('#potion-sorter-time')?.textContent).toBe(
+        '05:00'
+      )
       expect(container.querySelector('.std-tbar')).toHaveAttribute(
         'aria-valuenow',
-        '30'
+        '100'
       )
-    })
-    // Debug handle: the running game kept the default preset.
-    expect(
-      (window as WindowWithPotionSorterGame).potionSorterGame?.getGame?.()
-        .currentDifficulty
-    ).toBe('medium')
+
+      // 90s of real timer later: 210/300 = 70% — the HUD denominator is
+      // the ACTIVE 300s preset (a 480s denominator would read 44).
+      act(() => {
+        vi.advanceTimersByTime(90_000)
+      })
+      expect(realGame.getState().timeRemaining).toBe(210)
+      expect(container.querySelector('#potion-sorter-time')?.textContent).toBe(
+        '03:30'
+      )
+      expect(container.querySelector('.std-tbar')).toHaveAttribute(
+        'aria-valuenow',
+        '70'
+      )
+    } finally {
+      // Kills the faked timer interval before real timers return.
+      realGame.destroy()
+      vi.useRealTimers()
+    }
   })
 
-  it('Start-contract leg 2: selecting Hard then Start runs the selected hard preset (480s denominator)', async () => {
+  it('Start-contract leg 2: selecting Hard then Start runs the REAL hard preset (480s on the clock)', async () => {
+    const realGame = makeRealGame()
+    mountRealGame(realGame, cleanupMock)
+    const { container } = await renderReady()
+
+    // Selecting Hard retunes the REAL game while idle: newGame('hard')
+    // swaps the configured duration AND the puzzle preset.
+    fireEvent.click(screen.getByRole('radio', { name: 'Hard' }))
+    await waitFor(() => {
+      expect(screen.getByRole('radio', { name: 'Hard' })).toBeChecked()
+    })
+    expect(realGame.getState().difficulty).toBe('hard')
+    expect(realGame.getState().timeRemaining).toBe(480)
+
+    vi.useFakeTimers()
+    try {
+      // Start starts the ALREADY-SELECTED preset (R16: no second newGame).
+      fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+      await act(async () => {})
+      expect(sheetDialog().open).toBe(false)
+      expect(realGame.getState().isActive).toBe(true)
+
+      // Right after start the run carries the selected hard preset and
+      // the full 480s clock — a newGame that ignored its argument would
+      // still read medium/300 here.
+      expect(realGame.getState().difficulty).toBe('hard')
+      expect(realGame.getState().timeRemaining).toBe(480)
+      expect(container.querySelector('#potion-sorter-time')?.textContent).toBe(
+        '08:00'
+      )
+      expect(container.querySelector('.std-tbar')).toHaveAttribute(
+        'aria-valuenow',
+        '100'
+      )
+
+      // 90s in: 390/480 = 81% — the denominator is the ACTIVE 480s preset
+      // (a 300s denominator would read 70).
+      act(() => {
+        vi.advanceTimersByTime(90_000)
+      })
+      expect(realGame.getState().timeRemaining).toBe(390)
+      expect(container.querySelector('.std-tbar')).toHaveAttribute(
+        'aria-valuenow',
+        '81'
+      )
+    } finally {
+      realGame.destroy()
+      vi.useRealTimers()
+    }
+  })
+
+  it('Start-contract leg 3: Play again keeps the REAL hard preset for the replay (480s on the clock)', async () => {
+    const realGame = makeRealGame()
+    mountRealGame(realGame, cleanupMock)
     const { container } = await renderReady()
 
     fireEvent.click(screen.getByRole('radio', { name: 'Hard' }))
@@ -405,72 +513,57 @@ describe('PotionSorterScreen', () => {
       expect(screen.getByRole('radio', { name: 'Hard' })).toBeChecked()
     })
 
-    // Start starts the ALREADY-SELECTED preset (R16: no second newGame).
-    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
-    await waitFor(() => {
-      expect(sheetDialog().open).toBe(false)
-      expect(stubGame.getState().isActive).toBe(true)
-    })
-    // The run divides by the selected 480s preset: 90s remaining → 18.75 → 19%.
-    mutateState(stubGame, { timeRemaining: 90 })
-    await waitFor(() => {
-      expect(container.querySelector('.std-tbar')).toHaveAttribute(
-        'aria-valuenow',
-        '19'
-      )
-    })
-    expect(
-      (window as WindowWithPotionSorterGame).potionSorterGame?.getGame?.()
-        .currentDifficulty
-    ).toBe('hard')
-  })
+    vi.useFakeTimers()
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+      await act(async () => {})
+      expect(realGame.getState().isActive).toBe(true)
+      expect(realGame.getState().difficulty).toBe('hard')
+      expect(realGame.getState().timeRemaining).toBe(480)
 
-  it('Start-contract leg 3: Play again keeps the selected preset for the replay', async () => {
-    const { container } = await renderReady()
-
-    fireEvent.click(screen.getByRole('radio', { name: 'Hard' }))
-    await waitFor(() => {
-      expect(screen.getByRole('radio', { name: 'Hard' })).toBeChecked()
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-    })
-    stubGame.end()
-    await waitFor(() => {
+      // Finish the run through the real game; Results arrives via the
+      // real finished transition.
+      await act(async () => {
+        await realGame.end()
+      })
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
-    })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
-    await waitFor(() => {
+      // Play again resets to the Start sheet — the retained preset
+      // survives (config.preset is still hard, so the idle reset
+      // re-derives difficulty hard and a full 480s clock).
+      fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
+      await act(async () => {})
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
-      expect(sheetDialog().open).toBe(true)
-    })
-    // The selection survives: radio still Hard, idle bar divides by 480.
-    expect(screen.getByRole('radio', { name: 'Hard' })).toBeChecked()
-    mutateState(stubGame, { timeRemaining: 90 })
-    await waitFor(() => {
+      expect(screen.getByRole('radio', { name: 'Hard' })).toBeChecked()
+      expect(realGame.getState().difficulty).toBe('hard')
+      expect(realGame.getState().timeRemaining).toBe(480)
       expect(container.querySelector('.std-tbar')).toHaveAttribute(
         'aria-valuenow',
-        '19'
+        '100'
       )
-    })
-    expect(
-      (window as WindowWithPotionSorterGame).potionSorterGame?.getGame?.()
-        .currentDifficulty
-    ).toBe('hard')
-    // And the replay starts the retained preset.
-    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-    })
-    mutateState(stubGame, { timeRemaining: 90 })
-    await waitFor(() => {
+
+      // And the replay starts the retained hard preset with the full
+      // clock.
+      fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+      await act(async () => {})
+      expect(realGame.getState().isActive).toBe(true)
+      expect(realGame.getState().difficulty).toBe('hard')
+      expect(realGame.getState().timeRemaining).toBe(480)
+      expect(container.querySelector('#potion-sorter-time')?.textContent).toBe(
+        '08:00'
+      )
+      act(() => {
+        vi.advanceTimersByTime(90_000)
+      })
+      expect(realGame.getState().timeRemaining).toBe(390)
       expect(container.querySelector('.std-tbar')).toHaveAttribute(
         'aria-valuenow',
-        '19'
+        '81'
       )
-    })
+    } finally {
+      realGame.destroy()
+      vi.useRealTimers()
+    }
   })
 
   it('renders the always-visible Undo dock with hintLast order and the dead-end signal', async () => {
