@@ -818,9 +818,10 @@ test.describe('Word Scramble', () => {
             page.getByRole('button', { name: 'End run' })
         ).toBeVisible()
 
-        // Focus preservation (HPA-1292 fix): typing right after Start
-        // lands in the focused answer input — no click needed.
-        await expect(answerInput).toBeFocused()
+        // Focus preservation (HPA-1292 fix round 3): typing right after
+        // Start lands in the focused answer input — the focus is keyed to
+        // the synchronous confirmed-close report, so no click and no focus
+        // wait are needed.
         await page.keyboard.type('zap')
         await expect(answerInput).toHaveValue('zap')
 
