@@ -1,11 +1,12 @@
 ---
 import AppLayout from '@/layouts/AppLayout.astro'
 import IceSlideScreen from '@/components/islands/games/IceSlideScreen'
+import GameBar from '@/components/ui/GameBar.astro'
 import type { IceSlidePlayableMode } from '@cetus/games/ice-slide/types'
 
-// Legacy route behavior: the URL ?mode= query preselects a run mode, with
-// anything unknown falling back to Campaign (SSR'd via defaultChecked so
-// the pre-hydration markup already matches).
+// Legacy route behavior: the URL ?mode= query preselects a run mode (the
+// Start sheet's segmented option), with anything unknown falling back to
+// Campaign.
 const requestedMode = Astro.url.searchParams.get('mode')
 const initialMode: IceSlidePlayableMode =
   requestedMode === 'daily'
@@ -13,16 +14,22 @@ const initialMode: IceSlidePlayableMode =
     : requestedMode === 'expedition'
       ? 'expedition'
       : 'campaign'
+
+const user = Astro.locals.user
 ---
 
 <AppLayout
   title="Ice Slide - Cetus Minigames"
   description="Slide across slippery ice until you hit a wall — reach the goal in the fewest moves!"
-  navigation={[
-    { href: '/', label: 'Home' },
-    { href: '#', label: 'Ice Slide' },
-  ]}
   includeFooter={false}
+  rewardModal
 >
-  <IceSlideScreen client:load initialMode={initialMode} />
+  <Fragment slot="header">
+    <GameBar />
+  </Fragment>
+  <IceSlideScreen
+    client:load
+    signedIn={Boolean(user)}
+    initialMode={initialMode}
+  />
 </AppLayout>

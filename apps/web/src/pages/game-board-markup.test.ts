@@ -386,23 +386,68 @@ describe('Bejeweled standard-shell route and markup', () => {
 })
 
 describe('Ice Slide island markup', () => {
-    it('keeps the thin route with the island import and no root script', () => {
+    it('keeps the thin shell route with GameBar, signedIn, and the ?mode= preselection', () => {
         expect(iceSlideRouteMarkup).toContain(
             "import IceSlideScreen from '@/components/islands/games/IceSlideScreen'"
         )
         expect(iceSlideRouteMarkup).toContain('client:load')
+        expect(iceSlideRouteMarkup).toContain('GameBar')
+        expect(iceSlideRouteMarkup).toContain('rewardModal')
+        expect(iceSlideRouteMarkup).toContain('signedIn={Boolean(user)}')
+        expect(iceSlideRouteMarkup).toContain('initialMode={initialMode}')
+        expect(iceSlideRouteMarkup).toContain("searchParams.get('mode')")
         expect(iceSlideRouteMarkup).not.toMatch(/<script[^>]*>/)
+        expect(iceSlideRouteMarkup).not.toContain('navigation={[')
     })
 
-    it('keeps stable mode, HUD, and result selectors in the island', () => {
-        // Board, mode selector, bespoke overlays/panels, result rows and
-        // result-action ids moved into the island (HPA-393) with the class
-        // attribute spelled className in TSX; every frozen id stays alive.
+    it('keeps the shell, Start-sheet Mode segments, HUD ids, and the frozen in-board ids in the island', () => {
+        // The island renders the standard shell (HPA-1292, handle pattern):
+        // the mode selector became the Start sheet's SegmentedOption, the
+        // Daily ranking moved into the Records sheet's children slot, and
+        // the in-board overlays/panels/summaries keep their frozen ids.
         const markup = iceSlideIslandMarkup
-        expect(markup).toContain('id="ice-slide-mode-selector"')
-        expect(markup).toContain('value="campaign"')
-        expect(markup).toContain('value="daily"')
-        expect(markup).toContain('value="expedition"')
+        expect(markup).toContain('<StandardGameShell')
+        expect(markup).toContain('id="game-canvas-container"')
+        // Mode is the Start sheet's SegmentedOption fed from the three
+        // playable modes (rendered via value: mode).
+        expect(markup).toContain('name="ice-slide-mode"')
+        expect(markup).toContain(
+            "(['campaign', 'daily', 'expedition'] as const)"
+        )
+        expect(markup).toContain('options={MODE_OPTIONS}')
+        // The same-run replay stays a dedicated Start-sheet action
+        // (Play Again / Retry Seed).
+        expect(markup).toContain('id="play-again-btn"')
+        expect(markup).toContain("'Retry Seed'")
+        // HUD ids are supplied through ShellHudItem.id (Score, Level,
+        // Moves, Crystals — no timer bar).
+        for (const id of [
+            'ice-slide-score',
+            'ice-slide-level',
+            'ice-slide-moves',
+            'ice-slide-crystals',
+        ]) {
+            expect(markup).toContain(`id: '${id}'`)
+        }
+        expect(markup).toContain('timerFraction={null}')
+        // The manual stop survives as the running-only "End run" title-row
+        // tool (accessible name string).
+        expect(markup).toContain('aria-label="End run"')
+        // The Daily ranking lives in the Records sheet's children slot,
+        // owned by the controller-rendering child.
+        expect(markup).toContain('<DailyRankingSection')
+        expect(markup).toContain('createDailyLeaderboardController')
+        for (const id of [
+            'daily-leaderboard',
+            'daily-leaderboard-date',
+            'daily-leaderboard-signed-out',
+            'daily-leaderboard-loading',
+            'daily-leaderboard-empty',
+            'daily-leaderboard-unavailable',
+            'daily-leaderboard-rows',
+        ]) {
+            expect(markup).toContain(`id="${id}"`)
+        }
         expect(markup).toContain('id="daily-meta"')
         expect(markup).toContain('id="daily-date"')
         expect(markup).toContain('id="daily-reset"')
@@ -414,7 +459,6 @@ describe('Ice Slide island markup', () => {
         expect(markup).toContain('id="run-final-clear"')
         expect(markup).toContain('id="run-final-efficient"')
         expect(markup).toContain('id="run-final-bonus"')
-        expect(markup).toContain('id="change-mode-btn"')
         expect(markup).toContain('id="expedition-route-choice-overlay"')
         expect(markup).toContain('id="expedition-safe-btn"')
         expect(markup).toContain('id="expedition-risk-btn"')
@@ -449,14 +493,17 @@ describe('Ice Slide island markup', () => {
         expect(markup).toContain('id="expedition-summary-crystals"')
         expect(markup).toContain('id="expedition-summary-attempts"')
         expect(markup).toContain('id="expedition-summary-time"')
-        expect(markup).toContain('id="new-expedition-btn"')
-        expect(markup).toContain('id="daily-leaderboard"')
-        expect(markup).toContain('id="daily-leaderboard-date"')
-        expect(markup).toContain('id="daily-leaderboard-signed-out"')
-        expect(markup).toContain('id="daily-leaderboard-loading"')
-        expect(markup).toContain('id="daily-leaderboard-empty"')
-        expect(markup).toContain('id="daily-leaderboard-unavailable"')
-        expect(markup).toContain('id="daily-leaderboard-rows"')
+        // Removed legacy chrome stays removed.
+        for (const id of [
+            'game-status',
+            'ice-slide-mode-selector',
+            'end-btn',
+            'new-expedition-btn',
+            'change-mode-btn',
+            'game-over-overlay',
+        ]) {
+            expect(markup).not.toContain(`id="${id}"`)
+        }
     })
 })
 
