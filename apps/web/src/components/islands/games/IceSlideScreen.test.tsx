@@ -184,6 +184,7 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
     resetLevel: Mock
     cleanup: Mock
     getGame: Mock
+    refreshRunSummaries: Mock
   }
   let loadMock: Mock
   let hideMock: Mock
@@ -209,6 +210,7 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
       resetLevel: vi.fn(),
       cleanup: vi.fn(),
       getGame: vi.fn(() => null),
+      refreshRunSummaries: vi.fn(),
     }
     initializeIceSlideMock.mockResolvedValue(fakeHandle)
     // Toast spies: the island must never install a second toast path.
@@ -252,12 +254,14 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
       'expedition-undo-btn',
       'daily-meta',
       'expedition-meta',
-      'run-final-stage-result',
-      'expedition-summary',
       'game-error',
     ]) {
       expect(document.getElementById(id)).not.toBeNull()
     }
+    // R21: the run-final summaries are Results-SHEET content — they must
+    // not exist in the idle board.
+    expect(document.getElementById('run-final-stage-result')).toBeNull()
+    expect(document.getElementById('expedition-summary')).toBeNull()
     // Legacy idle chrome has no shell replacement.
     for (const id of ['game-status', 'ice-slide-mode-selector', 'end-btn']) {
       expect(document.getElementById(id)).toBeNull()
@@ -811,6 +815,199 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
     expect(document.querySelector('#play-again-btn')?.textContent).toBe(
       'Play Again'
     )
+  })
+
+  it('refreshes an already-mounted Daily ranking when the pending save settles (same key)', async () => {
+    // The player can open Records from pending Results before the POST
+    // settles: the mounted ranking child must reload on the settlement
+    // (same competition key), not stay stale until re-mounted.
+    fakeHandle.getGame.mockReturnValue({
+      getState: (): FakeGameState => ({
+        mode: 'daily',
+        runKey: 'ice-slide:daily:2026-08-12:g1:r1',
+        status: 'playing',
+      }),
+    })
+    const { callbacks } = await renderStarted()
+    act(() => {
+      callbacks.onRunEnded?.(outcome({ saveStatus: 'pending', runToken: 1 }))
+    })
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Records' })
+    )
+    await waitFor(() => {
+      expect(loadMock).toHaveBeenCalledTimes(1)
+    })
+    expect(loadMock).toHaveBeenNthCalledWith(
+      1,
+      'ice-slide:daily:2026-08-12:g1:r1'
+    )
+
+    // The save settles while the ranking child is mounted.
+    act(() => {
+      callbacks.onRunEnded?.(outcome({ saveStatus: 'saved', runToken: 1 }))
+    })
+    await waitFor(() => {
+      expect(loadMock).toHaveBeenCalledTimes(2)
+    })
+    expect(loadMock).toHaveBeenNthCalledWith(
+      2,
+      'ice-slide:daily:2026-08-12:g1:r1'
+    )
+  })
+
+  it('an idle Daily Records entry re-resolves the current competition key after UTC midnight', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      vi.setSystemTime(new Date('2026-08-12T23:59:30Z'))
+      const view = render(
+        <IceSlideScreen signedIn={false} initialMode="daily" />
+      )
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+      })
+
+      // Idle at 23:59:30 UTC on 2026-08-12: Records loads that day's key.
+      fireEvent.click(
+        within(sheetDialog()).getByRole('button', { name: 'Records' })
+      )
+      await waitFor(() => {
+        expect(loadMock).toHaveBeenCalledWith(
+          'ice-slide:daily:2026-08-12:g1:r1'
+        )
+      })
+
+      // Cross UTC midnight while idle, then re-enter Records: the
+      // clock-derived key must be resolved at entry, not island mount.
+      vi.setSystemTime(new Date('2026-08-13T00:00:30Z'))
+      fireEvent.click(
+        within(sheetDialog()).getByRole('button', { name: 'Back' })
+      )
+      await waitFor(() => {
+        expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+      })
+      fireEvent.click(
+        within(sheetDialog()).getByRole('button', { name: 'Records' })
+      )
+      await waitFor(() => {
+        expect(loadMock).toHaveBeenLastCalledWith(
+          'ice-slide:daily:2026-08-13:g1:r1'
+        )
+      })
+      view.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('renders the run summaries inside the Results sheet (R21) and refreshes them on open', async () => {
+    const { callbacks } = await renderStarted()
+    act(() => {
+      callbacks.onRunEnded?.(outcome())
+    })
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    // End-of-run summaries live in the Results sheet content, above the
+    // stats — never in the board behind the mandatory modal.
+    const results = within(sheetDialog())
+    expect(results.getByText('Daily stars')).toBeInTheDocument()
+    expect(document.getElementById('run-final-stage-result')).not.toBeNull()
+    expect(
+      sheetDialog().contains(document.getElementById('expedition-summary'))
+    ).toBe(true)
+    expect(
+      boardHost().contains(document.getElementById('run-final-stage-result'))
+    ).toBe(false)
+    expect(
+      boardHost().contains(document.getElementById('expedition-summary'))
+    ).toBe(false)
+    // The initializer re-issues its finish-time summary writes once the
+    // sheet content exists (they land before the sheet mounts).
+    expect(fakeHandle.refreshRunSummaries).toHaveBeenCalled()
+  })
+
+  it('selecting a different mode clears the same-run replay offer (R22)', async () => {
+    fakeHandle.getGame.mockReturnValue({
+      getState: (): FakeGameState => ({
+        mode: 'expedition',
+        runKey: 'expedition:seed',
+        status: 'won',
+      }),
+    })
+    const { callbacks } = await renderReady()
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    act(() => {
+      callbacks.onGameStart()
+    })
+    act(() => {
+      callbacks.onRunEnded?.(outcome())
+    })
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+    expect(document.querySelector('#play-again-btn')).not.toBeNull()
+
+    // Change Mode: selecting Daily retires the Expedition replay offer —
+    // Start now begins a fresh run in the newly selected mode.
+    fireEvent.click(screen.getByRole('radio', { name: 'Daily' }))
+    await waitFor(() => {
+      expect(screen.getByRole('radio', { name: 'Daily' })).toBeChecked()
+    })
+    expect(document.querySelector('#play-again-btn')).toBeNull()
+    expect(document.querySelector('#new-expedition-btn')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    // Start after a mode change is a FRESH run, never the old replay.
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(fakeHandle.start).toHaveBeenCalledWith('daily')
+      expect(fakeHandle.playAgain).not.toHaveBeenCalled()
+    })
+  })
+
+  it('offers a named New Expedition action after a finished Expedition run', async () => {
+    fakeHandle.getGame.mockReturnValue({
+      getState: (): FakeGameState => ({
+        mode: 'expedition',
+        runKey: 'expedition:seed',
+        status: 'won',
+      }),
+    })
+    const { callbacks } = await renderReady()
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    act(() => {
+      callbacks.onGameStart()
+    })
+    act(() => {
+      callbacks.onRunEnded?.(outcome())
+    })
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+
+    // The named fresh-seed action: Start-sheet button, Expedition only.
+    const newExpedition = document.querySelector('#new-expedition-btn')
+    expect(newExpedition?.textContent).toBe('New Expedition')
+    expect(newExpedition).toBeEnabled()
+    expect(document.querySelector('#play-again-btn')?.textContent).toBe(
+      'Retry Seed'
+    )
+    fireEvent.click(newExpedition as HTMLElement)
+    await waitFor(() => {
+      expect(fakeHandle.start).toHaveBeenCalledWith('expedition')
+      expect(fakeHandle.playAgain).not.toHaveBeenCalled()
+    })
   })
 
   it('a rejected start keeps the Start sheet with a Retry that restarts cleanly', async () => {
