@@ -2741,43 +2741,72 @@ test.describe('Potion Sorter', () => {
             )
         )
 
-    // Difficulty listeners attach inside the async init, so retry until the
-    // HUD difficulty reflects the selection (same pattern as Sudoku).
+    // Difficulty is the Start sheet's segmented option (HPA-1292 shell):
+    // the radio rides visually hidden inside its segment label, so the
+    // click goes through the visible label; retry until init resolves.
     const selectDifficulty = async (page: Page, label: string) => {
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
+        )
         await expect(async () => {
-            await page.locator(`#${label.toLowerCase()}-btn`).click()
-            await expect(page.locator('#difficulty')).toHaveText(label, {
+            await startSheet.getByText(label, { exact: true }).click()
+            await expect(page.getByRole('radio', { name: label })).toBeChecked({
                 timeout: 500,
             })
         }).toPass({ timeout: 10000 })
     }
 
-    test('Easy pour+undo restores the board, Reset idles, solve shows overlay, Play Again resets', async ({
+    // Shell route: the run starts through the mandatory Start sheet; the
+    // sheet dialog closes once the run is live.
+    const startWhenReady = async (page: Page) => {
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
+        )
+        await expect(async () => {
+            const start = startSheet.getByRole('button', { name: 'Start' })
+            await expect(start).toBeEnabled({ timeout: 500 })
+            await start.click()
+            await expect(startSheet).not.toBeVisible({ timeout: 500 })
+        }).toPass({ timeout: 10000 })
+    }
+
+    // The dock Undo replaces the legacy #undo-btn.
+    const undoButton = (page: Page) =>
+        page.getByRole('button', { name: 'Undo last pour' })
+
+    test('Easy pour+undo restores the board, debug-handle restart idles, solve shows Results, Play Again resets', async ({
         page,
     }) => {
         await page.goto('/potion-sorter')
         await expect(page.locator('#potion-sorter-board')).toBeVisible()
-        await selectDifficulty(page, 'Easy')
+        await selectDifficulty(page, 'Easy · 180s')
 
-        await startGameWhenReady(page)
+        await startWhenReady(page)
 
         // One pour, then undo it: moves stay cumulative, board restores.
         await page.locator('[data-tube-index="0"]').click()
         await page.locator('[data-tube-index="3"]').click()
-        await page.locator('#undo-btn').click()
-        await expect(page.locator('#moves')).toHaveText('1')
-        await expect(page.locator('#undos')).toHaveText('1')
+        await undoButton(page).click()
+        await expect(page.locator('#potion-sorter-moves')).toHaveText('1')
+        await expect(page.locator('#potion-sorter-undos')).toHaveText('1')
         expect(await readBoard(page)).toEqual(EASY_INITIAL_TUBES)
 
-        // Reset returns to idle with the exact Easy duration showing.
-        await page.locator('#reset-btn').click()
-        await expect(page.locator('#moves')).toHaveText('0')
-        await expect(page.locator('#undos')).toHaveText('0')
-        await expect(page.locator('#start-btn')).toBeVisible()
-        await expect(page.locator('#time-remaining')).toHaveText('180')
+        // Reset through the debug handle (the shell has no mid-run reset
+        // tool): the session reconciles to idle and the Start sheet reopens
+        // with the exact Easy duration showing.
+        await page.evaluate(() =>
+            (
+                window as Window & {
+                    potionSorterGame?: { restart: () => void }
+                }
+            ).potionSorterGame?.restart()
+        )
+        await expect(page.locator('#potion-sorter-moves')).toHaveText('0')
+        await expect(page.locator('#potion-sorter-undos')).toHaveText('0')
+        await expect(page.locator('#potion-sorter-time')).toHaveText('03:00')
 
         // The authored Easy preset solves in exactly these 10 pours.
-        await startGameWhenReady(page)
+        await startWhenReady(page)
         const easySolution: Array<[number, number]> = [
             [0, 3],
             [2, 0],
@@ -2795,30 +2824,34 @@ test.describe('Potion Sorter', () => {
             await page.locator(`[data-tube-index="${destination}"]`).click()
         }
 
-        await expect(page.locator('#game-over-overlay')).not.toHaveClass(
-            /hidden/
+        // Solved runs open the mandatory Results sheet (no overlay chrome):
+        // score + exactly Moves / Undos / Time left.
+        const results = page.locator(
+            'dialog[data-game-sheet][data-sheet="results"]'
         )
-        await expect(page.locator('#final-difficulty')).toHaveText('Easy')
-        await expect(page.locator('#final-moves')).toHaveText('10')
+        await expect(results).toBeVisible()
         const finalScore = Number(
-            await page.locator('#final-score').textContent()
+            await results.locator('#final-score').textContent()
         )
         expect(finalScore).toBeGreaterThan(0)
-        await expect(page.locator('#final-time')).toHaveText(/^\d{2}:\d{2}$/)
+        const statValues = results.locator('.std-rows dd')
+        await expect(statValues).toHaveText(['10', /\d+/, /\d{2}:\d{2}/])
 
-        // Play Again = Reset-to-idle: exact 180 on the clock, no racy
-        // "timer is not decrementing" assertion.
-        await page.locator('#play-again-btn').click()
-        await expect(page.locator('#game-over-overlay')).toHaveClass(/hidden/)
-        await expect(page.locator('#start-btn')).toBeVisible()
-        await expect(page.locator('#time-remaining')).toHaveText('180')
-        await expect(page.locator('#difficulty')).toHaveText('Easy')
-        await expect(page.locator('#easy-btn')).toHaveAttribute(
-            'aria-pressed',
-            'true'
+        // Play Again = back to the Start sheet (never a silent auto-start);
+        // the Easy preset is retained and the HUD is fresh.
+        await results.getByRole('button', { name: 'Play again' }).click()
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
         )
-        await expect(page.locator('#moves')).toHaveText('0')
-        await expect(page.locator('#undos')).toHaveText('0')
+        await expect(startSheet).toBeVisible()
+        await expect(
+            page.getByRole('radio', { name: 'Easy · 180s' })
+        ).toBeChecked()
+        await expect(page.locator('#potion-sorter-moves')).toHaveText('0')
+        await expect(page.locator('#potion-sorter-undos')).toHaveText('0')
+        // Idle clock shows the exact Easy duration (180s) before starting.
+        await expect(page.locator('#potion-sorter-time')).toHaveText('03:00')
+        await startWhenReady(page)
         expect(await readBoard(page)).toEqual(EASY_INITIAL_TUBES)
     })
 
@@ -2827,7 +2860,8 @@ test.describe('Potion Sorter', () => {
     }) => {
         await page.setViewportSize({ width: 375, height: 812 })
         await page.goto('/potion-sorter')
-        await selectDifficulty(page, 'Hard')
+        await expect(page.locator('#potion-sorter-board')).toBeVisible()
+        await selectDifficulty(page, 'Hard · 480s')
 
         const tubes = page.locator('[data-tube-index]')
         await expect(tubes).toHaveCount(9)

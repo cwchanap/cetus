@@ -914,29 +914,49 @@ describe('Rhythm Reactor standard-shell route and island', () => {
 })
 
 describe('Potion Sorter island markup', () => {
-    it('keeps the tube board, dead-end undo, and HUD ids in the island and the route thin', () => {
+    it('keeps the shell route thin with the tube board CSS and no root script', () => {
         expect(potionSorterRouteMarkup).toContain(
             "import PotionSorterScreen from '@/components/islands/games/PotionSorterScreen'"
         )
         expect(potionSorterRouteMarkup).toContain('client:load')
+        expect(potionSorterRouteMarkup).toContain('signedIn={Boolean(user)}')
+        expect(potionSorterRouteMarkup).toContain('<GameBar />')
         expect(potionSorterRouteMarkup).not.toMatch(/<script[^>]*>/)
+        // Board CSS stays on the route (island-rendered DOM); the retired
+        // difficulty/undo chrome styles are gone with the chrome.
+        expect(potionSorterRouteMarkup).toContain('.potion-tube')
+        expect(potionSorterRouteMarkup).toContain('.potion-layer[data-liquid')
+        expect(potionSorterRouteMarkup).not.toContain(
+            '.potion-sorter-difficulty'
+        )
+        expect(potionSorterRouteMarkup).not.toContain('#undo-btn')
+    })
+
+    it('keeps the shell HUD, board, and status ids and drops the legacy ids', () => {
         expect(potionSorterIslandMarkup).toContain(
-            'id="potion-sorter-container"'
+            'boardId="potion-sorter-container"'
         )
         expect(potionSorterIslandMarkup).toContain('id="potion-sorter-board"')
-        expect(potionSorterIslandMarkup).toContain('id="undo-btn"')
-        expect(potionSorterIslandMarkup).toContain('data-dead-end="false"')
         expect(potionSorterIslandMarkup).toContain('id="potion-sorter-status"')
-        expect(potionSorterIslandMarkup).not.toContain('id="end-btn"')
         for (const id of [
-            'easy-btn',
-            'medium-btn',
-            'hard-btn',
-            'difficulty',
-            'moves',
-            'undos',
+            'potion-sorter-score',
+            'potion-sorter-time',
+            'potion-sorter-moves',
+            'potion-sorter-undos',
         ]) {
-            expect(potionSorterIslandMarkup).toContain(`id="${id}"`)
+            expect(potionSorterIslandMarkup).toContain(`'${id}'`)
         }
+        // Dock Undo (always visible, passthrough, dead-end attribute) and
+        // the direct game calls replace the legacy chrome ids.
+        expect(potionSorterIslandMarkup).toContain('data-game-key-passthrough')
+        expect(potionSorterIslandMarkup).toContain('data-dead-end=')
+        expect(potionSorterIslandMarkup).toContain('game.undo()')
+        expect(potionSorterIslandMarkup).toContain('game.newGame(difficulty)')
+        expect(potionSorterIslandMarkup).not.toContain('id="undo-btn"')
+        for (const id of ['easy-btn', 'medium-btn', 'hard-btn']) {
+            expect(potionSorterIslandMarkup).not.toContain(`id="${id}"`)
+        }
+        expect(potionSorterIslandMarkup).not.toContain('id="end-btn"')
+        expect(potionSorterIslandMarkup).toContain('boardFit="auto"')
     })
 })

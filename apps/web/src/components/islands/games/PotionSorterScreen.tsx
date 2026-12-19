@@ -1,33 +1,40 @@
-import { useEffect, useRef, useState } from 'react'
-import {
-  createBaseGameSession,
-  useGameSession,
-  type GameSession,
-  type GameSessionSnapshot,
-} from '@cetus/app-core'
-import { Badge, Button, Card } from '@cetus/ui'
+import type { ReactNode } from 'react'
+import type { GameSessionSnapshot } from '@cetus/app-core'
+import { GameID } from '@cetus/shared/games'
 import type { BaseGameState } from '@cetus/games'
 import { POTION_SORTER_PRESETS } from '@cetus/games/potion-sorter/levels'
+import { hasLegalMove } from '@cetus/games/potion-sorter/puzzle'
 import {
   POTION_TUBE_CAPACITY,
   type PotionSorterDifficulty,
   type PotionSorterState,
   type PotionSorterStats,
 } from '@cetus/games/potion-sorter/types'
-import { GameScreen } from '@/components/games/GameScreen'
-import type { PotionSorterInitResult } from '@/lib/games/potion-sorter/initFramework'
+import { cn } from '@/lib/utils'
+import { ShellTools } from '@/components/games/standard/ShellTools'
+import { GameSheet } from '@/components/games/standard/GameSheet'
+import {
+  HELP_SHEET_DEFAULT_TITLE,
+  HelpSheet,
+  RecordLine,
+  RecordsSheet,
+  ResultsSheet,
+  SaveStatusLine,
+  SegmentedOption,
+  StartEyebrow,
+  StartSheet,
+  type HelpSection,
+} from '@/components/games/standard/GameSheets'
+import { StandardGameShell } from '@/components/games/standard/StandardGameShell'
+import { useBaseGameScreen } from '@/components/games/standard/useBaseGameScreen'
 
 interface PotionSorterProjected {
   difficulty: PotionSorterDifficulty
   movesMade: number
   undosUsed: number
+  /** Init parity: active run, still playable, no legal pour left. */
+  deadEnded: boolean
 }
-
-type WindowWithPotionSorterGame = Window & {
-  potionSorterGame?: PotionSorterInitResult
-}
-
-const INITIAL_TIME = 300
 
 // Static tube skeleton: PotionSorterRenderer updates these in place
 // (visibility, layers, state attributes) and never recreates them.
@@ -37,13 +44,20 @@ const MAX_TUBES = Math.max(
   )
 )
 
+const INITIAL_TIME = POTION_SORTER_PRESETS.medium.duration
+
 /** Stable null-session default so SSR markup matches the legacy route. */
 const IDLE_POTION_SORTER_SNAPSHOT: GameSessionSnapshot<PotionSorterProjected> =
   {
     status: 'idle',
     score: 0,
     timeRemaining: INITIAL_TIME,
-    projected: { difficulty: 'medium', movesMade: 0, undosUsed: 0 },
+    projected: {
+      difficulty: 'medium',
+      movesMade: 0,
+      undosUsed: 0,
+      deadEnded: false,
+    },
     result: null,
   }
 
@@ -51,20 +65,27 @@ const IDLE_POTION_SORTER_SNAPSHOT: GameSessionSnapshot<PotionSorterProjected> =
  * Project the Potion Sorter HUD fields with a stable reference for
  * unchanged values — the session adapter requires it to keep
  * `useSyncExternalStore` from notifying on every fresh `getState()`.
+ * The dead-end signal mirrors the initializer's legacy computation.
  */
 function createPotionSorterProjector() {
   let cached: PotionSorterProjected = IDLE_POTION_SORTER_SNAPSHOT.projected
   return (state: BaseGameState): PotionSorterProjected => {
     const potionSorterState = state as PotionSorterState
+    const deadEnded =
+      potionSorterState.isActive &&
+      potionSorterState.result === 'playing' &&
+      !hasLegalMove(potionSorterState.tubes)
     if (
       cached.difficulty !== potionSorterState.difficulty ||
       cached.movesMade !== potionSorterState.movesMade ||
-      cached.undosUsed !== potionSorterState.undosUsed
+      cached.undosUsed !== potionSorterState.undosUsed ||
+      cached.deadEnded !== deadEnded
     ) {
       cached = {
         difficulty: potionSorterState.difficulty,
         movesMade: potionSorterState.movesMade,
         undosUsed: potionSorterState.undosUsed,
+        deadEnded,
       }
     }
     return cached
@@ -81,121 +102,338 @@ function formatTime(seconds: number): string {
     .padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}`
 }
 
-function getOutcomeLabel(result: PotionSorterStats['result']): string {
-  switch (result) {
-    case 'solved':
-      return 'Solved'
-    case 'timeout':
-      return 'Timeout'
-    default:
-      return 'Game Over'
-  }
-}
+// Start-sheet option labels carry the preset duration (spec decision 3:
+// the timer bar divides by the selected preset's 180/300/480s).
+const DIFFICULTY_OPTIONS: {
+  value: PotionSorterDifficulty
+  label: string
+}[] = (['easy', 'medium', 'hard'] as const).map(difficulty => ({
+  value: difficulty,
+  label: `${capitalize(difficulty)} · ${POTION_SORTER_PRESETS[difficulty].duration}s`,
+}))
 
-function getOutcomeTitle(result: PotionSorterStats['result']): string {
-  switch (result) {
-    case 'solved':
-      return 'SOLVED!'
-    case 'timeout':
-      return 'TIME UP!'
-    default:
-      return 'GAME OVER!'
-  }
-}
+const POTION_SORTER_RULES = [
+  'Select a tube, then select a second tube to pour its top liquid',
+  'Pour only onto an empty tube or a matching top liquid',
+  'Complete every tube with four matching layers before the timer runs out',
+]
 
-/**
- * Potion Sorter route island (HPA-393 Stage 2). React owns the HUD, shared
- * buttons and overlay via `useGameSession`; the effect imports the browser
- * initializer, mounts it on the board ref and publishes
- * `window.potionSorterGame`. The difficulty/preset buttons and the Undo
- * button (with its dead-end emphasis) stay initializer-wired bespoke
- * controls (Mine Grid precedent): the island renders their exact legacy
- * markup and the initializer keeps managing `aria-pressed`, `disabled` and
- * `data-dead-end`, plus the `#potion-sorter-status` action announcer.
- * Teardown disposes the session, runs the initializer cleanup (tube
- * listeners, selectors, unload warning, renderer) once and clears the
- * debug handle only if it still points at this instance.
- */
-export default function PotionSorterScreen() {
-  const boardRef = useRef<HTMLDivElement>(null)
-  const [session, setSession] =
-    useState<GameSession<PotionSorterProjected> | null>(null)
-  const { snapshot, actions } = useGameSession(
-    session,
-    IDLE_POTION_SORTER_SNAPSHOT
+const POTION_SORTER_HELP_SECTIONS: HelpSection[] = [
+  {
+    title: 'Rules',
+    content: (
+      <ul className="std-rules">
+        <li>
+          <span className="std-rule-no">01</span>
+          <span>
+            Select a tube, then select a second tube to pour its top liquid
+          </span>
+        </li>
+        <li>
+          <span className="std-rule-no">02</span>
+          <span>Pour only onto an empty tube or a matching top liquid</span>
+        </li>
+        <li>
+          <span className="std-rule-no">03</span>
+          <span>
+            Stack four layers of one liquid into a tube to complete it
+          </span>
+        </li>
+        <li>
+          <span className="std-rule-no">04</span>
+          <span>Complete every tube before the timer runs out</span>
+        </li>
+      </ul>
+    ),
+  },
+  {
+    title: 'Scoring',
+    content: (
+      <p>
+        Solving banks the completion base: Easy 1,000 / Medium 2,000 / Hard
+        3,000. Finish under twice the move target for 40 points per unused move,
+        and each second remaining on the clock adds 5 points. Timing out scores
+        zero.
+      </p>
+    ),
+  },
+  {
+    title: 'Controls',
+    content: (
+      <p>
+        Select a tube, then another, to pour · Undo reverses your last pour —
+        when no legal pour remains it is highlighted, so use it to back out of a
+        dead end · Pick the difficulty on the Start sheet.
+      </p>
+    ),
+  },
+]
+
+// Mockup dock styling (Mine Grid precedent); dead-end emphasis carries the
+// legacy `#undo-btn[data-dead-end='true']` presentation (2px border, bold,
+// underline) driven by the same game signal.
+const undoButtonClasses = (deadEnded: boolean) =>
+  cn(
+    'h-12 min-w-0 flex-1 select-none rounded-lg border font-medium transition-colors',
+    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cetus-accent/60',
+    'disabled:pointer-events-none disabled:opacity-50',
+    deadEnded
+      ? 'border-2 border-cetus-accent-2 bg-cetus-accent-2/10 font-bold underline text-cetus-accent-2'
+      : 'border-cetus-hairline bg-cetus-surface text-cetus-ink-muted'
   )
 
-  useEffect(() => {
-    let disposed = false
-    let createdSession: GameSession<PotionSorterProjected> | null = null
-    let init: PotionSorterInitResult | null = null
+/**
+ * Potion Sorter route island on the standard game shell (HPA-1292). React
+ * owns the HUD, sheets and Undo dock; the shared `useBaseGameScreen`
+ * lifecycle imports the browser initializer, mounts it on the shell's
+ * board host and publishes `window.potionSorterGame` (pausable false —
+ * Help/Records never pause; time keeps running). Difficulty is the Start
+ * sheet's segmented option (idle `game.newGame(difficulty)`); the dock
+ * Undo button calls `game.undo()` directly and keeps the legacy
+ * `data-dead-end` attribute/emphasis from the projected signal. The tube
+ * listeners, the `#potion-sorter-status` announcer and the dead-end
+ * board/render loop stay initializer-owned. Teardown disposes the
+ * session, runs the initializer cleanup once and clears the debug handle
+ * only if it still points at this instance.
+ */
+export default function PotionSorterScreen({
+  signedIn,
+}: {
+  signedIn: boolean
+}) {
+  const {
+    boardRef,
+    game,
+    init,
+    snapshot,
+    capabilities,
+    sheetState,
+    send,
+    records,
+    initError,
+    startError,
+    retryInit,
+    handleStart,
+    handleRestart,
+  } = useBaseGameScreen({
+    gameId: GameID.POTION_SORTER,
+    signedIn,
+    idleSnapshot: IDLE_POTION_SORTER_SNAPSHOT,
+    createProjector: createPotionSorterProjector,
+    importInit: async () =>
+      (await import('@/lib/games/potion-sorter/initFramework'))
+        .initPotionSorterGameFramework,
+    windowKey: 'potionSorterGame',
+  })
 
-    const mount = async () => {
-      const container = boardRef.current
-      if (!container) {
-        return
-      }
-      const { initPotionSorterGameFramework } =
-        await import('@/lib/games/potion-sorter/initFramework')
-      if (disposed) {
-        return
-      }
-      const result = await initPotionSorterGameFramework(container)
-      if (disposed) {
-        result?.cleanup()
-        return
-      }
-      if (!result) {
-        return
-      }
-      init = result
-      createdSession = createBaseGameSession(
-        result.game,
-        createPotionSorterProjector()
-      )
-      ;(window as WindowWithPotionSorterGame).potionSorterGame = result
-      setSession(createdSession)
-    }
-    void mount()
-
-    return () => {
-      disposed = true
-      createdSession?.dispose()
-      init?.cleanup()
-      const debugHandle = (window as WindowWithPotionSorterGame)
-        .potionSorterGame
-      if (debugHandle === init) {
-        delete (window as WindowWithPotionSorterGame).potionSorterGame
-      }
-    }
-  }, [])
-
-  const running = snapshot.status === 'running' || snapshot.status === 'paused'
-  // BaseGame.start() clears a completed run itself, so a single start
-  // covers both first run and post-game-over restart (legacy behavior).
-  const startRun = () => {
-    actions.start()
+  const { best, leaderboard, startBest, recordDisplay } = records
+  const openRecords = () => {
+    send({ type: 'openRecords' })
   }
-  // One reset only: onGameReset emits state-change, so the initializer's
-  // derived control sync re-renders the fresh tubes and restores the idle
-  // status/difficulty lock while the session adapter refreshes to idle.
-  const resetRun = () => {
-    actions.reset()
+  // Idle-only preset swap straight through the portable handle: newGame()
+  // resets through reset() → onGameReset → emitStateChange, so the
+  // projector re-derives the difficulty (HUD denominators + timer fraction
+  // follow) and the initializer re-renders the fresh tubes. The game
+  // rejects live runs itself; the idle guard keeps an eager fireEvent-style
+  // call a no-op too.
+  const selectDifficulty = (difficulty: PotionSorterDifficulty) => {
+    if (snapshot.status !== 'idle') {
+      return
+    }
+    init.current?.game.newGame(difficulty)
   }
 
+  const running = snapshot.status === 'running'
+  const sheet = sheetState.sheet
+  // HUD denominators and the timer fraction always derive from the
+  // projected difficulty — the projector's word is the selected preset.
+  const preset = POTION_SORTER_PRESETS[snapshot.projected.difficulty]
   const resultStats = snapshot.result?.stats as PotionSorterStats | undefined
-  const overlayTitle = resultStats
-    ? getOutcomeTitle(resultStats.result)
+  const outcomeLabel = resultStats
+    ? getOutcomeLabel(resultStats.result)
     : 'Game Over'
+  const dockDisabled = !(running && sheet === null)
+
+  // Dock Undo: direct game call with the legacy status parity — the
+  // announcer only spoke when an undo actually happened.
+  const handleUndo = () => {
+    if (!game) {
+      return
+    }
+    if (game.undo()) {
+      const status = document.getElementById('potion-sorter-status')
+      if (status) {
+        status.textContent = 'Last pour undone.'
+      }
+    }
+  }
+
+  // With no active sheet the dialog stays mounted (open={false}) for close
+  // and focus handling, but renders no sheet content and no title.
+  let sheetTitle: ReactNode = null
+  let sheetContent: ReactNode = null
+  if (sheet !== null) {
+    switch (sheet) {
+      case 'start':
+        sheetTitle = 'Potion Sorter'
+        sheetContent = (
+          <StartSheet
+            gameTitle="Potion Sorter"
+            rules={POTION_SORTER_RULES}
+            option={
+              <SegmentedOption
+                label="Difficulty"
+                name="potion-sorter-difficulty"
+                options={DIFFICULTY_OPTIONS}
+                value={snapshot.projected.difficulty}
+                onChange={selectDifficulty}
+                disabled={game === null || snapshot.status !== 'idle'}
+              />
+            }
+            onStart={handleStart}
+            startDisabled={game === null}
+            onHelp={() => send({ type: 'openHelp' })}
+            onRecords={openRecords}
+            error={
+              initError ? (
+                <>
+                  Could not load the game.{' '}
+                  <button type="button" onClick={retryInit}>
+                    Retry
+                  </button>
+                </>
+              ) : startError ? (
+                <>
+                  Could not start the run.{' '}
+                  <button type="button" onClick={handleStart}>
+                    Retry
+                  </button>
+                </>
+              ) : undefined
+            }
+          />
+        )
+        break
+      case 'help':
+        sheetTitle = HELP_SHEET_DEFAULT_TITLE
+        sheetContent = (
+          <HelpSheet
+            // Nonpausable: warn only while a run is live (Help also opens
+            // from Start where no timer runs), matching RecordsSheet.
+            note={
+              running
+                ? 'Time keeps running while this sheet is open.'
+                : undefined
+            }
+            sections={POTION_SORTER_HELP_SECTIONS}
+            onBack={() => send({ type: 'back' })}
+          />
+        )
+        break
+      case 'records':
+        sheetTitle = 'Records'
+        sheetContent = (
+          <RecordsSheet
+            signedIn={signedIn}
+            best={signedIn ? best : null}
+            leaderboard={leaderboard}
+            // Nonpausable: the clock keeps going behind the sheet — warn
+            // only while a run is actually live (Records also opens from
+            // Start/Results where it is not).
+            note={
+              running
+                ? 'Time keeps running while this sheet is open.'
+                : undefined
+            }
+            onBack={() => send({ type: 'back' })}
+          />
+        )
+        break
+      case 'results':
+        sheetTitle = outcomeLabel
+        sheetContent = (
+          <ResultsSheet
+            outcome={outcomeLabel}
+            score={snapshot.result?.score ?? snapshot.score}
+            stats={[
+              {
+                label: 'Moves',
+                value: resultStats?.movesMade ?? snapshot.projected.movesMade,
+              },
+              {
+                label: 'Undos',
+                value: resultStats?.undosUsed ?? snapshot.projected.undosUsed,
+              },
+              {
+                label: 'Time left',
+                value: formatTime(Math.ceil(snapshot.timeRemaining)),
+              },
+            ]}
+            // The pre-run baseline only — a post-submit best refresh or a
+            // stale-mark error never changes this line.
+            record={
+              <RecordLine
+                display={recordDisplay(snapshot.result)}
+                score={snapshot.result?.score ?? snapshot.score}
+              />
+            }
+            saveStatus={
+              <SaveStatusLine
+                status={snapshot.result?.saveStatus}
+                code={snapshot.result?.saveCode}
+                signedIn={signedIn}
+              />
+            }
+            onPlayAgain={handleRestart}
+            onRecords={openRecords}
+          />
+        )
+        break
+      case 'pause':
+        // Unreachable for a nonpausable game; a typed no-op keeps the
+        // switch exhaustive without rendering a Pause tool.
+        sheetContent = null
+        break
+    }
+  }
 
   return (
-    <GameScreen
-      gameId="potion-sorter"
+    <StandardGameShell
+      gameId={GameID.POTION_SORTER}
       title="Potion Sorter"
-      description="Sort layered lab potions into matching tubes before time runs out"
-      icon="🧪"
+      phase={snapshot.status}
+      tools={
+        <ShellTools
+          onHelp={() => send({ type: 'openHelp' })}
+          onRecords={openRecords}
+          running={running}
+          pausable={capabilities.pausable}
+        />
+      }
+      hud={[
+        { label: 'Score', value: snapshot.score, id: 'potion-sorter-score' },
+        {
+          label: 'Time',
+          value: formatTime(Math.ceil(snapshot.timeRemaining)),
+          id: 'potion-sorter-time',
+        },
+        {
+          label: 'Moves',
+          value: snapshot.projected.movesMade,
+          id: 'potion-sorter-moves',
+        },
+        {
+          label: 'Undos',
+          value: snapshot.projected.undosUsed,
+          id: 'potion-sorter-undos',
+        },
+      ]}
+      // Active preset duration (180 / 300 / 480s) — never a fixed constant.
+      timerFraction={snapshot.timeRemaining / preset.duration}
       board={
-        <div ref={boardRef} id="potion-sorter-container" className="w-full">
+        // The frozen e2e ids the renderer resolves and the coverage spec
+        // relies on; the static tube skeleton stays island markup.
+        <>
           <div
             id="potion-sorter-board"
             className="potion-sorter-board"
@@ -220,174 +458,89 @@ export default function PotionSorterScreen() {
             ))}
           </div>
           <p id="potion-sorter-status" className="sr-only" aria-live="polite" />
-        </div>
-      }
-      statsProps={{
-        score: snapshot.score,
-        time: snapshot.timeRemaining,
-        initialTime: INITIAL_TIME,
-        children: (
-          <>
-            <Badge variant="outline" className="px-4 py-2">
-              <span className="font-mono">
-                Difficulty:{' '}
-                <span id="difficulty">
-                  {capitalize(snapshot.projected.difficulty)}
-                </span>
-              </span>
-            </Badge>
-            <Badge variant="outline" className="px-4 py-2">
-              <span className="font-mono">
-                Moves: <span id="moves">{snapshot.projected.movesMade}</span>
-              </span>
-            </Badge>
-            <Badge variant="outline" className="px-4 py-2">
-              <span className="font-mono">
-                Undos: <span id="undos">{snapshot.projected.undosUsed}</span>
-              </span>
-            </Badge>
-          </>
-        ),
-      }}
-      controlsProps={{
-        showPause: false,
-        showEnd: false,
-        running,
-        onStart: startRun,
-        onReset: resetRun,
-      }}
-      sidebarExtras={
-        <>
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ DIFFICULTY
-            </h3>
-            {/* Wired by the initializer (bespoke custom control): clicking
-                swaps the idle preset through game.newGame; disabled while a
-                run is active. */}
-            <div className="grid grid-cols-3 gap-2">
-              <Button
-                id="easy-btn"
-                variant="outline"
-                size="sm"
-                aria-pressed="false"
-                className="potion-sorter-difficulty hover-glow-cyan"
-              >
-                Easy
-              </Button>
-              <Button
-                id="medium-btn"
-                variant="outline"
-                size="sm"
-                aria-pressed="true"
-                className="potion-sorter-difficulty hover-glow-cyan"
-              >
-                Medium
-              </Button>
-              <Button
-                id="hard-btn"
-                variant="outline"
-                size="sm"
-                aria-pressed="false"
-                className="potion-sorter-difficulty hover-glow-cyan"
-              >
-                Hard
-              </Button>
-            </div>
-            <div className="mt-2">
-              {/* Wired by the initializer (bespoke custom control): it keeps
-                  `disabled`/`data-dead-end` in sync with undo history and
-                  dead-end detection. */}
-              <Button
-                id="undo-btn"
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled
-                data-dead-end="false"
-              >
-                Undo
-              </Button>
-            </div>
-            <p className="mt-3 text-xs text-cetus-ink-muted">
-              Undo reverses your last pour. When no legal pour remains, Undo is
-              highlighted — use it to back out of a dead end.
-            </p>
-          </Card>
-
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ HOW TO PLAY
-            </h3>
-            <div className="space-y-2 text-sm text-cetus-ink">
-              <p>
-                Select a tube, then select a second tube to pour its top liquid.
-              </p>
-              <p>Pour only onto an empty tube or a matching top liquid.</p>
-              <p>Stack four layers of one liquid into a tube to complete it.</p>
-              <p>Complete every tube before the timer runs out.</p>
-            </div>
-          </Card>
-
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ SCORING
-            </h3>
-            <div className="space-y-2 text-sm text-cetus-ink">
-              <p>
-                Solving banks the completion base: Easy 1,000 / Medium 2,000 /
-                Hard 3,000.
-              </p>
-              <p>
-                Finish under twice the move target for 40 points per unused
-                move.
-              </p>
-              <p>Each second remaining on the clock adds 5 points.</p>
-              <p>Timing out scores zero.</p>
-            </div>
-          </Card>
         </>
       }
-      overlayProps={{
-        open: snapshot.status === 'finished',
-        score: snapshot.result?.score ?? 0,
-        defaultTitle: overlayTitle,
-        onButtonClick: resetRun,
-      }}
-      finalStats={
-        <>
-          <div className="text-lg text-cetus-ink">
-            Outcome:{' '}
-            <span id="final-outcome" className="text-cetus-accent">
-              {resultStats ? getOutcomeLabel(resultStats.result) : '—'}
-            </span>
-          </div>
-          <div className="text-lg text-cetus-ink">
-            Difficulty:{' '}
-            <span id="final-difficulty" className="text-cetus-accent-3">
-              {resultStats ? capitalize(resultStats.difficulty) : 'Medium'}
-            </span>
-          </div>
-          <div className="text-lg text-cetus-ink">
-            Moves:{' '}
-            <span id="final-moves" className="text-cetus-accent-2">
-              {resultStats?.movesMade ?? 0}
-            </span>
-          </div>
-          <div className="text-lg text-cetus-ink">
-            Undos:{' '}
-            <span id="final-undos" className="text-cetus-accent-2">
-              {resultStats?.undosUsed ?? 0}
-            </span>
-          </div>
-          <div className="text-lg text-cetus-ink">
-            Time:{' '}
-            <span id="final-time" className="text-cetus-accent">
-              {resultStats ? formatTime(resultStats.timeElapsed) : '00:00'}
-            </span>
-          </div>
-        </>
+      boardHostRef={boardRef}
+      boardId="potion-sorter-container"
+      hint="Click a tube, then another, to pour · Undo reverses a pour"
+      dock={
+        /* Always-visible Undo on both viewports: dead-end emphasis carries
+           the legacy data-dead-end presentation. DirectionPad precedent:
+           clicked or Tab-focused, the button must not swallow game keys —
+           its own keys (Enter/Space) still activate it exactly once. */
+        <button
+          type="button"
+          data-game-key-passthrough=""
+          className={undoButtonClasses(snapshot.projected.deadEnded)}
+          aria-label={
+            snapshot.projected.deadEnded
+              ? 'Undo last pour — dead end detected'
+              : 'Undo last pour'
+          }
+          data-dead-end={snapshot.projected.deadEnded ? 'true' : 'false'}
+          disabled={dockDisabled}
+          onClick={handleUndo}
+          onKeyDown={event => {
+            if (event.key !== 'Enter' && event.key !== ' ') {
+              return
+            }
+            event.preventDefault()
+            if (event.repeat || dockDisabled) {
+              return
+            }
+            handleUndo()
+          }}
+          onKeyUp={event => {
+            if (event.key !== 'Enter' && event.key !== ' ') {
+              return
+            }
+            // Firefox can synthesize a Space click on keyup even when
+            // keydown was prevented (DirectionPad.handleKeyUp precedent) —
+            // stop it or the undo fires twice.
+            event.preventDefault()
+          }}
+        >
+          Undo
+        </button>
       }
-    />
+      hintLast
+      // R1: the wrapping tube grid exceeds the shell's ~260px degenerate
+      // board floor whenever it wraps (Easy 2×, Hard up to 3× 184px rows) —
+      // the square host's overflow:hidden would clip it, so the host height
+      // follows the content instead.
+      boardFit="auto"
+    >
+      {/* One persistent sheet dialog: content/title swap in place, the
+          board is never unmounted. Start/Results are mandatory. */}
+      <GameSheet
+        open={sheet !== null}
+        sheet={sheet ?? 'start'}
+        title={sheetTitle}
+        eyebrow={
+          sheet === 'start' ? (
+            <StartEyebrow best={startBest === null ? '—' : String(startBest)} />
+          ) : undefined
+        }
+        mandatory={sheet === 'start' || sheet === 'results'}
+        onDismiss={
+          sheet === 'help' || sheet === 'records'
+            ? () => send({ type: 'back' })
+            : undefined
+        }
+      >
+        {sheetContent}
+      </GameSheet>
+    </StandardGameShell>
   )
+}
+
+function getOutcomeLabel(result: PotionSorterStats['result']): string {
+  switch (result) {
+    case 'solved':
+      return 'Solved'
+    case 'timeout':
+      return 'Timeout'
+    default:
+      return 'Game Over'
+  }
 }
