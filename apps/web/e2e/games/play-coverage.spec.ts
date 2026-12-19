@@ -2784,6 +2784,11 @@ test.describe('Ice Slide', () => {
         await expect(results.locator('.std-save-status')).toHaveText(
             'Score saved'
         )
+        // A completed Daily run's stars summary is visible INSIDE the
+        // Results sheet (R21) — same contract as the Expedition summary.
+        const dailyStars = results.locator('#run-final-stage-result')
+        await expect(dailyStars).toBeVisible()
+        await expect(dailyStars).toContainText('Daily stars')
         await results.getByRole('button', { name: 'Records' }).click()
         // The child's scoped fetch uses the CAPTURED run key — the same
         // one the score POST carried (the sheet's own generic leaderboard
