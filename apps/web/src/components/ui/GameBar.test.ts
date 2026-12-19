@@ -35,7 +35,7 @@ describe('GameBar (behavioral)', () => {
         })
         expect(html).toContain('cetus-wordmark')
         // The wordmark is a span: the page's single h1 is the game title
-        // (StandardGameShell's .std-title; legacy GameScreen uses an h2).
+        // (StandardGameShell's .std-title).
         expect(html.match(/<h1[\s>]/g)).toBeNull()
     })
 
