@@ -268,7 +268,7 @@ describe('initGravityFlipGameFramework', () => {
                 })
             )
         }
-        expect(handle!.game.getState().flips).toBe(1)
+        expect(handle.game.getState().flips).toBe(1)
 
         // Closing the dialog restores flipping immediately.
         dialog.remove()
