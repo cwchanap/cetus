@@ -2627,7 +2627,7 @@ test.describe('Standard game shell — Sudoku (phone 390×844 touch)', () => {
         await shell.start()
         await shell.expectNoSheet()
 
-        // Arm both leak paths first: a selected cell (a stray '5' would
+        // Arm both leak paths first: a selected cell (a stray '1' would
         // place into it) and a live run (Help auto-pauses it; a stray 'p'
         // would resume beneath the sheet).
         const cell = cellLocator(page, await firstPlayableCell(page))
@@ -2642,7 +2642,7 @@ test.describe('Standard game shell — Sudoku (phone 390×844 touch)', () => {
         await shell.openHelpFromTools()
         await shell.expectSheet('How to play')
 
-        await page.keyboard.press('5')
+        await page.keyboard.press('1')
         await page.keyboard.press('p')
 
         const blocked = await sudokuState(page)
@@ -2655,8 +2655,8 @@ test.describe('Standard game shell — Sudoku (phone 390×844 touch)', () => {
         await page.getByRole('button', { name: 'Got it' }).click()
         await shell.expectNoSheet()
         await shell.expectBoardFocused()
-        await page.keyboard.press('5')
-        await expect(cell).toHaveText('5')
+        await page.keyboard.press('1')
+        await expect(cell).toHaveText('1')
         await page.keyboard.press('p')
         await expect
             .poll(async () => (await sudokuState(page))?.isPaused)
