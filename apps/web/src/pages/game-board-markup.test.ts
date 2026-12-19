@@ -416,9 +416,12 @@ describe('Ice Slide island markup', () => {
         )
         expect(markup).toContain('options={MODE_OPTIONS}')
         // The same-run replay stays a dedicated Start-sheet action
-        // (Play Again / Retry Seed).
+        // (Play Again / Retry Seed), and R22 restores the named fresh-seed
+        // action for a finished Expedition run.
         expect(markup).toContain('id="play-again-btn"')
         expect(markup).toContain("'Retry Seed'")
+        expect(markup).toContain('id="new-expedition-btn"')
+        expect(markup).toContain('New Expedition')
         // HUD ids are supplied through ShellHudItem.id (Score, Level,
         // Moves, Crystals — no timer bar).
         for (const id of [
@@ -495,12 +498,18 @@ describe('Ice Slide island markup', () => {
         expect(markup).toContain('id="expedition-summary-crystals"')
         expect(markup).toContain('id="expedition-summary-attempts"')
         expect(markup).toContain('id="expedition-summary-time"')
-        // Removed legacy chrome stays removed.
+        // R21: the run-final summaries are Results-sheet content — their
+        // JSX sits inside the results case, above <ResultsSheet>.
+        expect(markup).toMatch(
+            /case 'results':[\s\S]*id="run-final-stage-result"[\s\S]*<ResultsSheet/
+        )
+        // Removed legacy chrome stays removed (`new-expedition-btn` is a
+        // named Start-sheet action again per R22, so only the true dead
+        // ids are listed).
         for (const id of [
             'game-status',
             'ice-slide-mode-selector',
             'end-btn',
-            'new-expedition-btn',
             'change-mode-btn',
             'game-over-overlay',
         ]) {

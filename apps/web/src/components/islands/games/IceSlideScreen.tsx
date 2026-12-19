@@ -171,8 +171,13 @@ function currentUtcDailyKey(): string {
  */
 function DailyRankingSection({
   dailyKey,
+  refreshToken,
 }: {
   dailyKey: string | null
+  /** Increments on every accepted save settlement: an already-mounted
+   * ranking reloads (a save can settle while Records is open — the sheet
+   * blocks play, but Results offers Records while the POST is in flight). */
+  refreshToken: number
 }): ReactNode {
   const panelRef = useRef<HTMLDivElement>(null)
   const dateRef = useRef<HTMLSpanElement>(null)
@@ -230,7 +235,7 @@ function DailyRankingSection({
     } else {
       void controller.load(dailyKey)
     }
-  }, [dailyKey])
+  }, [dailyKey, refreshToken])
 
   return (
     <div
@@ -372,6 +377,16 @@ export default function IceSlideScreen({
   const [dailyKey, setDailyKey] = useState<string | null>(
     initialMode === 'daily' ? currentUtcDailyKey() : null
   )
+  // Pinned Daily identity: the current/last Daily run's runKey, set when
+  // a Daily run actually starts. Null means the Records key is
+  // clock-derived and must be re-resolved at Records entry (an idle open
+  // past UTC midnight shows the new day's ranking, not the mount-time
+  // yesterday key).
+  const dailyRunKeyRef = useRef<string | null>(null)
+  // Increments on every accepted save settlement (saved/unconfirmed,
+  // stale-after-replay included): the Records child reloads its ranking
+  // even while already mounted.
+  const [recordsRefreshToken, setRecordsRefreshToken] = useState(0)
   // Results stats of the accepted run (captured from the outcome — the
   // game state may move on before the save settles).
   const [resultStats, setResultStats] = useState<IceSlideResultStats | null>(
@@ -504,6 +519,7 @@ export default function IceSlideScreen({
             const runMode = initRef.current?.getGame()?.getState().mode
             if (runMode === 'daily') {
               const runKey = initRef.current?.getGame()?.getState().runKey
+              dailyRunKeyRef.current = runKey ?? null
               setDailyKey(runKey ?? currentUtcDailyKey())
             } else {
               setDailyKey(null)
@@ -539,6 +555,9 @@ export default function IceSlideScreen({
                 runId: outcome.runToken,
                 save: { success: outcome.saveStatus === 'saved' },
               })
+              // The ranking child reloads on settlement even while the
+              // Records sheet is already open (stale-after-replay too).
+              setRecordsRefreshToken(token => token + 1)
             }
             if (awaitingEndRef.current) {
               // First outcome of the live run: accept only a newer run
@@ -583,6 +602,7 @@ export default function IceSlideScreen({
             bundle.handlers.onIdle?.()
             uiRunRef.current = null
             awaitingEndRef.current = false
+            dailyRunKeyRef.current = null
           },
         })
       } catch {
@@ -671,19 +691,22 @@ export default function IceSlideScreen({
 
   // Idle-only mode swap through the Start sheet's segmented option (R16):
   // Ice Slide has no idle board preview, so the selection only commits the
-  // next run's mode; the Daily ranking key follows it (the active UTC day
-  // when Daily is chosen without a run key yet).
+  // next run's mode; the Daily ranking key follows it (the pinned run key
+  // when a Daily identity exists, else the active UTC day). R22: this IS
+  // the Change Mode action — picking a different mode clears the finished
+  // run's same-run replay offer, so Start becomes a fresh run in the
+  // newly selected mode.
   const selectMode = (next: IceSlidePlayableMode) => {
     if (session === null || snapshot.status !== 'idle') {
       return
     }
+    if (next !== mode) {
+      setReplayMode(null)
+    }
     setMode(next)
-    setDailyKey(prev => {
-      if (next === 'daily') {
-        return prev ?? currentUtcDailyKey()
-      }
-      return null
-    })
+    setDailyKey(
+      next === 'daily' ? (dailyRunKeyRef.current ?? currentUtcDailyKey()) : null
+    )
   }
 
   const stopGame = () => {
@@ -719,12 +742,10 @@ export default function IceSlideScreen({
     setResultStats(null)
     setMode(previous => replayMode ?? previous)
     hideError()
-    for (const id of [
-      'daily-meta',
-      'expedition-meta',
-      'run-final-stage-result',
-      'expedition-summary',
-    ]) {
+    // The in-board meta panels return to hidden on the Change Mode
+    // surface (the run summaries live in the Results sheet content and
+    // unmount with it).
+    for (const id of ['daily-meta', 'expedition-meta']) {
       document.getElementById(id)?.classList.add('hidden')
     }
     send({ type: 'playAgain' })
@@ -766,6 +787,12 @@ export default function IceSlideScreen({
   }
 
   const openRecords = () => {
+    // The clock-derived Daily key resolves at Records ENTRY, not island
+    // mount: an idle open past UTC midnight must load the new day's
+    // ranking. A pinned Daily run identity survives unchanged.
+    if (mode === 'daily' && dailyRunKeyRef.current === null) {
+      setDailyKey(currentUtcDailyKey())
+    }
     send({ type: 'openRecords' })
   }
 
@@ -773,6 +800,15 @@ export default function IceSlideScreen({
     setInitError(false)
     setInitAttempt(attempt => attempt + 1)
   }
+
+  // R21: the finished run's summaries (Daily stars / Expedition summary)
+  // render inside the Results sheet; the initializer's finish-time writes
+  // land before that sheet mounts, so they are re-issued once it exists.
+  useEffect(() => {
+    if (sheetState.sheet === 'results' && snapshot.result) {
+      initRef.current?.refreshRunSummaries()
+    }
+  }, [sheetState.sheet, snapshot.result])
 
   const running = snapshot.status === 'running'
   const sheet = sheetState.sheet
@@ -803,6 +839,19 @@ export default function IceSlideScreen({
                     disabled={startPending}
                   >
                     {replayMode === 'expedition' ? 'Retry Seed' : 'Play Again'}
+                  </Button>
+                )}
+                {replayMode === 'expedition' && (
+                  <Button
+                    id="new-expedition-btn"
+                    type="button"
+                    variant="outline"
+                    size="lg"
+                    className="w-full"
+                    onClick={handleStart}
+                    disabled={startPending}
+                  >
+                    New Expedition
                   </Button>
                 )}
                 <SegmentedOption
@@ -880,53 +929,107 @@ export default function IceSlideScreen({
             // competition key.
             onBack={() => send({ type: 'back' })}
           >
-            <DailyRankingSection dailyKey={dailyKey} />
+            <DailyRankingSection
+              dailyKey={dailyKey}
+              refreshToken={recordsRefreshToken}
+            />
           </RecordsSheet>
         )
         break
       case 'results':
         sheetTitle = outcomeTitle ?? WIN_TITLE
         sheetContent = (
-          <ResultsSheet
-            outcome={outcomeTitle ?? 'Run complete'}
-            score={result?.score ?? snapshot.score}
-            stats={[
-              {
-                label: 'Levels cleared',
-                value: resultStats
-                  ? `${resultStats.levelsCleared} / ${resultStats.stagesTotal}`
-                  : '—',
-              },
-              {
-                label: 'Moves vs par',
-                value: resultStats
-                  ? `${resultStats.movesVsPar.moves} vs ${resultStats.movesVsPar.par}`
-                  : '—',
-              },
-              { label: 'Crystals', value: resultStats?.crystals ?? 0 },
-            ]}
-            // The pre-run baseline only — a post-submit best refresh or a
-            // stale-mark error never changes this line.
-            record={
-              <RecordLine
-                display={recordDisplay(result)}
-                score={result?.score ?? snapshot.score}
-              />
-            }
-            // Undefined for non-posting completions (Daily stop, zero-point
-            // finish): the save-status line renders nothing at all.
-            saveStatus={
-              result?.saveStatus === undefined ? undefined : (
-                <SaveStatusLine
-                  status={result.saveStatus}
-                  code={result?.saveCode}
-                  signedIn={signedIn}
+          <>
+            {/* R21: end-of-run summaries are Results-sheet content (above
+                the stats) — the initializer re-issues its finish-time
+                writes once this sheet mounts (refreshRunSummaries). The
+                ids stay frozen; the writes stay imperative. */}
+            <div
+              id="run-final-stage-result"
+              className="hidden text-left text-sm text-cetus-ink"
+            >
+              <div
+                id="run-final-heading"
+                className="mb-2 font-mono text-cetus-accent"
+              >
+                Daily stars
+              </div>
+              <div id="run-final-clear">— Clear</div>
+              <div id="run-final-efficient">— Efficient</div>
+              <div id="run-final-bonus">— Bonus</div>
+            </div>
+            <div
+              id="expedition-summary"
+              className="hidden mb-4 text-left text-sm text-cetus-ink"
+            >
+              <div className="mb-2 font-mono text-cetus-accent">
+                Expedition summary
+              </div>
+              <div className="space-y-1 text-xs text-cetus-ink-muted">
+                <div>
+                  Seed:{' '}
+                  <span
+                    id="expedition-summary-seed"
+                    className="font-mono text-cetus-ink"
+                  >
+                    —
+                  </span>
+                </div>
+                <div id="expedition-summary-progress">0 / 6 stages</div>
+                <div id="expedition-summary-stars">0 / 18 stars</div>
+                <div>
+                  Moves: <span id="expedition-summary-moves">0</span>
+                </div>
+                <div>
+                  Crystals: <span id="expedition-summary-crystals">0</span>
+                </div>
+                <div id="expedition-summary-attempts">Falls 0 · Resets 0</div>
+                <div>
+                  Time: <span id="expedition-summary-time">0:00</span>
+                </div>
+              </div>
+            </div>
+            <ResultsSheet
+              outcome={outcomeTitle ?? 'Run complete'}
+              score={result?.score ?? snapshot.score}
+              stats={[
+                {
+                  label: 'Levels cleared',
+                  value: resultStats
+                    ? `${resultStats.levelsCleared} / ${resultStats.stagesTotal}`
+                    : '—',
+                },
+                {
+                  label: 'Moves vs par',
+                  value: resultStats
+                    ? `${resultStats.movesVsPar.moves} vs ${resultStats.movesVsPar.par}`
+                    : '—',
+                },
+                { label: 'Crystals', value: resultStats?.crystals ?? 0 },
+              ]}
+              // The pre-run baseline only — a post-submit best refresh or a
+              // stale-mark error never changes this line.
+              record={
+                <RecordLine
+                  display={recordDisplay(result)}
+                  score={result?.score ?? snapshot.score}
                 />
-              )
-            }
-            onPlayAgain={handleResultsPlayAgain}
-            onRecords={openRecords}
-          />
+              }
+              // Undefined for non-posting completions (Daily stop, zero-point
+              // finish): the save-status line renders nothing at all.
+              saveStatus={
+                result?.saveStatus === undefined ? undefined : (
+                  <SaveStatusLine
+                    status={result.saveStatus}
+                    code={result?.saveCode}
+                    signedIn={signedIn}
+                  />
+                )
+              }
+              onPlayAgain={handleResultsPlayAgain}
+              onRecords={openRecords}
+            />
+          </>
         )
         break
       case 'pause':
@@ -1194,54 +1297,6 @@ export default function IceSlideScreen({
               Reset level
             </Button>
           )}
-
-          {/* Run-final stars + expedition summary: initializer-imperative
-              result rows over static markup (never state-driven). */}
-          <div
-            id="run-final-stage-result"
-            className="hidden text-left text-sm text-cetus-ink"
-          >
-            <div
-              id="run-final-heading"
-              className="mb-2 font-mono text-cetus-accent"
-            >
-              Daily stars
-            </div>
-            <div id="run-final-clear">— Clear</div>
-            <div id="run-final-efficient">— Efficient</div>
-            <div id="run-final-bonus">— Bonus</div>
-          </div>
-          <div
-            id="expedition-summary"
-            className="hidden text-left text-sm text-cetus-ink"
-          >
-            <div className="mb-2 font-mono text-cetus-accent">
-              Expedition summary
-            </div>
-            <div className="space-y-1 text-xs text-cetus-ink-muted">
-              <div>
-                Seed:{' '}
-                <span
-                  id="expedition-summary-seed"
-                  className="font-mono text-cetus-ink"
-                >
-                  —
-                </span>
-              </div>
-              <div id="expedition-summary-progress">0 / 6 stages</div>
-              <div id="expedition-summary-stars">0 / 18 stars</div>
-              <div>
-                Moves: <span id="expedition-summary-moves">0</span>
-              </div>
-              <div>
-                Crystals: <span id="expedition-summary-crystals">0</span>
-              </div>
-              <div id="expedition-summary-attempts">Falls 0 · Resets 0</div>
-              <div>
-                Time: <span id="expedition-summary-time">0:00</span>
-              </div>
-            </div>
-          </div>
         </div>
       }
       hint="Swipe or use arrow keys / WASD to slide · reach the goal in the fewest moves"
