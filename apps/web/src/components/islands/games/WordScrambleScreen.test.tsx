@@ -23,6 +23,7 @@ import {
 } from '@cetus/games'
 import { GameID } from '@cetus/shared/games'
 import { installDialogStubs } from '@/test/dialog-stubs'
+import { SHEET_CONFIRMED_CLOSE_EVENT } from '@/components/games/standard/GameSheet'
 
 const { initWordScrambleGameFrameworkMock, recordsClient } = vi.hoisted(() => ({
   initWordScrambleGameFrameworkMock: vi.fn(),
@@ -278,12 +279,14 @@ describe('WordScrambleScreen', () => {
     expect(document.activeElement).toBe(document.getElementById('answer-input'))
   })
 
-  it('wins the focus race when the native close lands after the running-phase commit', async () => {
-    // The finding: browsers queue the dialog's native `close` as a task
-    // AFTER the React commit, so the shell's confirmed-close focus return
-    // can land after a state-transition effect. The fix listens on the
-    // dialog element, so reproduce the exact ordering: hold the close
-    // event back until the shell has fully rendered the running phase.
+  it("keys input focus to the synchronous confirmed close, after the shell's host focus", async () => {
+    // Fix round 3: the shell focuses the board host synchronously on the
+    // confirmed-close report; the input must take focus from the SAME
+    // report — keying to the later native close (Chromium queues it ~2
+    // frames out) lets keystrokes in that window land on the board. Hold
+    // the native close back like Chromium does and prove both halves: the
+    // report reaches the input without it, and the microtask focus lands
+    // AFTER the shell's synchronous host focus.
     initWordScrambleGameFrameworkMock.mockImplementation(async () => {
       stubGame.on('start', () => {
         const input = document.getElementById(
@@ -305,7 +308,8 @@ describe('WordScrambleScreen', () => {
       expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
     })
 
-    // Drop the stub's synchronous close event; deliver it by hand below.
+    // Drop the stub's synchronous close event: Chromium has not delivered
+    // the native close yet.
     const dialog = sheetDialog()
     dialog.close = function closeWithoutEvent(this: HTMLDialogElement) {
       this.open = false
@@ -318,17 +322,21 @@ describe('WordScrambleScreen', () => {
       ).toBeInTheDocument()
     })
     expect(dialog.open).toBe(false)
-    // No close delivered yet: the initializer's start-time focus holds.
-    expect(document.activeElement).toBe(document.getElementById('answer-input'))
-
-    // Deliver the queued close: GameSheet reports it, the shell's handler
-    // returns focus to the board host, then the screen's element-phase
-    // listener hands focus to the answer input LAST.
-    dialog.dispatchEvent(new Event('close'))
+    // The synchronous confirmed-close report already fired at the close —
+    // the input must be focused without any native close being delivered.
     await waitFor(() => {
-      expect(document.activeElement).toBe(
-        document.getElementById('answer-input')
-      )
+      expect(document.getElementById('answer-input')).toHaveFocus()
+    })
+
+    // A later confirmed-close report hands the board host focus
+    // synchronously inside the dispatch; the input wins it back in the
+    // deferred microtask — proving the input move runs AFTER the shell's.
+    dialog.dispatchEvent(
+      new CustomEvent(SHEET_CONFIRMED_CLOSE_EVENT, { bubbles: true })
+    )
+    expect(document.getElementById('game-board')).toHaveFocus()
+    await waitFor(() => {
+      expect(document.getElementById('answer-input')).toHaveFocus()
     })
   })
 
