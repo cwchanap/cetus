@@ -1993,10 +1993,10 @@ test.describe('Satellite Sync', () => {
 
         await help.getByRole('button', { name: 'Got it' }).click()
         await expect(help).not.toBeVisible()
-        // No focus is restored here on purpose: the title-row tools carry
-        // data-game-key-passthrough, so wherever the shell leaves focus
-        // (even on the Help trigger) game keys reach the board.
-        // Without the sheet the same keys lock the target.
+        // R25: the Help trigger owns its own Enter/Space now, so a
+        // keyboard player Tabs back into the game before aiming — focus
+        // the board host explicitly, then the same keys lock the target.
+        await page.locator('.std-board-host').focus()
         await page.keyboard.press('q')
         await page.keyboard.press('Enter')
         await expect.poll(() => lockedState()).toBe(true)
