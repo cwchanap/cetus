@@ -295,21 +295,58 @@ describe('ChromaticTideScreen', () => {
       'Ice',
       'Green',
     ])
-    // Each button keeps its color identity as a swatch.
-    const swatches = buttons.map(button =>
-      button.querySelector('[data-tide-swatch]')
-    )
-    expect(swatches.every(Boolean)).toBe(true)
+    // Each button keeps its color identity as a swatch — the exact hex the
+    // route CSS paints cells with, per ChromaticTideColor (jsdom serializes
+    // the inline hex to rgb()).
+    const expectedSwatches: Record<string, string> = {
+      teal: 'rgb(31, 227, 192)', // #1fe3c0
+      amber: 'rgb(242, 179, 61)', // #f2b33d
+      magenta: 'rgb(255, 61, 138)', // #ff3d8a
+      ice: 'rgb(111, 227, 255)', // #6fe3ff
+      green: 'rgb(93, 255, 159)', // #5dff9f
+    }
     expect(buttons.map(button => button.dataset.tideColor)).toEqual([
       ...CHROMATIC_TIDE_PALETTE,
     ])
     for (const button of buttons) {
+      const swatch = button.querySelector<HTMLElement>('[data-tide-swatch]')
+      expect(swatch).not.toBeNull()
+      expect(swatch?.style.backgroundColor).toBe(
+        expectedSwatches[button.dataset.tideColor ?? '']
+      )
       expect(button).toHaveAttribute('data-game-key-passthrough', '')
       expect(button).toBeEnabled()
     }
 
+    // Narrow-phone wrap rule: the dock row wraps and buttons keep their
+    // full label width (min-w-max) — no shrink/truncate classes that clip
+    // "Magenta" + swatch at 360–390px. Final 390px acceptance screenshots
+    // this; jsdom can only assert the layout classes.
+    const group = dock?.querySelector('[role="group"]')
+    expect(group).not.toBeNull()
+    expect(group).toHaveClass('flex-wrap')
+    const classTokens = (el: Element) => el.className.split(/\s+/)
+    for (const button of buttons) {
+      expect(classTokens(button)).toContain('min-w-max')
+      expect(classTokens(button)).not.toContain('min-w-0')
+      expect(classTokens(button)).not.toContain('truncate')
+      expect(classTokens(button)).not.toContain('overflow-hidden')
+    }
+
     // The accessible name carries the current territory state.
     expect(buttons[0]).toHaveAttribute('aria-label', 'Teal — current territory')
+    // ...and the same projected state drives a VISIBLE selected treatment
+    // (aria-pressed + ring/border classes) on the current territory.
+    expect(buttons[0]).toHaveAttribute('aria-pressed', 'true')
+    expect(classTokens(buttons[0])).toContain('ring-2')
+    expect(
+      buttons
+        .slice(1)
+        .every(button => button.getAttribute('aria-pressed') === 'false')
+    ).toBe(true)
+    expect(
+      buttons.slice(1).every(button => !classTokens(button).includes('ring-2'))
+    ).toBe(true)
     mutateState(stubGame, { territoryColor: 'green' })
     await waitFor(() => {
       expect(buttons[0]).toHaveAttribute('aria-label', 'Teal')
@@ -317,6 +354,10 @@ describe('ChromaticTideScreen', () => {
         'aria-label',
         'Green — current territory'
       )
+      expect(buttons[0]).toHaveAttribute('aria-pressed', 'false')
+      expect(classTokens(buttons[0])).not.toContain('ring-2')
+      expect(buttons[4]).toHaveAttribute('aria-pressed', 'true')
+      expect(classTokens(buttons[4])).toContain('ring-2')
     })
 
     // hintLast: the desktop hint row renders AFTER the dock row.
