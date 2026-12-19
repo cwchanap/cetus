@@ -1487,7 +1487,7 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         ).toHaveCount(0)
     })
 
-    test('legacy route (sudoku) keeps the div overlay reward presentation', async ({
+    test('sudoku (shell route) presents rewards in the modal reward dialog', async ({
         page,
     }) => {
         // Island hydration gate under parallel workers.
@@ -1496,13 +1496,14 @@ test.describe('Standard game shell — Snake (desktop 1280×800)', () => {
         await shell.waitForNotificationBridge()
         await bridgeWindow(page).showAchievement(REWARD_ACHIEVEMENT)
 
-        // Legacy presentation: the fixed overlay flips to display:flex and
-        // no reward dialog exists.
-        const overlay = page.locator('#achievement-award-overlay')
-        await expect(overlay).toHaveCSS('display', 'flex')
-        await expect(
-            page.locator('dialog[data-cetus-reward-dialog]')
-        ).toHaveCount(0)
+        // Shell-route presentation (F7): the modal reward dialog opens and
+        // the legacy DIV overlay stays unmounted — the dialog itself
+        // carries the active overlay id.
+        const reward = shell.rewardDialog()
+        await expect(reward).toBeVisible()
+        await expect(page.locator('div#achievement-award-overlay')).toHaveCount(
+            0
+        )
     })
 })
 
@@ -2515,6 +2516,153 @@ async function expectBoardLayout(shell: GameShellPage, expectedCells: number) {
     expect(metrics.right).toBeLessThanOrEqual(metrics.viewport.width)
     expect(metrics.bottom).toBeLessThanOrEqual(metrics.viewport.height)
 }
+
+test.describe('Standard game shell — Sudoku (phone 390×844 touch)', () => {
+    test.use({
+        viewport: { width: 390, height: 844 },
+        hasTouch: true,
+        isMobile: true,
+    })
+
+    let shell: GameShellPage
+
+    test.beforeEach(({ page }) => {
+        shell = new GameShellPage(page, {
+            path: '/sudoku',
+            boardId: 'sudoku-container',
+            debugHandle: 'sudokuGame',
+        })
+    })
+
+    /** Read-only sudoku state via the debug handle (never drives input). */
+    async function sudokuState(page: Page) {
+        return page.evaluate(() => {
+            const state = (
+                window as unknown as {
+                    sudokuGame?: {
+                        getState?: () => {
+                            isPaused?: boolean
+                            grid?: {
+                                cells?: {
+                                    value: number | null
+                                    isGiven?: boolean
+                                }[][]
+                                selectedCell?: {
+                                    row: number
+                                    col: number
+                                } | null
+                            }
+                        }
+                    }
+                }
+            ).sudokuGame?.getState?.()
+            if (!state?.grid?.cells) {
+                return null
+            }
+            return {
+                isPaused: state.isPaused === true,
+                selectedCell: state.grid.selectedCell ?? null,
+                cells: state.grid.cells,
+            }
+        })
+    }
+
+    /** Coordinates of the first playable (non-given) cell, via state. */
+    async function firstPlayableCell(page: Page) {
+        const state = await sudokuState(page)
+        if (!state) {
+            throw new Error('sudoku state unavailable')
+        }
+        for (let row = 0; row < 9; row += 1) {
+            for (let col = 0; col < 9; col += 1) {
+                if (!state.cells[row][col].isGiven) {
+                    return { row, col }
+                }
+            }
+        }
+        throw new Error('no playable cell found')
+    }
+
+    function cellLocator(page: Page, cell: { row: number; col: number }) {
+        return page.locator(
+            `.sudoku-cell[data-row="${cell.row}"][data-col="${cell.col}"]`
+        )
+    }
+
+    test('the square board fits 390px and the touch pad places and clears', async ({
+        page,
+    }) => {
+        // Island hydration + geometry under parallel workers.
+        test.setTimeout(60_000)
+        await shell.goto()
+        await expect(shell.title).toHaveText('Sudoku')
+        // The old fixed 450px container overflowed this viewport; the
+        // square host must keep the document overflow-free.
+        await shell.expectNoHorizontalOverflow()
+
+        await shell.start()
+        await shell.expectNoSheet()
+        // Touch-only dock visible, desktop hint hidden, square board.
+        await shell.expectGeometry({ barHeight: BAR_HEIGHT })
+        await expect(shell.hint).toBeHidden()
+
+        // Select a real playable cell, place a 5 through the pad, clear it
+        // again — real touch input only.
+        const cell = cellLocator(page, await firstPlayableCell(page))
+        await cell.tap()
+        await shell.dock.getByRole('button', { name: 'Enter 5' }).tap()
+        await expect(cell).toHaveText('5')
+
+        // The placement released the selection; reselect, then clear.
+        await cell.tap()
+        await shell.dock.getByRole('button', { name: 'Clear cell' }).tap()
+        await expect(cell).toHaveText('')
+    })
+
+    test('an open Help sheet blocks P and digit keys behind it', async ({
+        page,
+    }) => {
+        test.setTimeout(60_000)
+        await shell.goto()
+        await shell.start()
+        await shell.expectNoSheet()
+
+        // Arm both leak paths first: a selected cell (a stray '5' would
+        // place into it) and a live run (Help auto-pauses it; a stray 'p'
+        // would resume beneath the sheet).
+        const cell = cellLocator(page, await firstPlayableCell(page))
+        await cell.tap()
+        const target = await sudokuState(page)
+        const selected = target?.selectedCell
+        expect(selected).toBeDefined()
+        if (!selected) {
+            throw new Error('no selected cell')
+        }
+
+        await shell.openHelpFromTools()
+        await shell.expectSheet('How to play')
+
+        await page.keyboard.press('5')
+        await page.keyboard.press('p')
+
+        const blocked = await sudokuState(page)
+        expect(blocked?.isPaused).toBe(true)
+        expect(blocked?.selectedCell).toEqual(selected)
+        expect(blocked?.cells[selected.row][selected.col].value).toBeNull()
+
+        // Back on the board (Help resumes the paused run on close) the
+        // same keys reach the game again.
+        await page.getByRole('button', { name: 'Got it' }).click()
+        await shell.expectNoSheet()
+        await shell.expectBoardFocused()
+        await page.keyboard.press('5')
+        await expect(cell).toHaveText('5')
+        await page.keyboard.press('p')
+        await expect
+            .poll(async () => (await sudokuState(page))?.isPaused)
+            .toBe(true)
+    })
+})
 
 test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
     test.use({ viewport: { width: 1280, height: 800 } })

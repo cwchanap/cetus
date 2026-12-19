@@ -825,30 +825,48 @@ test.describe('Reflex Coin Collection', () => {
 })
 
 test.describe('Sudoku', () => {
-    test('starts at chosen difficulty and ends with an overlay', async ({
+    test('starts at chosen difficulty and ends with a Results sheet', async ({
         page,
     }) => {
         await page.goto('/sudoku')
 
-        // Pick a difficulty first; its listener also attaches asynchronously,
-        // so retry until the displayed difficulty reflects the selection.
+        // Standard shell (HPA-1292): the Start sheet gates the run and
+        // carries the Difficulty segments (idle-only newGame); the Pause
+        // sheet holds End Game. The radio rides visually hidden inside its
+        // segment label, so the click goes through the label.
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
+        )
+        await expect(startSheet).toBeVisible()
+        const easy = page.getByRole('radio', { name: 'Easy · 40', exact: true })
+        await expect(easy).toBeEnabled({ timeout: 15000 })
+        await startSheet.getByText('Easy · 40', { exact: true }).click()
+        await expect(easy).toBeChecked()
+
         await expect(async () => {
-            await page.locator('#easy-btn').click()
-            await expect(page.locator('#difficulty')).toHaveText(/Easy/i, {
-                timeout: 500,
-            })
+            const start = startSheet.getByRole('button', { name: 'Start' })
+            await expect(start).toBeEnabled({ timeout: 500 })
+            await start.click()
+            await expect(startSheet).not.toBeVisible({ timeout: 500 })
         }).toPass({ timeout: 10000 })
 
-        await startGameWhenReady(page)
-        await expect(page.locator('#end-btn')).toBeVisible()
         await expect(
             page.locator('#sudoku-container .sudoku-cell')
         ).toHaveCount(81)
 
-        await page.locator('#end-btn').click()
-        await expect(page.locator('#game-over-overlay')).not.toHaveClass(
-            /hidden/
+        await page.getByRole('button', { name: 'Pause', exact: true }).click()
+        const pauseSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="pause"]'
         )
+        await expect(pauseSheet).toBeVisible()
+        await pauseSheet.getByRole('button', { name: 'End Game' }).click()
+        const results = page.locator(
+            'dialog[data-game-sheet][data-sheet="results"]'
+        )
+        await expect(results).toBeVisible()
+        await expect(
+            results.getByRole('heading', { name: 'Game Over' })
+        ).toBeVisible()
     })
 })
 
