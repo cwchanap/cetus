@@ -2,7 +2,9 @@
  * Standard title-row tools shared by the shell screens (HPA-1292),
  * extracted from SnakeScreen: Help and Records in every phase, Pause for
  * a pausable live run only. The modal sheet makes the row inert while a
- * sheet is open, so no further phase guard is needed.
+ * sheet is open, so no further phase guard is needed. Each icon button is
+ * marked data-game-key-passthrough (like DirectionPad) so a clicked or
+ * Tab-focused tool never swallows game keys after a sheet closes.
  */
 export interface ShellToolsProps {
   onHelp: () => void
@@ -28,7 +30,12 @@ export function ShellTools({
 }: ShellToolsProps) {
   return (
     <>
-      <button type="button" aria-label="How to play" onClick={onHelp}>
+      <button
+        type="button"
+        aria-label="How to play"
+        data-game-key-passthrough=""
+        onClick={onHelp}
+      >
         <svg
           viewBox="0 0 24 24"
           fill="none"
@@ -40,7 +47,12 @@ export function ShellTools({
           <circle cx="12" cy="17" r=".5" fill="currentColor" />
         </svg>
       </button>
-      <button type="button" aria-label="Records" onClick={onRecords}>
+      <button
+        type="button"
+        aria-label="Records"
+        data-game-key-passthrough=""
+        onClick={onRecords}
+      >
         <svg
           viewBox="0 0 24 24"
           fill="none"
@@ -53,7 +65,12 @@ export function ShellTools({
         </svg>
       </button>
       {running && pausable && onPause ? (
-        <button type="button" aria-label="Pause" onClick={onPause}>
+        <button
+          type="button"
+          aria-label="Pause"
+          data-game-key-passthrough=""
+          onClick={onPause}
+        >
           <svg
             viewBox="0 0 24 24"
             fill="none"

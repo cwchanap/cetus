@@ -1911,14 +1911,9 @@ test.describe('Satellite Sync', () => {
 
         await help.getByRole('button', { name: 'Got it' }).click()
         await expect(help).not.toBeVisible()
-        // Chrome restores focus to the dialog trigger asynchronously after
-        // the close (overriding the shell's board-host return), so a
-        // keyboard player returns to the board explicitly before playing.
-        await page.evaluate(() =>
-            (
-                document.querySelector('.std-board-host') as HTMLElement | null
-            )?.focus()
-        )
+        // No focus is restored here on purpose: the title-row tools carry
+        // data-game-key-passthrough, so wherever the shell leaves focus
+        // (even on the Help trigger) game keys reach the board.
         // Without the sheet the same keys lock the target.
         await page.keyboard.press('q')
         await page.keyboard.press('Enter')
