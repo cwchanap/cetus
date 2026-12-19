@@ -1,11 +1,41 @@
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
+
 /**
  * Standard title-row tools shared by the shell screens (HPA-1292),
  * extracted from SnakeScreen: Help and Records in every phase, Pause for
  * a pausable live run only. The modal sheet makes the row inert while a
  * sheet is open, so no further phase guard is needed. Each icon button is
  * marked data-game-key-passthrough (like DirectionPad) so a clicked or
- * Tab-focused tool never swallows game keys after a sheet closes.
+ * Tab-focused tool never swallows game keys after a sheet closes, and
+ * owns its Enter/Space activation (Ruling R25, mirroring
+ * DirectionPad.handleKeyDown/handleKeyUp) so a game handler can never
+ * steal the keyboard activation from a focused tool.
  */
+
+const handleToolKeyDown =
+  (action: () => void) => (event: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (event.key !== 'Enter' && event.key !== ' ') {
+      return
+    }
+    // preventDefault BEFORE discarding repeats: it both cancels the
+    // browser's built-in click (no double-fire) and marks the event
+    // handled, so isGameKeyBlocked keeps document-level game handlers
+    // (e.g. Gravity Flip's Space) from reinterpreting this key.
+    event.preventDefault()
+    if (event.repeat) {
+      return
+    }
+    action()
+  }
+
+const handleToolKeyUp = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
+  if (event.key !== 'Enter' && event.key !== ' ') {
+    return
+  }
+  // Stop Firefox synthesizing a Space click on keyup (it fires even when
+  // keydown was prevented) — that click would double-fire the action.
+  event.preventDefault()
+}
 export interface ShellToolsProps {
   onHelp: () => void
   onRecords: () => void
@@ -34,6 +64,8 @@ export function ShellTools({
         type="button"
         aria-label="How to play"
         data-game-key-passthrough=""
+        onKeyDown={handleToolKeyDown(onHelp)}
+        onKeyUp={handleToolKeyUp}
         onClick={onHelp}
       >
         <svg
@@ -51,6 +83,8 @@ export function ShellTools({
         type="button"
         aria-label="Records"
         data-game-key-passthrough=""
+        onKeyDown={handleToolKeyDown(onRecords)}
+        onKeyUp={handleToolKeyUp}
         onClick={onRecords}
       >
         <svg
@@ -69,6 +103,8 @@ export function ShellTools({
           type="button"
           aria-label="Pause"
           data-game-key-passthrough=""
+          onKeyDown={handleToolKeyDown(onPause)}
+          onKeyUp={handleToolKeyUp}
           onClick={onPause}
         >
           <svg
