@@ -155,6 +155,7 @@ type WindowWithPotionSorterGame = Window & {
   potionSorterGame?: {
     cleanup: () => void
     getResult?: () => unknown
+    getGame?: () => StubGame
   }
 }
 
@@ -350,6 +351,128 @@ describe('PotionSorterScreen', () => {
     expect(boardHost()).toHaveFocus()
   })
 
+  it('shows exactly Easy / Medium / Hard options — the per-preset clock lives in Help (R17)', async () => {
+    await renderReady()
+
+    // Exact accessible names: no `· 180s`-style suffixes.
+    expect(screen.getByRole('radio', { name: 'Easy' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Medium' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Hard' })).toBeInTheDocument()
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'How to play' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    // The durations sentence moved here from the option labels.
+    expect(
+      within(sheetDialog()).getByText(
+        /The clock is 180 seconds on Easy, 300 on Medium, and 480 on Hard\./
+      )
+    ).toBeInTheDocument()
+  })
+
+  it('Start-contract leg 1: Start with the default selection runs the default preset (medium, 300s denominator)', async () => {
+    const { container } = await renderReady()
+    expect(screen.getByRole('radio', { name: 'Medium' })).toBeChecked()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+      expect(stubGame.getState().isActive).toBe(true)
+    })
+    // The run divides by the default 300s preset: 90s remaining → 30%.
+    mutateState(stubGame, { timeRemaining: 90 })
+    await waitFor(() => {
+      expect(container.querySelector('.std-tbar')).toHaveAttribute(
+        'aria-valuenow',
+        '30'
+      )
+    })
+    // Debug handle: the running game kept the default preset.
+    expect(
+      (window as WindowWithPotionSorterGame).potionSorterGame?.getGame?.()
+        .currentDifficulty
+    ).toBe('medium')
+  })
+
+  it('Start-contract leg 2: selecting Hard then Start runs the selected hard preset (480s denominator)', async () => {
+    const { container } = await renderReady()
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Hard' }))
+    await waitFor(() => {
+      expect(screen.getByRole('radio', { name: 'Hard' })).toBeChecked()
+    })
+
+    // Start starts the ALREADY-SELECTED preset (R16: no second newGame).
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+      expect(stubGame.getState().isActive).toBe(true)
+    })
+    // The run divides by the selected 480s preset: 90s remaining → 18.75 → 19%.
+    mutateState(stubGame, { timeRemaining: 90 })
+    await waitFor(() => {
+      expect(container.querySelector('.std-tbar')).toHaveAttribute(
+        'aria-valuenow',
+        '19'
+      )
+    })
+    expect(
+      (window as WindowWithPotionSorterGame).potionSorterGame?.getGame?.()
+        .currentDifficulty
+    ).toBe('hard')
+  })
+
+  it('Start-contract leg 3: Play again keeps the selected preset for the replay', async () => {
+    const { container } = await renderReady()
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Hard' }))
+    await waitFor(() => {
+      expect(screen.getByRole('radio', { name: 'Hard' })).toBeChecked()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(stubGame.getState().isActive).toBe(true)
+    })
+    stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+      expect(sheetDialog().open).toBe(true)
+    })
+    // The selection survives: radio still Hard, idle bar divides by 480.
+    expect(screen.getByRole('radio', { name: 'Hard' })).toBeChecked()
+    mutateState(stubGame, { timeRemaining: 90 })
+    await waitFor(() => {
+      expect(container.querySelector('.std-tbar')).toHaveAttribute(
+        'aria-valuenow',
+        '19'
+      )
+    })
+    expect(
+      (window as WindowWithPotionSorterGame).potionSorterGame?.getGame?.()
+        .currentDifficulty
+    ).toBe('hard')
+    // And the replay starts the retained preset.
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(stubGame.getState().isActive).toBe(true)
+    })
+    mutateState(stubGame, { timeRemaining: 90 })
+    await waitFor(() => {
+      expect(container.querySelector('.std-tbar')).toHaveAttribute(
+        'aria-valuenow',
+        '19'
+      )
+    })
+  })
+
   it('renders the always-visible Undo dock with hintLast order and the dead-end signal', async () => {
     const { container } = await renderStarted()
 
@@ -422,26 +545,28 @@ describe('PotionSorterScreen', () => {
     expect(dockButtons(container)[0]).toBeDisabled()
   })
 
-  it('Space activates a focused dock Undo exactly once — keyup cannot re-fire', async () => {
+  it('Space and Enter each activate a focused dock Undo exactly once — repeat and keyup cannot re-fire', async () => {
     const undo = vi.spyOn(stubGame, 'undo')
     const { container } = await renderStarted()
     const button = dockButtons(container)[0]
 
     button.focus()
-    // Firefox can synthesize a Space click on keyup even when the keydown
-    // default was prevented — the button's keyup guard must keep the
-    // activation at exactly one.
-    fireEvent.keyDown(button, { key: ' ' })
-    expect(undo).toHaveBeenCalledTimes(1)
-    fireEvent.keyUp(button, { key: ' ' })
-    expect(undo).toHaveBeenCalledTimes(1)
-
-    // jsdom does not synthesize Firefox's keyup click, so the guard's
-    // preventDefault itself is pinned: a cancelable keyup for Space and
-    // Enter must arrive default-prevented on the dock button.
     for (const key of [' ', 'Enter']) {
+      // Firefox can synthesize a click on keyup even when the keydown
+      // default was prevented — the button activates exactly once on
+      // keydown, never on repeat or keyup, and cancelable keyups must
+      // arrive default-prevented.
+      fireEvent.keyDown(button, { key })
+      expect(undo).toHaveBeenCalledTimes(1)
+
+      fireEvent.keyDown(button, { key, repeat: true })
+      expect(undo).toHaveBeenCalledTimes(1)
+
       const up = fireEvent.keyUp(button, { key, cancelable: true })
       expect(up).toBe(false)
+      expect(undo).toHaveBeenCalledTimes(1)
+
+      undo.mockClear()
     }
   })
 
