@@ -239,6 +239,9 @@ describe('initGravityFlipGameFramework', () => {
 
     it('blocks flips while a dialog is open but flips again once it closes (isGameKeyBlocked)', async () => {
         handle = await initGravityFlipGameFramework(getContainer())
+        if (!handle) {
+            throw new Error('init handle missing')
+        }
         handle!.game.start()
 
         // Baseline: Space flips outside any dialog.
@@ -249,7 +252,7 @@ describe('initGravityFlipGameFramework', () => {
                 cancelable: true,
             })
         )
-        expect(handle!.game.getState().flips).toBe(1)
+        expect(handle.game.getState().flips).toBe(1)
 
         // An open sheet dialog (Help/Records/Results/reward) owns the
         // keyboard: neither Space nor the arrows may flip beneath it.
@@ -276,16 +279,19 @@ describe('initGravityFlipGameFramework', () => {
                 cancelable: true,
             })
         )
-        expect(handle!.game.getState().flips).toBe(2)
+        expect(handle.game.getState().flips).toBe(2)
     })
 
     it('canvas pointerdown uses flipGravity', async () => {
         handle = await initGravityFlipGameFramework(getContainer())
+        if (!handle) {
+            throw new Error('init handle missing')
+        }
         handle!.game.start()
 
         fireEvent.pointerDown(canvas())
 
-        expect(handle!.game.getState().flips).toBe(1)
+        expect(handle.game.getState().flips).toBe(1)
     })
 
     it('overrides Pixi inline canvas dimensions to preserve aspect ratio', async () => {

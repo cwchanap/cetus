@@ -363,26 +363,28 @@ describe('GravityFlipScreen', () => {
     expect(dockButton(container)).toBeDisabled()
   })
 
-  it('Space activates a focused dock Flip exactly once — keyup cannot re-fire', async () => {
+  it('Space and Enter each activate a focused dock Flip exactly once — repeat and keyup cannot re-fire', async () => {
     const flipGravity = vi.spyOn(stubGame, 'flipGravity')
     const { container } = await renderStarted()
     const button = dockButton(container)
 
     button.focus()
-    // Firefox can synthesize a Space click on keyup even when the keydown
-    // default was prevented — the button's keyup guard must keep the
-    // activation at exactly one.
-    fireEvent.keyDown(button, { key: ' ' })
-    expect(flipGravity).toHaveBeenCalledTimes(1)
-    fireEvent.keyUp(button, { key: ' ' })
-    expect(flipGravity).toHaveBeenCalledTimes(1)
-
-    // jsdom does not synthesize Firefox's keyup click, so the guard's
-    // preventDefault itself is pinned: a cancelable keyup for Space and
-    // Enter must arrive default-prevented on the dock button.
     for (const key of [' ', 'Enter']) {
-      const prevented = fireEvent.keyUp(button, { key, cancelable: true })
-      expect(prevented).toBe(false)
+      // Firefox can synthesize a click on keyup even when the keydown
+      // default was prevented — the button activates exactly once on
+      // keydown, never on repeat or keyup, and cancelable keyups must
+      // arrive default-prevented.
+      fireEvent.keyDown(button, { key })
+      expect(flipGravity).toHaveBeenCalledTimes(1)
+
+      fireEvent.keyDown(button, { key, repeat: true })
+      expect(flipGravity).toHaveBeenCalledTimes(1)
+
+      const up = fireEvent.keyUp(button, { key, cancelable: true })
+      expect(up).toBe(false)
+      expect(flipGravity).toHaveBeenCalledTimes(1)
+
+      flipGravity.mockClear()
     }
   })
 
