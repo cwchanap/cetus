@@ -8,7 +8,9 @@ import {
     type RendererState,
 } from './renderer'
 import { saveGameScore } from '@/lib/services/scoreService'
+import { isGameKeyBlocked } from '@/lib/keyboard'
 import { GameID } from '@cetus/shared/games'
+import type { ScoreSubmissionResult } from '@cetus/shared/scores'
 import { createRunGuard } from '@cetus/games'
 import {
     createIceSlideDailyRunDefinition,
@@ -31,7 +33,6 @@ import { isIceSlideObjectiveMode } from '@cetus/games/ice-slide/scoring'
 import { ICE_SLIDE_OBJECTIVE_LABELS } from '@cetus/games/ice-slide/objectives'
 import type {
     IceSlideCallbacks,
-    IceSlideGameData,
     IceSlidePlayableMode,
     IceSlideRunDefinition,
     IceSlideStageClearResult,
@@ -43,30 +44,56 @@ const runGuard = createRunGuard()
 export const CELL_SIZE = 48
 
 /**
- * Shared-HUD values the island renders from React state (HPA-393 Stage
- * 3.3): the spans whose only legacy writers were this initializer's
- * syncHud/onTimeUpdate DOM writes. Bespoke mode panels stay imperative.
+ * Shared-HUD values the island renders from React state: the shell HUD's
+ * four stats (HPA-1292 — Score/Level/Moves/Crystals; the elapsed clock and
+ * sector name left the HUD with the legacy sidebar). Bespoke mode panels
+ * stay imperative.
  */
 export interface IceSlideHudSnapshot {
     score: number
     level: number
     moves: number
     crystals: number
-    timeText: string
-    levelName: string
+}
+
+/** The Results-sheet stats a finished run reports (HPA-1292). */
+export interface IceSlideResultStats {
+    levelsCleared: number
+    stagesTotal: number
+    movesVsPar: { moves: number; par: number }
+    crystals: number
+}
+
+/**
+ * How a run finished, for the page's React-owned Results sheet (the
+ * Circuit Hacker outcome shape). Emitted once at the end — `saveStatus`
+ * pending when the run's score was submitted, ABSENT on non-posting
+ * completions (Daily early stop, zero-point finish) so the sheet renders
+ * no save-status line — and re-emitted once per save settlement with the
+ * SAME runToken, so the page can gate superseded runs by token (a late
+ * settlement after replay refreshes Records without replacing the new
+ * run). The outcome carries no side effects — persistence and reward
+ * toasts stay owned by the saveGameScore path.
+ */
+export interface IceSlideRunOutcome {
+    title: string
+    completed: boolean
+    score: number
+    runToken: number
+    saveStatus?: 'pending' | 'saved' | 'unconfirmed'
+    saveCode?: ScoreSubmissionResult['code']
+    resultStats: IceSlideResultStats
 }
 
 export interface IceSlideUICallbacks extends IceSlideCallbacks {
     onError?: (title: string, message: string) => void
-    onScoreSaved?: (gameData: IceSlideGameData) => void
     /** Replaces the deleted syncHud shared-span setText writers. */
     onHudSync?: (hud: IceSlideHudSnapshot) => void
     /**
-     * Replaces the deleted showOverlay/resetButtons DOM writers: the run
-     * result overlay (title + final score) is React-owned now. `completed`
-     * distinguishes a full win from a manual/local end.
+     * The run finished (first emission, then once per save settlement).
+     * Display-only; persistence stays inside saveGameScore.
      */
-    onRunEnded?: (title: string, finalScore: number, completed: boolean) => void
+    onRunEnded?: (outcome: IceSlideRunOutcome) => void
 }
 
 export interface IceSlideHandle {
@@ -122,10 +149,6 @@ function formatBonusRows(
                   )
               )
               .join(' · ')
-}
-
-function formatError(error: unknown): string {
-    return error instanceof Error ? error.message : String(error)
 }
 
 export async function initializeIceSlide(
@@ -309,8 +332,6 @@ export async function initializeIceSlide(
             level: state.levelIndex + 1,
             moves: state.moves,
             crystals: state.crystalsCollected,
-            timeText: formatTime(state.elapsedSeconds),
-            levelName: state.levelName,
         })
 
         const isDaily = state.mode === 'daily'
@@ -417,45 +438,105 @@ export async function initializeIceSlide(
         setVisible('expedition-summary', true)
     }
 
-    const saveSubmission = (submission: IceSlideScoreSubmission): void => {
+    /**
+     * One shared finish path: emit the run outcome (pending when the
+     * score will be submitted, absent otherwise) and fire the save. The
+     * settlement re-emits the SAME outcome with the SAME runToken plus
+     * the final save status — the page gates it (status replacement for
+     * the displayed run, records-only refresh for a superseded one).
+     */
+    const finishRun = (
+        title: string,
+        completed: boolean,
+        submission: IceSlideScoreSubmission | null
+    ): void => {
+        if (!game) {
+            return
+        }
+        const data = game.getGameData()
+        const totalPar =
+            activeRun?.stages.reduce((sum, stage) => sum + stage.parMoves, 0) ??
+            0
+        const outcome: IceSlideRunOutcome = {
+            title,
+            completed,
+            score: game.getState().score,
+            runToken: runGuard.current(),
+            resultStats: {
+                levelsCleared: data.levelsCleared,
+                stagesTotal: data.stagesTotal,
+                movesVsPar: { moves: data.totalMoves, par: totalPar },
+                crystals: data.crystalsCollected,
+            },
+            ...(submission ? { saveStatus: 'pending' as const } : {}),
+        }
+        callbacks.onRunEnded?.(outcome)
+        if (submission) {
+            saveSubmission(submission, outcome)
+        }
+    }
+
+    const saveSubmission = (
+        submission: IceSlideScoreSubmission,
+        base: IceSlideRunOutcome
+    ): void => {
         const runId = runGuard.current()
         const isStale = () => runGuard.isStale(runId)
         const gameData = submission.gameData
-        saveGameScore(
-            GameID.ICE_SLIDE,
-            submission.score,
-            result => {
-                if (isStale()) {
-                    return
+        const settled = (
+            saveStatus: 'saved' | 'unconfirmed',
+            saveCode?: ScoreSubmissionResult['code']
+        ): void => {
+            callbacks.onRunEnded?.({
+                ...base,
+                saveStatus,
+                ...(saveCode ? { saveCode } : {}),
+            })
+        }
+        try {
+            void saveGameScore(
+                GameID.ICE_SLIDE,
+                submission.score,
+                result => {
+                    if (result.newAchievements?.length) {
+                        window.dispatchEvent(
+                            new CustomEvent('achievementsEarned', {
+                                detail: {
+                                    achievementIds: result.newAchievements,
+                                },
+                            })
+                        )
+                    }
+                    settled('saved')
+                },
+                (_error, result) => {
+                    // Save failures stay inline in Results (HPA-1292):
+                    // the public failure code — UNAUTHENTICATED included,
+                    // the shell renders its sign-in prompt — rides along;
+                    // there is no second banner path.
+                    settled('unconfirmed', result?.code)
+                },
+                gameData,
+                {
+                    isStale,
+                    ...(submission.context
+                        ? { context: submission.context }
+                        : {}),
+                    // Superseded settlement: the stale guard keeps the
+                    // rewards above suppressed, but the outcome still
+                    // reaches the page (old runToken) so its records
+                    // lifecycle can retire/refresh — the page gates it
+                    // away from Results.
+                    onStaleSettled: ({ success, result }) => {
+                        settled(success ? 'saved' : 'unconfirmed', result?.code)
+                    },
                 }
-                if (result.newAchievements?.length) {
-                    window.dispatchEvent(
-                        new CustomEvent('achievementsEarned', {
-                            detail: {
-                                achievementIds: result.newAchievements,
-                            },
-                        })
-                    )
-                }
-                callbacks.onScoreSaved?.(gameData)
-            },
-            (error, result) => {
-                if (isStale()) {
-                    return
-                }
-                if (
-                    isIceSlideObjectiveMode(gameData.mode) &&
-                    result?.code === 'UNAUTHENTICATED'
-                ) {
-                    return
-                }
-                callbacks.onError?.('Score not saved', formatError(error))
-            },
-            gameData,
-            submission.context
-                ? { isStale, context: submission.context }
-                : { isStale }
-        )
+            )
+        } catch {
+            // saveGameScore threw: unconfirmed without a code (a throw
+            // carries no transport result).
+            settled('unconfirmed')
+        }
     }
 
     /** The ONE shared score decision (see `iceSlideScoreSubmission`). */
@@ -510,6 +591,11 @@ export async function initializeIceSlide(
         renderer.app.canvas.addEventListener('pointerup', pointerHandlers.up)
 
         keyboardHandler.keydown = (event: KeyboardEvent) => {
+            // Modal keyboard guard: an open sheet/reward dialog owns the
+            // keyboard — arrows must not steer the board beneath it.
+            if (isGameKeyBlocked(event)) {
+                return
+            }
             if (!game || !canAcceptMove()) {
                 return
             }
@@ -601,11 +687,11 @@ export async function initializeIceSlide(
                 callbacks.onWin(finalScore)
                 hideStageClear()
                 hideRouteChoice()
-                callbacks.onRunEnded?.('MISSION COMPLETE!', finalScore, true)
-                const submission = policyFor(finalScore, 'win', false)
-                if (submission) {
-                    saveSubmission(submission)
-                }
+                finishRun(
+                    'MISSION COMPLETE!',
+                    true,
+                    policyFor(finalScore, 'win', false)
+                )
                 syncHud()
                 populateExpeditionSummary()
             },
@@ -704,10 +790,7 @@ export async function initializeIceSlide(
                 }
                 hideStageClear()
                 game.stop()
-                callbacks.onRunEnded?.('RUN ENDED', score, false)
-                if (submission) {
-                    saveSubmission(submission)
-                }
+                finishRun('RUN ENDED', false, submission)
                 syncHud()
                 populateExpeditionSummary()
                 return
@@ -719,15 +802,17 @@ export async function initializeIceSlide(
                 }
                 hideStageClear()
                 game.stop()
-                callbacks.onRunEnded?.('RUN ENDED', score, false)
+                // A Daily early stop never submits (see
+                // iceSlideScoreSubmission): the outcome carries no save
+                // status and the sheet renders no save-status line.
+                finishRun('RUN ENDED', false, null)
                 syncHud()
                 return
             }
 
             game.stop()
             if (submission) {
-                callbacks.onRunEnded?.('RUN ENDED', score, false)
-                saveSubmission(submission)
+                finishRun('RUN ENDED', false, submission)
             }
         },
 
