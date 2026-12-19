@@ -1439,11 +1439,64 @@ describe('initializeIceSlide', () => {
                 saveStatus: 'pending',
             })
         )
+        // REAL Campaign outcome: the par must come from the actual run
+        // definition (all stage pars summed), never the pre-monorepo "1
+        // vs 0" null-run default.
+        const outcomeArg = callbacks.onRunEnded.mock.calls[0][0]
+        const expectedCampaignPar = ICE_SLIDE_LEVELS.reduce(
+            (sum: number, level: { parMoves: number }) => sum + level.parMoves,
+            0
+        )
+        expect(expectedCampaignPar).toBeGreaterThan(0)
+        expect(outcomeArg.resultStats.movesVsPar.par).toBe(expectedCampaignPar)
+        expect(outcomeArg.resultStats.movesVsPar.moves).toBe(
+            handle.getGame()?.getState().moves
+        )
         expect(saveGameScore).toHaveBeenCalledTimes(1)
         handle.stop()
         expect(saveGameScore).toHaveBeenCalledTimes(1)
         // The won run's stop path must not re-report a second result.
         expect(callbacks.onRunEnded).toHaveBeenCalledTimes(1)
+        handle.cleanup()
+    })
+
+    it('refreshRunSummaries re-renders the finished run summaries for the Results sheet', async () => {
+        const container = mountDom()
+        const callbacks = baseCallbacks()
+        const handle = await initializeIceSlide(container, callbacks)
+        await handle.start('expedition')
+        handle.stop()
+        // The finish-time writes populated the summary (this fixture keeps
+        // the nodes mounted); simulate the shell's real sequence — the
+        // Results sheet mounts AFTER the finish — by hiding and blanking
+        // the panel, then re-issuing via refreshRunSummaries.
+        const summary = document.getElementById('expedition-summary')
+        expect(summary?.classList.contains('hidden')).toBe(false)
+        summary?.classList.add('hidden')
+        const seedLabel = document.getElementById('expedition-summary-seed')
+        if (seedLabel) {
+            seedLabel.textContent = '—'
+        }
+        handle.refreshRunSummaries()
+        expect(summary?.classList.contains('hidden')).toBe(false)
+        expect(
+            document.getElementById('expedition-summary-seed')?.textContent
+        ).not.toBe('—')
+
+        // A NEW run clears the finished-run state: refresh must not
+        // resurrect the previous run's summary or stars.
+        await handle.start()
+        handle.refreshRunSummaries()
+        expect(
+            document
+                .getElementById('expedition-summary')
+                ?.classList.contains('hidden')
+        ).toBe(true)
+        expect(
+            document
+                .getElementById('run-final-stage-result')
+                ?.classList.contains('hidden')
+        ).toBe(true)
         handle.cleanup()
     })
 

@@ -27,6 +27,7 @@ import {
 } from '@cetus/games/ice-slide/scoreSubmission'
 import {
     cloneIceSlideRunDefinition,
+    createCampaignRunDefinition,
     parseIceSlideDailyRunKey,
 } from '@cetus/games/ice-slide/run'
 import { isIceSlideObjectiveMode } from '@cetus/games/ice-slide/scoring'
@@ -105,6 +106,9 @@ export interface IceSlideHandle {
     undo: () => boolean
     cleanup: () => void
     getGame: () => IceSlideGame | null
+    /** Re-issues the finished run's summaries (R21: they are Results-sheet
+     * content and mount after the finish-time writes land). */
+    refreshRunSummaries: () => void
 }
 
 function setText(id: string, value: string): void {
@@ -165,6 +169,9 @@ export async function initializeIceSlide(
     let dailyDateKey: string | null = null
     let retryRun: IceSlideRunDefinition | null = null
     let activeRun: IceSlideRunDefinition | null = null
+    // The winning stage-clear result of the finished run (run-final stars
+    // source); re-populated by refreshRunSummaries for the Results sheet.
+    let finalStageResult: IceSlideStageClearResult | null = null
     runGuard.next()
 
     const pointerHandlers: {
@@ -268,6 +275,7 @@ export async function initializeIceSlide(
         teardownRenderer()
         retryRun = null
         activeRun = null
+        finalStageResult = null
         currentMode = 'campaign'
         dailyDateKey = null
         hideStageClear()
@@ -397,6 +405,7 @@ export async function initializeIceSlide(
     const populateFinalStageResult = (
         result: IceSlideStageClearResult
     ): void => {
+        finalStageResult = result
         setText(
             'run-final-heading',
             game?.getState().mode === 'expedition'
@@ -644,12 +653,18 @@ export async function initializeIceSlide(
         hideRouteChoice()
         hideRunFinalStageResult()
         setVisible('expedition-summary', false)
-        activeRun = run ?? null
-        currentMode = run?.mode ?? 'campaign'
+        // The Results par math needs the ACTUAL run: Campaign materializes
+        // its run definition here (leaving it to the game's internal clone
+        // would leave activeRun null and the Results par at 0).
+        const resolvedRun = run ?? createCampaignRunDefinition()
+        activeRun = resolvedRun
+        currentMode = resolvedRun.mode
         dailyDateKey =
-            run?.mode === 'daily'
-                ? (parseIceSlideDailyRunKey(run.runKey)?.dateKey ?? null)
+            resolvedRun.mode === 'daily'
+                ? (parseIceSlideDailyRunKey(resolvedRun.runKey)?.dateKey ??
+                  null)
                 : null
+        finalStageResult = null
 
         game = new IceSlideGame({
             onGameStart: () => {
@@ -697,7 +712,7 @@ export async function initializeIceSlide(
             },
         })
 
-        game.start(run)
+        game.start(resolvedRun)
         const state = game.getState()
         try {
             await ensureRenderer(state.rows, state.cols)
@@ -852,6 +867,7 @@ export async function initializeIceSlide(
             hideStageClear()
             hideRouteChoice()
             hideRunFinalStageResult()
+            finalStageResult = null
             setVisible('daily-meta', false)
             setVisible('expedition-meta', false)
             setVisible('expedition-summary', false)
@@ -869,6 +885,16 @@ export async function initializeIceSlide(
         },
 
         getGame: () => game,
+
+        refreshRunSummaries: () => {
+            // R21: the Results sheet mounts after the finish-time summary
+            // writes (which land while the nodes do not exist yet), so the
+            // page re-issues them once the sheet content exists.
+            if (finalStageResult) {
+                populateFinalStageResult(finalStageResult)
+            }
+            populateExpeditionSummary()
+        },
     }
 
     ;(window as Window & { iceSlideGame?: IceSlideHandle }).iceSlideGame =

@@ -2156,6 +2156,15 @@ test.describe('Ice Slide', () => {
         await expect(page.locator('#start-btn')).toBeEnabled()
         await expect(endRun).toHaveCount(0)
         await expect(page.locator('#play-again-btn')).toBeVisible()
+        // Change Mode stays idle: selecting Campaign clears the same-run
+        // replay offer (R22) and Start remains a fresh-run start.
+        await startSheet.getByText('Campaign', { exact: true }).click()
+        await expect(
+            page.getByRole('radio', { name: 'Campaign' })
+        ).toBeChecked()
+        await expect(page.locator('#play-again-btn')).toHaveCount(0)
+        await expect(page.locator('#start-btn')).toBeEnabled()
+        await expect(endRun).toHaveCount(0)
     })
 
     test('falls back to Campaign for an unknown mode query', async ({
@@ -2256,14 +2265,17 @@ test.describe('Ice Slide', () => {
         await page.getByRole('button', { name: 'End run' }).click()
         const results = page.locator('dialog[data-sheet="results"]')
         await expect(results).toBeVisible()
-        await expect(page.locator('#expedition-summary')).toBeVisible()
-        await expect(page.locator('#expedition-summary-seed')).toHaveText(
+        // R21: the run summary is Results-sheet content, not in-board
+        // markup hidden behind the mandatory modal.
+        const summary = results.locator('#expedition-summary')
+        await expect(summary).toBeVisible()
+        await expect(results.locator('#expedition-summary-seed')).toHaveText(
             EXPEDITION_SEED_A_HEX
         )
-        await expect(page.locator('#expedition-summary-progress')).toHaveText(
-            '0 / 6 stages'
-        )
-        await expect(page.locator('#expedition-summary-stars')).toHaveText(
+        await expect(
+            results.locator('#expedition-summary-progress')
+        ).toHaveText('0 / 6 stages')
+        await expect(results.locator('#expedition-summary-stars')).toHaveText(
             '0 / 18 stars'
         )
         // Return to Start: the same-run replay is labelled Retry Seed.
@@ -2283,14 +2295,16 @@ test.describe('Ice Slide', () => {
         await page.getByRole('button', { name: 'End run' }).click()
         const results = page.locator('dialog[data-sheet="results"]')
         await expect(results).toBeVisible()
-        await results.getByRole('button', { name: 'Play again' }).click()
-        await expect(page.locator('#play-again-btn')).toHaveText('Retry Seed')
-
-        const seedBefore = await page
+        // R21: the summary lives inside the Results sheet — capture the
+        // run identity while the finished run's Results are up.
+        const seedBefore = await results
             .locator('#expedition-summary-seed')
             .textContent()
         const runKeyBefore = await expeditionRunKey(page)
         expect(await expeditionSeedCalls(page)).toBe(1)
+
+        await results.getByRole('button', { name: 'Play again' }).click()
+        await expect(page.locator('#play-again-btn')).toHaveText('Retry Seed')
 
         await page.locator('#play-again-btn').click()
         await expect(
@@ -2317,12 +2331,12 @@ test.describe('Ice Slide', () => {
         const results = page.locator('dialog[data-sheet="results"]')
         await expect(results).toBeVisible()
 
-        // Back to Start with the Expedition selection retained, then a
-        // FRESH start draws a new seed.
+        // Back to Start with the Expedition selection retained, then the
+        // named fresh-seed action (R22) draws a new seed.
         await results.getByRole('button', { name: 'Play again' }).click()
         const startSheet = page.locator('dialog[data-sheet="start"]')
         await expect(startSheet).toBeVisible()
-        await page.locator('#start-btn').click()
+        await page.locator('#new-expedition-btn').click()
         await expect(
             page.getByRole('button', { name: 'End run' })
         ).toBeVisible()
@@ -2362,6 +2376,17 @@ test.describe('Ice Slide', () => {
             0
         )
         await expect(page.locator('#expedition-meta')).toHaveClass(/hidden/)
+        // R22: the finished Expedition offers the named same-run/fresh
+        // actions alongside the mode selector...
+        await expect(page.locator('#play-again-btn')).toHaveText('Retry Seed')
+        await expect(page.locator('#new-expedition-btn')).toBeVisible()
+        // ...and Change Mode (selecting Daily) clears the replay offer —
+        // Start begins a fresh run in the newly selected mode.
+        await startSheet.getByText('Daily', { exact: true }).click()
+        await expect(page.getByRole('radio', { name: 'Daily' })).toBeChecked()
+        await expect(page.locator('#play-again-btn')).toHaveCount(0)
+        await expect(page.locator('#new-expedition-btn')).toHaveCount(0)
+        await expect(page.locator('#start-btn')).toBeEnabled()
     })
 
     test('submits a positive partial Expedition run without a competition key', async ({
@@ -2751,10 +2776,15 @@ test.describe('Ice Slide', () => {
         // Opening Records mounts the ranking child, which loads the
         // finished run's CAPTURED competition key (same key the score
         // POST carried — Daily identity survives a rollover boundary).
-        await page
-            .locator('dialog[data-sheet="results"]')
-            .getByRole('button', { name: 'Records' })
-            .click()
+        // The save settles while Results is open; the settlement reload
+        // (an already-mounted child refreshes on it) happens before the
+        // sheet mounts, so the scoped fetch below is the single captured-
+        // key load.
+        const results = page.locator('dialog[data-sheet="results"]')
+        await expect(results.locator('.std-save-status')).toHaveText(
+            'Score saved'
+        )
+        await results.getByRole('button', { name: 'Records' }).click()
         // The child's scoped fetch uses the CAPTURED run key — the same
         // one the score POST carried (the sheet's own generic leaderboard
         // fetch may interleave; the scoped key proves the ranking follows
