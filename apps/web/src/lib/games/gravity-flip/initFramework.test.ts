@@ -43,16 +43,14 @@ vi.mock('@cetus/games/core/errors', async importOriginal => {
     return { ...actual, handleGameError: vi.fn() }
 })
 
-// React owns the HUD badges/buttons/overlay (HPA-393); the initializer
-// needs the board host the island ref-passes plus the bespoke flip button
-// (looked up by its frozen id, outside the board host).
+// React owns the HUD badges/buttons/overlay (HPA-1292); the initializer
+// needs the board host the island ref-passes only.
 function setupDOM(): void {
     document.body.innerHTML = `
         <div id="gravity-flip-container">
             <div id="gravity-flip-canvas"></div>
             <p id="gravity-flip-status" aria-live="polite"></p>
         </div>
-        <button id="flip-btn" type="button">FLIP GRAVITY</button>
     `
 }
 
@@ -226,7 +224,8 @@ describe('initGravityFlipGameFramework', () => {
     it('ignores document shortcuts when event.target is a button', async () => {
         handle = await initGravityFlipGameFramework(getContainer())
         handle!.game.start()
-        const button = document.getElementById('flip-btn')!
+        const button = document.createElement('button')
+        document.body.append(button)
 
         button.dispatchEvent(
             new KeyboardEvent('keydown', {
@@ -238,31 +237,55 @@ describe('initGravityFlipGameFramework', () => {
         expect(handle!.game.getState().flips).toBe(0)
     })
 
-    it('focused flip button Space plus native click flips exactly once', async () => {
+    it('blocks flips while a dialog is open but flips again once it closes (isGameKeyBlocked)', async () => {
         handle = await initGravityFlipGameFramework(getContainer())
         handle!.game.start()
-        const flipButton = document.getElementById('flip-btn')!
-        flipButton.focus()
 
-        flipButton.dispatchEvent(
+        // Baseline: Space flips outside any dialog.
+        document.dispatchEvent(
             new KeyboardEvent('keydown', {
                 key: ' ',
                 bubbles: true,
+                cancelable: true,
             })
         )
-        flipButton.click()
-
         expect(handle!.game.getState().flips).toBe(1)
+
+        // An open sheet dialog (Help/Records/Results/reward) owns the
+        // keyboard: neither Space nor the arrows may flip beneath it.
+        const dialog = document.createElement('dialog')
+        dialog.setAttribute('open', '')
+        document.body.appendChild(dialog)
+        for (const key of [' ', 'ArrowUp', 'ArrowDown']) {
+            document.dispatchEvent(
+                new KeyboardEvent('keydown', {
+                    key,
+                    bubbles: true,
+                    cancelable: true,
+                })
+            )
+        }
+        expect(handle!.game.getState().flips).toBe(1)
+
+        // Closing the dialog restores flipping immediately.
+        dialog.remove()
+        document.dispatchEvent(
+            new KeyboardEvent('keydown', {
+                key: ' ',
+                bubbles: true,
+                cancelable: true,
+            })
+        )
+        expect(handle!.game.getState().flips).toBe(2)
     })
 
-    it('canvas pointerdown and #flip-btn click use flipGravity', async () => {
+    it('canvas pointerdown uses flipGravity', async () => {
         handle = await initGravityFlipGameFramework(getContainer())
         handle!.game.start()
 
         fireEvent.pointerDown(canvas())
-        fireEvent.click(document.getElementById('flip-btn')!)
 
-        expect(handle!.game.getState().flips).toBe(2)
+        expect(handle!.game.getState().flips).toBe(1)
     })
 
     it('overrides Pixi inline canvas dimensions to preserve aspect ratio', async () => {
