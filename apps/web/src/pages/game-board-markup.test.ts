@@ -466,11 +466,13 @@ describe('Ice Slide island markup', () => {
         expect(markup).toMatch(
             /id="expedition-route-choice-overlay"[^>]*className="[^"]*hidden/
         )
+        // Route-choice buttons carry the game-key passthrough marker (the
+        // DirectionPad pattern) next to their frozen ids.
         expect(markup).toMatch(
-            /<Button id="expedition-safe-btn" type="button">/
+            /id="expedition-safe-btn"\s*type="button"\s*data-game-key-passthrough/
         )
         expect(markup).toMatch(
-            /<Button id="expedition-risk-btn" type="button">/
+            /id="expedition-risk-btn"\s*type="button"\s*data-game-key-passthrough/
         )
         const expeditionStars = markup.match(
             /<span id="expedition-stars">([\s\S]*?)<\/span>/
