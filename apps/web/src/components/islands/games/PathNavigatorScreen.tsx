@@ -96,7 +96,9 @@ const PATH_NAVIGATOR_HELP_SECTIONS: HelpSection[] = [
     content: (
       <p>
         Each level pays its base points — 100, 200, 300, then 500 — plus a time
-        bonus: (15 − level time) × the level's multiplier.
+        bonus: (15 − level time) × the level's multiplier (×2, ×3, ×4, ×5),
+        floored with a minimum of 0 — a level taking over 15 seconds earns no
+        bonus.
       </p>
     ),
   },
@@ -168,19 +170,28 @@ export default function PathNavigatorScreen({
   }
 
   // Hold-repeat (HPA-1292): one immediate step on press, then a repeat
-  // interval while the pad is held. DirectionPad releases on cancel, blur,
-  // disable and unmount — the effects below clear the timer regardless so
-  // a held pad can never leak an interval.
+  // interval while the pad is held. The direction that started the hold
+  // owns the interval (R14) — a release only stops it when it matches,
+  // so overlapping pad presses cannot cancel each other's repeat.
+  // DirectionPad releases on cancel, blur, disable and unmount; the
+  // effects below clear the timer regardless so a held pad can never
+  // leak an interval.
   const repeatRef = useRef<ReturnType<typeof setInterval> | null>(null)
-  const stopHold = useCallback(() => {
+  const heldRef = useRef<PathNavigatorDirection | null>(null)
+  const stopHold = useCallback((direction?: PathNavigatorDirection) => {
+    if (direction !== undefined && heldRef.current !== direction) {
+      return
+    }
     if (repeatRef.current !== null) {
       clearInterval(repeatRef.current)
       repeatRef.current = null
     }
+    heldRef.current = null
   }, [])
   const startHold = useCallback(
     (direction: PathNavigatorDirection) => {
       stopHold()
+      heldRef.current = direction
       init.current?.movePlayer(direction)
       repeatRef.current = setInterval(
         () => init.current?.movePlayer(direction),

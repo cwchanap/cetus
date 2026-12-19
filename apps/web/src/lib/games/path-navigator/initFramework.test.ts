@@ -245,6 +245,50 @@ describe('initPathNavigatorGameFramework', () => {
 
             expect(nav.getState().cursor.x).toBe(50)
         })
+
+        it('should clamp the step at all four board boundaries', async () => {
+            // One fresh run per edge (a clamped edge step can leave the
+            // path, which ends the run); the step must land exactly on the
+            // boundary value, never past it (0 / width / height).
+            const edges = [
+                {
+                    direction: 'left',
+                    seed: { x: 10, y: 300 },
+                    expected: { x: 0, y: 300 },
+                },
+                {
+                    direction: 'right',
+                    seed: { x: 790, y: 300 },
+                    expected: { x: 800, y: 300 },
+                },
+                {
+                    direction: 'up',
+                    seed: { x: 400, y: 10 },
+                    expected: { x: 400, y: 0 },
+                },
+                {
+                    direction: 'down',
+                    seed: { x: 400, y: 590 },
+                    expected: { x: 400, y: 600 },
+                },
+            ] as const
+
+            for (const edge of edges) {
+                instance?.cleanup()
+                instance = await initPathNavigatorGameFramework(getContainer())
+                const nav = instance
+                if (!nav) {
+                    throw new Error('init returned no instance')
+                }
+                nav.game.start()
+                nav.game.setCursorPosition(edge.seed.x, edge.seed.y)
+
+                nav.movePlayer(edge.direction)
+
+                expect(nav.getState().cursor.x).toBe(edge.expected.x)
+                expect(nav.getState().cursor.y).toBe(edge.expected.y)
+            }
+        })
     })
 
     describe('canvas sizing (HPA-1292)', () => {

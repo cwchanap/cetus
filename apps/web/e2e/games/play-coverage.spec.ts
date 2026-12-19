@@ -1424,18 +1424,33 @@ test.describe('Path Navigator (mobile)', () => {
         const dpad = page.locator('.std-dock')
         await expect(dpad).toBeVisible()
 
-        // Tap each direction once: up −25 then down +25, left −25 then
-        // right +25 → the cursor returns to its start exactly.
-        const before = await readPathNavigatorCursor(page)
-        for (const name of ['Up', 'Down', 'Left', 'Right']) {
-            await dpad.getByRole('button', { name }).tap()
-        }
+        // One tap = exactly one 25px step on the tapped axis and none on
+        // the other — asserted per direction via the debug handle, so a
+        // swapped or cancelled pair cannot mask a wrong mapping.
+        const origin = await readPathNavigatorCursor(page)
+        await dpad.getByRole('button', { name: 'Up' }).tap()
         await expect
             .poll(async () => await readPathNavigatorCursor(page))
-            .toEqual({ x: before.x, y: before.y })
+            .toEqual({ x: origin.x, y: origin.y - 25 })
 
-        // Hold right ≥ 2× the 80ms repeat cadence → at least 2 steps via
-        // the debug handle.
+        await dpad.getByRole('button', { name: 'Down' }).tap()
+        await expect
+            .poll(async () => await readPathNavigatorCursor(page))
+            .toEqual({ x: origin.x, y: origin.y })
+
+        await dpad.getByRole('button', { name: 'Left' }).tap()
+        await expect
+            .poll(async () => await readPathNavigatorCursor(page))
+            .toEqual({ x: origin.x - 25, y: origin.y })
+
+        await dpad.getByRole('button', { name: 'Right' }).tap()
+        await expect
+            .poll(async () => await readPathNavigatorCursor(page))
+            .toEqual({ x: origin.x, y: origin.y })
+
+        // Hold right for ≥ 2× the 80ms repeat cadence (200ms) BEFORE
+        // releasing, so the immediate step + two repeats (≥ 3 steps) have
+        // fired — a short hold would undercount the repeat cadence.
         const client = await page.context().newCDPSession(page)
         const touchPress = (points: Array<{ x: number; y: number }>) =>
             client.send('Input.dispatchTouchEvent', {
@@ -1455,12 +1470,13 @@ test.describe('Path Navigator (mobile)', () => {
         await touchPress([
             { x: box.x + box.width / 2, y: box.y + box.height / 2 },
         ])
+        await page.waitForTimeout(200)
+        await touchRelease()
         await expect
             .poll(async () => (await readPathNavigatorCursor(page)).x, {
                 timeout: 5000,
             })
-            .toBeGreaterThanOrEqual(before.x + 50)
-        await touchRelease()
+            .toBeGreaterThanOrEqual(origin.x + 75)
     })
 })
 
