@@ -2881,26 +2881,47 @@ test.describe('Potion Sorter', () => {
 })
 
 test.describe('Gravity Flip', () => {
-    test('loses to the authored spike and Play Again re-arms a fresh run', async ({
+    // Shell route: the run starts through the mandatory Start sheet; the
+    // sheet dialog closes once the run is live.
+    const startWhenReady = async (page: Page) => {
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
+        )
+        await expect(async () => {
+            const start = startSheet.getByRole('button', { name: 'Start' })
+            await expect(start).toBeEnabled({ timeout: 500 })
+            await start.click()
+            await expect(startSheet).not.toBeVisible({ timeout: 500 })
+        }).toPass({ timeout: 10000 })
+    }
+
+    test('loses to the authored spike, Results opens, Play Again re-arms a fresh run', async ({
         page,
     }) => {
         await page.goto('/gravity-flip')
         await expectVisibleGameSurface(page, '#gravity-flip-canvas canvas')
-        await expect(page.locator('#gravity-direction')).toHaveText('FLOOR ↓')
 
-        await startGameWhenReady(page)
-        await expect(page.locator('#game-over-overlay')).not.toHaveClass(
-            /hidden/,
-            { timeout: 8000 }
-        )
-        await expect(page.locator('#game-over-title')).toHaveText(
-            'GRAVITY LOST'
-        )
-        await expect(page.locator('#final-outcome')).toHaveText('Collision')
+        await startWhenReady(page)
 
-        await page.locator('#play-again-btn').click()
-        await expect(page.locator('#start-btn')).toHaveCSS('display', 'none')
-        await expect(page.locator('#gravity-direction')).toHaveText('FLOOR ↓')
+        // A collision ends the run in the model quickly; the mandatory
+        // Results sheet opens over the still-mounted canvas.
+        const results = page.locator(
+            'dialog[data-game-sheet][data-sheet="results"]'
+        )
+        await expect(results).toBeVisible({ timeout: 8000 })
+        await expect(
+            results.getByRole('heading', { name: 'Gravity lost' })
+        ).toBeVisible()
+        const finalScore = Number(
+            await results.locator('#final-score').textContent()
+        )
+        expect(finalScore).toBeGreaterThanOrEqual(0)
+
+        // Play again returns to the Start sheet on the SAME canvas.
+        await results.getByRole('button', { name: 'Play again' }).click()
+        await expect(
+            page.locator('dialog[data-game-sheet][data-sheet="start"]')
+        ).toBeVisible()
 
         await expect
             .poll(() =>
@@ -2918,14 +2939,34 @@ test.describe('Gravity Flip', () => {
                             }
                         ).gravityFlipGame
                             ?.getGame()
-                            .getState().gameStarted &&
-                        document
-                            .getElementById('game-over-overlay')
-                            ?.classList.contains('hidden')
+                            .getState().gameStarted
                     )
                 )
             )
-            .toBe(true)
+            .toBe(false)
+
+        // Space flips through the guarded document handler once the next
+        // run is live (the dock button also flips; covered by unit tests).
+        await startWhenReady(page)
+        await page.keyboard.press(' ')
+        await expect
+            .poll(() =>
+                page.evaluate(
+                    () =>
+                        (
+                            window as Window & {
+                                gravityFlipGame?: {
+                                    getGame(): {
+                                        getState(): { flips: number }
+                                    }
+                                }
+                            }
+                        ).gravityFlipGame
+                            ?.getGame()
+                            .getState().flips
+                )
+            )
+            .toBeGreaterThan(0)
     })
 })
 

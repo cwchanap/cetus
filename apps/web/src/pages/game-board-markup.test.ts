@@ -658,41 +658,47 @@ describe('Pattern Pulse island markup', () => {
 })
 
 describe('Gravity Flip island markup', () => {
-    it('keeps the thin route with the island import and no root script', () => {
+    it('keeps the shell route thin with the canvas CSS and no root script', () => {
         expect(gravityFlipMarkup).toContain(
             "import GravityFlipScreen from '@/components/islands/games/GravityFlipScreen'"
         )
         expect(gravityFlipMarkup).toContain('client:load')
+        expect(gravityFlipMarkup).toContain('signedIn={Boolean(user)}')
+        expect(gravityFlipMarkup).toContain('<GameBar />')
         expect(gravityFlipMarkup).not.toMatch(/<script[^>]*>/)
+        // Board CSS stays on the route (island-rendered canvas).
+        expect(gravityFlipMarkup).toContain('#gravity-flip-canvas canvas')
     })
 
-    it('keeps stable board, control, HUD, and final-stat ids in the island', () => {
-        // Board, HUD badges, bespoke flip button and final-stat ids moved
-        // into the island (HPA-393) with the class attribute spelled
-        // className in TSX.
-        for (const id of [
-            'gravity-flip-container',
-            'gravity-flip-canvas',
-            'gravity-flip-status',
-            'flip-btn',
-            'gravity-direction',
-            'distance-traveled',
-            'stars-collected',
-            'flip-count',
-            'world-speed',
-            'final-outcome',
-            'final-distance',
-            'final-stars',
-            'final-flips',
-            'start-btn',
-            'reset-btn',
-        ]) {
+    it('keeps the shell HUD, board, and status ids and drops the legacy ids', () => {
+        // Board ids moved into the island (HPA-393) with the class
+        // attribute spelled className in TSX; the host id rides the shell's
+        // boardId prop.
+        expect(gravityFlipIslandMarkup).toContain(
+            'boardId="gravity-flip-container"'
+        )
+        for (const id of ['gravity-flip-canvas', 'gravity-flip-status']) {
             expect(gravityFlipIslandMarkup).toContain(`id="${id}"`)
         }
+        for (const id of [
+            'gravity-flip-score',
+            'gravity-flip-time',
+            'gravity-flip-stars',
+            'gravity-flip-distance',
+        ]) {
+            expect(gravityFlipIslandMarkup).toContain(`'${id}'`)
+        }
+        // The dock Flip button replaces the bespoke initializer-wired
+        // #flip-btn; the wide Pixi board keeps its 5/2 aspect + 800px cap.
+        expect(gravityFlipIslandMarkup).toContain('data-game-key-passthrough')
+        expect(gravityFlipIslandMarkup).toContain('game?.flipGravity()')
+        expect(gravityFlipIslandMarkup).toContain('boardAspect={5 / 2}')
+        expect(gravityFlipIslandMarkup).toContain('boardMaxPx={800}')
+        expect(gravityFlipIslandMarkup).not.toContain('id="flip-btn"')
         expect(gravityFlipIslandMarkup).not.toContain('id="end-btn"')
-        // Pre-hydration world speed keeps the legacy em-dash placeholder
-        // (idle snapshot projection default).
-        expect(gravityFlipIslandMarkup).toContain("speed: '—'")
+        expect(gravityFlipIslandMarkup).not.toContain('id="reset-btn"')
+        expect(gravityFlipIslandMarkup).not.toContain('id="gravity-direction"')
+        expect(gravityFlipIslandMarkup).not.toContain('id="world-speed"')
     })
 })
 
