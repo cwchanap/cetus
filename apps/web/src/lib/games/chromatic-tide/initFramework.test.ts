@@ -1,6 +1,9 @@
 import { fireEvent } from '@testing-library/dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { initChromaticTideGameFramework } from './initFramework'
+import {
+    initChromaticTideGameFramework,
+    type ChromaticTideInitResult,
+} from './initFramework'
 import type { ChromaticTideColor } from '@cetus/games/chromatic-tide/types'
 
 const PALETTE: ChromaticTideColor[] = [
@@ -16,28 +19,6 @@ function setupDOM(): void {
         <div id="chromatic-tide-container">
             <div id="chromatic-tide-board" aria-hidden="true"></div>
             <p id="chromatic-tide-status" class="sr-only" aria-live="polite"></p>
-            <div id="chromatic-tide-colors" role="group" aria-label="Choose territory color">
-                <button data-tide-color="teal" aria-pressed="false">1 Teal</button>
-                <button data-tide-color="amber" aria-pressed="false">2 Amber</button>
-                <button data-tide-color="magenta" aria-pressed="false">3 Magenta</button>
-                <button data-tide-color="ice" aria-pressed="false">4 Ice</button>
-                <button data-tide-color="green" aria-pressed="false">5 Green</button>
-            </div>
-        </div>
-        <button id="start-btn" style="display: inline-flex">Start Game</button>
-        <button id="reset-btn">Reset</button>
-        <button id="play-again-btn">Play Again</button>
-        <span id="score">0</span>
-        <span id="time-remaining">90</span>
-        <span id="moves">0</span>
-        <span id="captured">0 / 144</span>
-        <div id="game-over-overlay" class="hidden">
-            <h3 id="game-over-title">GAME OVER!</h3>
-            <span id="final-score">0</span>
-            <span id="final-outcome">—</span>
-            <span id="final-moves">0</span>
-            <span id="final-captured">0 / 144</span>
-            <span id="final-time">00:00</span>
         </div>
     `
 }
@@ -48,27 +29,26 @@ async function settleEnd(): Promise<void> {
     }
 }
 
-function colorButtons(): HTMLButtonElement[] {
-    return Array.from(
-        document.querySelectorAll<HTMLButtonElement>('[data-tide-color]')
-    )
+function fixtureContainer(): HTMLElement {
+    const container = document.getElementById('chromatic-tide-container')
+    if (!container) {
+        throw new Error('chromatic-tide fixture missing')
+    }
+    return container
 }
 
-function buttonFor(color: ChromaticTideColor): HTMLButtonElement {
-    return document.querySelector<HTMLButtonElement>(
-        `[data-tide-color="${color}"]`
-    )!
-}
-
-// The island passes the board host (HPA-393); tests grab the same node.
-function initFramework(): ReturnType<typeof initChromaticTideGameFramework> {
-    return initChromaticTideGameFramework(
-        document.getElementById('chromatic-tide-container')!
-    )
+// The island passes the board host (HPA-1292); tests grab the same node.
+// A failed mount is a thrown test, never an asserted undefined.
+async function initFramework(): Promise<ChromaticTideInitResult> {
+    const result = await initChromaticTideGameFramework(fixtureContainer())
+    if (!result) {
+        throw new Error('initializer did not mount')
+    }
+    return result
 }
 
 describe('initChromaticTideGameFramework', () => {
-    let handle: Awaited<ReturnType<typeof initChromaticTideGameFramework>>
+    let handle: ChromaticTideInitResult | undefined
 
     beforeEach(() => {
         setupDOM()
@@ -106,16 +86,15 @@ describe('initChromaticTideGameFramework', () => {
             .mockImplementation(() => {})
         document.getElementById('chromatic-tide-board')?.remove()
 
-        expect(await initFramework()).toBeUndefined()
+        expect(
+            await initChromaticTideGameFramework(fixtureContainer())
+        ).toBeUndefined()
         expect(consoleError).toHaveBeenCalled()
     })
 
-    it('renders an idle board with all five color controls disabled', async () => {
+    it('renders an idle board and announces the starting territory', async () => {
         handle = await initFramework()
 
-        expect(handle).toBeDefined()
-        expect(colorButtons()).toHaveLength(5)
-        expect(colorButtons().every(button => button.disabled)).toBe(true)
         expect(
             document.querySelectorAll(
                 '#chromatic-tide-board .chromatic-tide-cell'
@@ -126,44 +105,10 @@ describe('initChromaticTideGameFramework', () => {
         ).toHaveTextContent('Territory teal, 143 of 144 captured, 0 moves.')
     })
 
-    it('enables every color on Start while keeping the current color pressed and reachable', async () => {
+    it('routes number keys through the choice path and ignores editable targets', async () => {
         handle = await initFramework()
-
-        handle!.game.start()
-
-        expect(handle!.game.getState().isActive).toBe(true)
-        expect(colorButtons().every(button => !button.disabled)).toBe(true)
-        expect(buttonFor('teal')).toHaveAttribute('aria-pressed', 'true')
-        expect(buttonFor('teal').disabled).toBe(false)
-        expect(
-            colorButtons()
-                .filter(button => button.dataset.tideColor !== 'teal')
-                .every(
-                    button => button.getAttribute('aria-pressed') === 'false'
-                )
-        ).toBe(true)
-    })
-
-    it('routes current and changed button choices through the model without counting the current color', async () => {
-        handle = await initFramework()
-        const chooseColor = vi.spyOn(handle!.game, 'chooseColor')
-        handle!.game.start()
-
-        buttonFor('teal').click()
-        expect(handle!.game.getState().movesUsed).toBe(0)
-
-        buttonFor('green').click()
-        expect(handle!.game.getState().movesUsed).toBe(1)
-        expect(chooseColor.mock.calls.map(([color]) => color)).toEqual([
-            'teal',
-            'green',
-        ])
-    })
-
-    it('routes number keys through the same choice path and ignores editable targets', async () => {
-        handle = await initFramework()
-        const chooseColor = vi.spyOn(handle!.game, 'chooseColor')
-        handle!.game.start()
+        const chooseColor = vi.spyOn(handle.game, 'chooseColor')
+        handle.game.start()
 
         const keyboardChoice = new KeyboardEvent('keydown', {
             key: '5',
@@ -179,74 +124,86 @@ describe('initChromaticTideGameFramework', () => {
         expect(keyboardChoice.defaultPrevented).toBe(true)
         expect(chooseColor).toHaveBeenCalledTimes(1)
         expect(chooseColor).toHaveBeenCalledWith('green')
-        expect(handle!.game.getState().movesUsed).toBe(1)
+        expect(handle.game.getState().movesUsed).toBe(1)
     })
 
-    it('updates the pressed reachable color and polite status after a move', async () => {
+    it('ignores color keys while a dialog is open and acts again once it closes', async () => {
         handle = await initFramework()
-        handle!.game.start()
+        const chooseColor = vi.spyOn(handle.game, 'chooseColor')
+        handle.game.start()
 
-        buttonFor('green').click()
+        // ANY open dialog (sheet or reward modal) owns the keyboard — the
+        // guarded document handler must neither choose nor preventDefault.
+        const blocker = document.createElement('dialog')
+        blocker.setAttribute('open', '')
+        document.body.appendChild(blocker)
 
-        expect(buttonFor('green')).toHaveAttribute('aria-pressed', 'true')
-        expect(buttonFor('green').disabled).toBe(false)
-        expect(buttonFor('teal')).toHaveAttribute('aria-pressed', 'false')
+        fireEvent.keyDown(document, { key: '5', cancelable: true })
+        expect(chooseColor).not.toHaveBeenCalled()
+
+        blocker.remove()
+
+        fireEvent.keyDown(document, { key: '5', cancelable: true })
+        expect(chooseColor).toHaveBeenCalledTimes(1)
+        expect(chooseColor).toHaveBeenCalledWith('green')
+    })
+
+    it('announces the current territory and move count after a move', async () => {
+        handle = await initFramework()
+        handle.game.start()
+
+        handle.game.chooseColor('green')
+
         expect(
             document.getElementById('chromatic-tide-status')
         ).toHaveTextContent('Territory green, 143 of 144 captured, 1 move.')
     })
 
-    it('Restart restores idle controls and renders a fresh board', async () => {
+    it('Restart renders a fresh board back in idle', async () => {
         handle = await initFramework()
-        handle!.game.start()
-        buttonFor('green').click()
-        const firstBoard = handle!.game.getState().board
+        handle.game.start()
+        handle.game.chooseColor('green')
+        const firstBoard = handle.game.getState().board
         const firstCell = document.querySelector('.chromatic-tide-cell')
 
-        handle!.restart()
+        handle.restart()
 
-        expect(handle!.game.getState()).toMatchObject({
+        expect(handle.game.getState()).toMatchObject({
             isActive: false,
             gameStarted: false,
             movesUsed: 0,
             territoryColor: 'magenta',
         })
-        expect(handle!.game.getState().board).not.toBe(firstBoard)
+        expect(handle.game.getState().board).not.toBe(firstBoard)
         expect(document.querySelector('.chromatic-tide-cell')).not.toBe(
             firstCell
         )
-        expect(colorButtons().every(button => button.disabled)).toBe(true)
 
-        const secondBoard = handle!.game.getState().board
-        handle!.game.start()
-        handle!.restart()
+        const secondBoard = handle.game.getState().board
+        handle.game.start()
+        handle.restart()
 
-        expect(handle!.game.getState()).toMatchObject({
+        expect(handle.game.getState()).toMatchObject({
             isActive: false,
             gameStarted: false,
             movesUsed: 0,
         })
-        expect(handle!.game.getState().board).not.toBe(secondBoard)
-        expect(colorButtons().every(button => button.disabled)).toBe(true)
+        expect(handle.game.getState().board).not.toBe(secondBoard)
     })
 
-    it('locks controls and announces the cleared board when it clears', async () => {
-        // Overlay/final-stat ownership moved to the ChromaticTideScreen island
-        // (HPA-393); the initializer contract left here is control state and
-        // the polite live announcer.
+    it('announces the cleared board when it clears', async () => {
         handle = await initFramework()
-        handle!.game.start()
+        handle.game.start()
 
-        buttonFor('amber').click()
+        handle.game.chooseColor('amber')
 
         await vi.waitFor(() =>
-            expect(handle!.game.getState()).toMatchObject({
+            expect(handle?.game.getState()).toMatchObject({
                 outcome: 'cleared',
                 isActive: false,
                 isGameOver: true,
             })
         )
-        expect(colorButtons().every(button => button.disabled)).toBe(true)
         expect(
             document.getElementById('chromatic-tide-status')
         ).toHaveTextContent(
@@ -254,7 +211,7 @@ describe('initChromaticTideGameFramework', () => {
         )
     })
 
-    it('shows timeout copy, retains partial score, and restores idle controls when time expires', async () => {
+    it('shows timeout copy and retains partial score when time expires', async () => {
         vi.useFakeTimers()
         const samples = Array.from({ length: 144 }, (_, index) =>
             index === 0 ? 0 : index === 1 || index === 12 ? 0.2 : 0.4
@@ -264,23 +221,22 @@ describe('initChromaticTideGameFramework', () => {
             () => samples[sampleIndex++] ?? 0.4
         )
         handle = await initFramework()
-        handle!.game.start()
-        buttonFor('amber').click()
-        const partialScore = handle!.game.getState().score
+        handle.game.start()
+        handle.game.chooseColor('amber')
+        const partialScore = handle.game.getState().score
 
         expect(partialScore).toBeGreaterThan(0)
-        expect(handle!.game.getState().outcome).toBe('playing')
+        expect(handle.game.getState().outcome).toBe('playing')
 
         await vi.advanceTimersByTimeAsync(90_000)
         await settleEnd()
 
-        expect(handle!.game.getState()).toMatchObject({
+        expect(handle?.game.getState()).toMatchObject({
             outcome: 'timeout',
             score: partialScore,
             isActive: false,
             isGameOver: true,
         })
-        expect(colorButtons().every(button => button.disabled)).toBe(true)
         expect(
             document.getElementById('chromatic-tide-status')
         ).toHaveTextContent('Time expired.')
@@ -288,11 +244,11 @@ describe('initChromaticTideGameFramework', () => {
 
     it('keeps non-timeout placeholders when a playing run ends', async () => {
         handle = await initFramework()
-        handle!.game.start()
+        handle.game.start()
 
-        await handle!.game.end()
+        await handle.game.end()
 
-        expect(handle!.game.getState().outcome).toBe('playing')
+        expect(handle.game.getState().outcome).toBe('playing')
         expect(
             document.getElementById('chromatic-tide-status')
         ).not.toHaveTextContent('Time expired.')
@@ -313,9 +269,9 @@ describe('initChromaticTideGameFramework', () => {
             }),
         } as Response)
         handle = await initFramework()
-        handle!.game.start()
+        handle.game.start()
 
-        buttonFor('amber').click()
+        handle.game.chooseColor('amber')
 
         await vi.waitFor(() =>
             expect(showAchievementAward).toHaveBeenCalledWith([
@@ -329,7 +285,7 @@ describe('initChromaticTideGameFramework', () => {
 
     it('guards active runs before unload', async () => {
         handle = await initFramework()
-        handle!.game.start()
+        handle.game.start()
         const event = new Event('beforeunload', { cancelable: true })
 
         window.dispatchEvent(event)
@@ -339,21 +295,20 @@ describe('initChromaticTideGameFramework', () => {
 
     it('cleans up once and later DOM events cannot mutate the destroyed game', async () => {
         handle = await initFramework()
-        handle!.game.start()
-        const rendererDestroy = vi.spyOn(handle!.renderer, 'destroy')
-        const gameDestroy = vi.spyOn(handle!.game, 'destroy')
-        const chooseColor = vi.spyOn(handle!.game, 'chooseColor')
-        const stateBeforeCleanup = handle!.game.getState()
+        handle.game.start()
+        const rendererDestroy = vi.spyOn(handle.renderer, 'destroy')
+        const gameDestroy = vi.spyOn(handle.game, 'destroy')
+        const chooseColor = vi.spyOn(handle.game, 'chooseColor')
+        const stateBeforeCleanup = handle.game.getState()
 
-        handle!.cleanup()
-        handle!.cleanup()
-        buttonFor('green').click()
+        handle.cleanup()
+        handle.cleanup()
         fireEvent.keyDown(document, { key: '5' })
 
         expect(rendererDestroy).toHaveBeenCalledTimes(1)
         expect(gameDestroy).toHaveBeenCalledTimes(1)
         expect(chooseColor).not.toHaveBeenCalled()
-        expect(handle!.game.getState()).toMatchObject({
+        expect(handle.game.getState()).toMatchObject({
             isActive: stateBeforeCleanup.isActive,
             movesUsed: stateBeforeCleanup.movesUsed,
             territoryColor: stateBeforeCleanup.territoryColor,
@@ -365,9 +320,9 @@ describe('initChromaticTideGameFramework', () => {
         async (key, color) => {
             handle = await initFramework()
             const chooseColor = vi
-                .spyOn(handle!.game, 'chooseColor')
+                .spyOn(handle.game, 'chooseColor')
                 .mockReturnValue(false)
-            handle!.game.start()
+            handle.game.start()
 
             fireEvent.keyDown(document, { key })
 
