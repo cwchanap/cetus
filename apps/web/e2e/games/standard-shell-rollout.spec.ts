@@ -126,7 +126,10 @@ async function expectNoLegacyChrome(page: Page, hintLast = true) {
     // WHOLE-PAGE VISIBLE CONTENT — display:contents-safe sweep: starting
     // at the body children, every VISIBLE element outside <dialog> must
     // sit inside one of AppLayout's shell-route regions — the GameBar
-    // header, the .std-shell root or the Astro dev toolbar. The walk
+    // header, the one located main .std-shell or the Astro dev toolbar.
+    // Visibility is visual only: NOT (hidden attr, display:none,
+    // visibility:hidden|collapse, or an empty client rect) — aria-hidden
+    // is an a11y-tree removal, never a pass. The walk
     // descends through display:contents wrappers (elements with no client
     // rects of their own — the astro-island islands, including the
     // AppNotifications island, are exactly that), so a visible non-dialog
@@ -135,6 +138,11 @@ async function expectNoLegacyChrome(page: Page, hintLast = true) {
     // boxed element inside an allowed region prunes its whole subtree.
     const whole = await page.evaluate(() => {
         const rogue: string[] = []
+        // The ONE real shell, identified by LOCATION: the first .std-shell
+        // inside the main landmark. Only THAT element (identity comparison,
+        // not the class) prunes its subtree — any other .std-shell-classed
+        // element elsewhere is just content and fails the gate if visible.
+        const realShell = document.querySelector('main .std-shell')
         const visit = (el: Element) => {
             if (el.closest('dialog') !== null) {
                 return
@@ -145,14 +153,19 @@ async function expectNoLegacyChrome(page: Page, hintLast = true) {
                 }
                 return
             }
+            // aria-hidden removes content from the accessibility tree; it
+            // does NOT hide it visually — a visible aria-hidden notification
+            // must fail this gate, so it is deliberately not checked here.
             const visible =
                 el.getClientRects().length > 0 &&
                 !(el as HTMLElement).hidden &&
-                el.getAttribute('aria-hidden') !== 'true'
+                getComputedStyle(el).display !== 'none' &&
+                getComputedStyle(el).visibility !== 'hidden' &&
+                getComputedStyle(el).visibility !== 'collapse'
             if (
                 !visible ||
                 el.closest('body > header') !== null ||
-                el.closest('.std-shell') !== null ||
+                el === realShell ||
                 el.closest('astro-dev-toolbar') !== null
             ) {
                 return
@@ -178,7 +191,7 @@ async function expectNoLegacyChrome(page: Page, hintLast = true) {
     expect(
         whole.rogue,
         "no visible page content outside AppLayout's shell-route regions " +
-            '(GameBar header, .std-shell, dev toolbar)'
+            '(GameBar header, the main .std-shell, dev toolbar)'
     ).toEqual([])
     expect(whole.headers, 'exactly one body-level header').toBe(1)
     expect(whole.mains, 'exactly one body-level main').toBe(1)
