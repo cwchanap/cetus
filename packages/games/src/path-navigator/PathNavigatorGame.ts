@@ -309,8 +309,14 @@ export class PathNavigatorGame extends BaseGame<
     }
 
     getGameStats(): PathNavigatorStats {
+        // Pause-aware play clock (I2): a run ended while paused must not
+        // count the ongoing pause into the final elapsed statistics.
+        const now =
+            this.pausedAtWallClock !== null
+                ? this.pausedAtWallClock
+                : Date.now()
         const totalTime = this.state.gameStartTime
-            ? (Date.now() - this.state.gameStartTime) / 1000
+            ? (now - this.state.gameStartTime) / 1000
             : 0
 
         return {

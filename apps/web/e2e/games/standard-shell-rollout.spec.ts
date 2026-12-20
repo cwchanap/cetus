@@ -2826,7 +2826,7 @@ test.describe('Standard shell rollout — Ice Slide Expedition board fit (C2)', 
         })
     }
 
-    async function reachLargestBoard(page: Page): Promise<void> {
+    async function reachLiveSixthStage(page: Page): Promise<void> {
         await startWhenReady(page, '#game-canvas-container canvas')
         await seedLargestExpeditionBoard(page)
         await page.waitForTimeout(200)
@@ -2837,7 +2837,10 @@ test.describe('Standard shell rollout — Ice Slide Expedition board fit (C2)', 
             S: 'ArrowDown',
             W: 'ArrowLeft',
         }
-        for (let stage = 1; stage <= 6; stage++) {
+        // Solve stages 1–5 — C2 measures the LIVE sixth stage: the run
+        // chrome (Expedition panel, Undo, live-only Reset) exists only
+        // mid-run (winning opens Results and removes Reset).
+        for (let solved = 0; solved < 5; solved++) {
             const moves = await solveCurrentStage(page)
             let index = 0
             for (const d of moves) {
@@ -2871,7 +2874,7 @@ test.describe('Standard shell rollout — Ice Slide Expedition board fit (C2)', 
                 throw new Error('game gone')
             }
             if (state.status === 'won') {
-                return
+                throw new Error('run won before the live sixth stage')
             }
             const overlay = page.locator('#stage-clear-overlay')
             if (await overlay.isVisible()) {
@@ -2887,72 +2890,108 @@ test.describe('Standard shell rollout — Ice Slide Expedition board fit (C2)', 
             }
             await page.waitForTimeout(120)
         }
+        // The sixth stage is LIVE: playing on the largest 9×9 board.
+        await expect
+            .poll(
+                async () =>
+                    await page.evaluate(() => {
+                        const g = (
+                            window as WindowWithIceSlide
+                        ).iceSlideGame?.getGame()
+                        const s = g?.getState()
+                        return s
+                            ? { status: s.status, level: s.levelIndex }
+                            : null
+                    }),
+                { timeout: 10000 }
+            )
+            .toEqual({ status: 'playing', level: 5 })
     }
 
-    /** The board-fit contract: square canvas (ratio preserved), the whole
-     * board column inside the stage, no page overflow, and the hint row
-     * inside the viewport. */
-    async function expectExpeditionBoardFits(
+    /** The LIVE-run board-fit contract (C2): square canvas, and the whole
+     * live-run chrome — canvas, Expedition panel, Undo, the live-only
+     * Reset — inside the host box and the viewport, no page overflow, and
+     * the hint row inside the viewport (desktop). */
+    async function expectLiveStageFits(
         page: Page,
         expectHint: boolean
     ): Promise<void> {
         const geo = await page.evaluate(() => {
+            const host = document.querySelector('.std-board-host')
             const canvas = document.querySelector(
                 '#game-canvas-container canvas'
-            ) as HTMLCanvasElement | null
-            const stage = document.querySelector('.std-stage')
+            )
+            const meta = document.getElementById('expedition-meta')
+            const undo = document.getElementById('expedition-undo-btn')
+            const reset = document.getElementById('reset-btn')
             const hint = document.querySelector('.std-hint')
             const rect = (el: Element | null) =>
                 el ? el.getBoundingClientRect() : null
             return {
+                host: rect(host),
                 canvas: rect(canvas),
-                stage: rect(stage),
+                meta: rect(meta),
+                undo: rect(undo),
+                reset: rect(reset),
                 hint: rect(hint),
+                innerHeight: window.innerHeight,
                 overflow:
                     document.documentElement.scrollHeight - window.innerHeight,
             }
         })
-        const canvas = geo.canvas
-        const stage = geo.stage
-        if (!canvas || !stage) {
-            throw new Error('geometry elements missing')
+        const { host, canvas, meta, undo, reset } = geo
+        if (!host || !canvas || !meta || !undo || !reset) {
+            throw new Error('live-run geometry elements missing')
         }
-        // The largest board rendered (9×9 template = 432px natural).
-        expect(canvas.width).toBeGreaterThan(300)
+        // The 9×9 template is rendered and scales down to share the host
+        // with the LIVE mode panels (measured ~284px at 1280×800 vs 332px
+        // after the win — the containment contract governs, not a size
+        // floor).
+        expect(canvas.width).toBeGreaterThan(200)
         // Ratio preserved: the height cap shrinks both axes.
         expect(Math.abs(canvas.width - canvas.height)).toBeLessThan(4)
-        // Board inside the stage; no page overflow at all.
-        expect(canvas.bottom).toBeLessThanOrEqual(stage.bottom + 1)
+        // Every live-run control inside the host box and the viewport.
+        const controls = [
+            ['canvas', canvas],
+            ['expedition panel', meta],
+            ['undo', undo],
+            ['reset', reset],
+        ] as const
+        for (const [name, box] of controls) {
+            expect(box.bottom, name).toBeLessThanOrEqual(host.bottom + 1)
+            expect(box.right, name).toBeLessThanOrEqual(host.right + 1)
+            expect(box.top, name).toBeGreaterThanOrEqual(host.top - 1)
+            expect(box.left, name).toBeGreaterThanOrEqual(host.left - 1)
+            expect(box.bottom, name).toBeLessThanOrEqual(geo.innerHeight + 1)
+        }
+        // No page overflow at all.
         expect(geo.overflow).toBeLessThanOrEqual(0)
         if (expectHint) {
-            const hint = geo.hint
-            if (!hint) {
+            if (!geo.hint) {
                 throw new Error('hint row missing')
             }
-            expect(hint.bottom).toBeLessThanOrEqual(
-                (await page.evaluate(() => window.innerHeight)) + 1
-            )
+            expect(geo.hint.bottom).toBeLessThanOrEqual(geo.innerHeight + 1)
         }
     }
 
-    test('largest Expedition board fits the stage at 1280×800 (board + panels + hint)', async ({
+    test('live sixth stage fits: board + Expedition panel + Undo + Reset at 1280×800 (C2)', async ({
         page,
     }) => {
         test.setTimeout(150_000)
         await page.setViewportSize({ width: 1280, height: 800 })
         await page.goto('/ice-slide')
-        await reachLargestBoard(page)
-        await expectExpeditionBoardFits(page, true)
+        await reachLiveSixthStage(page)
+        await expectLiveStageFits(page, true)
     })
 
-    test('largest Expedition board fits the stage at 390×844 (board + panels)', async ({
+    test('live sixth stage fits: board + Expedition panel + Undo + Reset at 390×844 (C2)', async ({
         page,
     }) => {
         test.setTimeout(150_000)
         await page.setViewportSize({ width: 390, height: 844 })
         await page.goto('/ice-slide')
-        await reachLargestBoard(page)
-        await expectExpeditionBoardFits(page, false)
+        await reachLiveSixthStage(page)
+        await expectLiveStageFits(page, false)
     })
 })
 

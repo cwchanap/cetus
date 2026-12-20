@@ -187,6 +187,21 @@ describe('PathNavigatorGame', () => {
             }
         })
 
+        // I2 follow-up: a run ENDED while paused must not count the
+        // ongoing pause into the final elapsed statistics — the pause-aware
+        // play clock covers getGameStats() too.
+        it('stats elapsed excludes an ongoing pause when ending while paused', async () => {
+            game.start()
+            vi.advanceTimersByTime(5000)
+            game.pause()
+            vi.advanceTimersByTime(15_000)
+            await game.end()
+
+            const stats = game.getGameStats()
+            expect(stats.totalTime).toBe(5)
+            expect(stats.timeElapsed).toBe(5)
+        })
+
         it('should reset the game', () => {
             game.start()
             game.reset()

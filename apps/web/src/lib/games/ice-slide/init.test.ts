@@ -164,6 +164,13 @@ function mountDom(): HTMLElement {
     return document.getElementById('game-canvas-container')!
 }
 
+/** Flush pending microtask/rejection chains (real timers). */
+async function flushAsync(): Promise<void> {
+    for (let i = 0; i < 5; i++) {
+        await new Promise(resolve => setTimeout(resolve, 0))
+    }
+}
+
 const baseCallbacks = () => ({
     onGameStart: vi.fn(),
     onMove: vi.fn(),
@@ -1030,6 +1037,84 @@ describe('initializeIceSlide', () => {
         // The superseded setup was destroyed (renderer cleanup), never
         // installed; the live run owns the renderer and plays on.
         expect(rendererCleanup).toHaveBeenCalledWith(lateRenderer)
+        expect(handle.getGame()?.getState().status).toBe('playing')
+        handle.cleanup()
+    })
+
+    // I4: a superseded start's setup REJECTING late must not fail the live
+    // replacement — the ownership guard covers rejections too.
+    it("a superseded start's rejected setup does not fail the live run", async () => {
+        const callbacks = baseCallbacks()
+        const container = mountDom()
+        const handle = await initializeIceSlide(container, callbacks)
+
+        let rejectSetup!: (reason: Error) => void
+        const pendingSetup = new Promise<RendererState>((_, reject) => {
+            rejectSetup = reject
+        })
+        vi.mocked(setupPixiJS).mockReturnValueOnce(pendingSetup)
+
+        const first = handle.start()
+        // The superseding start installs its own renderer with the default
+        // (resolved) mock while the first setup is still pending.
+        await handle.start()
+        rejectSetup(new Error('stale setup failed'))
+        await first.catch(() => {})
+        await flushAsync()
+
+        // The stale rejection must neither error nor tear down the live run.
+        expect(callbacks.onError).not.toHaveBeenCalled()
+        expect(handle.getGame()?.getState().status).toBe('playing')
+        handle.cleanup()
+    })
+
+    // I4: the ownership guard only shields STALE rejections — the run's
+    // own deferred setup rejection still fails the run.
+    it('fails the run when its own deferred setup rejects', async () => {
+        const callbacks = baseCallbacks()
+        const container = mountDom()
+        const handle = await initializeIceSlide(container, callbacks)
+
+        let rejectSetup!: (reason: Error) => void
+        const pendingSetup = new Promise<RendererState>((_, reject) => {
+            rejectSetup = reject
+        })
+        vi.mocked(setupPixiJS).mockReturnValueOnce(pendingSetup)
+
+        const startPromise = handle.start()
+        rejectSetup(new Error('own setup failed'))
+        await expect(startPromise).rejects.toThrow('own setup failed')
+        expect(callbacks.onError).toHaveBeenCalledWith(
+            'Ice Slide Error',
+            'own setup failed'
+        )
+        expect(handle.getGame()).toBeNull()
+        handle.cleanup()
+    })
+
+    // I4: a superseded move's REJECTED resize must not fail the replacement.
+    it("a superseded move's rejected resize does not fail the live run", async () => {
+        const callbacks = baseCallbacks()
+        const container = mountDom()
+        const handle = await initializeIceSlide(container, callbacks)
+        await handle.start()
+
+        let rejectResize!: (reason: Error) => void
+        const pendingResize = new Promise<RendererState>((_, reject) => {
+            rejectResize = reject
+        })
+        vi.mocked(setupPixiJS).mockReturnValueOnce(pendingResize)
+
+        // Resize-triggering move (L1 5x5 -> L2 6x6), then a replacement
+        // start while the resize setup is pending.
+        window.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })
+        )
+        await handle.start()
+        rejectResize(new Error('stale resize failed'))
+        await flushAsync()
+
+        expect(callbacks.onError).not.toHaveBeenCalled()
         expect(handle.getGame()?.getState().status).toBe('playing')
         handle.cleanup()
     })

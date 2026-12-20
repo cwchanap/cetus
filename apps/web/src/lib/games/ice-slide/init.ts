@@ -591,8 +591,15 @@ export async function initializeIceSlide(
             pointerStart = null
             const direction = swipeToDirection(dx, dy)
             if (direction) {
+                // Ownership token: a superseded move's late rejection must
+                // not fail a newer run (I4).
+                const runToken = runGuard.current()
                 game.move(direction)
-                void afterMove().catch(failRun)
+                void afterMove().catch(error => {
+                    if (!runGuard.isStale(runToken)) {
+                        failRun(error)
+                    }
+                })
             }
         }
 
@@ -616,8 +623,15 @@ export async function initializeIceSlide(
                 return
             }
             event.preventDefault()
+            // Ownership token: a superseded move's late rejection must
+            // not fail a newer run (I4).
+            const runToken = runGuard.current()
             game.move(direction)
-            void afterMove().catch(failRun)
+            void afterMove().catch(error => {
+                if (!runGuard.isStale(runToken)) {
+                    failRun(error)
+                }
+            })
         }
         window.addEventListener('keydown', keyboardHandler.keydown)
     }
@@ -738,7 +752,12 @@ export async function initializeIceSlide(
             render()
             syncHud()
         } catch (error) {
-            failRun(error)
+            // A stale setup's REJECTION belongs to a disposed run too —
+            // the newer start owns the board and must not be failed by it
+            // (I4). The stale error still surfaces to this call's caller.
+            if (!runGuard.isStale(token)) {
+                failRun(error)
+            }
             throw error
         }
     }

@@ -65,9 +65,11 @@ export async function setupPixiJS(
 
         return { app, gridGraphic, cellSize }
     } catch (error) {
-        app?.destroy()
-        while (container.firstChild) {
-            container.removeChild(container.firstChild)
+        // Clear only OUR canvas — the container is shared and may already
+        // hold a newer setup's canvas (I4); our own failed app is destroyed.
+        if (app) {
+            app.canvas.remove()
+            app.destroy()
         }
         throw new Error(`Failed to initialize PixiJS: ${error}`, {
             cause: error,
