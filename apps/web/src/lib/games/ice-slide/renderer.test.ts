@@ -26,6 +26,7 @@ vi.mock('pixi.js', () => {
                 boxShadow: '',
                 touchAction: '',
                 maxWidth: '',
+                maxHeight: '',
                 height: '',
             },
             writable: true,
