@@ -1146,12 +1146,12 @@ export default function IceSlideScreen({
       // Elapsed-clock game: no countdown bar.
       timerFraction={null}
       board={
-        <div className="flex w-full flex-col gap-3">
-          <div className="relative w-full">
+        <div className="flex w-full min-h-0 flex-col gap-3">
+          <div className="relative flex w-full min-h-0 flex-1 flex-col">
             <div
               ref={boardRef}
               id="game-canvas-container"
-              className="flex min-h-[240px] w-full items-center justify-center rounded-lg bg-black/30"
+              className="flex min-h-[240px] w-full flex-1 items-center justify-center rounded-lg bg-black/30"
             />
 
             {/* Stage-clear overlay: initializer-imperative (bespoke). */}

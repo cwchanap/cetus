@@ -253,6 +253,13 @@
      inline size (the height is content-driven). */
   .std-board-host[data-board-fit='auto'] {
     width: min(100cqw, var(--std-board-max, 560px));
+    /* C2 (Ice Slide): the host still owns the stage's remaining height —
+       cap it so the canvas (a replaced element, maxHeight 100% set by the
+       renderer) scales down inside the island's flex column while the
+       bespoke mode panels below keep their content height. */
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100cqh - var(--std-below, 0px));
   }
 }
 
