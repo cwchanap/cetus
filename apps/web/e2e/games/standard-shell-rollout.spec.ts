@@ -80,19 +80,22 @@ const legRoute = (route: RolloutRoute, touch: boolean): ShellRoute => ({
  * Whole-page chrome gate. Retired GameScreen chrome (breadcrumb, aside
  * sidebar, info-card containers) stays gone; the page's ONE h1 is the
  * shell's sentence-case title (the GameBar wordmark is a <span>, never a
- * second h1, and no uppercase banner node); the set of VISIBLE top-level
- * content is exactly AppLayout's shell-route output — one GameBar
- * header (the header slot), one main landmark whose visible content is
- * only the .std-shell island, Footer ABSENT (includeFooter={false}; the
- * modal-only AppNotifications island is skipped because its only
- * visible content sits inside the reward dialog) and the Astro dev
- * toolbar allowed as dev tooling, not app content — and within
- * .std-shell the visible rows are exactly title → HUD → stage, with the
- * stage's visible rows exactly the BOARD-HOST row FIRST (the host is
- * inside the stage row) then the optional dock/hint rows in the shell's
- * own order (hintLast → dock, hint; else hint, dock — visibility varies
- * via touch-only docks and the coarse pointer). The sheet dialog is the
- * one allowed modal and is excluded from the landmark set, so the gate
+ * second h1, and no uppercase banner node); the whole VISIBLE page
+ * outside <dialog> must sit inside AppLayout's shell-route regions —
+ * the one GameBar header (the header slot), the .std-shell island
+ * inside the single main landmark, or the Astro dev toolbar (dev
+ * tooling, not app content) — Footer ABSENT (includeFooter={false}).
+ * The sweep is display:contents-safe: it descends through wrappers with
+ * no client rects of their own (the astro-island islands are exactly
+ * that), so a visible non-dialog element inside the AppNotifications
+ * island FAILS the gate instead of being skipped; and within .std-shell
+ * the VISIBLE direct children are EXACTLY the title row, the HUD row
+ * and the stage row in the shell's render order (dock and hint live
+ * INSIDE the stage row: the stage's visible rows are exactly the
+ * BOARD-HOST row FIRST, then the optional dock/hint rows in the shell's
+ * own order — hintLast → dock, hint; else hint, dock — visibility
+ * varies via touch-only docks and the coarse pointer). The sheet dialog
+ * is the one allowed modal and is excluded from the sweep, so the gate
  * holds while a sheet is open (idle) AND in the playing state after
  * Start — where the test calls it again.
  */
@@ -120,58 +123,65 @@ async function expectNoLegacyChrome(page: Page, hintLast = true) {
     expect(titles[0].text, 'title is sentence case').not.toBe(
         titles[0].text.toUpperCase()
     )
-    // WHOLE-PAGE VISIBLE CONTENT: every visible body-level element must
-    // be one of AppLayout's shell-route landmarks — the GameBar header,
-    // the main landmark, the modal-only AppNotifications island (skipped:
-    // its only visible content sits inside the reward dialog) and the
-    // Astro dev toolbar (dev tooling, not app content). Anything else —
-    // an extra section/div/aside/footer/second header — fails the set.
+    // WHOLE-PAGE VISIBLE CONTENT — display:contents-safe sweep: starting
+    // at the body children, every VISIBLE element outside <dialog> must
+    // sit inside one of AppLayout's shell-route regions — the GameBar
+    // header, the .std-shell root or the Astro dev toolbar. The walk
+    // descends through display:contents wrappers (elements with no client
+    // rects of their own — the astro-island islands, including the
+    // AppNotifications island, are exactly that), so a visible non-dialog
+    // element inside them FAILS the gate instead of being skipped;
+    // body > main is recursed through as the conduit to .std-shell; and a
+    // boxed element inside an allowed region prunes its whole subtree.
     const whole = await page.evaluate(() => {
-        const visible = (el: Element) =>
-            el.getClientRects().length > 0 && !(el as HTMLElement).hidden
-        const tag = (el: Element) => el.tagName.toLowerCase()
-        const children = [...document.body.children]
-        const islands = children.filter(
-            el =>
-                tag(el) === 'astro-island' &&
-                el.querySelector('[data-cetus-reward-dialog]') !== null
-        )
-        const islandIsModalOnly = islands.every(island =>
-            [...island.querySelectorAll('*')].every(
-                el => !visible(el) || el.closest('dialog') !== null
-            )
-        )
+        const rogue: string[] = []
+        const visit = (el: Element) => {
+            if (el.closest('dialog') !== null) {
+                return
+            }
+            if (getComputedStyle(el).display === 'contents') {
+                for (const child of el.children) {
+                    visit(child)
+                }
+                return
+            }
+            const visible =
+                el.getClientRects().length > 0 &&
+                !(el as HTMLElement).hidden &&
+                el.getAttribute('aria-hidden') !== 'true'
+            if (
+                !visible ||
+                el.closest('body > header') !== null ||
+                el.closest('.std-shell') !== null ||
+                el.closest('astro-dev-toolbar') !== null
+            ) {
+                return
+            }
+            if (el.matches('body > main')) {
+                for (const child of el.children) {
+                    visit(child)
+                }
+                return
+            }
+            rogue.push(el.tagName.toLowerCase())
+        }
+        for (const child of document.body.children) {
+            visit(child)
+        }
         return {
-            body: children
-                .filter(
-                    el =>
-                        visible(el) &&
-                        el.closest('dialog') === null &&
-                        !(islandIsModalOnly && islands.includes(el))
-                )
-                .map(el => tag(el)),
-            mainOutsideShell: [
-                ...(document.querySelector('main')?.querySelectorAll('*') ??
-                    []),
-            ]
-                .filter(el => visible(el) && el.closest('.std-shell') === null)
-                .map(el => tag(el)),
+            rogue,
+            headers: document.querySelectorAll('body > header').length,
+            mains: document.querySelectorAll('body > main').length,
             footerCount: document.querySelectorAll('footer').length,
         }
     })
-    const bodyTags = new Map<string, number>()
-    for (const t of whole.body) {
-        bodyTags.set(t, (bodyTags.get(t) ?? 0) + 1)
-    }
     expect(
-        [...bodyTags.keys()].filter(
-            t => t !== 'header' && t !== 'main' && t !== 'astro-dev-toolbar'
-        ),
-        "no visible body-level content beyond AppLayout's shell-route " +
-            'landmarks (GameBar header, main, dev toolbar)'
+        whole.rogue,
+        "no visible page content outside AppLayout's shell-route regions " +
+            '(GameBar header, .std-shell, dev toolbar)'
     ).toEqual([])
-    expect(bodyTags.get('header'), 'exactly one body-level header').toBe(1)
-    expect(bodyTags.get('main'), 'exactly one body-level main').toBe(1)
+    expect(whole.headers, 'exactly one body-level header').toBe(1)
+    expect(whole.mains, 'exactly one body-level main').toBe(1)
     // The one header is the GameBar (its nav is aria-label="Game"; the
     // retired Navigation header's nav is "Primary").
     await expect(
@@ -179,43 +189,59 @@ async function expectNoLegacyChrome(page: Page, hintLast = true) {
     ).toHaveCount(1)
     // includeFooter={false} on every shell route — Footer must be absent.
     expect(whole.footerCount, 'footer absent on shell routes').toBe(0)
-    expect(
-        whole.mainOutsideShell,
-        'main renders only .std-shell content'
-    ).toEqual([])
-    // Visible landmarks: shell rows = title row + HUD + stage (the
-    // persistent sheet dialog is a child too — excluded as the modal);
-    // the stage's visible rows are EXACTLY the board-host row first,
-    // then the optional dock/hint rows in the shell's own order.
-    const stage = await page.evaluate(() => {
-        const visible = (el: Element) => el.getClientRects().length > 0
-        const el = document.querySelector('.std-stage')
-        if (!el) {
+    // SHELL ROWS: StandardGameShell renders .std-shell's direct children
+    // as the title row, the HUD row and the stage row, in that order,
+    // with the dock and hint rows INSIDE the stage row (hintLast decides
+    // their order) and the persistent sheet dialog as the last child —
+    // excluded here as the one allowed modal. The VISIBLE direct children
+    // must be EXACTLY those three rows with those exact class signatures,
+    // in that order (an extra visible row, or a reordered title/HUD, is a
+    // regression the whole-page sweep cannot see — .std-shell prunes its
+    // subtree as an allowed region).
+    const rows = await page.evaluate(() => {
+        const visible = (el: Element) =>
+            el.getClientRects().length > 0 && !(el as HTMLElement).hidden
+        const shell = document.querySelector('.std-shell')
+        const stage = document.querySelector('.std-stage')
+        if (!shell || !stage) {
             return null
         }
         return {
-            hostInsideStage: el.querySelector('.std-board-host') !== null,
-            rows: [...el.children]
+            shellRows: [...shell.children]
+                .filter(
+                    row =>
+                        visible(row) && row.tagName.toLowerCase() !== 'dialog'
+                )
+                .map(row => [...row.classList]),
+            hostInsideStage: stage.querySelector('.std-board-host') !== null,
+            stageRows: [...stage.children]
                 .filter(visible)
                 .map(row => [...row.classList]),
         }
     })
-    expect(stage, 'the stage renders').not.toBeNull()
-    if (!stage) {
+    expect(rows, 'the shell and stage render').not.toBeNull()
+    if (!rows) {
         return
     }
     expect(
-        stage.hostInsideStage,
-        'the board host is inside the stage row'
-    ).toBe(true)
+        rows.shellRows,
+        'the visible .std-shell children are exactly the title, HUD and ' +
+            'stage rows in the shell render order'
+    ).toEqual([['std-trow'], ['std-hud'], ['std-stage']])
+    // Dock and hint live inside the stage row: the stage's visible rows
+    // are EXACTLY the board-host row first, then the optional dock/hint
+    // rows in the shell's own order.
+    expect(rows.hostInsideStage, 'the board host is inside the stage row').toBe(
+        true
+    )
     expect(
-        stage.rows[0] ?? [],
+        rows.stageRows[0] ?? [],
         'the FIRST visible stage row is the board-host row'
     ).toContain('std-board-host')
     const canonical = hintLast
         ? ['std-dock', 'std-hint']
         : ['std-hint', 'std-dock']
-    const tail = stage.rows.slice(1).map(classes => {
+    const tail = rows.stageRows.slice(1).map(classes => {
         const name = classes.find(c => c === 'std-dock' || c === 'std-hint')
         expect(
             name,
