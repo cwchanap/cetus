@@ -1,14 +1,20 @@
 import { test, expect } from '@playwright/test'
 import { HomePage } from '../pages/HomePage'
-import { TetrisPage, QuickMathPage } from '../pages/GamePage'
+import { GameShellPage } from '../pages/GameShellPage'
 
 test.describe('Complete Game Session User Journey', () => {
     test('should complete a full gaming session from homepage to multiple games', async ({
         page,
     }) => {
         const homePage = new HomePage(page)
-        const tetrisPage = new TetrisPage(page)
-        const quickMathPage = new QuickMathPage(page)
+        // Both legs are standard-shell routes: one page object per leg;
+        // game-specific reads (Tetris canvas, Quick Math problem input)
+        // stay inline against their stable ids.
+        const tetris = new GameShellPage(page, {
+            path: '/tetris',
+            boardId: 'tetris-board',
+        })
+        const quickMath = new GameShellPage(page, { path: '/quick-math' })
 
         // Start from homepage
         await homePage.goto()
@@ -17,7 +23,7 @@ test.describe('Complete Game Session User Journey', () => {
         // Navigate to Tetris game
         await homePage.goToTetris()
         await expect(page).toHaveURL('/tetris')
-        await expect(tetrisPage.gameTitle).toBeVisible()
+        await expect(tetris.title).toBeVisible()
 
         // Wait for game canvas to be fully rendered (indicates PixiJS is ready)
         await expect(page.locator('#tetris-container canvas')).toBeVisible({
@@ -26,64 +32,67 @@ test.describe('Complete Game Session User Journey', () => {
 
         // Play Tetris briefly. The standard shell gates the dive behind the
         // mandatory Start sheet; starting closes the sheet and enables pause.
-        await expect(tetrisPage.startButton).toBeEnabled({ timeout: 10000 })
-        await tetrisPage.startGame()
-        await expect(tetrisPage.fieldSheet).not.toBeVisible()
-        await expect(tetrisPage.pauseButton).toBeEnabled()
+        await tetris.start()
+        await tetris.expectNoSheet()
+        await expect(
+            tetris.tools.getByRole('button', { name: 'Pause', exact: true })
+        ).toBeEnabled()
 
         // Test pause/resume functionality
-        await tetrisPage.pauseGame()
-        await expect(tetrisPage.pausePanel).toBeVisible()
-        await tetrisPage.resumeGame()
-        await expect(tetrisPage.fieldSheet).not.toBeVisible()
+        await tetris.openPause()
+        await tetris.resume()
 
         // Restart returns to the Start sheet without autoplay
-        await tetrisPage.pauseGame()
-        await tetrisPage.resetGame()
-        await expect(tetrisPage.fieldSheet).toBeVisible()
-        await expect(tetrisPage.fieldSheet).toHaveAttribute(
-            'data-sheet',
-            'start'
-        )
-        await tetrisPage.startGame()
-        await expect(tetrisPage.fieldSheet).not.toBeVisible()
+        await tetris.openPause()
+        await tetris.restart()
+        await tetris.start()
+        await tetris.expectNoSheet()
 
         // Navigate back to homepage via the GameBar wordmark
-        await tetrisPage.navigateToHome()
+        await page.getByRole('link', { name: 'C CETUS' }).click()
         await expect(page).toHaveURL('/')
         await expect(homePage.catalogSection).toBeVisible()
 
         // Navigate to Quick Math game
         await homePage.goToQuickMath()
         await expect(page).toHaveURL('/quick-math')
-        await expect(quickMathPage.gameTitle).toHaveText('Quick Math')
+        await expect(quickMath.title).toHaveText('Quick Math')
 
         // Play Quick Math game: the standard shell gates the run behind the
-        // mandatory Start sheet; the legacy manual stop is the End run tool.
-        await quickMathPage.startGame()
+        // mandatory Start sheet; the End run title-row tool ends it into
+        // the uniform Results sheet.
+        await quickMath.start()
         // The closed dialog stays mounted — wait for the actual close so the
         // board (and its answer input) is interactive again.
-        await expect(page.locator('dialog[data-game-sheet]')).not.toBeVisible()
-        await expect(quickMathPage.endRunButton).toBeVisible()
-        await expect(quickMathPage.answerInput).toBeEnabled()
-        await expect(quickMathPage.problemDisplay).toContainText(
+        await quickMath.expectNoSheet()
+        const endRun = quickMath.tools.getByRole('button', { name: 'End run' })
+        await expect(endRun).toBeVisible()
+        const answerInput = page.getByRole('textbox', { name: 'Enter answer' })
+        await expect(answerInput).toBeEnabled()
+        await expect(page.locator('#question')).toContainText(
             /\d+\s*[+-]\s*\d+/
         )
 
-        // Solve one math problem
-        const correctAnswer = await quickMathPage.calculateCorrectAnswer()
-        await quickMathPage.submitAnswer(correctAnswer.toString())
+        // Solve one math problem (the regex above guarantees a +/- form)
+        const problem = await page.locator('#question').textContent()
+        if (!problem) {
+            throw new Error('No problem text found')
+        }
+        const op = problem.includes('+') ? '+' : '-'
+        const [a, b] = problem.split(op).map(n => parseInt(n.trim()))
+        const correctAnswer = op === '+' ? a + b : a - b
+        await answerInput.fill(correctAnswer.toString())
+        await answerInput.press('Enter')
 
         // Verify score increased
         await expect(page.locator('#quick-math-score')).toHaveText('20')
 
         // End Quick Math game → the uniform Results sheet (mandatory), whose
         // All games link is the catalog escape from behind the modal.
-        await quickMathPage.endGame()
-        await expect(quickMathPage.resultsSheet).toBeVisible()
-        await quickMathPage.resultsSheet
-            .getByRole('link', { name: 'All games' })
-            .click()
+        await endRun.click()
+        await expect(quickMath.sheet).toBeVisible()
+        await expect(quickMath.sheet).toHaveAttribute('data-sheet', 'results')
+        await quickMath.sheet.getByRole('link', { name: 'All games' }).click()
         await expect(page).toHaveURL(/#catalog$/)
         await expect(homePage.catalogSection).toBeVisible()
     })
