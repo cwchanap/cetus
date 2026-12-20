@@ -202,7 +202,8 @@ export default function EvaderScreen({ signedIn }: { signedIn: boolean }) {
                 value: resultStats?.bombsHit ?? snapshot.projected.bombs,
               },
               {
-                // Same net formula as the legacy panel: coins minus bombs.
+                // Net coins = coins collected minus bombs hit — the
+                // projection the Results stat carries.
                 label: 'Net coins',
                 value:
                   (resultStats?.coinsCollected ?? snapshot.projected.coins) -

@@ -155,13 +155,22 @@ describe('QuickMathRenderer', () => {
                 score: 80,
                 timeRemaining: 30,
             })
+            // Sentinel nodes: if a regression ever queried/wrote the
+            // retired strip, the contents would change.
+            const sentinels = new Map<string, string>([
+                ['current-questions', '7 of 10'],
+                ['current-correct', '3'],
+                ['current-score', '55'],
+            ])
+            for (const [id, text] of sentinels) {
+                const node = document.createElement('div')
+                node.id = id
+                node.textContent = text
+                document.body.appendChild(node)
+            }
             expect(() => renderer.renderGameState(state)).not.toThrow()
-            for (const id of [
-                'current-questions',
-                'current-correct',
-                'current-score',
-            ]) {
-                expect(document.getElementById(id)).toBeNull()
+            for (const [id, text] of sentinels) {
+                expect(document.getElementById(id)?.textContent).toBe(text)
             }
         })
 

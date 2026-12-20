@@ -137,32 +137,19 @@ test.describe('Authentication System', () => {
         for (const gamePage of gamePages) {
             await page.goto(gamePage)
 
-            if (
-                gamePage === '/bubble-shooter' ||
-                gamePage === '/tetris' ||
-                gamePage === '/quick-math' ||
-                gamePage === '/bejeweled' ||
-                gamePage === '/2048'
-            ) {
-                // Standard-shell route: the Start sheet's Records view
-                // carries the guest sign-in prompt (the GameBar sits behind
-                // the modal sheet).
-                await page
-                    .locator('dialog[data-game-sheet]')
-                    .getByRole('button', { name: 'Records', exact: true })
-                    .click()
-                await page
-                    .getByRole('link', {
-                        name: 'Sign in to track your personal best',
-                        exact: true,
-                    })
-                    .click()
-            } else {
-                await page
-                    .getByRole('button', { name: 'Login' })
-                    .first()
-                    .click()
-            }
+            // Standard-shell route: the Start sheet's Records view carries
+            // the guest sign-in prompt (the GameBar sits behind the modal
+            // sheet).
+            await page
+                .locator('dialog[data-game-sheet]')
+                .getByRole('button', { name: 'Records', exact: true })
+                .click()
+            await page
+                .getByRole('link', {
+                    name: 'Sign in to track your personal best',
+                    exact: true,
+                })
+                .click()
             await expect(page).toHaveURL('/login')
             await expect(
                 page.getByRole('heading', { name: 'PLAYER LOGIN' })
