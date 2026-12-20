@@ -85,7 +85,11 @@ import { initializeIceSlide } from './init'
 import { saveGameScore } from '@/lib/services/scoreService'
 import { AchievementRarity } from '@cetus/shared/achievements'
 import { GameID } from '@cetus/shared/games'
-import { cleanup as rendererCleanup, setupPixiJS } from './renderer'
+import {
+    cleanup as rendererCleanup,
+    setupPixiJS,
+    type RendererState,
+} from './renderer'
 import { createIceSlideDailyRunDefinition } from '@cetus/games/ice-slide/daily'
 import {
     createIceSlideExpeditionRunDefinition,
@@ -107,7 +111,6 @@ import {
     createTestRun,
     createTestStage,
 } from '@cetus/games/ice-slide/test-fixtures'
-import type { RendererState } from './renderer'
 
 function mountDom(): HTMLElement {
     document.body.innerHTML = `
