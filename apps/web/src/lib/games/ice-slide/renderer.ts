@@ -51,8 +51,14 @@ export async function setupPixiJS(
         app.canvas.style.borderRadius = '12px'
         app.canvas.style.boxShadow = '0 0 30px rgba(111, 227, 255, 0.25)'
         app.canvas.style.touchAction = 'none'
-        app.canvas.style.maxWidth = '100%'
+        // Board fit: auto width/height with both max constraints keeps the
+        // square ratio when either cap binds (C2 — the auto-fit host caps
+        // the canvas box; the flex column lets the mode panels keep their
+        // height). width:auto overrides Pixi's autoDensity inline px.
+        app.canvas.style.width = 'auto'
         app.canvas.style.height = 'auto'
+        app.canvas.style.maxWidth = '100%'
+        app.canvas.style.maxHeight = '100%'
 
         const gridGraphic = new Graphics()
         app.stage.addChild(gridGraphic)
