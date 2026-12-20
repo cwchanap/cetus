@@ -137,7 +137,7 @@ describe('ice-slide renderer', () => {
         expect(container.contains(newer)).toBe(true)
     })
 
-    it('destroys the Application and removes only its own canvas when app.init rejects', async () => {
+    it('leaves the app and container untouched when app.init rejects (no canvas acquired)', async () => {
         const newer = document.createElement('div')
         newer.id = 'newer-canvas'
         container.appendChild(newer)
@@ -153,8 +153,41 @@ describe('ice-slide renderer', () => {
         await expect(setupPixiJS(container, 1, 1, 48)).rejects.toThrow(
             'Failed to initialize PixiJS'
         )
-        expect(failingApp.destroy).toHaveBeenCalled()
+        // R41: cleanup keys on the canvas ACQUIRED from a successful init —
+        // a rejected init means `destroy` would dereference the missing
+        // renderer, so the app and the container are left alone.
+        expect(failingApp.destroy).not.toHaveBeenCalled()
         expect(container.contains(newer)).toBe(true)
+        expect(container.querySelector('canvas')).toBeNull()
+    })
+
+    // R41: init can reject BEFORE the renderer exists — real Pixi leaves
+    // `renderer` unassigned, so the `canvas` getter dereferences undefined.
+    // Cleanup must not turn that into a secondary TypeError masking the
+    // original failure: rethrow the ORIGINAL error wrapped, touch nothing.
+    it('rethrows the original error when init fails before any canvas exists', async () => {
+        const newer = document.createElement('div')
+        newer.id = 'newer-canvas'
+        container.appendChild(newer)
+        const failingApp = {
+            init: vi.fn().mockRejectedValue(new Error('autoDetectRenderer failed')),
+            get canvas(): HTMLCanvasElement {
+                throw new TypeError(
+                    "Cannot read properties of undefined (reading 'canvas')"
+                )
+            },
+            stage: { addChild: vi.fn() },
+            destroy: vi.fn(),
+        }
+        vi.mocked(Application).mockImplementationOnce(function () {
+            return failingApp as unknown as Application
+        })
+        await expect(setupPixiJS(container, 1, 1, 48)).rejects.toThrow(
+            /Failed to initialize PixiJS: Error: autoDetectRenderer failed/
+        )
+        expect(failingApp.destroy).not.toHaveBeenCalled()
+        expect(container.contains(newer)).toBe(true)
+        expect(container.querySelector('canvas')).toBeNull()
     })
 
     // I4: a failure AFTER our canvas was appended (stage construction)

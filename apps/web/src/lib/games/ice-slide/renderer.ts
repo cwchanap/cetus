@@ -35,6 +35,7 @@ export async function setupPixiJS(
     cellSize: number
 ): Promise<RendererState> {
     let app: Application | undefined
+    let canvas: HTMLCanvasElement | undefined
     try {
         app = new Application()
         await app.init({
@@ -46,30 +47,34 @@ export async function setupPixiJS(
             autoDensity: true,
         })
 
-        container.appendChild(app.canvas)
-        app.canvas.style.border = '2px solid rgba(111, 227, 255, 0.35)'
-        app.canvas.style.borderRadius = '12px'
-        app.canvas.style.boxShadow = '0 0 30px rgba(111, 227, 255, 0.25)'
-        app.canvas.style.touchAction = 'none'
+        canvas = app.canvas
+        container.appendChild(canvas)
+        canvas.style.border = '2px solid rgba(111, 227, 255, 0.35)'
+        canvas.style.borderRadius = '12px'
+        canvas.style.boxShadow = '0 0 30px rgba(111, 227, 255, 0.25)'
+        canvas.style.touchAction = 'none'
         // Board fit: auto width/height with both max constraints keeps the
         // square ratio when either cap binds (C2 — the auto-fit host caps
         // the canvas box; the flex column lets the mode panels keep their
         // height). width:auto overrides Pixi's autoDensity inline px.
-        app.canvas.style.width = 'auto'
-        app.canvas.style.height = 'auto'
-        app.canvas.style.maxWidth = '100%'
-        app.canvas.style.maxHeight = '100%'
+        canvas.style.width = 'auto'
+        canvas.style.height = 'auto'
+        canvas.style.maxWidth = '100%'
+        canvas.style.maxHeight = '100%'
 
         const gridGraphic = new Graphics()
         app.stage.addChild(gridGraphic)
 
         return { app, gridGraphic, cellSize }
     } catch (error) {
-        // Clear only OUR canvas — the container is shared and may already
-        // hold a newer setup's canvas (I4); our own failed app is destroyed.
-        if (app) {
-            app.canvas.remove()
-            app.destroy()
+        // Guard on partial initialization: without a canvas acquired from a
+        // successful init there is nothing to remove, and `app.canvas` /
+        // `app.destroy()` would throw a secondary TypeError masking the
+        // original failure (R41). Clear only OUR canvas — the container is
+        // shared and may already hold a newer setup's canvas (I4).
+        if (canvas) {
+            canvas.remove()
+            app?.destroy()
         }
         throw new Error(`Failed to initialize PixiJS: ${error}`, {
             cause: error,
