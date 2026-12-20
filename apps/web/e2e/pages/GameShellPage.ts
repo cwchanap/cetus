@@ -277,14 +277,21 @@ export class GameShellPage {
         )
     }
 
-    /** The run is gated behind the mandatory Start sheet's Start button. */
-    async start() {
+    /** The run is gated behind the mandatory Start sheet's Start button.
+     * One readiness contract with startRun: the click resolves only when
+     * the sheet has closed and focus has settled — on the board host
+     * (default) or, for the text-input games, in the answer input. */
+    async start(boardFocus = true) {
         // Disabled until the island hydrates and mounts the session.
         await expect(this.startButton).toBeEnabled({ timeout: 15000 })
         // Plan gate: Start must already be fully in view — clicking may
         // never be the scroll that first reveals it.
         await this.expectFullyInView(this.startButton, 'Start button')
         await this.startButton.click()
+        await this.expectNoSheet()
+        if (boardFocus) {
+            await this.expectBoardFocused()
+        }
     }
 
     /** The shell returns focus to the board host while a run is live. */
