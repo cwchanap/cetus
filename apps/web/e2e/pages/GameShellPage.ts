@@ -161,19 +161,21 @@ export class GameShellPage {
             requireBox(dock, 'dock is rendered')
         }
         expect(bar.height, 'GameBar height').toBe(barHeight)
-        if (boardAspect === undefined) {
-            // boardFit="auto" DOM board: the host height follows content,
-            // so only the fit gates below apply.
-        } else if (boardAspect === 1) {
-            expect(
-                Math.abs(board.width - board.height),
-                'board is square'
-            ).toBeLessThanOrEqual(1)
-        } else {
-            expect(
-                board.width / board.height,
-                'board aspect ratio'
-            ).toBeCloseTo(boardAspect, 2)
+        if (boardAspect !== undefined) {
+            // boardFit="auto" DOM boards (boardAspect undefined) skip the
+            // aspect gate — the host height follows content — and only
+            // the fit gates below apply.
+            if (boardAspect === 1) {
+                expect(
+                    Math.abs(board.width - board.height),
+                    'board is square'
+                ).toBeLessThanOrEqual(1)
+            } else {
+                expect(
+                    board.width / board.height,
+                    'board aspect ratio'
+                ).toBeCloseTo(boardAspect, 2)
+            }
         }
         expect(board.x).toBeGreaterThanOrEqual(0)
         expect(board.y).toBeGreaterThanOrEqual(bar.height)

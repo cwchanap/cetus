@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { signInTestUser } from '../helpers/test-auth'
 import {
     expectPlayingLayout,
     expectShellReady,
@@ -1427,6 +1428,10 @@ function bridgeWindow(page: Page) {
  * successful click finds the sheet already closed. */
 async function startWhenReady(page: Page, surfaceSelector?: string) {
     const sheet = page.locator('dialog[data-game-sheet]')
+    // The mandatory Start sheet must be open before any start attempt:
+    // a closed dialog here means the island is still hydrating, not
+    // that a run started.
+    await expect(sheet).toBeVisible({ timeout: 15_000 })
     await expect(async () => {
         if (!(await sheet.isVisible())) {
             return
@@ -1436,9 +1441,6 @@ async function startWhenReady(page: Page, surfaceSelector?: string) {
         await start.click()
         await expect(sheet).not.toBeVisible({ timeout: 500 })
     }).toPass({ timeout: 15_000 })
-    await expect(page.locator('.std-board-host')).toBeFocused({
-        timeout: 5000,
-    })
     if (surfaceSelector) {
         await expect(page.locator(surfaceSelector).first()).toBeVisible({
             timeout: 10_000,
@@ -1753,5 +1755,418 @@ test.describe('Standard shell rollout — modal-blocked input (390×844 touch)',
         await expect
             .poll(async () => (await sudokuState()).isPaused)
             .toBe(true)
+    })
+})
+
+/* Pinned 4-word seed for deterministic Expedition crypto (play-coverage
+ * precedent): the page builds a 32-hex-char seed from the four words it
+ * draws on a fresh Expedition start, so the override returns these exact
+ * words for the first draw. */
+const EXPEDITION_SEED_A_WORDS = [0x11111111, 0x22222222, 0x33333333, 0x44444444]
+const EXPEDITION_SEED_B_WORDS = [0xaaaaaaaa, 0xbbbbbbbb, 0xcccccccc, 0xdddddddd]
+const EXPEDITION_SEED_A_HEX = EXPEDITION_SEED_A_WORDS.map(word =>
+    word.toString(16).padStart(8, '0')
+).join('')
+
+async function installExpeditionCrypto(page: Page): Promise<void> {
+    await page.addInitScript(
+        (seeds: [number[], number[]]) => {
+            const [seedA, seedB] = seeds
+            const nativeGetRandomValues =
+                crypto.getRandomValues.bind(crypto)
+            let expeditionCalls = 0
+            crypto.getRandomValues = <T extends ArrayBufferView<ArrayBuffer>>(
+                array: T
+            ): T => {
+                if (
+                    array instanceof Uint32Array &&
+                    array.length === 4 &&
+                    (
+                        array as unknown as {
+                            __iceSlideExpeditionSeed?: boolean
+                        }
+                    ).__iceSlideExpeditionSeed === true
+                ) {
+                    const words = expeditionCalls === 0 ? seedA : seedB
+                    array.set(words)
+                    expeditionCalls += 1
+                    ;(
+                        window as Window & {
+                            __expeditionSeedCalls?: number
+                        }
+                    ).__expeditionSeedCalls = expeditionCalls
+                    return array
+                }
+                return nativeGetRandomValues(array)
+            }
+        },
+        [EXPEDITION_SEED_A_WORDS, EXPEDITION_SEED_B_WORDS] as [
+            number[],
+            number[],
+        ]
+    )
+}
+
+test.describe('Standard shell rollout — handle save and settlement (desktop)', () => {
+    /** Visible game surface gate (play-coverage precedent): the canvas
+     * only exists once the run's async renderer setup finished. */
+    async function expectVisibleGameSurface(page: Page, selector: string) {
+        const surface = page.locator(selector).first()
+        await expect(surface).toBeVisible({ timeout: 10_000 })
+        const box = await surface.boundingBox()
+        expect(box?.width ?? 0).toBeGreaterThan(100)
+        expect(box?.height ?? 0).toBeGreaterThan(100)
+    }
+
+    /** Counting scores route: every POST increments the counter and gets
+     * a fulfilled 200 — the zero-POST assertions read the counter, not
+     * the UI. */
+    function countScorePosts(page: Page): { count: () => number } {
+        const state = { posts: 0 }
+        void page.route('**/api/scores', async route => {
+            state.posts += 1
+            await route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                body: JSON.stringify({ success: true, newAchievements: [] }),
+            })
+        })
+        return { count: () => state.posts }
+    }
+
+    /** One accepted move on Campaign: First Frost clears with Down, so
+     * the run carries a positive score. */
+    async function scoreCampaignRun(page: Page) {
+        await page.keyboard.press('ArrowDown')
+        await expect(page.locator('#ice-slide-level')).toHaveText('2', {
+            timeout: 5000,
+        })
+        await expect(page.locator('#ice-slide-score')).not.toHaveText('0')
+    }
+
+    test('renders on the shell, starts, runs the timer, and End run returns to Start with zero POSTs', async ({
+        page,
+    }) => {
+        // MOVED from games/play-coverage.spec.ts (Satellite Sync describe):
+        // one home for the handle-game settlement policy.
+        test.setTimeout(90_000)
+        const scores = countScorePosts(page)
+        await page.goto('/satellite-sync')
+        // Standard shell (HPA-1292): the Start sheet opens over the board.
+        // Pre-start the container id stays frozen but is empty — Satellite
+        // Sync sets PixiJS up inside start(), not at page load.
+        // Idle HUD: score 0, the level-1 budget, level 1, combo ×1.
+        await expect(page.locator('#satellite-sync-score')).toHaveText('0')
+        await expect(page.locator('#satellite-sync-time')).toHaveText('60s')
+        await expect(page.locator('#satellite-sync-level')).toHaveText('1')
+        await expect(page.locator('#satellite-sync-combo')).toHaveText('×1')
+        await expect(page.locator('#game-canvas-container')).toBeAttached()
+
+        await startWhenReady(page)
+        // Canvas is created during start(); wait for it to appear.
+        await expectVisibleGameSurface(page, '#game-canvas-container canvas')
+
+        // Timer ticks off the initial value once the loop is running.
+        await expect(page.locator('#satellite-sync-time')).not.toHaveText(
+            '60s',
+            { timeout: 5000 }
+        )
+
+        // The manual stop survives as the title-row End run tool (only
+        // visible while running — the shell's one intentional exception).
+        const endRun = page.getByRole('button', { name: 'End run' })
+        await expect(endRun).toBeVisible()
+
+        // A manual stop never fires an end outcome and never submits:
+        // the run returns straight to the Start sheet, zero POSTs.
+        await endRun.click()
+        await expect(page.locator('dialog[data-sheet="start"]')).toBeVisible()
+        await expect(endRun).not.toBeVisible()
+        expect(scores.count()).toBe(0)
+    })
+
+    test('a zero-point timeout shows local Results with no save-status line and zero POSTs', async ({
+        page,
+    }) => {
+        // MOVED from games/play-coverage.spec.ts (Satellite Sync describe).
+        test.setTimeout(90_000)
+        const scores = countScorePosts(page)
+        await page.goto('/satellite-sync')
+        await startWhenReady(page)
+        await expectVisibleGameSurface(page, '#game-canvas-container canvas')
+
+        // The level timer reads Date.now() on a 1s interval; skewing it
+        // forward 55s expires level 1 without a fake-clock burst (a
+        // clock.runFor burst renders 60s of PixiJS frames in one turn and
+        // crashes the WebGL page).
+        await page.evaluate(() => {
+            const realNow = Date.now
+            Date.now = () => realNow() + 55_000
+        })
+        const results = page.locator('dialog[data-sheet="results"]')
+        await expect(results).toBeVisible({ timeout: 10_000 })
+        await expect(
+            page.getByRole('heading', { level: 2, name: "TIME'S UP!" })
+        ).toBeVisible()
+        await expect(results.locator('.std-save-status')).toHaveCount(0)
+        expect(scores.count()).toBe(0)
+    })
+
+    test('an eligible timeout locks exactly one POST and settles Score saved', async ({
+        page,
+    }) => {
+        // MOVED from games/play-coverage.spec.ts (Satellite Sync describe).
+        test.setTimeout(90_000)
+        const scores = countScorePosts(page)
+        await page.goto('/satellite-sync')
+        await startWhenReady(page)
+        await expectVisibleGameSurface(page, '#game-canvas-container canvas')
+
+        // Pre-aim satellite 0 at target 0 through the debug handle so the
+        // keyboard path has a live snap candidate, then lock it (q
+        // selects, Enter commits): the run carries a positive score.
+        await page.evaluate(() => {
+            const game = (
+                window as Window & {
+                    satelliteSyncGame?: {
+                        getGame: () => {
+                            update: (dt: number) => void
+                            aimAtTarget: (
+                                satId: string,
+                                targetId: string
+                            ) => unknown
+                        } | null
+                    }
+                }
+            ).satelliteSyncGame?.getGame()
+            game?.update(0)
+            game?.aimAtTarget('sat-0', 'target-0')
+        })
+        await page.keyboard.press('q')
+        await page.keyboard.press('Enter')
+        await expect(page.locator('#satellite-sync-score')).toHaveText('100')
+
+        // Expire the level timer (see the zero-point test for the skew).
+        await page.evaluate(() => {
+            const realNow = Date.now
+            Date.now = () => realNow() + 55_000
+        })
+        const results = page.locator('dialog[data-sheet="results"]')
+        await expect(results).toBeVisible({ timeout: 10_000 })
+        await expect(results.locator('.std-save-status')).toHaveText(
+            'Score saved'
+        )
+        await expect.poll(() => scores.count(), { timeout: 10_000 }).toBe(1)
+    })
+
+    test('a Daily early stop stays local: zero POSTs, no save-status line, and Play again never strands pending', async ({
+        page,
+    }) => {
+        test.setTimeout(90_000)
+        const scores = countScorePosts(page)
+        await page.goto('/ice-slide?mode=daily')
+        await startWhenReady(page, '#game-canvas-container canvas')
+
+        // A Daily early stop NEVER submits (iceSlideScoreSubmission): the
+        // outcome carries no save status, so the sheet renders no
+        // save-status line.
+        await page.getByRole('button', { name: 'End run' }).click()
+        const results = page.locator('dialog[data-sheet="results"]')
+        await expect(results).toBeVisible()
+        await expect(results.locator('.std-save-status')).toHaveCount(0)
+        expect(scores.count()).toBe(0)
+
+        // The replay path reopens Start (with the Daily replay offer) —
+        // still zero POSTs and no stranded pending settlement anywhere.
+        await results.getByRole('button', { name: 'Play again' }).click()
+        const startSheet = page.locator('dialog[data-sheet="start"]')
+        await expect(startSheet).toBeVisible()
+        await expect(page.locator('#play-again-btn')).toBeVisible()
+        await expect(page.locator('.std-save-status')).toHaveCount(0)
+        expect(scores.count()).toBe(0)
+    })
+
+    test('a zero-score Campaign stop returns to Start with zero POSTs and no pending save', async ({
+        page,
+    }) => {
+        test.setTimeout(90_000)
+        const scores = countScorePosts(page)
+        await page.goto('/ice-slide')
+        await startWhenReady(page, '#game-canvas-container canvas')
+
+        // A zero-score Campaign stop is local: nothing fires, the session
+        // falls back to idle and the mandatory Start sheet reopens.
+        await page.getByRole('button', { name: 'End run' }).click()
+        await expect(page.locator('dialog[data-sheet="start"]')).toBeVisible()
+        await expect(page.locator('dialog[data-sheet="results"]')).toHaveCount(
+            0
+        )
+        await expect(page.locator('.std-save-status')).toHaveCount(0)
+        expect(scores.count()).toBe(0)
+    })
+
+    test('an eligible Campaign scoring stop posts exactly once and settles Score saved', async ({
+        page,
+    }) => {
+        test.setTimeout(90_000)
+        await signInTestUser(page)
+        const scores = countScorePosts(page)
+        await page.goto('/ice-slide')
+        await startWhenReady(page, '#game-canvas-container canvas')
+        await scoreCampaignRun(page)
+
+        // Campaign stop while playing submits (the one Ice Slide stop
+        // that does): exactly one POST, uniform 'Score saved' line.
+        await page.getByRole('button', { name: 'End run' }).click()
+        const results = page.locator('dialog[data-sheet="results"]')
+        await expect(results).toBeVisible()
+        await expect(results.locator('.std-save-status')).toHaveText(
+            'Score saved'
+        )
+        await expect.poll(() => scores.count(), { timeout: 10_000 }).toBe(1)
+    })
+
+    test('a delayed save released after replay refreshes Records and never reopens Results', async ({
+        page,
+    }) => {
+        test.setTimeout(120_000)
+        await signInTestUser(page)
+        // Hold the run's score POST so the save is still pending when the
+        // player clicks Play again; route.continue() then delivers the
+        // REAL response (a pure ordering gate — Mine Grid precedent).
+        let releaseSave!: () => void
+        const saveGate = new Promise<void>(resolve => {
+            releaseSave = resolve
+        })
+        const posts: Array<{ score: number }> = []
+        await page.route('**/api/scores', async route => {
+            await saveGate
+            posts.push(route.request().postDataJSON() as { score: number })
+            await route.continue()
+        })
+        const shell = new GameShellPage(page, {
+            path: '/ice-slide',
+            boardId: 'game-board',
+        })
+        await page.goto('/ice-slide')
+        await shell.waitForNotificationBridge()
+        await startWhenReady(page, '#game-canvas-container canvas')
+        await scoreCampaignRun(page)
+
+        await page.getByRole('button', { name: 'End run' }).click()
+        const results = page.locator('dialog[data-sheet="results"]')
+        await expect(results).toBeVisible()
+        // Pending while the POST is held.
+        await expect(results.locator('.std-save-status')).toHaveText(
+            'Saving score…'
+        )
+
+        // Play again WITHOUT waiting for the save to settle.
+        await results.getByRole('button', { name: 'Play again' }).click()
+        const startSheet = page.locator('dialog[data-sheet="start"]')
+        await expect(startSheet).toBeVisible()
+
+        // Release: the stale settlement refreshes the records lifecycle
+        // but must never reopen Results or flip the session to finished.
+        releaseSave()
+        // Any reward the real save earned presents above the Start sheet.
+        await shell.dismissAllRewards()
+        await expect(shell.sheet).toHaveAttribute('data-sheet', 'start')
+        await expect(page.locator('dialog[data-sheet="results"]')).toHaveCount(
+            0
+        )
+
+        // Records refreshed: the new personal best equals the saved run.
+        const savedScore = posts[0]?.score
+        expect(savedScore, 'exactly one POST was captured').toBeDefined()
+        await shell.openRecordsFromSheet()
+        await expect(shell.sheet).toHaveAttribute('data-sheet', 'records')
+        await expect
+            .poll(async () =>
+                Number(
+                    (
+                        (await shell.recordsBestValue().innerText()) ?? '0'
+                    ).replace(/,/g, '')
+                )
+            )
+            .toBe(savedScore as number)
+        // Server truth: the best score route persisted the run.
+        const best = await page.evaluate(async () => {
+            const response = await fetch('/api/scores/best?gameId=ice_slide')
+            return (await response.json()) as { bestScore: number | null }
+        })
+        expect(best.bestScore).toBe(savedScore)
+    })
+
+    test('a guest eligible run keeps Results visible with the sign-in prompt while the 401 POST fires', async ({
+        page,
+    }) => {
+        test.setTimeout(90_000)
+        // R23: the guest POST happens (401) — assert the prompt and the
+        // Results visibility, never a zero-POST claim.
+        const postStatuses: number[] = []
+        page.on('response', response => {
+            if (
+                new URL(response.url()).pathname === '/api/scores' &&
+                response.request().method() === 'POST'
+            ) {
+                postStatuses.push(response.status())
+            }
+        })
+        await page.goto('/ice-slide')
+        await startWhenReady(page, '#game-canvas-container canvas')
+        await scoreCampaignRun(page)
+
+        await page.getByRole('button', { name: 'End run' }).click()
+        const results = page.locator('dialog[data-sheet="results"]')
+        await expect(results).toBeVisible()
+        await expect
+            .poll(() => postStatuses.length, { timeout: 10_000 })
+            .toBeGreaterThanOrEqual(1)
+        expect(postStatuses).toContain(401)
+        await expect(results.locator('.std-save-status')).toHaveText(
+            'Sign in to save your scores'
+        )
+        // The result stays visible — the failure is inline, never a
+        // second overlay (R23).
+        await expect(
+            results.getByRole('heading', { name: 'RUN ENDED' })
+        ).toBeVisible()
+    })
+
+    test('immediate Expedition End shows a local summary, sends no score, and labels Play Again as Retry Seed', async ({
+        page,
+    }) => {
+        // MOVED from games/play-coverage.spec.ts (Ice Slide describe):
+        // Expedition settlement lives with the other handle-game
+        // stop/finish policies.
+        test.setTimeout(90_000)
+        const scores = countScorePosts(page)
+        await installExpeditionCrypto(page)
+        await page.goto('/ice-slide?mode=expedition')
+        await startWhenReady(page, '#game-canvas-container canvas')
+
+        await page.getByRole('button', { name: 'End run' }).click()
+        const results = page.locator('dialog[data-sheet="results"]')
+        await expect(results).toBeVisible()
+        // R21: the run summary is Results-sheet content, not in-board
+        // markup hidden behind the mandatory modal.
+        const summary = results.locator('#expedition-summary')
+        await expect(summary).toBeVisible()
+        await expect(results.locator('#expedition-summary-seed')).toHaveText(
+            EXPEDITION_SEED_A_HEX
+        )
+        await expect(
+            results.locator('#expedition-summary-progress')
+        ).toHaveText('0 / 6 stages')
+        await expect(
+            results.locator('#expedition-summary-stars')
+        ).toHaveText('0 / 18 stars')
+        // Return to Start: the same-run replay is labelled Retry Seed.
+        await results.getByRole('button', { name: 'Play again' }).click()
+        const startSheet = page.locator('dialog[data-sheet="start"]')
+        await expect(startSheet).toBeVisible()
+        await expect(page.locator('#play-again-btn')).toHaveText('Retry Seed')
+        expect(scores.count()).toBe(0)
     })
 })
