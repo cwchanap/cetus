@@ -618,8 +618,9 @@ export class GameShellPage {
         await expect(this.sheet).not.toHaveJSProperty('open', true)
     }
 
-    /** The Start sheet carries the game title as its heading. */
+    /** The Start sheet: data-sheet="start", headed by the game title. */
     async expectStartSheet() {
+        await expect(this.sheet).toHaveAttribute('data-sheet', 'start')
         const title = await this.title.textContent()
         await this.expectSheet(title ?? '')
     }
