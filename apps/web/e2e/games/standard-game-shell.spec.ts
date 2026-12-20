@@ -2619,49 +2619,9 @@ test.describe('Standard game shell — Sudoku (phone 390×844 touch)', () => {
         await expect(cell).toHaveText('')
     })
 
-    test('an open Help sheet blocks P and digit keys behind it', async ({
-        page,
-    }) => {
-        test.setTimeout(60_000)
-        await shell.goto()
-        await shell.start()
-        await shell.expectNoSheet()
-
-        // Arm both leak paths first: a selected cell (a stray '1' would
-        // place into it) and a live run (Help auto-pauses it; a stray 'p'
-        // would resume beneath the sheet).
-        const cell = cellLocator(page, await firstPlayableCell(page))
-        await cell.tap()
-        const target = await sudokuState(page)
-        const selected = target?.selectedCell
-        expect(selected).toBeDefined()
-        if (!selected) {
-            throw new Error('no selected cell')
-        }
-
-        await shell.openHelpFromTools()
-        await shell.expectSheet('How to play')
-
-        await page.keyboard.press('1')
-        await page.keyboard.press('p')
-
-        const blocked = await sudokuState(page)
-        expect(blocked?.isPaused).toBe(true)
-        expect(blocked?.selectedCell).toEqual(selected)
-        expect(blocked?.cells[selected.row][selected.col].value).toBeNull()
-
-        // Back on the board (Help resumes the paused run on close) the
-        // same keys reach the game again.
-        await page.getByRole('button', { name: 'Got it' }).click()
-        await shell.expectNoSheet()
-        await shell.expectBoardFocused()
-        await page.keyboard.press('1')
-        await expect(cell).toHaveText('1')
-        await page.keyboard.press('p')
-        await expect
-            .poll(async () => (await sudokuState(page))?.isPaused)
-            .toBe(true)
-    })
+    // The blocked-P/digits-behind-modals coverage MOVED to
+    // games/standard-shell-rollout.spec.ts (modal-blocked input describe)
+    // where it grew the Records + reward-dialog legs.
 })
 
 test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {

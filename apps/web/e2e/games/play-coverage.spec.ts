@@ -1855,70 +1855,9 @@ test.describe('Satellite Sync', () => {
         await expect.poll(() => scoresRequests, { timeout: 10_000 }).toBe(1)
     })
 
-    test('target-lock keys are blocked behind an open sheet', async ({
-        page,
-    }) => {
-        await page.goto('/satellite-sync')
-        await startSatelliteSyncWhenReady(page)
-        await expectVisibleGameSurface(page, '#game-canvas-container canvas')
-
-        const lockedState = () =>
-            page.evaluate(() => {
-                const game = (
-                    window as Window & {
-                        satelliteSyncGame?: {
-                            getGame: () => {
-                                getState: () => {
-                                    targets: { locked: boolean }[]
-                                }
-                            } | null
-                        }
-                    }
-                ).satelliteSyncGame?.getGame()
-                return game ? game.getState().targets[0].locked : null
-            })
-
-        // Pre-aim satellite 0 at target 0 through the debug handle so the
-        // keyboard path has a live snap candidate.
-        await page.evaluate(() => {
-            const game = (
-                window as Window & {
-                    satelliteSyncGame?: {
-                        getGame: () => {
-                            update: (dt: number) => void
-                            aimAtTarget: (
-                                satId: string,
-                                targetId: string
-                            ) => unknown
-                        } | null
-                    }
-                }
-            ).satelliteSyncGame?.getGame()
-            game?.update(0)
-            game?.aimAtTarget('sat-0', 'target-0')
-        })
-
-        // Open Help over the live run: an open dialog owns the keyboard —
-        // q/Enter must not select or lock beneath it.
-        await page
-            .locator('.std-tools')
-            .getByRole('button', { name: 'How to play' })
-            .click()
-        const help = page.locator('dialog[data-sheet="help"]')
-        await expect(help).toBeVisible()
-        await page.keyboard.press('q')
-        await page.keyboard.press('Enter')
-        expect(await lockedState()).toBe(false)
-
-        await help.getByRole('button', { name: 'Got it' }).click()
-        await expect(help).not.toBeVisible()
-        // R26: the confirmed close deterministically returns focus to the
-        // board host (GameSheet reports it synchronously now), so the same
-        // keys lock the target with no programmatic focus.
-        await page.keyboard.press('q')
-        await page.keyboard.press('Enter')
-        await expect.poll(() => lockedState()).toBe(true)
-    })
+    // The target-lock blocked-keys coverage MOVED to
+    // games/standard-shell-rollout.spec.ts (modal-blocked input describe)
+    // where it grew the Records + reward-dialog legs.
 })
 
 test.describe('Ice Slide', () => {
