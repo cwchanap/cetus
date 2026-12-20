@@ -2565,6 +2565,38 @@ test.describe('Standard shell rollout — handle save and settlement (desktop)',
 /* the initializer rebuilds the renderer at the new size.               */
 /* ------------------------------------------------------------------ */
 
+test.describe('Standard shell rollout — mid-run sheet focus (O5)', () => {
+    test('Quick Math: keystrokes land in the answer input immediately after closing Help mid-run', async ({
+        page,
+    }) => {
+        test.setTimeout(90_000)
+        await page.goto('/quick-math')
+        await startWhenReady(page)
+
+        // Open Help MID-RUN (the run pauses behind it), then close it:
+        // typing must reach the answer input at once — the shared focus
+        // helper refocuses it after ANY confirmed close while the run is
+        // live, before the shell's board focus could swallow keys.
+        await page.getByRole('button', { name: 'How to play' }).click()
+        const sheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="help"]'
+        )
+        await expect(sheet).toBeVisible()
+        await sheet.getByRole('button', { name: 'Got it' }).click()
+        await expect(page.locator('dialog[data-game-sheet]')).not.toBeVisible()
+
+        const answer = await readQuickMathProblem(page)
+        const before = Number(
+            await page.locator('#quick-math-score').innerText()
+        )
+        await page.keyboard.type(String(answer))
+        await page.keyboard.press('Enter')
+        await expect(page.locator('#quick-math-score')).toHaveText(
+            String(before + 20)
+        )
+    })
+})
+
 test.describe('Standard shell rollout — Ice Slide Expedition board fit (C2)', () => {
     interface IceSlideMeasureState {
         status: string

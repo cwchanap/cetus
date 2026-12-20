@@ -251,6 +251,47 @@ describe('QuickMathScreen', () => {
     expect(document.activeElement).toBe(document.getElementById('answer-input'))
   })
 
+  it('refocuses the answer input when Help closes MID-RUN (O5)', async () => {
+    // The real initializer enables and focuses the answer input as the run
+    // starts. Mirror the real enable/focus so jsdom can actually focus the
+    // input (a disabled control is not focusable).
+    initQuickMathFrameworkMock.mockImplementation(async () => {
+      stubGame.on('start', () => {
+        const input = document.getElementById(
+          'answer-input'
+        ) as HTMLInputElement | null
+        if (input) {
+          input.disabled = false
+          input.focus()
+        }
+      })
+      return { game: stubGame, renderer: {}, cleanup: cleanupMock }
+    })
+
+    await renderStarted()
+
+    // Mid-run: open Help (the shell moves focus), then close it — the
+    // input must regain focus so keystrokes never land on the board.
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    const boardHost = document.querySelector('.std-board-host')
+    if (!boardHost) {
+      throw new Error('board host missing')
+    }
+    ;(boardHost as HTMLElement).focus()
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Got it' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    await waitFor(() => {
+      expect(document.getElementById('answer-input')).toHaveFocus()
+    })
+  })
+
   it("keys input focus to the synchronous confirmed close, after the shell's host focus", async () => {
     // Fix round 3: the shell focuses the board host synchronously on the
     // confirmed-close report; the input must take focus from the SAME
@@ -343,6 +384,17 @@ describe('QuickMathScreen', () => {
     expect(details[2].querySelector('summary')).toHaveTextContent('Controls')
   })
 
+  it('Help scoring copy: subtraction results are never negative (M3)', async () => {
+    await renderStarted()
+
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    expect(screen.getByText(/never negative/)).toBeInTheDocument()
+    expect(screen.queryByText(/results are positive/)).toBeNull()
+  })
+
   it('the End run tool ends through the game and opens Results with the three stats', async () => {
     const { container } = await renderStarted()
 
@@ -353,8 +405,10 @@ describe('QuickMathScreen', () => {
       expect(stubGame.getState().isGameOver).toBe(true)
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
+    // M2: a manual end with time remaining shows a NEUTRAL completion
+    // headline (the timer never expired).
     expect(
-      screen.getByRole('heading', { level: 2, name: "TIME'S UP!" })
+      screen.getByRole('heading', { level: 2, name: 'RUN ENDED' })
     ).toBeInTheDocument()
     expect(container.querySelector('#final-score')?.textContent).toBe('40')
     const resultsSheet = within(sheetDialog())

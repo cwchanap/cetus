@@ -303,6 +303,19 @@ describe('MemoryMatrixScreen', () => {
     expect(screen.queryByRole('button', { name: 'End run' })).toBeNull()
   })
 
+  it('Help copy: the time bonus is victory-only, not per match (M3)', async () => {
+    await renderStarted()
+
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    expect(screen.getByText(/Win bonus: \+5 per second left/)).toBeInTheDocument()
+    expect(screen.queryByText(/Per match.*Time bonus/)).toBeNull()
+    // The rules no longer imply a per-match speed bonus.
+    expect(screen.queryByText(/Faster matches score more/)).toBeNull()
+  })
+
   it('opens the Results sheet with Pairs found, Accuracy, and Attempts', async () => {
     await renderStarted()
 
@@ -312,9 +325,10 @@ describe('MemoryMatrixScreen', () => {
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
-    // A non-won run keeps the legacy timeout headline.
+    // M2: a manual end with time remaining is a NEUTRAL completion, not
+    // the timeout headline.
     expect(
-      within(sheetDialog()).getByRole('heading', { name: "Time's up" })
+      within(sheetDialog()).getByRole('heading', { name: 'Run complete' })
     ).toBeInTheDocument()
     const results = within(sheetDialog())
     expect(results.getByText('Pairs found')).toBeInTheDocument()

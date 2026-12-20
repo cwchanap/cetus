@@ -131,7 +131,7 @@ const ICE_SLIDE_HELP_SECTIONS: HelpSection[] = [
           </div>
           <div>
             <dt>Time bonus</dt>
-            <dd>×5 / sec under 6:00</dd>
+            <dd>×5 / sec under the completion budget (6:00; Daily 5:00)</dd>
           </div>
         </div>
         <p>

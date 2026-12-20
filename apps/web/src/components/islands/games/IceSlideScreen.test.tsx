@@ -473,6 +473,25 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
     }
   })
 
+  it('Help scoring copy: the time bonus distinguishes Daily\u0027s five-minute budget (M3)', async () => {
+    await renderReady()
+
+    // Title-row tool (the Start sheet owns its own Help button too).
+    const toolsRow = document.querySelector('.std-tools')
+    if (!toolsRow) {
+      throw new Error('tools row missing')
+    }
+    const helpTool = toolsRow.querySelector('button[aria-label="How to play"]')
+    if (!helpTool) {
+      throw new Error('help tool missing')
+    }
+    fireEvent.click(helpTool)
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    expect(screen.getByText(/Daily 5:00/)).toBeInTheDocument()
+  })
+
   it('the Records sheet renders the Daily ranking child and hides it on cleanup', async () => {
     await renderStarted()
     // A started Daily run captures its run key.
