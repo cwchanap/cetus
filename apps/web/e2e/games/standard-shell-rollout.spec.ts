@@ -99,7 +99,7 @@ const legRoute = (route: RolloutRoute, touch: boolean): ShellRoute => ({
  * holds while a sheet is open (idle) AND in the playing state after
  * Start — where the test calls it again.
  */
-async function expectNoLegacyChrome(page: Page, hintLast = true) {
+export async function expectNoLegacyChrome(page: Page, hintLast = true) {
     // Retired GameScreen chrome must stay gone on every shell route.
     await expect(page.locator('.std-breadcrumb')).toHaveCount(0)
     await expect(page.locator('aside')).toHaveCount(0)
@@ -127,15 +127,23 @@ async function expectNoLegacyChrome(page: Page, hintLast = true) {
     // at the body children, every VISIBLE element outside <dialog> must
     // sit inside one of AppLayout's shell-route regions — the GameBar
     // header, the one located main .std-shell or the Astro dev toolbar.
-    // Visibility is visual only: NOT (hidden attr, display:none,
-    // visibility:hidden|collapse, or an empty client rect) — aria-hidden
-    // is an a11y-tree removal, never a pass. The walk
-    // descends through display:contents wrappers (elements with no client
-    // rects of their own — the astro-island islands, including the
-    // AppNotifications island, are exactly that), so a visible non-dialog
-    // element inside them FAILS the gate instead of being skipped;
-    // body > main is recursed through as the conduit to .std-shell; and a
-    // boxed element inside an allowed region prunes its whole subtree.
+    // Visibility is judged PER ELEMENT: an element is visible content
+    // iff it has no `hidden` attribute, computed display is neither
+    // `none` nor `contents` (contents wrappers recurse only), computed
+    // visibility is exactly `visible`, and it has a non-empty client
+    // rect. The walk NEVER prunes on visibility — it recurses into
+    // children regardless of the element's own visibility/hidden state,
+    // because CSS lets a child override an ancestor's `visibility:
+    // hidden` back to `visible` (a `display: none` ancestor yields
+    // empty rects for every descendant, so the per-element rect test
+    // already covers that case) — aria-hidden is an a11y-tree removal,
+    // never a pass. The walk descends through display:contents wrappers
+    // (elements with no client rects of their own — the astro-island
+    // islands, including the AppNotifications island, are exactly
+    // that), so a visible non-dialog element inside them FAILS the gate
+    // instead of being skipped; body > main is recursed through as the
+    // conduit to .std-shell; and a boxed element inside an allowed
+    // region prunes its whole subtree.
     const whole = await page.evaluate(() => {
         const rogue: string[] = []
         // The ONE real shell, identified by LOCATION: the first .std-shell
@@ -144,10 +152,20 @@ async function expectNoLegacyChrome(page: Page, hintLast = true) {
         // element elsewhere is just content and fails the gate if visible.
         const realShell = document.querySelector('main .std-shell')
         const visit = (el: Element) => {
-            if (el.closest('dialog') !== null) {
+            // Allowed-region prunes (dialog, GameBar header, the ONE real
+            // shell by identity, dev toolbar) are the ONLY prunes: the
+            // walk never stops because an element is hidden.
+            if (
+                el.closest('dialog') !== null ||
+                el.closest('body > header') !== null ||
+                el === realShell ||
+                el.closest('astro-dev-toolbar') !== null
+            ) {
                 return
             }
-            if (getComputedStyle(el).display === 'contents') {
+            const style = getComputedStyle(el)
+            if (style.display === 'contents') {
+                // No box of its own — recurse only.
                 for (const child of el.children) {
                     visit(child)
                 }
@@ -159,24 +177,17 @@ async function expectNoLegacyChrome(page: Page, hintLast = true) {
             const visible =
                 el.getClientRects().length > 0 &&
                 !(el as HTMLElement).hidden &&
-                getComputedStyle(el).display !== 'none' &&
-                getComputedStyle(el).visibility !== 'hidden' &&
-                getComputedStyle(el).visibility !== 'collapse'
-            if (
-                !visible ||
-                el.closest('body > header') !== null ||
-                el === realShell ||
-                el.closest('astro-dev-toolbar') !== null
-            ) {
-                return
+                style.display !== 'none' &&
+                style.visibility === 'visible'
+            if (visible && !el.matches('body > main')) {
+                rogue.push(el.tagName.toLowerCase())
             }
-            if (el.matches('body > main')) {
-                for (const child of el.children) {
-                    visit(child)
-                }
-                return
+            // NEVER prune on visibility: a `visibility: hidden` parent may
+            // have a child that flips back to `visible`, and that child is
+            // judged on its own computed visibility + rect.
+            for (const child of el.children) {
+                visit(child)
             }
-            rogue.push(el.tagName.toLowerCase())
         }
         for (const child of document.body.children) {
             visit(child)
