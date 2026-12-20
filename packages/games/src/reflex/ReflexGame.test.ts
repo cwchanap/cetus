@@ -465,6 +465,28 @@ describe('ReflexGame', () => {
             expect(game.getState().score).toBe(10)
         })
 
+        // M1/O4: the reaction time is clickTime - spawnTime — the paused
+        // duration must be shifted out of spawnTime too, not just expiry.
+        it('excludes paused wall-clock time from the reaction time', () => {
+            vi.spyOn(Math, 'random').mockReturnValue(0.5) // always coins
+            game.start()
+            vi.advanceTimersByTime(1000)
+            const coin = game.getActiveObjects()[0]
+
+            game.pause()
+            vi.advanceTimersByTime(10_000)
+            game.resume()
+
+            game.handleCellClick(coin.cell.row, coin.cell.col)
+            const entry = game
+                .getState()
+                .gameHistory.find(e => e.objectId === coin.id)
+            expect(entry?.clicked).toBe(true)
+            // The coin had ~0ms of active life before the click: the 10s
+            // pause must not appear in the recorded reaction time.
+            expect(entry?.timeToClick).toBeLessThan(100)
+        })
+
         it('expires a resumed coin only after its remaining lifetime elapses', () => {
             vi.spyOn(Math, 'random').mockReturnValue(0.5) // always coins
             game.start()

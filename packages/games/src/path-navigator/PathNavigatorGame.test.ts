@@ -157,6 +157,36 @@ describe('PathNavigatorGame', () => {
             expect(game.getState().isPaused).toBe(false)
         })
 
+        // I2: a paused Help/Records sheet must not consume the level's
+        // time bonus — the level clock only counts ACTIVE wall-clock time.
+        it('level time bonus excludes paused wall-clock time', () => {
+            // Baseline: 5s of active play, then complete level 1.
+            game.start()
+            vi.advanceTimersByTime(5000)
+            followPath(game, GAME_LEVELS[0].path)
+            expect(game.getState().currentLevel).toBe(2)
+            const baselineScore = game.getState().score
+            expect(baselineScore).toBe(120) // 100 base + floor((15-5)*2)
+            expect(game.getGameStats().totalTime).toBe(5)
+
+            // Paused run: the same 5s of active play with a 15s pause in
+            // the middle must earn the identical bonus and elapsed stats.
+            const pausedGame = new PathNavigatorGame({ submitScore })
+            try {
+                pausedGame.start()
+                vi.advanceTimersByTime(5000)
+                pausedGame.pause()
+                vi.advanceTimersByTime(15_000)
+                pausedGame.resume()
+                followPath(pausedGame, GAME_LEVELS[0].path)
+                expect(pausedGame.getState().currentLevel).toBe(2)
+                expect(pausedGame.getState().score).toBe(baselineScore)
+                expect(pausedGame.getGameStats().totalTime).toBe(5)
+            } finally {
+                pausedGame.destroy()
+            }
+        })
+
         it('should reset the game', () => {
             game.start()
             game.reset()
