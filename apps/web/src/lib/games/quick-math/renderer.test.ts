@@ -166,7 +166,10 @@ describe('QuickMathRenderer', () => {
                 const node = document.createElement('div')
                 node.id = id
                 node.textContent = text
-                document.body.appendChild(node)
+                // Append to the FIXTURE container (removed in afterEach) —
+                // appending to <body> would leak the sentinels into later
+                // tests (N3).
+                container.appendChild(node)
             }
             expect(() => renderer.renderGameState(state)).not.toThrow()
             for (const [id, text] of sentinels) {

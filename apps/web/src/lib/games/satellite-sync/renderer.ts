@@ -93,9 +93,10 @@ export async function setupScene(
     container: HTMLElement,
     rings: number
 ): Promise<RendererState> {
+    let app: Application | undefined
     try {
         const size = 520
-        const app = new Application()
+        app = new Application()
         await app.init({
             width: size,
             height: size,
@@ -119,8 +120,11 @@ export async function setupScene(
         const layout = buildLayout(size, size, rings)
         return { app, scene, layout }
     } catch (error) {
-        while (container.firstChild) {
-            container.removeChild(container.firstChild)
+        // Clear only OUR canvas — the container is shared and may already
+        // hold a newer setup's canvas (I4); our own failed app is destroyed.
+        if (app) {
+            app.canvas.remove()
+            app.destroy()
         }
         throw new Error(`Failed to initialize PixiJS: ${error}`, {
             cause: error,

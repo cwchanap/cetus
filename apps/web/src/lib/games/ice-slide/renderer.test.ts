@@ -122,18 +122,25 @@ describe('ice-slide renderer', () => {
         expect(rs.app.stage.addChild).toHaveBeenCalled()
     })
 
-    it('throws a wrapped error and clears the container when PixiJS init fails', async () => {
-        container.appendChild(document.createElement('div'))
+    it("throws a wrapped error when PixiJS init fails and leaves the container's other children alone", async () => {
+        const newer = document.createElement('div')
+        newer.id = 'newer-canvas'
+        container.appendChild(newer)
         vi.mocked(Application).mockImplementationOnce(function () {
             throw new Error('pixi exploded')
         })
         await expect(setupPixiJS(container, 1, 1, 48)).rejects.toThrow(
             'Failed to initialize PixiJS'
         )
-        expect(container.children).toHaveLength(0)
+        // The container is shared — only OUR canvas may ever be cleared,
+        // and the failed constructor appended none (I4).
+        expect(container.contains(newer)).toBe(true)
     })
 
-    it('destroys the Application when app.init rejects', async () => {
+    it('destroys the Application and removes only its own canvas when app.init rejects', async () => {
+        const newer = document.createElement('div')
+        newer.id = 'newer-canvas'
+        container.appendChild(newer)
         const failingApp = {
             init: vi.fn().mockRejectedValue(new Error('init failed')),
             canvas: document.createElement('canvas'),
@@ -147,7 +154,25 @@ describe('ice-slide renderer', () => {
             'Failed to initialize PixiJS'
         )
         expect(failingApp.destroy).toHaveBeenCalled()
-        expect(container.children).toHaveLength(0)
+        expect(container.contains(newer)).toBe(true)
+    })
+
+    // I4: a failure AFTER our canvas was appended (stage construction)
+    // must remove OUR canvas only — the container is shared and may hold
+    // a newer setup's canvas.
+    it('removes its own canvas when the stage build fails after append', async () => {
+        const { Graphics } = await import('pixi.js')
+        vi.mocked(Graphics).mockImplementationOnce(function () {
+            throw new Error('stage boom')
+        })
+        const newer = document.createElement('div')
+        newer.id = 'newer-canvas'
+        container.appendChild(newer)
+        await expect(setupPixiJS(container, 1, 1, 48)).rejects.toThrow(
+            'Failed to initialize PixiJS'
+        )
+        expect(container.contains(newer)).toBe(true)
+        expect(container.querySelector('canvas')).toBeNull()
     })
 
     it('renders every cell type, slide trail, and player without throwing', async () => {
