@@ -1551,7 +1551,7 @@ test.describe('Standard shell rollout — desktop 1280×800 (keyboard play, fit,
                 // The run's focus lands in the board's text input (the
                 // islands' Start-sheet close listener) — no board-focus
                 // gate.
-                await shell.start()
+                await shell.start(false)
                 await shell.expectNoSheet()
             } else {
                 await startRun(page, shell, route)
@@ -1602,7 +1602,7 @@ test.describe('Standard shell rollout — phone 390×844 touch', () => {
             await expectNoLegacyChrome(page, route.hintLast ?? true)
             await expect(shell.hint).toBeHidden()
             if (route.inputOnStart) {
-                await shell.start()
+                await shell.start(false)
                 await shell.expectNoSheet()
             } else {
                 await startRun(page, shell, route, true)

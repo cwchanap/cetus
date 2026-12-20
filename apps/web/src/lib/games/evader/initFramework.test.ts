@@ -263,7 +263,10 @@ describe('initEvaderGameFramework', () => {
 
         it('blocks movement keydown while a dialog is open but still releases on keyup', async () => {
             const result = await initEvaderGameFramework(getContainer())
-            result!.game.start()
+            if (!result) {
+                throw new Error('framework init returned undefined')
+            }
+            result.game.start()
 
             // Baseline: a movement keydown outside any dialog presses.
             document.dispatchEvent(
@@ -272,7 +275,7 @@ describe('initEvaderGameFramework', () => {
                     bubbles: true,
                 })
             )
-            expect(result!.game.pressedKeys.has('up')).toBe(true)
+            expect(result.game.pressedKeys.has('up')).toBe(true)
 
             // An open sheet dialog (Help/Records/Pause/Results/reward) owns
             // the keyboard: the blocked keydown must not add a hold...
@@ -285,7 +288,7 @@ describe('initEvaderGameFramework', () => {
                     bubbles: true,
                 })
             )
-            expect(result!.game.pressedKeys.has('left')).toBe(false)
+            expect(result.game.pressedKeys.has('left')).toBe(false)
 
             // ...while the unguarded keyup still releases the held key so
             // inputs cannot stick under the modal.
@@ -295,7 +298,7 @@ describe('initEvaderGameFramework', () => {
                     bubbles: true,
                 })
             )
-            expect(result!.game.pressedKeys.has('up')).toBe(false)
+            expect(result.game.pressedKeys.has('up')).toBe(false)
 
             dialog.remove()
             result!.cleanup()

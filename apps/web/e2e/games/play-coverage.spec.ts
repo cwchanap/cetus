@@ -3819,19 +3819,96 @@ test.describe('Asteroid Drift (mobile)', () => {
         expect(momentum.held).not.toContain('right')
         expect(momentum.player.velocityX).toBeGreaterThan(0)
 
-        // Diagonal: up+right held together reports both directions.
+        // Diagonal per DirectionPad's real contract (I5a): each button owns
+        // ONE active press — a second pointer on the SAME button is
+        // ignored (still exactly ['left']) — while a second pointer on a
+        // DIFFERENT button holds BOTH directions simultaneously. Holding
+        // LEFT decelerates the rightward drift so the run survives.
+        await touchPress([await buttonCenter('left')])
+        await expect
+            .poll(async () => (await readAsteroidDrift(page)).held, {
+                timeout: 2500,
+            })
+            .toEqual(['left'])
+        // Second pointer, same button: the single active press refuses it.
         await touchPress([
-            await buttonCenter('up'),
-            await buttonCenter('right'),
+            await buttonCenter('left'),
+            await buttonCenter('left'),
         ])
+        await page.waitForTimeout(250)
+        expect((await readAsteroidDrift(page)).held).toEqual(['left'])
+
+        // Release, then hold BOTH directions from clean: a second pointer
+        // on a different button joins the hold — diagonal thrust.
+        await touchRelease()
+        await expect
+            .poll(async () => (await readAsteroidDrift(page)).held, {
+                timeout: 2500,
+            })
+            .toEqual([])
+        await touchPress([
+            await buttonCenter('left'),
+            await buttonCenter('up'),
+        ])
+        await expect
+            .poll(async () => (await readAsteroidDrift(page)).held.sort(), {
+                timeout: 2500,
+            })
+            .toEqual(['left', 'up'])
+
+        // Release both cleanly.
+        await touchRelease()
+        await expect
+            .poll(async () => (await readAsteroidDrift(page)).held, {
+                timeout: 2500,
+            })
+            .toEqual([])
+    })
+
+    test('keyboard holds two directions for diagonal thrust (I5a)', async ({
+        page,
+    }) => {
+        await page.goto('/asteroid-drift')
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
+        )
+        await expect(startSheet).toBeVisible()
+        const start = startSheet.getByRole('button', { name: 'Start' })
+        await expect(start).toBeEnabled({ timeout: 15000 })
+        await start.click()
+        await expect(
+            page.locator('dialog[data-game-sheet]')
+        ).not.toBeVisible()
+
+        // Two keys held together: both directions active (the keyboard
+        // source is a set — desktop diagonal thrust stays covered).
+        const startY = ASTEROID_DRIFT_RULES.canvasHeight / 2
+        await page.keyboard.down('w')
+        await page.keyboard.down('d')
         await expect
             .poll(async () => (await readAsteroidDrift(page)).held.sort(), {
                 timeout: 5000,
             })
             .toEqual(['right', 'up'])
+        // Both thrusts apply: the ship rises (up wins vertically while d
+        // pushes horizontally).
+        await expect
+            .poll(async () => (await readAsteroidDrift(page)).player.y, {
+                timeout: 5000,
+            })
+            .toBeLessThan(startY)
+        expect((await readAsteroidDrift(page)).player.x).toBeGreaterThan(
+            ASTEROID_DRIFT_RULES.canvasWidth / 2
+        )
 
-        // Release both cleanly.
-        await touchRelease()
+        // Releasing one key leaves the other held.
+        await page.keyboard.up('d')
+        await expect
+            .poll(async () => (await readAsteroidDrift(page)).held, {
+                timeout: 5000,
+            })
+            .toEqual(['up'])
+        await page.keyboard.up('w')
         await expect
             .poll(async () => (await readAsteroidDrift(page)).held, {
                 timeout: 5000,
