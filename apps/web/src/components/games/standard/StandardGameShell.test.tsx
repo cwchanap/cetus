@@ -334,14 +334,51 @@ describe('StandardGameShell', () => {
     // marker too — otherwise enlarged-text content taller than the floor
     // stays clipped behind overflow:hidden there. jsdom cannot compute the
     // cascade, so this pins the rule itself (the DOM-level assertion is
-    // the attribute check above).
+    // the attribute check above). N1: the Ice Slide modifier shares the
+    // same opt-out.
     const fallback = shellCss.match(
       /@supports\s+not\s*\(width:\s*1cqw\)\s*\{[\s\S]*?\n\}/
     )
     expect(fallback).toBeTruthy()
     expect(fallback?.[0]).toContain('max-height: max(288px')
     expect(fallback?.[0]).toContain(
-      ".std-board-host[data-board-fit='auto'] {\n    max-height: none;\n  }"
+      ".std-board-host[data-board-fit='auto'],\n  .std-board-host[data-board-fit='ice-slide'] {\n    max-height: none;\n  }"
+    )
+  })
+
+  it('scopes the remaining-height cap to Ice Slide only (N1)', () => {
+    // The CQ-path auto block must be the bare content-fit contract: the
+    // height follows content with NO cap — a cap there re-introduced
+    // clipping on Potion Sorter Hard's wrapped tube rows. Blocks appear
+    // twice (fallback + CQ @supports) — take the CQ occurrence (last).
+    const cqBlock = (selector: string) => {
+      const blocks = [
+        ...shellCss.matchAll(
+          new RegExp(
+            `\\n  \\.std-board-host\\[data-board-fit='${selector}'\\] \\{[\\s\\S]*?\\n  \\}`,
+            'g'
+          )
+        ),
+      ]
+      return blocks.at(-1)?.[0]
+    }
+    const autoBlock = cqBlock('auto')
+    expect(autoBlock).toBeTruthy()
+    expect(autoBlock).toContain(
+      'width: min(100cqw, var(--std-board-max, 560px));'
+    )
+    expect(autoBlock).not.toContain('max-height')
+    expect(autoBlock).not.toContain('display: flex')
+    // The cap lives ONLY on the Ice Slide modifier.
+    const iceSlideBlock = cqBlock('ice-slide')
+    expect(iceSlideBlock).toBeTruthy()
+    expect(iceSlideBlock).toContain(
+      'width: min(100cqw, var(--std-board-max, 560px));'
+    )
+    expect(iceSlideBlock).toContain('display: flex')
+    expect(iceSlideBlock).toContain('flex-direction: column')
+    expect(iceSlideBlock).toContain(
+      'max-height: calc(100cqh - var(--std-below, 0px));'
     )
   })
 

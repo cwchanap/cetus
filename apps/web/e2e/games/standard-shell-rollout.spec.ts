@@ -2578,9 +2578,7 @@ test.describe('Standard shell rollout — mid-run sheet focus (O5)', () => {
         // helper refocuses it after ANY confirmed close while the run is
         // live, before the shell's board focus could swallow keys.
         await page.getByRole('button', { name: 'How to play' }).click()
-        const sheet = page.locator(
-            'dialog[data-game-sheet][data-sheet="help"]'
-        )
+        const sheet = page.locator('dialog[data-game-sheet][data-sheet="help"]')
         await expect(sheet).toBeVisible()
         await sheet.getByRole('button', { name: 'Got it' }).click()
         await expect(page.locator('dialog[data-game-sheet]')).not.toBeVisible()
@@ -2620,7 +2618,9 @@ test.describe('Standard shell rollout — Ice Slide Expedition board fit (C2)', 
     async function solveCurrentStage(page: Page): Promise<string[]> {
         return page.evaluate(() => {
             const g = (window as WindowWithIceSlide).iceSlideGame?.getGame()
-            if (!g) {throw new Error('debug handle missing')}
+            if (!g) {
+                throw new Error('debug handle missing')
+            }
             const st = g.getState()
             const DIRS: Record<string, [number, number]> = {
                 N: [-1, 0],
@@ -2638,11 +2638,7 @@ test.describe('Standard shell rollout — Ice Slide Expedition board fit (C2)', 
                 grid: string[][]
             }
             const startKey =
-                st.player.row +
-                ',' +
-                st.player.col +
-                '|' +
-                gridKey(st.grid)
+                st.player.row + ',' + st.player.col + '|' + gridKey(st.grid)
             const start: Node = {
                 key: startKey,
                 pos: { ...st.player },
@@ -2683,23 +2679,33 @@ test.describe('Standard shell rollout — Ice Slide Expedition board fit (C2)', 
                                 break
                             }
                             const nxt = grid[cr][cc]
-                            if (block(nxt)) {break}
+                            if (block(nxt)) {
+                                break
+                            }
                             if (grid[row][col] === 'fragile') {
                                 grid[row][col] = 'collapsed'
                             }
                             row = cr
                             col = cc
-                            if (nxt === 'snow') {break}
+                            if (nxt === 'snow') {
+                                break
+                            }
                             if (nxt === 'hazard' || nxt === 'collapsed') {
                                 hazard = true
                                 break
                             }
-                            if (nxt === 'goal') {break}
+                            if (nxt === 'goal') {
+                                break
+                            }
                         }
-                        if (hazard) {continue}
+                        if (hazard) {
+                            continue
+                        }
                         if (grid[row][col] !== 'goal') {
                             const key = row + ',' + col + '|' + gridKey(grid)
-                            if (seen.has(key)) {continue}
+                            if (seen.has(key)) {
+                                continue
+                            }
                             seen.add(key)
                             const child: Node = {
                                 key,
@@ -2721,16 +2727,22 @@ test.describe('Standard shell rollout — Ice Slide Expedition board fit (C2)', 
                         goal = finalNode
                         break
                     }
-                    if (goal) {break}
+                    if (goal) {
+                        break
+                    }
                 }
                 frontier = next
             }
-            if (!goal) {throw new Error('no solution')}
+            if (!goal) {
+                throw new Error('no solution')
+            }
             const moves: string[] = []
             let cur = goal
             while (cur.key !== startKey) {
                 const edge = parent.get(cur.key)
-                if (!edge) {throw new Error('parent chain broken')}
+                if (!edge) {
+                    throw new Error('parent chain broken')
+                }
                 moves.unshift(edge.dir)
                 cur = edge.node
             }
@@ -2807,7 +2819,9 @@ test.describe('Standard shell rollout — Ice Slide Expedition board fit (C2)', 
                 stages: [1, 2, 3, 4, 5, 6].map(stage),
             }
             const game = (window as WindowWithIceSlide).iceSlideGame?.getGame()
-            if (!game) {throw new Error('debug handle missing')}
+            if (!game) {
+                throw new Error('debug handle missing')
+            }
             game.start(run)
         })
     }
@@ -2833,9 +2847,7 @@ test.describe('Standard shell rollout — Ice Slide Expedition board fit (C2)', 
                     await page.keyboard.press(KEY[d])
                 } else {
                     await page.evaluate(dir => {
-                        ;(
-                            window as WindowWithIceSlide
-                        ).iceSlideGame
+                        ;(window as WindowWithIceSlide).iceSlideGame
                             ?.getGame()
                             ?.move(dir as 'N' | 'E' | 'S' | 'W')
                     }, d)
@@ -2855,8 +2867,12 @@ test.describe('Standard shell rollout — Ice Slide Expedition board fit (C2)', 
                       }
                     : null
             })
-            if (!state) {throw new Error('game gone')}
-            if (state.status === 'won') {return}
+            if (!state) {
+                throw new Error('game gone')
+            }
+            if (state.status === 'won') {
+                return
+            }
             const overlay = page.locator('#stage-clear-overlay')
             if (await overlay.isVisible()) {
                 await page.locator('#stage-clear-continue-btn').click()
@@ -2937,5 +2953,88 @@ test.describe('Standard shell rollout — Ice Slide Expedition board fit (C2)', 
         await page.goto('/ice-slide')
         await reachLargestBoard(page)
         await expectExpeditionBoardFits(page, false)
+    })
+})
+
+test.describe('Standard shell rollout — Potion Sorter board fit (N1)', () => {
+    // N1: the Ice Slide height cap must stay scoped to Ice Slide — the
+    // generic auto-fit contract must not clip Potion Sorter Hard's wrapped
+    // tube rows (2×184px + gap ≈ 376px of board content against the
+    // remaining-height cap of a short viewport, host overflow:hidden).
+    const selectHard = async (page: Page) => {
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
+        )
+        await expect(async () => {
+            await startSheet.getByText('Hard', { exact: true }).click()
+            await expect(page.getByRole('radio', { name: 'Hard' })).toBeChecked(
+                { timeout: 500 }
+            )
+        }).toPass({ timeout: 10000 })
+    }
+
+    async function expectHardBoardUnclipped(page: Page): Promise<void> {
+        const geo = await page.evaluate(() => {
+            const host = document.querySelector('.std-board-host')
+            const tubes = Array.from(
+                document.querySelectorAll(
+                    '#potion-sorter-board [data-tube-index]:not([hidden])'
+                )
+            )
+            const rect = (el: Element | null) =>
+                el ? el.getBoundingClientRect() : null
+            return {
+                host: rect(host),
+                tubeTops: tubes.map(t => rect(t)?.top ?? -1),
+                tubeBottoms: tubes.map(t => rect(t)?.bottom ?? -1),
+                horizontalOverflow:
+                    document.documentElement.scrollWidth - window.innerWidth,
+            }
+        })
+        if (!geo.host) {
+            throw new Error('board host missing')
+        }
+        // The full Hard idle board (9 wrapped tubes) rendered.
+        expect(geo.tubeBottoms.length).toBe(9)
+        // No clipping (N1): every tube inside the host box — the host is
+        // the overflow:hidden element, so containment here is the clip
+        // check. The generic auto-fit contract keeps height-follows-
+        // content: on a short viewport the PAGE scrolls vertically around
+        // the usable board (S4 fallback philosophy — never clip, never
+        // scroll horizontally), so a viewport/vertical-overflow gate would
+        // re-encode the capped behavior N1 removes.
+        for (const [index, bottom] of geo.tubeBottoms.entries()) {
+            expect(bottom, `tube ${index} bottom`).toBeLessThanOrEqual(
+                geo.host.bottom + 1
+            )
+            expect(
+                geo.tubeTops[index],
+                `tube ${index} top`
+            ).toBeGreaterThanOrEqual(geo.host.top - 1)
+        }
+        // Never horizontally (the plan's overflow gate).
+        expect(geo.horizontalOverflow).toBeLessThanOrEqual(0)
+    }
+
+    test('Hard idle board fits the host at 390×844 (N1)', async ({ page }) => {
+        await page.setViewportSize({ width: 390, height: 844 })
+        await page.goto('/potion-sorter')
+        await selectHard(page)
+        await expect(
+            page.locator('#potion-sorter-board [data-tube-index]:not([hidden])')
+        ).toHaveCount(9)
+        await expectHardBoardUnclipped(page)
+    })
+
+    test('Hard idle board fits the host on a short 1280×600 viewport (N1)', async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 1280, height: 600 })
+        await page.goto('/potion-sorter')
+        await selectHard(page)
+        await expect(
+            page.locator('#potion-sorter-board [data-tube-index]:not([hidden])')
+        ).toHaveCount(9)
+        await expectHardBoardUnclipped(page)
     })
 })

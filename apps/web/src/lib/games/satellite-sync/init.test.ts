@@ -115,11 +115,13 @@ describe('initializeSatelliteSync', () => {
         canvas: HTMLCanvasElement
     }> {
         const { Application } = await import('pixi.js')
-        const app = new (Application as unknown as new () => {
-            init: ReturnType<typeof vi.fn>
-            destroy: ReturnType<typeof vi.fn>
-            canvas: HTMLCanvasElement
-        })()
+        const app = new (
+            Application as unknown as new () => {
+                init: ReturnType<typeof vi.fn>
+                destroy: ReturnType<typeof vi.fn>
+                canvas: HTMLCanvasElement
+            }
+        )()
         return app
     }
 
@@ -179,6 +181,54 @@ describe('initializeSatelliteSync', () => {
         expect(handle.getGame()).not.toBeNull()
         expect(handle.getGame()?.getState().status).toBe('playing')
         handle.cleanup()
+    })
+
+    // N2: the setup generation is PER HANDLE — old handle A's cleanup may
+    // not invalidate replacement handle B's pending setup (B used to
+    // destroy its own valid scene when A's cleanup ran late).
+    it("another handle's cleanup does not invalidate this handle's pending setup", async () => {
+        const container = setupDom()
+        const handleA = await initializeSatelliteSync(
+            container,
+            baseCallbacks()
+        )
+        const handleB = await initializeSatelliteSync(
+            container,
+            baseCallbacks()
+        )
+        const app = await mockApp()
+
+        let resolveA!: () => void
+        let resolveB!: () => void
+        const pendingA = new Promise<void>(resolve => {
+            resolveA = resolve
+        })
+        const pendingB = new Promise<void>(resolve => {
+            resolveB = resolve
+        })
+        app.init.mockReturnValueOnce(pendingA).mockReturnValueOnce(pendingB)
+
+        const startA = handleA.start()
+        const startB = handleB.start()
+
+        // Old handle A is cleaned up while BOTH setups are pending.
+        handleA.cleanup()
+
+        // B's setup resolves after A's cleanup — B's game must be live.
+        resolveB()
+        await pendingB
+        await startB
+        expect(handleB.getGame()).not.toBeNull()
+        expect(handleB.getGame()?.getState().status).toBe('playing')
+
+        // A's late scene resolves afterwards — discarded, B untouched.
+        resolveA()
+        await pendingA
+        await startA
+        expect(app.destroy).toHaveBeenCalled()
+        expect(handleB.getGame()).not.toBeNull()
+        expect(handleB.getGame()?.getState().status).toBe('playing')
+        handleB.cleanup()
     })
 
     it('starts the game and forwards the level time budget via onTimeUpdate', async () => {

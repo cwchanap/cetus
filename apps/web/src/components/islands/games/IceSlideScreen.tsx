@@ -1321,8 +1321,11 @@ export default function IceSlideScreen({
       // Square-ish dynamic canvas (setupPixiJS caps it at natural size and
       // scales down); the in-board meta panels + summaries make the content
       // taller than the square (R1: 576px canvas + ~300px panels ≫ the
-      // 260px floor), so the host height follows the content.
-      boardFit="auto"
+      // 260px floor), so the host height follows the content — plus the
+      // Ice-Slide-only remaining-height cap the canvas scales into (N1:
+      // scoped to this route; the generic auto-fit contract stays
+      // uncapped so DOM-card boards like Potion Sorter Hard never clip).
+      boardFit="ice-slide"
       // The legacy board wrapper's max width (max-w-xl).
       boardMaxPx={576}
     >

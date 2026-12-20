@@ -17,10 +17,6 @@ import type { SatelliteSyncGameData } from '@cetus/shared/game-data'
 import { createRunGuard } from '@cetus/games'
 import type { SatelliteSyncCallbacks } from '@cetus/games/satellite-sync/types'
 
-// Module-scope guard so a second init call invalidates pending callbacks
-// from a prior instance (e.g., view-transition remount without cleanup).
-const runGuard = createRunGuard()
-
 export interface SatelliteSyncHandle {
     start: () => Promise<void>
     stop: () => void
@@ -75,7 +71,11 @@ export async function initializeSatelliteSync(
     let keyboardSelectedId: string | null = null
     let rafId: number | null = null
     let lastFrame = 0
-    runGuard.next()
+    // PER-HANDLE setup generation (N2): cleanup() invalidates only THIS
+    // handle's pending setup — a replacement handle's scene must survive
+    // an old handle's late cleanup (the island guarantees per-handle
+    // cleanup on unmount, so stale-across-handles needs no shared guard).
+    const runGuard = createRunGuard()
 
     const pointerHandlers: {
         down: ((e: PointerEvent) => void) | null
