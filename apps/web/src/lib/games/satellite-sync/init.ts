@@ -232,13 +232,23 @@ export async function initializeSatelliteSync(
 
     const start = async (): Promise<void> => {
         runGuard.next()
+        // Ownership token (I4): the generation this run belongs to.
+        const token = runGuard.current()
         if (game) {
             game.cleanup()
         }
         teardownRenderer()
 
         const sceneRings = Math.max(...SATELLITE_SYNC_LEVELS.map(l => l.rings))
-        renderer = await setupScene(container, sceneRings)
+        const scene = await setupScene(container, sceneRings)
+        // cleanup() or a superseding start bumped the generation while the
+        // scene was building — destroy the late result and install nothing
+        // (no renderer, no game, no listeners, no loop) for a disposed run.
+        if (runGuard.isStale(token)) {
+            rendererCleanup(scene)
+            return
+        }
+        renderer = scene
 
         game = new SatelliteSyncGame({
             onGameStart: () => {
@@ -440,6 +450,9 @@ export async function initializeSatelliteSync(
     }
 
     const cleanup = (): void => {
+        // Bump the generation (I4): a start() awaiting its scene belongs
+        // to a disposed run and must discard the late result.
+        runGuard.next()
         game?.cleanup()
         game = null
         teardownRenderer()
