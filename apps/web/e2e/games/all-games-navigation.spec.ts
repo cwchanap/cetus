@@ -67,8 +67,10 @@ test.describe('Game catalog navigation', () => {
     }) => {
         // Same 23-navigation loop as the specimen-card test above.
         test.slow()
-        // Every leg starts a LIVE run before leaving via the wordmark; the
-        // run's beforeunload guard opens a dialog a real user confirms. One
+        // Every leg starts a LIVE run before leaving via the wordmark; a
+        // LEAVE_PROMPT_GAMES member's live run raises its beforeunload
+        // guard, which a real user confirms — the other five register no
+        // guard and must not prompt. One
         // persistent handler for the whole loop: page.once() drops the LAST
         // dialog handler the moment it fires and Playwright then force-
         // closes the still-open dialog — racing the in-flight accept()
@@ -109,8 +111,9 @@ test.describe('Game catalog navigation', () => {
             await page.goto(game.url)
             // The mandatory Start sheet (showModal) leaves the GameBar
             // inert until dismissed — start the run first, then follow the
-            // CETUS wordmark home. The live run raises the game's
-            // beforeunload guard on navigation; a real user confirms it.
+            // CETUS wordmark home. A LEAVE_PROMPT_GAMES member's live run
+            // raises its beforeunload guard on navigation; a real user
+            // confirms it — the five non-members never prompt.
             // The fake clock (installed above, before goto) is paused
             // BEFORE Start so the run stays live-but-motionless through
             // the link click no matter how long the worker stalls between
