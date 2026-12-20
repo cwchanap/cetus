@@ -49,12 +49,20 @@ export interface ShellToolsProps {
    * nonpausable screen (no Pause tool renders).
    */
   onPause?: () => void
+  /**
+   * I1: the nonpausable screens' Restart tool — their only restart path
+   * (no Pause sheet exists for them). Renders only while a run is live;
+   * wired to the session's reset lifecycle (discards the attempt, no
+   * score submission).
+   */
+  onRestart?: () => void
 }
 
 export function ShellTools({
   onHelp,
   onRecords,
   onPause,
+  onRestart,
   running,
   pausable,
 }: ShellToolsProps) {
@@ -115,6 +123,27 @@ export function ShellTools({
             aria-hidden="true"
           >
             <path d="M9 5v14M15 5v14" />
+          </svg>
+        </button>
+      ) : undefined}
+      {running && onRestart ? (
+        <button
+          type="button"
+          aria-label="Restart"
+          data-game-key-passthrough=""
+          onKeyDown={handleToolKeyDown(onRestart)}
+          onKeyUp={handleToolKeyUp}
+          onClick={onRestart}
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            aria-hidden="true"
+          >
+            <path d="M3 12a9 9 0 1 0 3-6.7" />
+            <path d="M3 4v5h5" />
           </svg>
         </button>
       ) : undefined}

@@ -301,6 +301,7 @@ export default function RhythmReactorScreen({
           onRecords={openRecords}
           running={running}
           pausable={false}
+          onRestart={handleRestart}
         />
       }
       hud={[

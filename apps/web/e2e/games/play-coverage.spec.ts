@@ -2780,6 +2780,19 @@ test.describe('Mine Grid', () => {
 })
 
 test.describe('Pattern Pulse', () => {
+    const startWhenReady = async (page: Page) => {
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
+        )
+        await expect(startSheet).toBeVisible()
+        await expect(async () => {
+            const start = startSheet.getByRole('button', { name: 'Start' })
+            await expect(start).toBeEnabled({ timeout: 500 })
+            await start.click()
+            await expect(startSheet).not.toBeVisible({ timeout: 500 })
+        }).toPass({ timeout: 10000 })
+    }
+
     test('completes one random sequence and accepts a numeric shortcut', async ({
         page,
     }: {
@@ -2835,17 +2848,64 @@ test.describe('Pattern Pulse', () => {
         await page.keyboard.press(String(second[0] + 1))
         await expect.poll(async () => (await readState()).inputIndex).toBe(1)
 
-        // Reset through the debug handle (the shell has no mid-run reset
-        // button): back to idle READY with the initial 3-pad sequence.
-        await page.evaluate(() =>
-            (
-                window as Window & {
-                    patternPulseGame?: { restart: () => void }
-                }
-            ).patternPulseGame?.restart()
-        )
-        await expect(page.locator('#pattern-status')).toHaveText('READY')
+        // Restart through the REAL title-row tool (I1 — the nonpausable
+        // screens' only restart path): the reset lifecycle reopens Start,
+        // then a fresh run begins READY with the initial 3-pad sequence.
+        await page.getByRole('button', { name: 'Restart' }).click()
+        await expect(
+            page.locator('dialog[data-game-sheet][data-sheet="start"]')
+        ).toBeVisible()
+        await startWhenReady(page)
+        // A fresh run walks READY (showing) → INPUT ('REPEAT' status) —
+        // poll the live input phase with the initial 3-pad sequence.
+        await expect.poll(async () => (await readState()).phase).toBe('input')
+        await expect(page.locator('#pattern-status')).toHaveText('REPEAT')
         await expect(page.locator('#pattern-pulse-length')).toHaveText('3')
+    })
+
+    test('phone 390×844: the Restart tool restarts a live run (I1)', async ({
+        page,
+    }: {
+        page: Page
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 })
+        await page.goto('/pattern-pulse')
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
+        )
+        await expect(startSheet).toBeVisible()
+
+        // No Restart tool before the run is live.
+        expect(
+            await page.getByRole('button', { name: 'Restart' }).count()
+        ).toBe(0)
+        await startWhenReady(page)
+
+        const readState = () =>
+            page.evaluate(() => {
+                const handle = (
+                    window as Window & {
+                        patternPulseGame?: {
+                            getState: () => {
+                                phase: string
+                                sequence: number[]
+                            }
+                        }
+                    }
+                ).patternPulseGame
+                if (!handle) {
+                    throw new Error('Pattern Pulse debug handle not ready')
+                }
+                return handle.getState()
+            })
+        await expect.poll(async () => (await readState()).phase).toBe('input')
+
+        // Live: the tool is present and restarts the run.
+        await page.getByRole('button', { name: 'Restart' }).click()
+        await expect(startSheet).toBeVisible()
+        await startWhenReady(page)
+        await expect.poll(async () => (await readState()).phase).toBe('input')
+        expect(((await readState()).sequence)).toHaveLength(3)
     })
 })
 
@@ -2908,7 +2968,7 @@ test.describe('Potion Sorter', () => {
     const undoButton = (page: Page) =>
         page.getByRole('button', { name: 'Undo last pour' })
 
-    test('Easy pour+undo restores the board, debug-handle restart idles, solve shows Results, Play Again resets', async ({
+    test('Easy pour+undo restores the board, Restart tool idles, solve shows Results, Play Again resets', async ({
         page,
     }) => {
         await page.goto('/potion-sorter')
@@ -2925,16 +2985,13 @@ test.describe('Potion Sorter', () => {
         await expect(page.locator('#potion-sorter-undos')).toHaveText('1')
         expect(await readBoard(page)).toEqual(EASY_INITIAL_TUBES)
 
-        // Reset through the debug handle (the shell has no mid-run reset
-        // tool): the session reconciles to idle and the Start sheet reopens
-        // with the exact Easy duration showing.
-        await page.evaluate(() =>
-            (
-                window as Window & {
-                    potionSorterGame?: { restart: () => void }
-                }
-            ).potionSorterGame?.restart()
-        )
+        // Restart through the REAL title-row tool (I1): the session
+        // reconciles to idle and the Start sheet reopens with the exact
+        // Easy duration showing.
+        await page.getByRole('button', { name: 'Restart' }).click()
+        await expect(
+            page.locator('dialog[data-game-sheet][data-sheet="start"]')
+        ).toBeVisible()
         await expect(page.locator('#potion-sorter-moves')).toHaveText('0')
         await expect(page.locator('#potion-sorter-undos')).toHaveText('0')
         await expect(page.locator('#potion-sorter-time')).toHaveText('03:00')
