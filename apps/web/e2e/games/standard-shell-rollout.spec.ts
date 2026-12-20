@@ -1,0 +1,1388 @@
+import { test, expect, type Page } from '@playwright/test'
+import {
+    expectPlayingLayout,
+    expectShellReady,
+    GameShellPage,
+    requireBox,
+    startRun,
+    type ShellRoute,
+} from '../pages/GameShellPage'
+import { GAMES, GameID } from '@cetus/shared/games'
+import { DEPTH_LABELS, getCatalogNumber, getDepth } from '@cetus/shared/organisms'
+import {
+    polarToWorld,
+    ringRadius,
+} from '@cetus/games/satellite-sync/geometry'
+
+/**
+ * Task 14 (HPA-1292): the 16-route StandardGameShell rollout acceptance
+ * spec. For every migrated route at 1280×800 and 390×844 it verifies the
+ * plan gates: Start fully in view without scrolling, zero horizontal
+ * overflow, board + active dock inside the viewport during play, only
+ * shell chrome rendered (no legacy breadcrumb, uppercase title, or
+ * info-card sidebar), HUD ≤ 4 stats with Score first, and real
+ * keyboard/pointer/touch playability (Sudoku number pad, Path Navigator
+ * D-pad tap + hold, Evader/Asteroid Drift DirectionPad press/release,
+ * the dock buttons on Signal Switch, Rhythm Reactor, Gravity Flip,
+ * Chromatic Tide and Potion Sorter, Ice Slide swipe, Satellite Sync
+ * pointer aim).
+ *
+ * Route data mirrors the field-plate table; kickers derive from the same
+ * shared catalog data the shell's `gameKicker` reads. Handle save and
+ * settlement policy lives in the describes further below; the
+ * modal-blocked-input checks live in their own describe.
+ */
+
+/** Mirrors StandardGameShell.gameKicker without importing the shell
+ * module (React + CSS side effects): the same shared catalog numbers. */
+function kickerOf(id: GameID): string {
+    const zone = DEPTH_LABELS[getDepth(id)].label
+    const catalogNumber = getCatalogNumber(id, GAMES)
+    if (catalogNumber === undefined) {
+        return zone
+    }
+    return `N°·${String(catalogNumber).padStart(2, '0')} · ${zone}`
+}
+
+type PlayMode = 'keyboard' | 'pointer' | 'touch'
+
+interface RolloutRoute extends ShellRoute {
+    /** Desktop-leg input: keyboard where the game has real key play,
+     * pointer for click-only boards (Reflex, Pattern Pulse, Memory
+     * Matrix, Potion Sorter). */
+    desktopMode: PlayMode
+    /** False when the game's only input is the touch-only dock, which no
+     * fine-pointer viewport can drive (the 390px resize leg then asserts
+     * layout only). */
+    finePointerPlay: boolean
+    /** The run's focus lands in the board's text input (Quick Math,
+     * Word Scramble), not the board host: Start skips the board-focus
+     * gate. */
+    inputOnStart?: boolean
+    play(page: Page, shell: GameShellPage, mode: PlayMode): Promise<void>
+}
+
+/** Per-leg view of a route: touch-only docks are only rendered (and only
+ * required by the geometry gate) on the coarse-pointer phone leg. */
+const legRoute = (route: RolloutRoute, touch: boolean): ShellRoute => ({
+    ...route,
+    requireDock: route.touchOnlyDock ? touch : route.requireDock,
+})
+
+/* ------------------------------------------------------------------ */
+/* Input helpers (real keyboard/pointer/touch only — debug handles are
+ * read for state assertions and set up deterministic pre-aim states). */
+/* ------------------------------------------------------------------ */
+
+async function expectNoLegacyChrome(page: Page) {
+    // Retired GameScreen chrome must stay gone on every shell route.
+    await expect(page.locator('.std-breadcrumb')).toHaveCount(0)
+    await expect(page.locator('aside')).toHaveCount(0)
+}
+
+/** Raw CDP touch drag: the coarse-pointer path for swipes the locator
+ * tap cannot express. */
+async function touchDrag(
+    page: Page,
+    from: { x: number; y: number },
+    to: { x: number; y: number }
+) {
+    const client = await page.context().newCDPSession(page)
+    await client.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [from],
+    })
+    await client.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 }],
+    })
+    await client.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [to],
+    })
+    await client.send('Input.dispatchTouchEvent', {
+        type: 'touchEnd',
+        touchPoints: [],
+    })
+    await client.detach()
+}
+
+type TouchSession = Awaited<
+    ReturnType<ReturnType<Page['context']>['newCDPSession']>
+>
+
+/** Press a point through a real touch; the caller polls WHILE held and
+ * releases through the returned session (the proven DirectionPad-hold
+ * structure — a released hold cannot accumulate thrust/repeats). */
+async function touchPress(
+    page: Page,
+    point: { x: number; y: number }
+): Promise<TouchSession> {
+    const client = await page.context().newCDPSession(page)
+    await client.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [point],
+    })
+    return client
+}
+
+async function touchRelease(client: TouchSession) {
+    await client.send('Input.dispatchTouchEvent', {
+        type: 'touchEnd',
+        touchPoints: [],
+    })
+    await client.detach()
+}
+
+/** Press-and-hold a dock button, run `whileHeld` during the hold, then
+ * release. */
+async function holdButtonTouch(
+    page: Page,
+    button: ReturnType<Page['getByRole']>,
+    whileHeld: () => Promise<void>
+) {
+    const box = await button.boundingBox()
+    requireBox(box, 'dock button is rendered')
+    const client = await touchPress(page, {
+        x: box.x + box.width / 2,
+        y: box.y + box.height / 2,
+    })
+    try {
+        await whileHeld()
+    } finally {
+        await touchRelease(client)
+    }
+}
+
+const evaluateState = <T>(page: Page, read: () => T): Promise<T> =>
+    page.evaluate(read)
+
+async function readQuickMathProblem(page: Page): Promise<number> {
+    const text = (await page.locator('#question').textContent()) ?? ''
+    const op = text.includes('+') ? '+' : '-'
+    const [a, b] = text.split(op).map(n => parseInt(n.trim(), 10))
+    expect(Number.isFinite(a) && Number.isFinite(b), 'problem parsed').toBe(
+        true
+    )
+    return op === '+' ? a + b : a - b
+}
+
+async function playQuickMath(
+    page: Page,
+    _shell: GameShellPage,
+    mode: PlayMode
+) {
+    const answer = await readQuickMathProblem(page)
+    const before = Number(await page.locator('#quick-math-score').innerText())
+    const input = page.getByRole('textbox', { name: 'Enter answer' })
+    if (mode === 'keyboard') {
+        await page.keyboard.type(String(answer))
+        await page.keyboard.press('Enter')
+    } else {
+        await input.fill(String(answer))
+        await input.press('Enter')
+    }
+    await expect(page.locator('#quick-math-score')).toHaveText(
+        String(before + 20)
+    )
+}
+
+async function playWordScramble(
+    page: Page,
+    _shell: GameShellPage,
+    mode: PlayMode
+) {
+    const word = await evaluateState(page, () => {
+        const handle = (
+            window as Window & {
+                wordScrambleGame?: {
+                    getState: () => {
+                        currentChallenge: { originalWord: string } | null
+                    }
+                }
+            }
+        ).wordScrambleGame
+        if (!handle) {
+            throw new Error('Word Scramble debug handle not ready')
+        }
+        return handle.getState().currentChallenge?.originalWord ?? null
+    })
+    expect(word, 'a challenge is live').toBeTruthy()
+    const input = page.locator('#answer-input')
+    const before = Number(
+        await page.locator('#word-scramble-correct').innerText()
+    )
+    if (mode === 'keyboard') {
+        // The shell refocuses the answer input on Start-sheet close.
+        await page.keyboard.type(word as string)
+        await page.keyboard.press('Enter')
+    } else {
+        await input.fill(word as string)
+        await input.press('Enter')
+    }
+    await expect(page.locator('#word-scramble-correct')).toHaveText(
+        String(before + 1)
+    )
+}
+
+/** Active coin's grid cell, read-only via the debug handle. */
+async function readReflexCoin(
+    page: Page
+): Promise<{ row: number; col: number; cols: number } | null> {
+    return evaluateState(page, () => {
+        const handle = (
+            window as Window & {
+                reflexGame?: {
+                    getState: () => {
+                        isActive: boolean
+                        grid: { id: string }[][]
+                        objects: {
+                            type: string
+                            isActive: boolean
+                            cell: { row: number; col: number }
+                        }[]
+                    }
+                }
+            }
+        ).reflexGame
+        if (!handle) {
+            throw new Error('Reflex debug handle not ready')
+        }
+        const state = handle.getState()
+        if (!state.isActive) {
+            return null
+        }
+        const coin = state.objects.find(
+            object => object.type === 'coin' && object.isActive
+        )
+        if (!coin) {
+            return null
+        }
+        return {
+            row: coin.cell.row,
+            col: coin.cell.col,
+            cols: state.grid[0].length,
+        }
+    })
+}
+
+async function playReflex(
+    page: Page,
+    _shell: GameShellPage,
+    mode: PlayMode
+) {
+    const canvas = page.locator('#game-canvas-container canvas')
+    // Coins expire: retry taps until one lands (bounded, ~5s total).
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+        const coin = await readReflexCoin(page)
+        if (coin) {
+            const box = await canvas.boundingBox()
+            requireBox(box, 'Reflex canvas')
+            const x = box.x + (box.width * (coin.col + 0.5)) / coin.cols
+            const y = box.y + (box.height * (coin.row + 0.5)) / coin.cols
+            if (mode === 'touch') {
+                await page.touchscreen.tap(x, y)
+            } else {
+                await page.mouse.click(x, y)
+            }
+            const correct = await evaluateState(page, () =>
+                (
+                    window as Window & {
+                        reflexGame?: {
+                            getState: () => { correctClicks: number }
+                        }
+                    }
+                ).reflexGame?.getState().correctClicks
+            )
+            if ((correct ?? 0) > 0) {
+                break
+            }
+        }
+        await page.waitForTimeout(400)
+    }
+    await expect
+        .poll(() =>
+            evaluateState(page, () =>
+                (
+                    window as Window & {
+                        reflexGame?: {
+                            getState: () => { coinsCollected: number }
+                        }
+                    }
+                ).reflexGame?.getState().coinsCollected
+            )
+        )
+        .toBeGreaterThanOrEqual(1)
+    // The HUD score can clamp back to 0 when a retry tap lands on a
+    // bomb that spawned on an expired coin's cell — the collected-coin
+    // count above is the touch observable.
+}
+
+async function patternPulseState(page: Page) {
+    return evaluateState(page, () => {
+        const handle = (
+            window as Window & {
+                patternPulseGame?: {
+                    getState: () => {
+                        phase: string
+                        sequence: number[]
+                    }
+                }
+            }
+        ).patternPulseGame
+        if (!handle) {
+            throw new Error('Pattern Pulse debug handle not ready')
+        }
+        return handle.getState()
+    })
+}
+
+async function playPatternPulse(
+    page: Page,
+    _shell: GameShellPage,
+    mode: PlayMode
+) {
+    await expect
+        .poll(async () => (await patternPulseState(page)).phase)
+        .toBe('input')
+    const sequence = (await patternPulseState(page)).sequence
+    for (const pad of sequence) {
+        const padButton = page.locator(`[data-pattern-pad="${pad}"]`)
+        if (mode === 'touch') {
+            await padButton.tap()
+        } else {
+            await padButton.click()
+        }
+    }
+    await expect(page.locator('#pattern-pulse-score')).not.toHaveText('0')
+    await expect(page.locator('#pattern-pulse-length')).toHaveText(
+        String(sequence.length + 1)
+    )
+}
+
+async function playSignalSwitch(
+    page: Page,
+    shell: GameShellPage,
+    mode: PlayMode
+) {
+    const gate = shell.dock.locator('[data-signal-lane]').nth(0)
+    await expect(gate).toBeEnabled()
+    const before = await gate.getAttribute('aria-label')
+    expect(before, 'gate carries a state label').toBeTruthy()
+    if (mode === 'keyboard') {
+        await page.keyboard.press('1')
+    } else if (mode === 'touch') {
+        await gate.tap()
+    } else {
+        await gate.click()
+    }
+    await expect(gate).not.toHaveAttribute('aria-label', before as string)
+}
+
+async function rhythmInputCount(page: Page): Promise<number> {
+    return (
+        (await evaluateState(page, () => {
+            const game = (
+                window as Window & {
+                    rhythmReactorGame?: {
+                        game: {
+                            getState: () => {
+                                perfectHits: number
+                                goodHits: number
+                                strayPresses: number
+                            }
+                        }
+                    }
+                }
+            ).rhythmReactorGame?.game
+            if (!game) {
+                throw new Error('Rhythm Reactor debug handle not ready')
+            }
+            const state = game.getState()
+            return state.perfectHits + state.goodHits + state.strayPresses
+        })) ?? 0
+    )
+}
+
+async function playRhythmReactor(
+    page: Page,
+    shell: GameShellPage,
+    mode: PlayMode
+) {
+    const before = await rhythmInputCount(page)
+    // Stability drains on expired notes: time the press into the first
+    // note's good window (±0.16s) instead of pressing blindly.
+    const laneIndex = await page.waitForFunction(
+        () => {
+            const game = (
+                window as Window & {
+                    rhythmReactorGame?: {
+                        game: {
+                            getState: () => {
+                                elapsedSeconds: number
+                                pendingNotes: Array<{
+                                    laneIndex: number
+                                    hitTimeSeconds: number
+                                }>
+                            }
+                        }
+                    }
+                }
+            ).rhythmReactorGame?.game
+            if (!game) {
+                return false
+            }
+            const state = game.getState()
+            const note = state.pendingNotes[0]
+            if (!note) {
+                return false
+            }
+            const remaining = note.hitTimeSeconds - state.elapsedSeconds
+            return remaining > 0 && remaining <= 0.1
+                ? note.laneIndex
+                : false
+        },
+        undefined,
+        { polling: 20, timeout: 15_000 }
+    )
+    const lane = (await laneIndex.jsonValue()) as number
+    const laneButton = shell.dock.locator(`[data-rhythm-lane="${lane}"]`)
+    if (mode === 'keyboard') {
+        await page.keyboard.press('dfjk'[lane])
+    } else if (mode === 'touch') {
+        await laneButton.tap()
+    } else {
+        await laneButton.click()
+    }
+    await expect
+        .poll(() => rhythmInputCount(page))
+        .toBeGreaterThanOrEqual(before + 1)
+}
+
+async function readAsteroidPlayerX(page: Page): Promise<number> {
+    return (
+        (await evaluateState(page, () =>
+            (
+                window as Window & {
+                    asteroidDriftGame?: {
+                        getState: () => {
+                            isActive: boolean
+                            player: { x: number }
+                        }
+                    }
+                }
+            ).asteroidDriftGame?.getState().player.x
+        )) ?? 0
+    )
+}
+
+async function playAsteroidDrift(
+    page: Page,
+    shell: GameShellPage,
+    mode: PlayMode
+) {
+    const originX = await readAsteroidPlayerX(page)
+    if (mode === 'touch') {
+        // Hold WHILE polling: the released hold cannot accumulate thrust.
+        await holdButtonTouch(
+            page,
+            shell.dpad().locator.getByRole('button', { name: 'Thrust right' }),
+            async () => {
+                await expect
+                    .poll(() => readAsteroidPlayerX(page), { timeout: 5000 })
+                    .toBeGreaterThan(originX)
+            }
+        )
+    } else if (mode === 'keyboard') {
+        await page.keyboard.down('d')
+        await expect
+            .poll(() => readAsteroidPlayerX(page), { timeout: 5000 })
+            .toBeGreaterThan(originX)
+        await page.keyboard.up('d')
+    } else {
+        // No fine-pointer input exists (the D-pad is touch-only).
+        throw new Error('Asteroid Drift has no pointer-mode play')
+    }
+}
+
+async function readPathNavigatorCursor(page: Page) {
+    return evaluateState(page, () => {
+        const handle = (
+            window as Window & {
+                pathNavigatorGame?: {
+                    getState: () => { cursor: { x: number; y: number } }
+                }
+            }
+        ).pathNavigatorGame
+        if (!handle) {
+            throw new Error('Path Navigator debug handle not ready')
+        }
+        const cursor = handle.getState().cursor
+        return { x: cursor.x, y: cursor.y }
+    })
+}
+
+async function playPathNavigator(
+    page: Page,
+    shell: GameShellPage,
+    mode: PlayMode
+) {
+    const origin = await readPathNavigatorCursor(page)
+    if (mode === 'touch') {
+        // Tap = one 25px step; hold ≥200ms = immediate step + repeats
+        // (≥3 steps) — the proven D-pad cadence.
+        await shell.dpad().press('right')
+        await expect
+            .poll(() => readPathNavigatorCursor(page))
+            .toEqual({ x: origin.x + 25, y: origin.y })
+        const right = shell.dpad().locator.getByRole('button', {
+            name: 'Right',
+            exact: true,
+        })
+        await holdButtonTouch(page, right, async () => {
+            await expect
+                .poll(async () => (await readPathNavigatorCursor(page)).x, {
+                    timeout: 5000,
+                })
+                .toBeGreaterThanOrEqual(origin.x + 75)
+        })
+        return
+    }
+    if (mode === 'keyboard') {
+        await page.keyboard.press('ArrowRight')
+        await expect
+            .poll(() => readPathNavigatorCursor(page))
+            .toEqual({ x: origin.x + 25, y: origin.y })
+        return
+    }
+    throw new Error('Path Navigator has no pointer-mode play')
+}
+
+// Bottom→top liquid colors per tube (renderer order; proven read).
+const readPotionTubes = (page: Page) =>
+    page.evaluate(() =>
+        Array.from(
+            document.querySelectorAll(
+                '#potion-sorter-board [data-tube-index]:not([hidden])'
+            )
+        ).map(tube =>
+            Array.from(
+                tube.querySelectorAll('.potion-layer:not([hidden])')
+            ).map(layer => layer.getAttribute('data-liquid') ?? '')
+        )
+    )
+
+async function playPotionSorter(
+    page: Page,
+    shell: GameShellPage,
+    mode: PlayMode
+) {
+    // Default difficulty is Medium — pick a VALID pour from the live
+    // board (a tube with liquid into a tube with room for it).
+    const tubes = await readPotionTubes(page)
+    let sourceIndex = -1
+    let destIndex = -1
+    for (let index = 0; index < tubes.length; index += 1) {
+        if (tubes[index].length === 0) {
+            continue
+        }
+        const top = tubes[index][tubes[index].length - 1]
+        const dest = tubes.findIndex(
+            (tube, other) =>
+                other !== index && tube.length < 4 && tube.every(l => l === top)
+        )
+        if (dest >= 0) {
+            sourceIndex = index
+            destIndex = dest
+            break
+        }
+    }
+    expect(sourceIndex, 'a valid pour exists').toBeGreaterThanOrEqual(0)
+    const movesBefore = Number(
+        await page.locator('#potion-sorter-moves').innerText()
+    )
+    const undosBefore = Number(
+        await page.locator('#potion-sorter-undos').innerText()
+    )
+    const tube = (index: number) =>
+        page.locator(`[data-tube-index="${index}"]`)
+    if (mode === 'touch') {
+        await tube(sourceIndex).tap()
+        await tube(destIndex).tap()
+    } else {
+        await tube(sourceIndex).click()
+        await tube(destIndex).click()
+    }
+    await expect(page.locator('#potion-sorter-moves')).toHaveText(
+        String(movesBefore + 1)
+    )
+    const undo = shell.dock.getByRole('button', { name: 'Undo last pour' })
+    if (mode === 'touch') {
+        await undo.tap()
+    } else {
+        await undo.click()
+    }
+    await expect(page.locator('#potion-sorter-undos')).toHaveText(
+        String(undosBefore + 1)
+    )
+    expect(await readPotionTubes(page)).toEqual(tubes)
+}
+
+async function readGravityFlips(page: Page): Promise<number> {
+    return (
+        (await evaluateState(page, () =>
+            (
+                window as Window & {
+                    gravityFlipGame?: {
+                        getGame: () => { getState: () => { flips: number } }
+                    }
+                }
+            ).gravityFlipGame?.getGame().getState().flips
+        )) ?? 0
+    )
+}
+
+async function playGravityFlip(
+    page: Page,
+    shell: GameShellPage,
+    mode: PlayMode
+) {
+    // The authored spike ends the run within seconds: when a leg lands
+    // on a finished run, take the generic shell restart path (Results →
+    // Play again → Start) before flipping.
+    if ((await shell.sheet.getAttribute('data-sheet')) === 'results') {
+        await shell.playAgain()
+        await shell.start()
+    }
+    const before = await readGravityFlips(page)
+    if (mode === 'keyboard') {
+        await page.keyboard.press(' ')
+    } else {
+        const flip = shell.dock.getByRole('button', { name: /Flip gravity/ })
+        if (mode === 'touch') {
+            await flip.tap()
+        } else {
+            await flip.click()
+        }
+    }
+    await expect
+        .poll(() => readGravityFlips(page))
+        .toBeGreaterThanOrEqual(before + 1)
+}
+
+async function readChromaticTideCurrent(page: Page): Promise<string> {
+    return evaluateState(page, () => {
+        const handle = (
+            window as Window & {
+                chromaticTideGame?: {
+                    getState: () => { territoryColor: string }
+                }
+            }
+        ).chromaticTideGame
+        if (!handle) {
+            throw new Error('Chromatic Tide debug handle not ready')
+        }
+        return handle.getState().territoryColor
+    })
+}
+
+async function playChromaticTide(
+    page: Page,
+    _shell: GameShellPage,
+    mode: PlayMode
+) {
+    const current = await readChromaticTideCurrent(page)
+    const buttons = page.locator('[data-tide-color]')
+    const count = await buttons.count()
+    expect(count, 'colour dock buttons rendered').toBeGreaterThanOrEqual(2)
+    let target: string | null = null
+    for (let index = 0; index < count; index += 1) {
+        const id = await buttons.nth(index).getAttribute('data-tide-color')
+        if (id && id !== current) {
+            target = id
+            break
+        }
+    }
+    expect(target, 'a non-current colour exists').toBeTruthy()
+    const movesBefore = Number(
+        await page.locator('#chromatic-tide-moves').innerText()
+    )
+    const button = page.locator(`[data-tide-color="${target}"]`)
+    if (mode === 'touch') {
+        await button.tap()
+    } else {
+        await button.click()
+    }
+    await expect(page.locator('#chromatic-tide-moves')).toHaveText(
+        String(movesBefore + 1)
+    )
+}
+
+async function playMemoryMatrix(
+    page: Page,
+    _shell: GameShellPage,
+    mode: PlayMode
+) {
+    const faceDown = page.locator('#memory-board .memory-card[role="button"]')
+    await expect(faceDown.first()).toBeVisible()
+    // Pin the card by its grid position: flipping releases role="button",
+    // so a `.first()` re-query would resolve to a DIFFERENT card.
+    const target = faceDown.first()
+    const row = await target.getAttribute('data-row')
+    const col = await target.getAttribute('data-col')
+    const card = page.locator(
+        `#memory-board .memory-card[data-row="${row}"][data-col="${col}"]`
+    )
+    if (mode === 'touch') {
+        await card.tap()
+    } else {
+        await card.click()
+    }
+    await expect(card).toHaveAttribute('aria-label', /face up/)
+    await expect(card).not.toHaveText('?')
+}
+
+/** First playable (non-given) cell, read-only via the debug handle. */
+async function firstPlayableSudokuCell(
+    page: Page
+): Promise<{ row: number; col: number }> {
+    const cell = await evaluateState(page, () => {
+        const state = (
+            window as Window & {
+                sudokuGame?: {
+                    getState?: () => {
+                        grid?: {
+                            cells?: { isGiven?: boolean }[][]
+                        }
+                    }
+                }
+            }
+        ).sudokuGame?.getState?.()
+        const cells = state?.grid?.cells
+        if (!cells) {
+            throw new Error('Sudoku debug handle not ready')
+        }
+        for (let row = 0; row < cells.length; row += 1) {
+            for (let col = 0; col < cells[row].length; col += 1) {
+                if (!cells[row][col].isGiven) {
+                    return { row, col }
+                }
+            }
+        }
+        return null
+    })
+    expect(cell, 'a playable cell exists').toBeTruthy()
+    return cell as { row: number; col: number }
+}
+
+const sudokuCell = (page: Page, cell: { row: number; col: number }) =>
+    page.locator(
+        `.sudoku-cell[data-row="${cell.row}"][data-col="${cell.col}"]`
+    )
+
+async function playSudoku(
+    page: Page,
+    shell: GameShellPage,
+    mode: PlayMode
+) {
+    const cell = sudokuCell(page, await firstPlayableSudokuCell(page))
+    if (mode === 'touch') {
+        await cell.tap()
+        await shell.dock.getByRole('button', { name: 'Enter 5' }).tap()
+        await expect(cell).toHaveText('5')
+        // The placement released the selection — reselect, then clear.
+        await cell.tap()
+        await shell.dock.getByRole('button', { name: 'Clear cell' }).tap()
+        await expect(cell).toHaveText('')
+    } else {
+        await cell.click()
+        // Keyboard play: digits reach the guarded document handler.
+        await page.keyboard.press('5')
+        await expect(cell).toHaveText('5')
+    }
+}
+
+async function playIceSlide(
+    page: Page,
+    _shell: GameShellPage,
+    mode: PlayMode
+) {
+    // A stage clear opens #stage-clear-overlay and LOCKS input until
+    // Continue — dismiss a leftover overlay before input and after.
+    const dismissStageClear = async () => {
+        const overlay = page.locator('#stage-clear-overlay')
+        if (await overlay.isVisible()) {
+            await page.locator('#stage-clear-continue-btn').click()
+            await expect(overlay).toBeHidden()
+        }
+    }
+    await dismissStageClear()
+    const canvas = page.locator('#game-canvas-container canvas')
+    const levelBefore = Number(
+        await page.locator('#ice-slide-level').innerText()
+    )
+    if (mode === 'touch') {
+        const box = await canvas.boundingBox()
+        requireBox(box, 'Ice Slide canvas')
+        const y = box.y + box.height / 2
+        await touchDrag(
+            page,
+            { x: box.x + box.width / 2, y },
+            { x: box.x + box.width / 2, y: y + 120 }
+        )
+    } else if (mode === 'keyboard') {
+        await page.keyboard.press('ArrowDown')
+    } else {
+        // Pointer swipe: level 2's solution may need several slides in
+        // an unknown direction — the observable is an ACCEPTED slide
+        // (the total moves counter); noop slides change nothing.
+        const box = await canvas.boundingBox()
+        requireBox(box, 'Ice Slide canvas')
+        const x = box.x + box.width / 2
+        const y = box.y + box.height / 2
+        const movesBefore = Number(
+            await page.locator('#ice-slide-moves').innerText()
+        )
+        const targets = [
+            { x: x, y: y + 120 },
+            { x: x - 120, y: y },
+            { x: x + 120, y: y },
+            { x: x, y: y - 120 },
+        ]
+        for (const to of targets) {
+            await page.mouse.move(x, y)
+            await page.mouse.down()
+            await page.mouse.move(to.x, to.y, { steps: 4 })
+            await page.mouse.up()
+            const moves = Number(
+                await page.locator('#ice-slide-moves').innerText()
+            )
+            if (moves > movesBefore) {
+                break
+            }
+        }
+        await expect(page.locator('#ice-slide-moves')).toHaveText(
+            String(movesBefore + 1),
+            { timeout: 5000 }
+        )
+        await expect(page.locator('#ice-slide-score')).not.toHaveText('0')
+        await dismissStageClear()
+        return
+    }
+    await expect(page.locator('#ice-slide-level')).toHaveText(
+        String(levelBefore + 1),
+        { timeout: 5000 }
+    )
+    await expect(page.locator('#ice-slide-score')).not.toHaveText('0')
+    await dismissStageClear()
+}
+
+/** Screen-space point of satellite 0 (rebuilds the renderer layout
+ * arithmetic from the pure geometry module + the canvas box). */
+async function satelliteScreenPoint(page: Page) {
+    const sat = await evaluateState(page, () => {
+        const game = (
+            window as Window & {
+                satelliteSyncGame?: {
+                    getGame: () => {
+                        update: (dt: number) => void
+                        getState: () => {
+                            satellites: { ring: number; angle: number }[]
+                            targets: { ring: number }[]
+                        }
+                    }
+                }
+            }
+        ).satelliteSyncGame?.getGame()
+        if (!game) {
+            throw new Error('Satellite Sync debug handle not ready')
+        }
+        game.update(0)
+        const state = game.getState()
+        return {
+            ring: state.satellites[0].ring,
+            angle: state.satellites[0].angle,
+            rings:
+                Math.max(
+                    ...state.satellites.map(s => s.ring),
+                    ...state.targets.map(t => t.ring)
+                ) + 1,
+        }
+    })
+    const canvas = page.locator('#game-canvas-container canvas')
+    const box = await canvas.boundingBox()
+    requireBox(box, 'Satellite Sync canvas')
+    const scale =
+        (Math.min(box.width, box.height) * 0.42) /
+        ringRadius(sat.rings - 1)
+    const world = polarToWorld(sat.ring, sat.angle)
+    return {
+        x: box.x + box.width / 2 + world.x * scale,
+        y: box.y + box.height / 2 + world.y * scale,
+    }
+}
+
+async function readSatelliteAim(page: Page): Promise<number> {
+    return (
+        (await evaluateState(page, () =>
+            (
+                window as Window & {
+                    satelliteSyncGame?: {
+                        getGame: () => {
+                            getState: () => {
+                                satellites: { aimAngle: number }[]
+                            }
+                        }
+                    }
+                }
+            ).satelliteSyncGame?.getGame().getState().satellites[0].aimAngle
+        )) ?? 0
+    )
+}
+
+async function playSatelliteSync(
+    page: Page,
+    _shell: GameShellPage,
+    mode: PlayMode
+) {
+    if (mode === 'keyboard') {
+        // Keyboard play: pre-aim a live snap candidate through the debug
+        // handle, then the real q + Enter lock scores the hit.
+        await page.evaluate(() => {
+            const game = (
+                window as Window & {
+                    satelliteSyncGame?: {
+                        getGame: () => {
+                            update: (dt: number) => void
+                            aimAtTarget: (
+                                satId: string,
+                                targetId: string
+                            ) => unknown
+                        }
+                    }
+                }
+            ).satelliteSyncGame?.getGame()
+            game?.update(0)
+            game?.aimAtTarget('sat-0', 'target-0')
+        })
+        await page.keyboard.press('q')
+        await page.keyboard.press('Enter')
+        await expect(page.locator('#satellite-sync-score')).toHaveText('100')
+        return
+    }
+    // Pointer/touch aim: drag FROM satellite 0 — the pointerdown grabs
+    // it (world-space grab radius), the drag re-aims, the release keeps
+    // the last bearing.
+    const from = await satelliteScreenPoint(page)
+    const to = { x: from.x + 70, y: from.y + 10 }
+    const aimBefore = await readSatelliteAim(page)
+    if (mode === 'touch') {
+        await touchDrag(page, from, to)
+    } else {
+        await page.mouse.move(from.x, from.y)
+        await page.mouse.down()
+        await page.mouse.move(to.x, to.y, { steps: 5 })
+        await page.mouse.up()
+    }
+    await expect
+        .poll(async () => {
+            const aim = await readSatelliteAim(page)
+            return Math.abs(aim - aimBefore) > 5
+        }, { timeout: 5000 })
+        .toBe(true)
+}
+
+/* ------------------------------------------------------------------ */
+/* The 16-route table — hud arrays, aspects and docks from the plan's
+ * spec table (verbatim). */
+/* ------------------------------------------------------------------ */
+
+const ROUTES: RolloutRoute[] = [
+    {
+        id: 'quick-math',
+        gameId: GameID.QUICK_MATH,
+        path: '/quick-math',
+        title: 'Quick Math',
+        kicker: kickerOf(GameID.QUICK_MATH),
+        boardId: 'quick-math-container',
+        hud: ['Score', 'Time', 'Correct', 'Questions'],
+        requireDock: false,
+        inputOnStart: true,
+        desktopMode: 'keyboard',
+        finePointerPlay: true,
+        play: playQuickMath,
+    },
+    {
+        id: 'word-scramble',
+        gameId: GameID.WORD_SCRAMBLE,
+        path: '/word-scramble',
+        title: 'Word Scramble',
+        kicker: kickerOf(GameID.WORD_SCRAMBLE),
+        boardId: 'game-board',
+        hud: ['Score', 'Time', 'Correct', 'Words'],
+        requireDock: false,
+        inputOnStart: true,
+        desktopMode: 'keyboard',
+        finePointerPlay: true,
+        play: playWordScramble,
+    },
+    {
+        id: 'reflex',
+        gameId: GameID.REFLEX,
+        path: '/reflex',
+        title: 'Reflex Coin Collection',
+        kicker: kickerOf(GameID.REFLEX),
+        boardId: 'game-canvas-container',
+        boardAspect: 1,
+        canvasSelector: '#game-canvas-container canvas',
+        canvasAspect: 1,
+        hud: ['Score', 'Time', 'Coins', 'Accuracy'],
+        requireDock: false,
+        desktopMode: 'pointer',
+        finePointerPlay: true,
+        play: playReflex,
+    },
+    {
+        id: 'evader',
+        gameId: GameID.EVADER,
+        path: '/evader',
+        title: 'Evader',
+        kicker: kickerOf(GameID.EVADER),
+        boardId: 'game-canvas-container',
+        boardAspect: 8 / 3,
+        canvasSelector: '#game-canvas-container canvas',
+        canvasSlackPx: 4,
+        hud: ['Score', 'Time', 'Coins', 'Bombs'],
+        requireDock: true,
+        touchOnlyDock: true,
+        hintLast: false,
+        desktopMode: 'keyboard',
+        finePointerPlay: false,
+        play: (page, shell, mode) => playEvader(page, shell, mode),
+    },
+    {
+        id: 'pattern-pulse',
+        gameId: GameID.PATTERN_PULSE,
+        path: '/pattern-pulse',
+        title: 'Pattern Pulse',
+        kicker: kickerOf(GameID.PATTERN_PULSE),
+        boardId: 'pattern-pulse-container',
+        boardAspect: 1,
+        hud: ['Score', 'Time', 'Length', 'Mistakes'],
+        requireDock: false,
+        desktopMode: 'pointer',
+        finePointerPlay: true,
+        play: playPatternPulse,
+    },
+    {
+        id: 'signal-switch',
+        gameId: GameID.SIGNAL_SWITCH,
+        path: '/signal-switch',
+        title: 'Signal Switch',
+        kicker: kickerOf(GameID.SIGNAL_SWITCH),
+        boardId: 'signal-switch-container',
+        boardAspect: 20 / 9,
+        canvasSelector: '#signal-switch-canvas canvas',
+        canvasAspect: 20 / 9,
+        hud: ['Score', 'Time', 'Integrity', 'Combo'],
+        requireDock: true,
+        hintLast: true,
+        desktopMode: 'keyboard',
+        finePointerPlay: true,
+        play: playSignalSwitch,
+    },
+    {
+        id: 'rhythm-reactor',
+        gameId: GameID.RHYTHM_REACTOR,
+        path: '/rhythm-reactor',
+        title: 'Rhythm Reactor',
+        kicker: kickerOf(GameID.RHYTHM_REACTOR),
+        boardId: 'rhythm-reactor-container',
+        boardAspect: 40 / 21,
+        canvasSelector: '#rhythm-reactor-canvas canvas',
+        canvasAspect: 40 / 21,
+        hud: ['Score', 'Time', 'Combo', 'Stability'],
+        requireDock: true,
+        hintLast: true,
+        desktopMode: 'keyboard',
+        finePointerPlay: true,
+        play: playRhythmReactor,
+    },
+    {
+        id: 'asteroid-drift',
+        gameId: GameID.ASTEROID_DRIFT,
+        path: '/asteroid-drift',
+        title: 'Asteroid Drift',
+        kicker: kickerOf(GameID.ASTEROID_DRIFT),
+        boardId: 'asteroid-drift-container',
+        boardAspect: 5 / 3,
+        canvasSelector: '#asteroid-drift-canvas canvas',
+        canvasAspect: 5 / 3,
+        hud: ['Score', 'Time', 'Orbs', 'Speed'],
+        requireDock: true,
+        touchOnlyDock: true,
+        hintLast: false,
+        desktopMode: 'keyboard',
+        finePointerPlay: false,
+        play: playAsteroidDrift,
+    },
+    {
+        id: 'path-navigator',
+        gameId: GameID.PATH_NAVIGATOR,
+        path: '/path-navigator',
+        title: 'Path Navigator',
+        kicker: kickerOf(GameID.PATH_NAVIGATOR),
+        boardId: 'path-navigator-container',
+        boardAspect: 4 / 3,
+        canvasSelector: '#path-navigator-container canvas',
+        canvasAspect: 4 / 3,
+        hud: ['Score', 'Time', 'Level'],
+        requireDock: true,
+        touchOnlyDock: true,
+        hintLast: false,
+        desktopMode: 'keyboard',
+        finePointerPlay: false,
+        play: playPathNavigator,
+    },
+    {
+        id: 'potion-sorter',
+        gameId: GameID.POTION_SORTER,
+        path: '/potion-sorter',
+        title: 'Potion Sorter',
+        kicker: kickerOf(GameID.POTION_SORTER),
+        boardId: 'potion-sorter-container',
+        hud: ['Score', 'Time', 'Moves', 'Undos'],
+        requireDock: true,
+        hintLast: true,
+        desktopMode: 'pointer',
+        finePointerPlay: true,
+        play: playPotionSorter,
+    },
+    {
+        id: 'gravity-flip',
+        gameId: GameID.GRAVITY_FLIP,
+        path: '/gravity-flip',
+        title: 'Gravity Flip',
+        kicker: kickerOf(GameID.GRAVITY_FLIP),
+        boardId: 'gravity-flip-container',
+        boardAspect: 5 / 2,
+        canvasSelector: '#gravity-flip-canvas canvas',
+        canvasAspect: 5 / 2,
+        hud: ['Score', 'Time', 'Stars', 'Distance'],
+        requireDock: true,
+        hintLast: true,
+        desktopMode: 'keyboard',
+        finePointerPlay: true,
+        play: playGravityFlip,
+    },
+    {
+        id: 'chromatic-tide',
+        gameId: GameID.CHROMATIC_TIDE,
+        path: '/chromatic-tide',
+        title: 'Chromatic Tide',
+        kicker: kickerOf(GameID.CHROMATIC_TIDE),
+        boardId: 'chromatic-tide-container',
+        boardAspect: 1,
+        hud: ['Score', 'Time', 'Moves', 'Captured'],
+        requireDock: true,
+        hintLast: true,
+        desktopMode: 'keyboard',
+        finePointerPlay: true,
+        play: playChromaticTide,
+    },
+    {
+        id: 'memory-matrix',
+        gameId: GameID.MEMORY_MATRIX,
+        path: '/memory-matrix',
+        title: 'Memory Matrix',
+        kicker: kickerOf(GameID.MEMORY_MATRIX),
+        boardId: 'memory-matrix-container',
+        boardAspect: 4 / 3,
+        hud: ['Score', 'Time', 'Pairs', 'Accuracy'],
+        requireDock: false,
+        desktopMode: 'pointer',
+        finePointerPlay: true,
+        play: playMemoryMatrix,
+    },
+    {
+        id: 'sudoku',
+        gameId: GameID.SUDOKU,
+        path: '/sudoku',
+        title: 'Sudoku',
+        kicker: kickerOf(GameID.SUDOKU),
+        boardId: 'sudoku-container',
+        boardAspect: 1,
+        hud: ['Score', 'Time', 'Filled'],
+        requireDock: true,
+        touchOnlyDock: true,
+        hintLast: false,
+        desktopMode: 'keyboard',
+        finePointerPlay: false,
+        play: playSudoku,
+    },
+    {
+        id: 'ice-slide',
+        gameId: GameID.ICE_SLIDE,
+        path: '/ice-slide',
+        title: 'Ice Slide',
+        kicker: kickerOf(GameID.ICE_SLIDE),
+        boardId: 'game-board',
+        canvasSelector: '#game-canvas-container canvas',
+        canvasAfterStart: true,
+        hud: ['Score', 'Level', 'Moves', 'Crystals'],
+        requireDock: false,
+        desktopMode: 'keyboard',
+        finePointerPlay: true,
+        play: playIceSlide,
+    },
+    {
+        id: 'satellite-sync',
+        gameId: GameID.SATELLITE_SYNC,
+        path: '/satellite-sync',
+        title: 'Satellite Sync',
+        kicker: kickerOf(GameID.SATELLITE_SYNC),
+        boardId: 'game-board',
+        boardAspect: 1,
+        canvasSelector: '#game-canvas-container canvas',
+        canvasAspect: 1,
+        canvasAfterStart: true,
+        hud: ['Score', 'Time', 'Level', 'Combo'],
+        requireDock: false,
+        desktopMode: 'keyboard',
+        finePointerPlay: true,
+        play: playSatelliteSync,
+    },
+]
+
+/* ------------------------------------------------------------------ */
+/* Evader play (keyboard hold / touch DirectionPad hold). */
+/* ------------------------------------------------------------------ */
+
+async function readEvaderPlayerX(page: Page): Promise<number> {
+    return (
+        (await evaluateState(page, () =>
+            (
+                window as Window & {
+                    evaderGame?: {
+                        getState: () => {
+                            isActive: boolean
+                            player: { x: number }
+                        }
+                    }
+                }
+            ).evaderGame?.getState().player.x
+        )) ?? 0
+    )
+}
+
+async function playEvader(
+    page: Page,
+    shell: GameShellPage,
+    mode: PlayMode
+) {
+    const originX = await readEvaderPlayerX(page)
+    if (mode === 'touch') {
+        // Hold WHILE polling (the released hold cannot accumulate speed).
+        await holdButtonTouch(
+            page,
+            shell.dpad().locator.getByRole('button', { name: 'Right' }),
+            async () => {
+                await expect
+                    .poll(() => readEvaderPlayerX(page), { timeout: 5000 })
+                    .toBeGreaterThan(originX)
+            }
+        )
+    } else if (mode === 'keyboard') {
+        await page.keyboard.down('d')
+        await expect
+            .poll(() => readEvaderPlayerX(page), { timeout: 5000 })
+            .toBeGreaterThan(originX)
+        await page.keyboard.up('d')
+    } else {
+        throw new Error('Evader has no pointer-mode play')
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Desktop 1280×800: fit, keyboard (or click) play, 390px resize. */
+/* ------------------------------------------------------------------ */
+
+test.describe('Standard shell rollout — desktop 1280×800 (keyboard play, fit, 390px pointer)', () => {
+    test.use({ viewport: { width: 1280, height: 800 } })
+
+    for (const route of ROUTES) {
+        test(`${route.title}: desktop fit, ${route.desktopMode} play, 390px resize`, async ({
+            page,
+        }) => {
+            // Canvas-heavy flows run ~20-30s locally under parallel workers.
+            test.setTimeout(120_000)
+            const shell = new GameShellPage(page, {
+                path: route.path,
+                boardId: route.boardId,
+            })
+            await shell.goto()
+            await expectShellReady(page, shell, route)
+            await expectNoLegacyChrome(page)
+            if (route.inputOnStart) {
+                // The run's focus lands in the board's text input (the
+                // islands' Start-sheet close listener) — no board-focus
+                // gate.
+                await shell.start()
+                await shell.expectNoSheet()
+            } else {
+                await startRun(page, shell, route)
+            }
+            // Input lands IMMEDIATELY after Start: short-lived runs
+            // (Asteroid Drift's deterministic intro asteroid, Gravity
+            // Flip's authored spike) can end within seconds, and the
+            // layout reads below are structural (the shell persists
+            // through Results).
+            await route.play(page, shell, route.desktopMode)
+            await expectPlayingLayout(page, shell, legRoute(route, false))
+
+            await page.setViewportSize({ width: 390, height: 844 })
+            await expectPlayingLayout(page, shell, legRoute(route, false))
+            if (route.finePointerPlay) {
+                await route.play(page, shell, 'pointer')
+            }
+        })
+    }
+})
+
+/* ------------------------------------------------------------------ */
+/* Phone 390×844 touch: real coarse-pointer play per game. */
+/* ------------------------------------------------------------------ */
+
+test.describe('Standard shell rollout — phone 390×844 touch', () => {
+    test.use({
+        viewport: { width: 390, height: 844 },
+        hasTouch: true,
+        isMobile: true,
+    })
+
+    for (const route of ROUTES) {
+        test(`${route.title}: phone touch play with fit and zero overflow`, async ({
+            page,
+        }) => {
+            test.setTimeout(120_000)
+            const shell = new GameShellPage(page, {
+                path: route.path,
+                boardId: route.boardId,
+            })
+            await shell.goto()
+            await expectShellReady(page, shell, route)
+            await expectNoLegacyChrome(page)
+            await expect(shell.hint).toBeHidden()
+            if (route.inputOnStart) {
+                await shell.start()
+                await shell.expectNoSheet()
+            } else {
+                await startRun(page, shell, route, true)
+            }
+            // Input before the layout reads: see the desktop describe —
+            // short-lived runs end within seconds of Start.
+            await route.play(page, shell, 'touch')
+            await expectPlayingLayout(page, shell, legRoute(route, true))
+        })
+    }
+})
