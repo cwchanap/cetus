@@ -492,14 +492,17 @@ export async function initializeIceSlide(
         }
         callbacks.onRunEnded?.(outcome)
         if (submission) {
-            saveSubmission(submission, outcome)
+            // Awaited like Satellite Sync (O3): a `void`ed call cannot
+            // catch an async rejection — the try/catch below only works
+            // because the promise is awaited.
+            void saveSubmission(submission, outcome)
         }
     }
 
-    const saveSubmission = (
+    const saveSubmission = async (
         submission: IceSlideScoreSubmission,
         base: IceSlideRunOutcome
-    ): void => {
+    ): Promise<void> => {
         const runId = runGuard.current()
         const isStale = () => runGuard.isStale(runId)
         const gameData = submission.gameData
@@ -514,7 +517,7 @@ export async function initializeIceSlide(
             })
         }
         try {
-            void saveGameScore(
+            await saveGameScore(
                 GameID.ICE_SLIDE,
                 submission.score,
                 result => {
@@ -553,8 +556,8 @@ export async function initializeIceSlide(
                 }
             )
         } catch {
-            // saveGameScore threw: unconfirmed without a code (a throw
-            // carries no transport result).
+            // saveGameScore threw or rejected: unconfirmed without a code
+            // (a throw carries no transport result).
             settled('unconfirmed')
         }
     }
@@ -735,8 +738,14 @@ export async function initializeIceSlide(
 
         game.start(resolvedRun)
         const state = game.getState()
+        const token = runGuard.current()
         try {
             await ensureRenderer(state.rows, state.cols)
+            // A cleanup or superseding start while the setup was pending
+            // disposed this run — do not touch the board further (I4).
+            if (runGuard.isStale(token)) {
+                return
+            }
             render()
             syncHud()
         } catch (error) {
@@ -847,7 +856,10 @@ export async function initializeIceSlide(
             }
 
             game.stop()
-            if (submission) {
+            // Spec decision 5: a previously PLAYING Campaign run always
+            // reports its finish locally — a zero-point stop has no
+            // submission but still renders Results (no save-status line).
+            if (wasPlaying) {
                 finishRun('RUN ENDED', false, submission)
             }
         },
