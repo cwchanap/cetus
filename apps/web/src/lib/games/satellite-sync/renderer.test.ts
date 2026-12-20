@@ -274,6 +274,37 @@ describe('setupScene error path', () => {
         expect(container.contains(newer)).toBe(true)
     })
 
+    // R41: init can reject BEFORE the renderer exists — real Pixi leaves
+    // `renderer` unassigned, so the `canvas` getter dereferences undefined.
+    // Cleanup must not turn that into a secondary TypeError masking the
+    // original failure: rethrow the ORIGINAL error wrapped, touch nothing.
+    it('rethrows the original error when init fails before any canvas exists', async () => {
+        const pixi = await import('pixi.js')
+        const failingApp = {
+            init: vi.fn().mockRejectedValue(new Error('autoDetectRenderer failed')),
+            get canvas(): HTMLCanvasElement {
+                throw new TypeError(
+                    "Cannot read properties of undefined (reading 'canvas')"
+                )
+            },
+            stage: { addChild: vi.fn() },
+            destroy: vi.fn(),
+        }
+        vi.mocked(pixi.Application).mockImplementationOnce(function () {
+            return failingApp as unknown as Application
+        })
+        const container = document.createElement('div')
+        const newer = document.createElement('div')
+        newer.id = 'newer-canvas'
+        container.appendChild(newer)
+        await expect(setupScene(container, 2)).rejects.toThrow(
+            /Failed to initialize PixiJS: Error: autoDetectRenderer failed/
+        )
+        expect(failingApp.destroy).not.toHaveBeenCalled()
+        expect(container.contains(newer)).toBe(true)
+        expect(container.querySelector('canvas')).toBeNull()
+    })
+
     it('removes only its own canvas when the scene build fails after append', async () => {
         const pixi = await import('pixi.js')
         vi.mocked(pixi.Graphics).mockImplementationOnce(function () {
