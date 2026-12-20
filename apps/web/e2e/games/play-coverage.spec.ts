@@ -2905,7 +2905,7 @@ test.describe('Pattern Pulse', () => {
         await expect(startSheet).toBeVisible()
         await startWhenReady(page)
         await expect.poll(async () => (await readState()).phase).toBe('input')
-        expect(((await readState()).sequence)).toHaveLength(3)
+        expect((await readState()).sequence).toHaveLength(3)
     })
 })
 
@@ -3724,6 +3724,58 @@ test.describe('Asteroid Drift', () => {
             )
             .toBe(true)
     })
+
+    test('keyboard holds two directions for diagonal thrust (I5a)', async ({
+        page,
+    }) => {
+        // DESKTOP (1280×800) viewport (I5a) — the fine-pointer keyboard
+        // source is a set; the D-pad is hidden here and untouched.
+        await page.setViewportSize({ width: 1280, height: 800 })
+        await page.goto('/asteroid-drift')
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
+        )
+        await expect(startSheet).toBeVisible()
+        const start = startSheet.getByRole('button', { name: 'Start' })
+        await expect(start).toBeEnabled({ timeout: 15000 })
+        await start.click()
+        await expect(page.locator('dialog[data-game-sheet]')).not.toBeVisible()
+
+        // Two keys held together: both directions active (the keyboard
+        // source is a set — desktop diagonal thrust stays covered).
+        const startY = ASTEROID_DRIFT_RULES.canvasHeight / 2
+        await page.keyboard.down('w')
+        await page.keyboard.down('d')
+        await expect
+            .poll(async () => (await readAsteroidDrift(page)).held.sort(), {
+                timeout: 5000,
+            })
+            .toEqual(['right', 'up'])
+        // Both thrusts apply: the ship rises (up wins vertically while d
+        // pushes horizontally).
+        await expect
+            .poll(async () => (await readAsteroidDrift(page)).player.y, {
+                timeout: 5000,
+            })
+            .toBeLessThan(startY)
+        expect((await readAsteroidDrift(page)).player.x).toBeGreaterThan(
+            ASTEROID_DRIFT_RULES.canvasWidth / 2
+        )
+
+        // Releasing one key leaves the other held.
+        await page.keyboard.up('d')
+        await expect
+            .poll(async () => (await readAsteroidDrift(page)).held, {
+                timeout: 5000,
+            })
+            .toEqual(['up'])
+        await page.keyboard.up('w')
+        await expect
+            .poll(async () => (await readAsteroidDrift(page)).held, {
+                timeout: 5000,
+            })
+            .toEqual([])
+    })
 })
 
 test.describe('Asteroid Drift (mobile)', () => {
@@ -3846,10 +3898,7 @@ test.describe('Asteroid Drift (mobile)', () => {
                 timeout: 2500,
             })
             .toEqual([])
-        await touchPress([
-            await buttonCenter('left'),
-            await buttonCenter('up'),
-        ])
+        await touchPress([await buttonCenter('left'), await buttonCenter('up')])
         await expect
             .poll(async () => (await readAsteroidDrift(page)).held.sort(), {
                 timeout: 2500,
@@ -3861,57 +3910,6 @@ test.describe('Asteroid Drift (mobile)', () => {
         await expect
             .poll(async () => (await readAsteroidDrift(page)).held, {
                 timeout: 2500,
-            })
-            .toEqual([])
-    })
-
-    test('keyboard holds two directions for diagonal thrust (I5a)', async ({
-        page,
-    }) => {
-        await page.goto('/asteroid-drift')
-        const startSheet = page.locator(
-            'dialog[data-game-sheet][data-sheet="start"]'
-        )
-        await expect(startSheet).toBeVisible()
-        const start = startSheet.getByRole('button', { name: 'Start' })
-        await expect(start).toBeEnabled({ timeout: 15000 })
-        await start.click()
-        await expect(
-            page.locator('dialog[data-game-sheet]')
-        ).not.toBeVisible()
-
-        // Two keys held together: both directions active (the keyboard
-        // source is a set — desktop diagonal thrust stays covered).
-        const startY = ASTEROID_DRIFT_RULES.canvasHeight / 2
-        await page.keyboard.down('w')
-        await page.keyboard.down('d')
-        await expect
-            .poll(async () => (await readAsteroidDrift(page)).held.sort(), {
-                timeout: 5000,
-            })
-            .toEqual(['right', 'up'])
-        // Both thrusts apply: the ship rises (up wins vertically while d
-        // pushes horizontally).
-        await expect
-            .poll(async () => (await readAsteroidDrift(page)).player.y, {
-                timeout: 5000,
-            })
-            .toBeLessThan(startY)
-        expect((await readAsteroidDrift(page)).player.x).toBeGreaterThan(
-            ASTEROID_DRIFT_RULES.canvasWidth / 2
-        )
-
-        // Releasing one key leaves the other held.
-        await page.keyboard.up('d')
-        await expect
-            .poll(async () => (await readAsteroidDrift(page)).held, {
-                timeout: 5000,
-            })
-            .toEqual(['up'])
-        await page.keyboard.up('w')
-        await expect
-            .poll(async () => (await readAsteroidDrift(page)).held, {
-                timeout: 5000,
             })
             .toEqual([])
     })
