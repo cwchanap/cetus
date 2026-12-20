@@ -2910,8 +2910,9 @@ test.describe('Standard shell rollout — Ice Slide Expedition board fit (C2)', 
 
     /** The LIVE-run board-fit contract (C2): square canvas, and the whole
      * live-run chrome — canvas, Expedition panel, Undo, the live-only
-     * Reset — inside the host box and the viewport, no page overflow, and
-     * the hint row inside the viewport (desktop). */
+     * Reset — inside the host box AND the viewport on ALL FOUR sides, no
+     * page overflow; the hint row inside the viewport on all four sides and
+     * BELOW the board (desktop), hidden by CSS (phone, not measured). */
     async function expectLiveStageFits(
         page: Page,
         expectHint: boolean
@@ -2934,6 +2935,10 @@ test.describe('Standard shell rollout — Ice Slide Expedition board fit (C2)', 
                 undo: rect(undo),
                 reset: rect(reset),
                 hint: rect(hint),
+                hintDisplay: hint
+                    ? getComputedStyle(hint).display
+                    : 'none',
+                innerWidth: window.innerWidth,
                 innerHeight: window.innerHeight,
                 overflow:
                     document.documentElement.scrollHeight - window.innerHeight,
@@ -2958,11 +2963,16 @@ test.describe('Standard shell rollout — Ice Slide Expedition board fit (C2)', 
             ['reset', reset],
         ] as const
         for (const [name, box] of controls) {
+            // Host containment: all four sides.
             expect(box.bottom, name).toBeLessThanOrEqual(host.bottom + 1)
             expect(box.right, name).toBeLessThanOrEqual(host.right + 1)
             expect(box.top, name).toBeGreaterThanOrEqual(host.top - 1)
             expect(box.left, name).toBeGreaterThanOrEqual(host.left - 1)
+            // Viewport containment: all four sides.
             expect(box.bottom, name).toBeLessThanOrEqual(geo.innerHeight + 1)
+            expect(box.right, name).toBeLessThanOrEqual(geo.innerWidth + 1)
+            expect(box.top, name).toBeGreaterThanOrEqual(-1)
+            expect(box.left, name).toBeGreaterThanOrEqual(-1)
         }
         // No page overflow at all.
         expect(geo.overflow).toBeLessThanOrEqual(0)
@@ -2970,7 +2980,19 @@ test.describe('Standard shell rollout — Ice Slide Expedition board fit (C2)', 
             if (!geo.hint) {
                 throw new Error('hint row missing')
             }
+            // Desktop: the hint row sits inside the viewport (all four
+            // sides) and BELOW the board (the shell column's next row).
             expect(geo.hint.bottom).toBeLessThanOrEqual(geo.innerHeight + 1)
+            expect(geo.hint.right).toBeLessThanOrEqual(geo.innerWidth + 1)
+            expect(geo.hint.top).toBeGreaterThanOrEqual(-1)
+            expect(geo.hint.left).toBeGreaterThanOrEqual(-1)
+            expect(geo.hint.top, 'hint below the board').toBeGreaterThanOrEqual(
+                canvas.bottom - 1
+            )
+        } else {
+            // Phone: the hint is hidden by CSS (standard-shell.css
+            // `.std-hint` in the ≤640px block) — assert hidden, not measured.
+            expect(geo.hintDisplay, 'hint hidden on phone').toBe('none')
         }
     }
 
