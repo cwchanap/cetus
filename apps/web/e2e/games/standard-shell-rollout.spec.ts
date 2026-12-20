@@ -1386,3 +1386,372 @@ test.describe('Standard shell rollout — phone 390×844 touch', () => {
         })
     }
 })
+
+/* ------------------------------------------------------------------ */
+/* Modal-blocked input (browser, 390×844): open Help, Records and the
+ * reward dialog must own the keyboard — no Ice Slide arrows, no
+ * Satellite Sync target locks, no Sudoku `P` resume beneath them. The
+ * Help-only equivalents that lived in play-coverage.spec.ts (Satellite
+ * Sync) and standard-game-shell.spec.ts (Sudoku) MOVED here and grew
+ * the Records + reward legs — one home per behaviour. */
+/* ------------------------------------------------------------------ */
+
+/** Realistic reward payload (the shape the score service passes through
+ * the bridge — AchievementNotification). */
+const REWARD_ACHIEVEMENT = {
+    id: 'rollout_reward_probe',
+    name: 'Signal in the Deep',
+    description: 'Score your first points on a shell route',
+    icon: '🧊',
+    rarity: 'common',
+}
+
+/** The AppNotifications bridge, typed loosely so the spec payload stays
+ * a plain literal (standard-game-shell precedent). */
+function bridgeWindow(page: Page) {
+    return {
+        showAchievement: (payload: unknown) =>
+            page.evaluate(payload => {
+                ;(
+                    window as Window & {
+                        showAchievementAward?: (a: unknown[]) => void
+                    }
+                ).showAchievementAward?.([payload])
+            }, payload),
+    }
+}
+
+/** Start through the mandatory Start sheet (retried: the button enables
+ * only after the async initializer mount) and wait for the canvas where
+ * the game creates it inside start(). Idempotent: a retry after a
+ * successful click finds the sheet already closed. */
+async function startWhenReady(page: Page, surfaceSelector?: string) {
+    const sheet = page.locator('dialog[data-game-sheet]')
+    await expect(async () => {
+        if (!(await sheet.isVisible())) {
+            return
+        }
+        const start = page.locator('#start-btn')
+        await expect(start).toBeEnabled({ timeout: 500 })
+        await start.click()
+        await expect(sheet).not.toBeVisible({ timeout: 500 })
+    }).toPass({ timeout: 15_000 })
+    await expect(page.locator('.std-board-host')).toBeFocused({
+        timeout: 5000,
+    })
+    if (surfaceSelector) {
+        await expect(page.locator(surfaceSelector).first()).toBeVisible({
+            timeout: 10_000,
+        })
+    }
+}
+
+test.describe('Standard shell rollout — modal-blocked input (390×844 touch)', () => {
+    test.use({
+        viewport: { width: 390, height: 844 },
+        hasTouch: true,
+        isMobile: true,
+    })
+
+    test('Ice Slide: arrow moves are blocked behind Help, Records and a reward dialog', async ({
+        page,
+    }) => {
+        test.setTimeout(90_000)
+        const shell = new GameShellPage(page, {
+            path: '/ice-slide',
+            boardId: 'game-board',
+        })
+        await shell.goto()
+        await shell.waitForNotificationBridge()
+        await startWhenReady(page, '#game-canvas-container canvas')
+
+        const slideState = () =>
+            page.evaluate(() => {
+                const state = (
+                    window as Window & {
+                        iceSlideGame?: {
+                            getGame: () => {
+                                getState: () => {
+                                    player: { row: number; col: number }
+                                    moves: number
+                                }
+                            }
+                        }
+                    }
+                ).iceSlideGame?.getGame()?.getState()
+                if (!state) {
+                    throw new Error('Ice Slide debug handle not ready')
+                }
+                return { player: state.player, moves: state.moves }
+            })
+
+        // Help over the live run: the arrow must not slide beneath it.
+        await shell.openHelpFromTools()
+        await shell.expectSheet('How to play')
+        const before = await slideState()
+        await page.keyboard.press('ArrowDown')
+        expect(await slideState()).toEqual(before)
+
+        // Records: same block.
+        await shell.helpBack()
+        await shell.expectNoSheet()
+        await shell.openRecordsFromTools()
+        await shell.expectSheet('Records')
+        await page.keyboard.press('ArrowDown')
+        expect(await slideState()).toEqual(before)
+        await shell.recordsBack()
+        await shell.expectNoSheet()
+
+        // Reward dialog over Help: the modal card presents above the open
+        // sheet (non-running phase) and still owns the keyboard.
+        await shell.openHelpFromTools()
+        await shell.expectSheet('How to play')
+        await bridgeWindow(page).showAchievement(REWARD_ACHIEVEMENT)
+        const reward = shell.rewardDialog()
+        await expect(reward).toBeVisible({ timeout: 8000 })
+        await page.keyboard.press('ArrowDown')
+        expect(await slideState()).toEqual(before)
+        await shell.dismissAllRewards()
+        await expect(reward).not.toBeVisible()
+        // The Help sheet beneath the dismissed reward still owns the keys.
+        await page.keyboard.press('ArrowDown')
+        expect(await slideState()).toEqual(before)
+
+        // Back on the board the same arrow slides (First Frost clears).
+        await shell.helpBack()
+        await shell.expectNoSheet()
+        await page.keyboard.press('ArrowDown')
+        await expect(page.locator('#ice-slide-level')).toHaveText('2', {
+            timeout: 5000,
+        })
+        const after = await slideState()
+        expect(after.moves).toBeGreaterThan(before.moves)
+    })
+
+    test('Satellite Sync: target locks are blocked behind Help, Records and a reward dialog', async ({
+        page,
+    }) => {
+        test.setTimeout(90_000)
+        const shell = new GameShellPage(page, {
+            path: '/satellite-sync',
+            boardId: 'game-board',
+        })
+        await shell.goto()
+        await shell.waitForNotificationBridge()
+        await startWhenReady(page, '#game-canvas-container canvas')
+
+        // Pre-aim satellite 0 at target 0 through the debug handle so the
+        // keyboard path always has a live snap candidate.
+        const preAim = () =>
+            page.evaluate(() => {
+                const game = (
+                    window as Window & {
+                        satelliteSyncGame?: {
+                            getGame: () => {
+                                update: (dt: number) => void
+                                aimAtTarget: (
+                                    satId: string,
+                                    targetId: string
+                                ) => unknown
+                            }
+                        }
+                    }
+                ).satelliteSyncGame?.getGame()
+                game?.update(0)
+                game?.aimAtTarget('sat-0', 'target-0')
+            })
+        const lockedState = () =>
+            page.evaluate(() => {
+                const game = (
+                    window as Window & {
+                        satelliteSyncGame?: {
+                            getGame: () => {
+                                getState: () => {
+                                    targets: { locked: boolean }[]
+                                }
+                            }
+                        }
+                    }
+                ).satelliteSyncGame?.getGame()
+                if (!game) {
+                    throw new Error('Satellite Sync debug handle not ready')
+                }
+                return game.getState().targets[0].locked
+            })
+        const pressLockKeys = async () => {
+            await preAim()
+            await page.keyboard.press('q')
+            await page.keyboard.press('Enter')
+        }
+
+        await preAim()
+
+        // Help over the live run: q/Enter must not select or lock.
+        await shell.openHelpFromTools()
+        await shell.expectSheet('How to play')
+        await pressLockKeys()
+        expect(await lockedState()).toBe(false)
+
+        // Records: same block.
+        await shell.helpBack()
+        await shell.expectNoSheet()
+        await shell.openRecordsFromTools()
+        await shell.expectSheet('Records')
+        await pressLockKeys()
+        expect(await lockedState()).toBe(false)
+        await shell.recordsBack()
+        await shell.expectNoSheet()
+
+        // Reward dialog above Help: still blocked beneath the card.
+        await shell.openHelpFromTools()
+        await shell.expectSheet('How to play')
+        await bridgeWindow(page).showAchievement(REWARD_ACHIEVEMENT)
+        const reward = shell.rewardDialog()
+        await expect(reward).toBeVisible({ timeout: 8000 })
+        await pressLockKeys()
+        expect(await lockedState()).toBe(false)
+        await shell.dismissAllRewards()
+        await expect(reward).not.toBeVisible()
+        await pressLockKeys()
+        expect(await lockedState()).toBe(false)
+
+        // Back on the board the same keys lock the target.
+        await shell.helpBack()
+        await shell.expectNoSheet()
+        await pressLockKeys()
+        await expect.poll(() => lockedState()).toBe(true)
+    })
+
+    test('Sudoku: P resume and digits are blocked behind Help, Records and a reward dialog', async ({
+        page,
+    }) => {
+        test.setTimeout(90_000)
+        const shell = new GameShellPage(page, {
+            path: '/sudoku',
+            boardId: 'sudoku-container',
+        })
+        await shell.goto()
+        await shell.waitForNotificationBridge()
+        await shell.start()
+        await shell.expectNoSheet()
+
+        const sudokuState = () =>
+            page.evaluate(() => {
+                const state = (
+                    window as Window & {
+                        sudokuGame?: {
+                            getState?: () => {
+                                isPaused?: boolean
+                                grid?: {
+                                    cells?: {
+                                        value: number | null
+                                        isGiven?: boolean
+                                    }[][]
+                                    selectedCell?: {
+                                        row: number
+                                        col: number
+                                    } | null
+                                }
+                            }
+                        }
+                    }
+                ).sudokuGame?.getState?.()
+                if (!state?.grid?.cells) {
+                    throw new Error('Sudoku debug handle not ready')
+                }
+                return {
+                    isPaused: state.isPaused === true,
+                    selectedCell: state.grid.selectedCell ?? null,
+                }
+            })
+
+        // Arm both leak paths: a selected cell (a stray '1' would place
+        // into it) and a live run (sheets auto-pause it; a stray 'p' would
+        // resume beneath them).
+        const playable = await page.evaluate(() => {
+            const state = (
+                window as Window & {
+                    sudokuGame?: {
+                        getState?: () => {
+                            grid?: { cells?: { isGiven?: boolean }[][] }
+                        }
+                    }
+                }
+            ).sudokuGame?.getState?.()
+            const grid = state?.grid?.cells
+            if (!grid) {
+                throw new Error('Sudoku debug handle not ready')
+            }
+            for (let row = 0; row < grid.length; row += 1) {
+                for (let col = 0; col < grid[row].length; col += 1) {
+                    if (!grid[row][col].isGiven) {
+                        return { row, col }
+                    }
+                }
+            }
+            throw new Error('no playable cell')
+        })
+        const cell = page.locator(
+            `.sudoku-cell[data-row="${playable.row}"][data-col="${playable.col}"]`
+        )
+        await cell.tap()
+        const armed = await sudokuState()
+        expect(armed.selectedCell).toEqual(playable)
+
+        // Help auto-pauses: '1' must not place and 'p' must not resume.
+        await shell.openHelpFromTools()
+        await shell.expectSheet('How to play')
+        await page.keyboard.press('1')
+        await page.keyboard.press('p')
+        const blocked = await sudokuState()
+        expect(blocked.isPaused).toBe(true)
+        expect(blocked.selectedCell).toEqual(playable)
+        await expect(cell).toHaveText('')
+
+        // Records (also auto-pausing): same block.
+        await shell.helpBack()
+        await shell.expectNoSheet()
+        await shell.openRecordsFromTools()
+        await shell.expectSheet('Records')
+        await page.keyboard.press('1')
+        await page.keyboard.press('p')
+        const blockedRecords = await sudokuState()
+        expect(blockedRecords.isPaused).toBe(true)
+        expect(blockedRecords.selectedCell).toEqual(playable)
+        await expect(cell).toHaveText('')
+        await shell.recordsBack()
+        await shell.expectNoSheet()
+
+        // Reward dialog above Help: still blocked beneath the card.
+        await shell.openHelpFromTools()
+        await shell.expectSheet('How to play')
+        await bridgeWindow(page).showAchievement(REWARD_ACHIEVEMENT)
+        const reward = shell.rewardDialog()
+        await expect(reward).toBeVisible({ timeout: 8000 })
+        await page.keyboard.press('1')
+        await page.keyboard.press('p')
+        const blockedReward = await sudokuState()
+        expect(blockedReward.isPaused).toBe(true)
+        expect(blockedReward.selectedCell).toEqual(playable)
+        await expect(cell).toHaveText('')
+        await shell.dismissAllRewards()
+        await expect(reward).not.toBeVisible()
+        await page.keyboard.press('1')
+        await page.keyboard.press('p')
+        const blockedAfter = await sudokuState()
+        expect(blockedAfter.isPaused).toBe(true)
+        expect(blockedAfter.selectedCell).toEqual(playable)
+        await expect(cell).toHaveText('')
+
+        // Back on the board (Help resumes the paused run on close) the
+        // same keys reach the game again.
+        await shell.helpBack()
+        await shell.expectNoSheet()
+        await page.keyboard.press('1')
+        await expect(cell).toHaveText('1')
+        await page.keyboard.press('p')
+        await expect
+            .poll(async () => (await sudokuState()).isPaused)
+            .toBe(true)
+    })
+})
