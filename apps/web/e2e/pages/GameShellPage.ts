@@ -140,9 +140,11 @@ export class GameShellPage {
     }: {
         barHeight: number
         requireDock?: boolean
-        /** Natural width / height; default 1 keeps the strict square gate.
-         * undefined skips the aspect gate (auto-fit DOM boards). */
-        boardAspect?: number
+        /** Natural width / height; DEFAULT 1 keeps the strict square gate
+         * for callers that omit it (pilot/field-plate routes). Only an
+         * EXPLICIT `null` opts out (boardFit="auto" DOM boards whose host
+         * height follows content). */
+        boardAspect?: number | null
         /** Routes whose dock sits attached under the board and hint last. */
         hintLast?: boolean
     }) {
@@ -161,11 +163,11 @@ export class GameShellPage {
             requireBox(dock, 'dock is rendered')
         }
         expect(bar.height, 'GameBar height').toBe(barHeight)
-        if (boardAspect !== undefined) {
-            // boardFit="auto" DOM boards (boardAspect undefined) skip the
-            // aspect gate — the host height follows content — and only
-            // the fit gates below apply.
-            if (boardAspect === 1) {
+        // Omitted → default square gate (previous behaviour); explicit
+        // null → the only opt-out (boardFit="auto" DOM boards).
+        const boardAspectGate = boardAspect === undefined ? 1 : boardAspect
+        if (boardAspectGate !== null) {
+            if (boardAspectGate === 1) {
                 expect(
                     Math.abs(board.width - board.height),
                     'board is square'
@@ -174,7 +176,7 @@ export class GameShellPage {
                 expect(
                     board.width / board.height,
                     'board aspect ratio'
-                ).toBeCloseTo(boardAspect, 2)
+                ).toBeCloseTo(boardAspectGate, 2)
             }
         }
         expect(board.x).toBeGreaterThanOrEqual(0)
@@ -482,10 +484,15 @@ export class GameShellPage {
             // the same card still exiting.
             const before = await this.rewardDisplaySeq()
             // Both modal card kinds carry a visible Continue button and
-            // both run the same dismissal path.
+            // both run the same dismissal path. Under REAL timers the
+            // card's own 5s auto-dismiss can win the race against this
+            // click — a vanished card IS a dismissal, so a failed click
+            // is tolerated and the poll below decides between closed
+            // and a queued re-open.
             await reward
                 .getByRole('button', { name: 'Continue', exact: true })
-                .click()
+                .click({ timeout: 4000 })
+                .catch(() => undefined)
             // Drive the FULL dismissal under the paused fake clock: a
             // dismissal during the entrance waits out the remaining ramp
             // (~1.2s incl. the frame and the 500ms exit), so advance past
@@ -698,9 +705,10 @@ export interface ShellRoute {
     boardId: string
     hud: string[]
     requireDock: boolean
-    /** Natural width / height; undefined skips the aspect gate
-     * (boardFit="auto" DOM boards have no fixed aspect). */
-    boardAspect?: number
+    /** Natural width / height; undefined defaults to the square gate (1).
+     * Only an EXPLICIT null skips the aspect gate (boardFit="auto" DOM
+     * boards have no fixed aspect). */
+    boardAspect?: number | null
     /** Rendered canvas selector; absent for DOM boards. */
     canvasSelector?: string
     canvasAspect?: number
