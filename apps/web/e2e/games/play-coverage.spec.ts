@@ -1953,14 +1953,17 @@ test.describe('Ice Slide', () => {
         const endRun = page.getByRole('button', { name: 'End run' })
         await expect(endRun).toBeVisible()
 
-        // A zero-score Campaign stop is local: back to the mandatory
-        // Start sheet with the idle mode selection enabled.
+        // A zero-score Campaign stop renders the local Results sheet
+        // (spec decision 5): no save-status line, and Play again returns
+        // to the mandatory Start sheet with the idle mode selection
+        // enabled.
         await endRun.click()
+        const results = page.locator('dialog[data-sheet="results"]')
+        await expect(results).toBeVisible()
+        await expect(results.locator('.std-save-status')).toHaveCount(0)
+        await results.getByRole('button', { name: 'Play again' }).click()
         const startSheet = page.locator('dialog[data-sheet="start"]')
         await expect(startSheet).toBeVisible()
-        await expect(page.locator('dialog[data-sheet="results"]')).toHaveCount(
-            0
-        )
 
         const campaignSegment = page.getByRole('radio', { name: 'Campaign' })
         const dailySegment = page.getByRole('radio', { name: 'Daily' })

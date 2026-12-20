@@ -2327,7 +2327,7 @@ test.describe('Standard shell rollout — handle save and settlement (desktop)',
         expect(scores.count()).toBe(0)
     })
 
-    test('a zero-score Campaign stop returns to Start with zero POSTs and no pending save', async ({
+    test('a zero-score Campaign stop renders local Results with zero POSTs and no save-status line', async ({
         page,
     }) => {
         test.setTimeout(90_000)
@@ -2335,13 +2335,19 @@ test.describe('Standard shell rollout — handle save and settlement (desktop)',
         await page.goto('/ice-slide')
         await startWhenReady(page, '#game-canvas-container canvas')
 
-        // A zero-score Campaign stop is local: nothing fires, the session
-        // falls back to idle and the mandatory Start sheet reopens.
+        // Spec decision 5: a zero-score Campaign stop is a LOCAL finish —
+        // Results renders (no save-status line) with zero POSTs.
         await page.getByRole('button', { name: 'End run' }).click()
-        await expect(page.locator('dialog[data-sheet="start"]')).toBeVisible()
-        await expect(page.locator('dialog[data-sheet="results"]')).toHaveCount(
-            0
-        )
+        const results = page.locator('dialog[data-sheet="results"]')
+        await expect(results).toBeVisible()
+        await expect(results.locator('.std-save-status')).toHaveCount(0)
+        expect(scores.count()).toBe(0)
+
+        // Play again reopens Start with the Campaign replay offer.
+        await results.getByRole('button', { name: 'Play again' }).click()
+        const startSheet = page.locator('dialog[data-sheet="start"]')
+        await expect(startSheet).toBeVisible()
+        await expect(page.locator('#play-again-btn')).toBeVisible()
         await expect(page.locator('.std-save-status')).toHaveCount(0)
         expect(scores.count()).toBe(0)
     })

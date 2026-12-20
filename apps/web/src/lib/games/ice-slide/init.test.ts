@@ -107,6 +107,7 @@ import {
     createTestRun,
     createTestStage,
 } from '@cetus/games/ice-slide/test-fixtures'
+import type { RendererState } from './renderer'
 
 function mountDom(): HTMLElement {
     document.body.innerHTML = `
@@ -853,12 +854,23 @@ describe('initializeIceSlide', () => {
         handle.cleanup()
     })
 
-    it('does not submit score when stopping with zero points', async () => {
+    it('does not submit a zero-point stop but still reports the run locally', async () => {
+        const callbacks = baseCallbacks()
         const container = mountDom()
-        const handle = await initializeIceSlide(container, baseCallbacks())
+        const handle = await initializeIceSlide(container, callbacks)
         await handle.start()
         handle.stop()
         expect(saveGameScore).not.toHaveBeenCalled()
+        // Spec decision 5: a zero-point finish renders the LOCAL Results
+        // sheet — the outcome carries no save status (no save-status line).
+        expect(callbacks.onRunEnded).toHaveBeenCalledTimes(1)
+        expect(callbacks.onRunEnded).toHaveBeenCalledWith(
+            expect.objectContaining({
+                title: 'RUN ENDED',
+                completed: false,
+            })
+        )
+        expect(callbacks.onRunEnded.mock.calls[0][0].saveStatus).toBeUndefined()
         handle.cleanup()
     })
 
@@ -937,6 +949,85 @@ describe('initializeIceSlide', () => {
 
         expect(handle.getGame()).toBeNull()
         expect(callbacks.onError).not.toHaveBeenCalled()
+        handle.cleanup()
+    })
+
+    // I4: async renderer setup must not outlive cleanup — the resolved
+    // setup belongs to a disposed run and must install NOTHING (no
+    // canvas, no listeners) and destroy itself.
+    it('discards an initial renderer setup resolved after cleanup', async () => {
+        const callbacks = baseCallbacks()
+        const container = mountDom()
+        const handle = await initializeIceSlide(container, callbacks)
+
+        // The same shape the './renderer' mock produces (RendererState).
+        const lateRenderer = {
+            app: {
+                canvas: document.createElement('canvas'),
+                renderer: { resolution: 1 },
+                destroy: vi.fn(),
+            },
+            gridGraphic: { clear: vi.fn(), destroy: vi.fn() },
+            cellSize: 48,
+        } as unknown as RendererState
+        let resolveSetup!: (value: typeof lateRenderer) => void
+        const pendingSetup = new Promise<typeof lateRenderer>(resolve => {
+            resolveSetup = resolve
+        })
+        vi.mocked(setupPixiJS).mockReturnValueOnce(pendingSetup)
+
+        const startPromise = handle.start()
+        handle.cleanup()
+        resolveSetup(lateRenderer)
+        await pendingSetup
+        await startPromise.catch(() => {})
+
+        // The late result was destroyed (renderer cleanup) and never
+        // installed.
+        expect(rendererCleanup).toHaveBeenCalledWith(lateRenderer)
+        expect(container.firstElementChild).toBeNull()
+        expect(handle.getGame()).toBeNull()
+        // No input listeners were wired for the disposed run.
+        window.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })
+        )
+        expect(handle.getGame()).toBeNull()
+    })
+
+    // I4: a superseded start's late setup result is discarded — only the
+    // superseding run may own a renderer.
+    it("discards a superseded start's late renderer setup", async () => {
+        const container = mountDom()
+        const handle = await initializeIceSlide(container, baseCallbacks())
+
+        // The same shape the './renderer' mock produces (RendererState).
+        const lateRenderer = {
+            app: {
+                canvas: document.createElement('canvas'),
+                renderer: { resolution: 1 },
+                destroy: vi.fn(),
+            },
+            gridGraphic: { clear: vi.fn(), destroy: vi.fn() },
+            cellSize: 48,
+        } as unknown as RendererState
+        let resolveFirst!: (value: typeof lateRenderer) => void
+        const pendingFirst = new Promise<typeof lateRenderer>(resolve => {
+            resolveFirst = resolve
+        })
+        vi.mocked(setupPixiJS).mockReturnValueOnce(pendingFirst)
+
+        const first = handle.start()
+        // The superseding start bumps the generation and installs its own
+        // renderer with the default (resolved) mock.
+        await handle.start()
+        resolveFirst(lateRenderer)
+        await pendingFirst
+        await first.catch(() => {})
+
+        // The superseded setup was destroyed (renderer cleanup), never
+        // installed; the live run owns the renderer and plays on.
+        expect(rendererCleanup).toHaveBeenCalledWith(lateRenderer)
+        expect(handle.getGame()?.getState().status).toBe('playing')
         handle.cleanup()
     })
 

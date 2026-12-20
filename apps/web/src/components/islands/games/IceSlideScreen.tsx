@@ -34,6 +34,7 @@ import {
   type HelpSection,
 } from '@/components/games/standard/GameSheets'
 import { StandardGameShell } from '@/components/games/standard/StandardGameShell'
+import { ShellTools } from '@/components/games/standard/ShellTools'
 import { useGameSheets } from '@/components/games/standard/useGameSheets'
 import { useRunRecords } from '@/components/games/standard/useRunRecords'
 import { createDailyLeaderboardController } from '@/lib/games/ice-slide/daily-leaderboard'
@@ -670,8 +671,11 @@ export default function IceSlideScreen({
     startPendingRef.current = true
     // Outcomes from any earlier run are stale from this instant, and its
     // replay offer is gone (a fresh start replaces the retry identity).
+    // The pinned Daily key retires with it — a Daily start re-pins the
+    // NEW run's key from onGameStart (I3).
     uiRunRef.current = null
     awaitingEndRef.current = false
+    dailyRunKeyRef.current = null
     setReplayMode(null)
     projectedRef.current = { ...IDLE_PROJECTED }
     handlersRef.current?.setProjected(projectedRef.current)
@@ -702,6 +706,10 @@ export default function IceSlideScreen({
     }
     if (next !== mode) {
       setReplayMode(null)
+      // The finished run's identity is discarded with its replay offer
+      // (I3): the pinned Daily key retires so a later idle Daily selection
+      // resolves the ACTIVE UTC day instead of resurrecting the old date.
+      dailyRunKeyRef.current = null
     }
     setMode(next)
     setDailyKey(
@@ -711,11 +719,11 @@ export default function IceSlideScreen({
 
   const stopGame = () => {
     // The one intentional shell exception: the existing manual stop, kept
-    // as a title-row tool while a run is live — never a pause. A run that
-    // reports an outcome (scoring stop, Daily/expedition stop) transitions
-    // to finished through onRunEnded; a local zero-score Campaign stop
-    // fires nothing and falls back to idle (the sheet machine then reopens
-    // Start).
+    // as a title-row tool while a run is live — never a pause. Any live
+    // run reports an outcome through onRunEnded (scoring stop, Daily and
+    // Expedition stops, and a zero-point Campaign stop — which renders
+    // Results without a save-status line) and transitions to finished;
+    // the idle fallback only covers a stop on a non-playing run.
     initRef.current?.stop()
     if (awaitingEndRef.current) {
       handlersRef.current?.onIdle?.()
@@ -740,6 +748,11 @@ export default function IceSlideScreen({
     awaitingEndRef.current = false
     setOutcomeTitle(null)
     setResultStats(null)
+    // A non-Daily replay offer carries no Daily identity (I3): retire the
+    // pinned key. A Daily replay keeps it — the offer replays the same date.
+    if (replayMode !== 'daily') {
+      dailyRunKeyRef.current = null
+    }
     setMode(previous => replayMode ?? previous)
     hideError()
     // The in-board meta panels return to hidden on the Change Mode
@@ -768,6 +781,11 @@ export default function IceSlideScreen({
     startPendingRef.current = true
     uiRunRef.current = null
     awaitingEndRef.current = false
+    // A non-Daily replay discards the Daily identity (I3); a Daily replay
+    // re-pins the same date from onGameStart.
+    if (replayMode !== 'daily') {
+      dailyRunKeyRef.current = null
+    }
     trackPendingSave()
     handlersRef.current?.onIdle?.()
     projectedRef.current = { ...IDLE_PROJECTED }
@@ -1047,41 +1065,41 @@ export default function IceSlideScreen({
       phase={snapshot.status}
       tools={
         <>
-          {/* Rendered in every phase; the modal makes it inert while a
-              sheet is open, so no phase guard is needed. */}
-          <button
-            type="button"
-            aria-label="How to play"
-            onClick={() => send({ type: 'openHelp' })}
-          >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              aria-hidden="true"
-            >
-              <path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" />
-              <circle cx="12" cy="17" r=".5" fill="currentColor" />
-            </svg>
-          </button>
-          <button type="button" aria-label="Records" onClick={openRecords}>
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              aria-hidden="true"
-            >
-              <path d="M8 21h8M12 17v4M17 4H7v6a5 5 0 0 0 10 0V4Z" />
-              <path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3" />
-            </svg>
-          </button>
+          {/* ShellTools for Help/Records (O2 — the R24/R25 keyboard
+              contract lives there); pausable=false renders no Pause
+              tool. The modal makes the row inert while a sheet is open. */}
+          <ShellTools
+            onHelp={() => send({ type: 'openHelp' })}
+            onRecords={openRecords}
+            running={running}
+            pausable={false}
+          />
           {/* End run ONLY while a run is live (the mockup's one intentional
               exception): preserves the existing manual stop. No Pause tool
               and no dock — the game is nonpausable and swipe-driven. */}
           {running && (
-            <button type="button" aria-label="End run" onClick={stopGame}>
+            <button
+              type="button"
+              aria-label="End run"
+              data-game-key-passthrough=""
+              onKeyDown={event => {
+                if (event.key !== 'Enter' && event.key !== ' ') {
+                  return
+                }
+                event.preventDefault()
+                if (event.repeat) {
+                  return
+                }
+                stopGame()
+              }}
+              onKeyUp={event => {
+                if (event.key !== 'Enter' && event.key !== ' ') {
+                  return
+                }
+                event.preventDefault()
+              }}
+              onClick={stopGame}
+            >
               <svg
                 viewBox="0 0 24 24"
                 fill="none"
