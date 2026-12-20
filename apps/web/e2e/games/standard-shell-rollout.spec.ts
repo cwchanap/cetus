@@ -77,20 +77,26 @@ const legRoute = (route: RolloutRoute, touch: boolean): ShellRoute => ({
 /* ------------------------------------------------------------------ */
 
 /**
- * Shell-only chrome gate. Retired GameScreen chrome (breadcrumb, aside
+ * Whole-page chrome gate. Retired GameScreen chrome (breadcrumb, aside
  * sidebar, info-card containers) stays gone; the page's ONE h1 is the
  * shell's sentence-case title (the GameBar wordmark is a <span>, never a
- * second h1, and no uppercase banner node); and the visible NON-MODAL
- * landmarks are exactly the shell's rows derived from
- * StandardGameShell.tsx: banner → .std-trow → .std-hud → .std-stage,
- * whose visible rows are the board host plus the optional hint/dock rows
- * (order varies via hintLast, visibility via touch-only docks and the
- * coarse pointer). The sheet dialog is the one allowed modal and is
- * excluded from the landmark set, so the gate holds while a sheet is
- * open (idle) AND in the playing state after Start — where the test
- * calls it again.
+ * second h1, and no uppercase banner node); the set of VISIBLE top-level
+ * content is exactly AppLayout's shell-route output — one GameBar
+ * header (the header slot), one main landmark whose visible content is
+ * only the .std-shell island, Footer ABSENT (includeFooter={false}; the
+ * modal-only AppNotifications island is skipped because its only
+ * visible content sits inside the reward dialog) and the Astro dev
+ * toolbar allowed as dev tooling, not app content — and within
+ * .std-shell the visible rows are exactly title → HUD → stage, with the
+ * stage's visible rows exactly the BOARD-HOST row FIRST (the host is
+ * inside the stage row) then the optional dock/hint rows in the shell's
+ * own order (hintLast → dock, hint; else hint, dock — visibility varies
+ * via touch-only docks and the coarse pointer). The sheet dialog is the
+ * one allowed modal and is excluded from the landmark set, so the gate
+ * holds while a sheet is open (idle) AND in the playing state after
+ * Start — where the test calls it again.
  */
-async function expectNoLegacyChrome(page: Page) {
+async function expectNoLegacyChrome(page: Page, hintLast = true) {
     // Retired GameScreen chrome must stay gone on every shell route.
     await expect(page.locator('.std-breadcrumb')).toHaveCount(0)
     await expect(page.locator('aside')).toHaveCount(0)
@@ -114,45 +120,119 @@ async function expectNoLegacyChrome(page: Page) {
     expect(titles[0].text, 'title is sentence case').not.toBe(
         titles[0].text.toUpperCase()
     )
-    // Visible landmarks: shell rows = title row + HUD + stage (the
-    // persistent sheet dialog is a child too — excluded as the modal);
-    // every visible stage row is one of the shell's own rows.
-    const rows = await page.evaluate(() => {
-        const visible = (el: Element) => el.getClientRects().length > 0
-        const shell = document.querySelector('.std-shell')
-        const stage = document.querySelector('.std-stage')
+    // WHOLE-PAGE VISIBLE CONTENT: every visible body-level element must
+    // be one of AppLayout's shell-route landmarks — the GameBar header,
+    // the main landmark, the modal-only AppNotifications island (skipped:
+    // its only visible content sits inside the reward dialog) and the
+    // Astro dev toolbar (dev tooling, not app content). Anything else —
+    // an extra section/div/aside/footer/second header — fails the set.
+    const whole = await page.evaluate(() => {
+        const visible = (el: Element) =>
+            el.getClientRects().length > 0 && !(el as HTMLElement).hidden
+        const tag = (el: Element) => el.tagName.toLowerCase()
+        const children = [...document.body.children]
+        const islands = children.filter(
+            el =>
+                tag(el) === 'astro-island' &&
+                el.querySelector('[data-cetus-reward-dialog]') !== null
+        )
+        const islandIsModalOnly = islands.every(island =>
+            [...island.querySelectorAll('*')].every(
+                el => !visible(el) || el.closest('dialog') !== null
+            )
+        )
         return {
-            shellRows: shell
-                ? [...shell.children]
-                      .filter(visible)
-                      .filter(el => el.tagName !== 'DIALOG')
-                      .map(el => [...el.classList])
-                : null,
-            stageRows: stage
-                ? [...stage.children]
-                      .filter(visible)
-                      .map(el => [...el.classList])
-                : null,
+            body: children
+                .filter(
+                    el =>
+                        visible(el) &&
+                        el.closest('dialog') === null &&
+                        !(islandIsModalOnly && islands.includes(el))
+                )
+                .map(el => tag(el)),
+            mainOutsideShell: [
+                ...(document.querySelector('main')?.querySelectorAll('*') ??
+                    []),
+            ]
+                .filter(el => visible(el) && el.closest('.std-shell') === null)
+                .map(el => tag(el)),
+            footerCount: document.querySelectorAll('footer').length,
         }
     })
+    const bodyTags = new Map<string, number>()
+    for (const t of whole.body) {
+        bodyTags.set(t, (bodyTags.get(t) ?? 0) + 1)
+    }
     expect(
-        rows.shellRows,
-        'visible shell rows are exactly trow/hud/stage'
-    ).toEqual([['std-trow'], ['std-hud'], ['std-stage']])
+        [...bodyTags.keys()].filter(
+            t => t !== 'header' && t !== 'main' && t !== 'astro-dev-toolbar'
+        ),
+        "no visible body-level content beyond AppLayout's shell-route " +
+            'landmarks (GameBar header, main, dev toolbar)'
+    ).toEqual([])
+    expect(bodyTags.get('header'), 'exactly one body-level header').toBe(1)
+    expect(bodyTags.get('main'), 'exactly one body-level main').toBe(1)
+    // The one header is the GameBar (its nav is aria-label="Game"; the
+    // retired Navigation header's nav is "Primary").
+    await expect(
+        page.locator('body > header > nav[aria-label="Game"]')
+    ).toHaveCount(1)
+    // includeFooter={false} on every shell route — Footer must be absent.
+    expect(whole.footerCount, 'footer absent on shell routes').toBe(0)
     expect(
-        rows.stageRows?.length ?? 0,
-        'the stage renders the board host row'
-    ).toBeGreaterThanOrEqual(1)
-    for (const classes of rows.stageRows ?? []) {
+        whole.mainOutsideShell,
+        'main renders only .std-shell content'
+    ).toEqual([])
+    // Visible landmarks: shell rows = title row + HUD + stage (the
+    // persistent sheet dialog is a child too — excluded as the modal);
+    // the stage's visible rows are EXACTLY the board-host row first,
+    // then the optional dock/hint rows in the shell's own order.
+    const stage = await page.evaluate(() => {
+        const visible = (el: Element) => el.getClientRects().length > 0
+        const el = document.querySelector('.std-stage')
+        if (!el) {
+            return null
+        }
+        return {
+            hostInsideStage: el.querySelector('.std-board-host') !== null,
+            rows: [...el.children]
+                .filter(visible)
+                .map(row => [...row.classList]),
+        }
+    })
+    expect(stage, 'the stage renders').not.toBeNull()
+    if (!stage) {
+        return
+    }
+    expect(
+        stage.hostInsideStage,
+        'the board host is inside the stage row'
+    ).toBe(true)
+    expect(
+        stage.rows[0] ?? [],
+        'the FIRST visible stage row is the board-host row'
+    ).toContain('std-board-host')
+    const canonical = hintLast
+        ? ['std-dock', 'std-hint']
+        : ['std-hint', 'std-dock']
+    const tail = stage.rows.slice(1).map(classes => {
+        const name = classes.find(c => c === 'std-dock' || c === 'std-hint')
         expect(
-            classes.some(
-                c =>
-                    c === 'std-board-host' ||
-                    c === 'std-hint' ||
-                    c === 'std-dock'
-            ),
-            `stage row is a shell row (board host/hint/dock), got: ${classes.join(' ')}`
-        ).toBe(true)
+            name,
+            `stage row is the optional dock/hint row, got: ${classes.join(' ')}`
+        ).toBeDefined()
+        return name as string
+    })
+    expect(new Set(tail).size, 'no duplicated optional stage rows').toBe(
+        tail.length
+    )
+    let i = 0
+    for (const name of tail) {
+        i = canonical.indexOf(name, i) + 1
+        expect(
+            i,
+            `optional rows follow the shell's own order (${canonical.join(', ')})`
+        ).toBeGreaterThan(0)
     }
     // The one banner is the GameBar (the dev toolbar injects its own
     // generic <header> without a banner role).
@@ -1416,7 +1496,7 @@ test.describe('Standard shell rollout — desktop 1280×800 (keyboard play, fit,
             })
             await shell.goto()
             await expectShellReady(page, shell, route)
-            await expectNoLegacyChrome(page)
+            await expectNoLegacyChrome(page, route.hintLast ?? true)
             if (route.inputOnStart) {
                 // The run's focus lands in the board's text input (the
                 // islands' Start-sheet close listener) — no board-focus
@@ -1429,7 +1509,7 @@ test.describe('Standard shell rollout — desktop 1280×800 (keyboard play, fit,
             // Playing-state chrome gate (after Start, per review): the
             // landmark set excludes the sheet dialog, so it holds whether
             // the run is live or a short run already reached Results.
-            await expectNoLegacyChrome(page)
+            await expectNoLegacyChrome(page, route.hintLast ?? true)
             // Input lands IMMEDIATELY after Start: short-lived runs
             // (Asteroid Drift's deterministic intro asteroid, Gravity
             // Flip's authored spike) can end within seconds, and the
@@ -1469,7 +1549,7 @@ test.describe('Standard shell rollout — phone 390×844 touch', () => {
             })
             await shell.goto()
             await expectShellReady(page, shell, route)
-            await expectNoLegacyChrome(page)
+            await expectNoLegacyChrome(page, route.hintLast ?? true)
             await expect(shell.hint).toBeHidden()
             if (route.inputOnStart) {
                 await shell.start()
@@ -1479,7 +1559,7 @@ test.describe('Standard shell rollout — phone 390×844 touch', () => {
             }
             // Playing-state chrome gate (see the desktop describe — the
             // landmark set is sheet-state independent).
-            await expectNoLegacyChrome(page)
+            await expectNoLegacyChrome(page, route.hintLast ?? true)
             // Input before the layout reads: see the desktop describe —
             // short-lived runs end within seconds of Start.
             await route.play(page, shell, 'touch')
