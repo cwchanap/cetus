@@ -99,7 +99,7 @@ const legRoute = (route: RolloutRoute, touch: boolean): ShellRoute => ({
  * holds while a sheet is open (idle) AND in the playing state after
  * Start — where the test calls it again.
  */
-export async function expectNoLegacyChrome(page: Page, hintLast = true) {
+async function expectNoLegacyChrome(page: Page, hintLast = true) {
     // Retired GameScreen chrome must stay gone on every shell route.
     await expect(page.locator('.std-breadcrumb')).toHaveCount(0)
     await expect(page.locator('aside')).toHaveCount(0)
