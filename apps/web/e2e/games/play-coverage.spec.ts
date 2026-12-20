@@ -689,7 +689,7 @@ test.describe('Memory Matrix', () => {
         await expect(page.locator('#memory-board')).toBeVisible()
 
         // Standard shell (HPA-1292): the Start sheet gates the run; the
-        // legacy End Game control survives as the End run title-row tool.
+        // End run title-row tool replaces the legacy End Game control.
         const startSheet = page.locator(
             'dialog[data-game-sheet][data-sheet="start"]'
         )
@@ -3936,7 +3936,7 @@ test.describe('Asteroid Drift (mobile)', () => {
         ).toBe(true)
 
         // All four DirectionPad dock buttons are visible and inside the
-        // viewport (the legacy #asteroid-drift-dpad is the shell dock now).
+        // viewport (the shell dock replaces the legacy #asteroid-drift-dpad).
         const dpad = page.locator('.std-dock')
         await expect(dpad).toBeVisible()
         await expect(dpad.getByRole('button')).toHaveCount(4)
