@@ -135,12 +135,13 @@ export class GameShellPage {
     async expectGeometry({
         barHeight,
         requireDock = true,
-        boardAspect = 1,
+        boardAspect,
         hintLast = false,
     }: {
         barHeight: number
         requireDock?: boolean
-        /** Natural width / height; default 1 keeps the strict square gate. */
+        /** Natural width / height; default 1 keeps the strict square gate.
+         * undefined skips the aspect gate (auto-fit DOM boards). */
         boardAspect?: number
         /** Routes whose dock sits attached under the board and hint last. */
         hintLast?: boolean
@@ -160,7 +161,10 @@ export class GameShellPage {
             requireBox(dock, 'dock is rendered')
         }
         expect(bar.height, 'GameBar height').toBe(barHeight)
-        if (boardAspect === 1) {
+        if (boardAspect === undefined) {
+            // boardFit="auto" DOM board: the host height follows content,
+            // so only the fit gates below apply.
+        } else if (boardAspect === 1) {
             expect(
                 Math.abs(board.width - board.height),
                 'board is square'
@@ -679,19 +683,50 @@ export class GameShellPage {
     }
 }
 
-/** Route descriptor for the shared shell layout helpers below. */
-export interface FieldPlateRoute {
-    id: 'bejeweled' | 'tetris' | 'bubble' | '2048'
+/** Route descriptor for the shared shell layout helpers below. Any
+ * StandardGameShell route; the canvas members stay optional so DOM-board
+ * routes (Quick Math, Sudoku, …) skip the canvas checks instead of
+ * failing on a missing selector. */
+export interface ShellRoute {
+    id: string
     gameId: string
     path: string
     title: string
     kicker: string
     boardId: string
+    hud: string[]
+    requireDock: boolean
+    /** Natural width / height; undefined skips the aspect gate
+     * (boardFit="auto" DOM boards have no fixed aspect). */
+    boardAspect?: number
+    /** Rendered canvas selector; absent for DOM boards. */
+    canvasSelector?: string
+    canvasAspect?: number
+    /** The canvas is created inside start() (Satellite Sync, Ice Slide):
+     * shell-ready skips the pre-start canvas check; expectPlayingLayout
+     * still gates the live canvas after Start. */
+    canvasAfterStart?: boolean
+    /** Desktop hint renders after the dock row (field-plate order);
+     * defaults to true — pilot routes (hint above the dock) set false. */
+    hintLast?: boolean
+    /** Touch-only dock (.std-dock-touch-only): hidden behind a fine
+     * pointer, so the desktop layout gate must not require it and
+     * shell-ready must not assert its absence (it exists in the DOM,
+     * hidden). */
+    touchOnlyDock?: boolean
+    /** Extra px allowed between the canvas box and its host — bordered
+     * canvases (2px ring + radius) overflow the host box by their
+     * border. Field-plate canvases are borderless and stay exact. */
+    canvasSlackPx?: number
+}
+
+/** The four controller-owned field-plate routes: canvas always present,
+ * aspect always gated. */
+export interface FieldPlateRoute extends ShellRoute {
+    id: 'bejeweled' | 'tetris' | 'bubble' | '2048'
     boardAspect: number
     canvasAspect: number
     canvasSelector: string
-    hud: string[]
-    requireDock: boolean
 }
 
 const BAR_HEIGHT = 56
@@ -819,7 +854,7 @@ async function seedBubbleRandom(page: Page) {
 export async function expectShellReady(
     page: Page,
     shell: GameShellPage,
-    route: FieldPlateRoute,
+    route: ShellRoute,
     options: { strictFonts?: boolean } = {}
 ) {
     if (options.strictFonts !== false) {
@@ -830,17 +865,23 @@ export async function expectShellReady(
     await shell.expectShell({ kicker: route.kicker, title: route.title })
     await shell.expectSheet(route.title, { timeout: 30_000 })
     await shell.expectHudLabels(route.hud)
-    await shell.expectNoTouchControls()
+    // Touch-only docks exist in the DOM (hidden behind a fine pointer),
+    // so only dock-less routes can assert their absence.
+    if (!route.touchOnlyDock) {
+        await shell.expectNoTouchControls()
+    }
     await shell.expectNoHorizontalOverflow()
     await expect(shell.startButton).toBeEnabled({ timeout: 15_000 })
     await shell.expectFullyInView(shell.startButton, 'Start button')
 
-    const canvas = page.locator(route.canvasSelector)
-    await expect(canvas).toBeVisible({ timeout: 15_000 })
-    const box = await canvas.boundingBox()
-    requireBox(box, `${route.title} canvas is rendered`)
-    expect(box.width).toBeGreaterThan(100)
-    expect(box.height).toBeGreaterThan(100)
+    if (route.canvasSelector && route.canvasAfterStart !== true) {
+        const canvas = page.locator(route.canvasSelector)
+        await expect(canvas).toBeVisible({ timeout: 15_000 })
+        const box = await canvas.boundingBox()
+        requireBox(box, `${route.title} canvas is rendered`)
+        expect(box.width).toBeGreaterThan(100)
+        expect(box.height).toBeGreaterThan(100)
+    }
 
     const fonts = await shell.computedFonts()
     expect(fonts.title).toContain('Fraunces')
@@ -853,7 +894,7 @@ export async function expectShellReady(
 export async function startRun(
     page: Page,
     shell: GameShellPage,
-    route: FieldPlateRoute,
+    route: ShellRoute,
     touch = false
 ) {
     if (route.id === 'bubble') {
@@ -876,14 +917,14 @@ export async function startRun(
 export async function expectPlayingLayout(
     page: Page,
     shell: GameShellPage,
-    route: FieldPlateRoute
+    route: ShellRoute
 ) {
     await waitForLayout(page)
     await shell.expectGeometry({
         barHeight: BAR_HEIGHT,
         requireDock: route.requireDock,
         boardAspect: route.boardAspect,
-        hintLast: true,
+        hintLast: route.hintLast ?? true,
     })
     await shell.expectNoHorizontalOverflow()
     await shell.expectFullyInView(shell.boardHost, `${route.title} board`)
@@ -895,19 +936,25 @@ export async function expectPlayingLayout(
     }
 
     const hostBox = await shell.boardHost.boundingBox()
-    const canvasBox = await page.locator(route.canvasSelector).boundingBox()
     requireBox(hostBox, `${route.title} board host`)
+    if (route.canvasSelector === undefined) {
+        return
+    }
+    const canvasBox = await page.locator(route.canvasSelector).boundingBox()
     requireBox(canvasBox, `${route.title} canvas`)
-    expect(canvasBox.width / canvasBox.height).toBeCloseTo(
-        route.canvasAspect,
-        2
-    )
-    expect(canvasBox.x).toBeGreaterThanOrEqual(hostBox.x - 1)
-    expect(canvasBox.y).toBeGreaterThanOrEqual(hostBox.y - 1)
+    if (route.canvasAspect !== undefined) {
+        expect(canvasBox.width / canvasBox.height).toBeCloseTo(
+            route.canvasAspect,
+            2
+        )
+    }
+    const slack = route.canvasSlackPx ?? 0
+    expect(canvasBox.x).toBeGreaterThanOrEqual(hostBox.x - 1 - slack)
+    expect(canvasBox.y).toBeGreaterThanOrEqual(hostBox.y - 1 - slack)
     expect(canvasBox.x + canvasBox.width).toBeLessThanOrEqual(
-        hostBox.x + hostBox.width + 1
+        hostBox.x + hostBox.width + 1 + slack
     )
     expect(canvasBox.y + canvasBox.height).toBeLessThanOrEqual(
-        hostBox.y + hostBox.height + 1
+        hostBox.y + hostBox.height + 1 + slack
     )
 }
