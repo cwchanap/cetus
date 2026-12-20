@@ -7,32 +7,36 @@ const NAV_TARGETS = GAMES.filter(g => g.isActive).map(g => ({
     id: g.id,
 }))
 
-// Standard game shell routes render the GameBar: no "Home" nav link — the
-// CETUS wordmark is the way home (href="/"). Their mandatory Start sheet
-// (showModal) gates the bar until a run starts, so the loop below starts a
-// run before clicking the wordmark for these games.
-const SHELL_GAMES = new Set([
-    'snake',
-    'mine_grid',
-    'circuit_hacker',
-    'bubble_shooter',
-    'bejeweled',
-    'tetris',
-    '2048',
-])
+// Every route is a standard-game-shell route (HPA-1292): the GameBar has no
+// "Home" nav link — the CETUS wordmark is the way home (href="/"). The
+// mandatory Start sheet (showModal) gates the bar until a run starts, so the
+// loop below starts a run before clicking the wordmark for every game.
 
 // Games whose live run actually registers a beforeunload guard (verified
 // against each initializer): only these may prompt during the loop's own
-// leave click. Deliberately NOT the same set as SHELL_GAMES — Circuit Hacker
-// and Bejeweled take the shell leave FLOW but register no guard, so a prompt
-// from them must be recorded as unexpected and fail their leg instead of
-// being silently accepted.
+// wordmark click. Bejeweled, Circuit Hacker, Quick Math, Ice Slide and
+// Satellite Sync take the same shell leave flow but register no guard, so a
+// prompt from them must be recorded as unexpected and fail their leg instead
+// of being silently accepted.
 const LEAVE_PROMPT_GAMES = new Set([
     'snake',
     'mine_grid',
     'tetris',
     'bubble_shooter',
     '2048',
+    'memory_matrix',
+    'word_scramble',
+    'reflex',
+    'sudoku',
+    'path_navigator',
+    'evader',
+    'pattern_pulse',
+    'gravity_flip',
+    'potion_sorter',
+    'signal_switch',
+    'rhythm_reactor',
+    'asteroid_drift',
+    'chromatic_tide',
 ])
 
 test.describe('Game catalog navigation', () => {
@@ -63,7 +67,7 @@ test.describe('Game catalog navigation', () => {
     }) => {
         // Same 23-navigation loop as the specimen-card test above.
         test.slow()
-        // Shell pilots start a LIVE run before leaving via the wordmark; the
+        // Every leg starts a LIVE run before leaving via the wordmark; the
         // run's beforeunload guard opens a dialog a real user confirms. One
         // persistent handler for the whole loop: page.once() drops the LAST
         // dialog handler the moment it fires and Playwright then force-
@@ -72,13 +76,12 @@ test.describe('Game catalog navigation', () => {
         // the navigation (surfaced when Mine Grid joined this branch).
         // STRICT scope: a beforeunload is confirmed ONLY while a live run
         // is being left through the loop's own leave click (armed window)
-        // AND the current game legitimately starts such a run (shell
-        // routes via the wordmark). A beforeunload raised by any other game
-        // — whose loop leg
-        // never starts a run — or at any other point (initial navigation,
-        // sheet interactions) is recorded like any other dialog type,
-        // dismissed, and fails that game's leg, so a blanket accept can
-        // never green-light an unexpected dialog.
+        // AND the current game legitimately registers such a guard
+        // (LEAVE_PROMPT_GAMES). A beforeunload raised by any other game —
+        // whose initializer registers no guard — or at any other point
+        // (initial navigation, sheet interactions) is recorded like any
+        // other dialog type, dismissed, and fails that game's leg, so a
+        // blanket accept can never green-light an unexpected dialog.
         const unexpectedDialogs: string[] = []
         let currentGame = '(before the loop)'
         let expectingBeforeUnload = false
@@ -98,48 +101,39 @@ test.describe('Game catalog navigation', () => {
         })
         for (const game of NAV_TARGETS) {
             currentGame = game.id
-            // Standard-shell games: install the fake clock BEFORE loading
-            // the page and pause it below before Start, so the just-started
-            // run cannot end (and open the mandatory Results sheet over the
-            // CETUS link) while this test is delayed.
-            if (SHELL_GAMES.has(game.id)) {
-                await page.clock.install()
-            }
+            // Every route is a standard-game-shell route: install the fake
+            // clock BEFORE loading the page and pause it below before Start,
+            // so the just-started run cannot end (and open the mandatory
+            // Results sheet over the CETUS link) while this test is delayed.
+            await page.clock.install()
             await page.goto(game.url)
-            if (SHELL_GAMES.has(game.id)) {
-                // Standard shell: the mandatory Start sheet (showModal)
-                // leaves the GameBar inert until dismissed — start the run
-                // first, then follow the CETUS wordmark home. The live run
-                // raises the game's beforeunload guard on navigation; a
-                // real user confirms it. The fake clock (installed above,
-                // before goto) is paused BEFORE Start so the run stays
-                // live-but-motionless through the link click no matter
-                // how long the worker stalls between steps.
-                await page.clock.pauseAt(
-                    await page.evaluate(() => Date.now() + 600_000)
-                )
-                await expect(page.locator('#start-btn')).toBeEnabled({
-                    timeout: 10000,
-                })
-                await page.locator('#start-btn').click()
-                await expect(
-                    page.locator('dialog[data-game-sheet]')
-                ).toBeHidden()
-                // Arm the narrow window: the live run's beforeunload guard
-                // (snake and Mine Grid register one) may be confirmed ONLY
-                // during this wordmark step (a real user confirms it). The
-                // URL only settles after the dialog is accepted, so the
-                // flag cannot reset too early.
-                expectingBeforeUnload = true
-                await page.getByRole('link', { name: 'C CETUS' }).click()
-                await expect(page).toHaveURL('/')
-                expectingBeforeUnload = false
-                // Unfreeze before the remaining games navigate.
-                await page.clock.resume()
-            } else {
-                await page.getByRole('link', { name: 'Home' }).click()
-                await expect(page).toHaveURL('/')
-            }
+            // The mandatory Start sheet (showModal) leaves the GameBar
+            // inert until dismissed — start the run first, then follow the
+            // CETUS wordmark home. The live run raises the game's
+            // beforeunload guard on navigation; a real user confirms it.
+            // The fake clock (installed above, before goto) is paused
+            // BEFORE Start so the run stays live-but-motionless through
+            // the link click no matter how long the worker stalls between
+            // steps.
+            await page.clock.pauseAt(
+                await page.evaluate(() => Date.now() + 600_000)
+            )
+            await expect(page.locator('#start-btn')).toBeEnabled({
+                timeout: 10000,
+            })
+            await page.locator('#start-btn').click()
+            await expect(page.locator('dialog[data-game-sheet]')).toBeHidden()
+            // Arm the narrow window: the live run's beforeunload guard
+            // (only LEAVE_PROMPT_GAMES register one) may be confirmed ONLY
+            // during this wordmark step (a real user confirms it). The
+            // URL only settles after the dialog is accepted, so the
+            // flag cannot reset too early.
+            expectingBeforeUnload = true
+            await page.getByRole('link', { name: 'C CETUS' }).click()
+            await expect(page).toHaveURL('/')
+            expectingBeforeUnload = false
+            // Unfreeze before the remaining games navigate.
+            await page.clock.resume()
             // The depth-zoned catalog is the homepage's landing marker.
             await expect(
                 page.getByRole('heading', { name: 'SHALLOW' })
