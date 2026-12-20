@@ -9,11 +9,12 @@ import {
     type ShellRoute,
 } from '../pages/GameShellPage'
 import { GAMES, GameID } from '@cetus/shared/games'
-import { DEPTH_LABELS, getCatalogNumber, getDepth } from '@cetus/shared/organisms'
 import {
-    polarToWorld,
-    ringRadius,
-} from '@cetus/games/satellite-sync/geometry'
+    DEPTH_LABELS,
+    getCatalogNumber,
+    getDepth,
+} from '@cetus/shared/organisms'
+import { polarToWorld, ringRadius } from '@cetus/games/satellite-sync/geometry'
 
 /**
  * Task 14 (HPA-1292): the 16-route StandardGameShell rollout acceptance
@@ -75,10 +76,87 @@ const legRoute = (route: RolloutRoute, touch: boolean): ShellRoute => ({
  * read for state assertions and set up deterministic pre-aim states). */
 /* ------------------------------------------------------------------ */
 
+/**
+ * Shell-only chrome gate. Retired GameScreen chrome (breadcrumb, aside
+ * sidebar, info-card containers) stays gone; the page's ONE h1 is the
+ * shell's sentence-case title (the GameBar wordmark is a <span>, never a
+ * second h1, and no uppercase banner node); and the visible NON-MODAL
+ * landmarks are exactly the shell's rows derived from
+ * StandardGameShell.tsx: banner → .std-trow → .std-hud → .std-stage,
+ * whose visible rows are the board host plus the optional hint/dock rows
+ * (order varies via hintLast, visibility via touch-only docks and the
+ * coarse pointer). The sheet dialog is the one allowed modal and is
+ * excluded from the landmark set, so the gate holds while a sheet is
+ * open (idle) AND in the playing state after Start — where the test
+ * calls it again.
+ */
 async function expectNoLegacyChrome(page: Page) {
     // Retired GameScreen chrome must stay gone on every shell route.
     await expect(page.locator('.std-breadcrumb')).toHaveCount(0)
     await expect(page.locator('aside')).toHaveCount(0)
+    await expect(page.locator('[class*="info-card"]')).toHaveCount(0)
+    await expect(page.locator('.std-sidebar')).toHaveCount(0)
+    // Exactly one h1 IN THE APP'S LIGHT DOM, and it is the shell title
+    // in sentence case (no all-uppercase text node — the retired
+    // uppercase HUD banners). querySelectorAll cannot see the Astro dev
+    // toolbar's shadow-DOM h1s (Playwright locators pierce open roots,
+    // so a bare locator('h1') would count dev-only tooling), which is
+    // exactly the app-markup scope this gate means.
+    const titles = await page.evaluate(() =>
+        [...document.querySelectorAll('h1')].map(h => ({
+            class: h.className,
+            text: (h.textContent ?? '').trim(),
+        }))
+    )
+    expect(titles, 'the app renders exactly one h1').toHaveLength(1)
+    expect(titles[0].class).toContain('std-title')
+    expect(titles[0].text.length, 'h1 has a text node').toBeGreaterThan(0)
+    expect(titles[0].text, 'title is sentence case').not.toBe(
+        titles[0].text.toUpperCase()
+    )
+    // Visible landmarks: shell rows = title row + HUD + stage (the
+    // persistent sheet dialog is a child too — excluded as the modal);
+    // every visible stage row is one of the shell's own rows.
+    const rows = await page.evaluate(() => {
+        const visible = (el: Element) => el.getClientRects().length > 0
+        const shell = document.querySelector('.std-shell')
+        const stage = document.querySelector('.std-stage')
+        return {
+            shellRows: shell
+                ? [...shell.children]
+                      .filter(visible)
+                      .filter(el => el.tagName !== 'DIALOG')
+                      .map(el => [...el.classList])
+                : null,
+            stageRows: stage
+                ? [...stage.children]
+                      .filter(visible)
+                      .map(el => [...el.classList])
+                : null,
+        }
+    })
+    expect(
+        rows.shellRows,
+        'visible shell rows are exactly trow/hud/stage'
+    ).toEqual([['std-trow'], ['std-hud'], ['std-stage']])
+    expect(
+        rows.stageRows?.length ?? 0,
+        'the stage renders the board host row'
+    ).toBeGreaterThanOrEqual(1)
+    for (const classes of rows.stageRows ?? []) {
+        expect(
+            classes.some(
+                c =>
+                    c === 'std-board-host' ||
+                    c === 'std-hint' ||
+                    c === 'std-dock'
+            ),
+            `stage row is a shell row (board host/hint/dock), got: ${classes.join(' ')}`
+        ).toBe(true)
+    }
+    // The one banner is the GameBar (the dev toolbar injects its own
+    // generic <header> without a banner role).
+    await expect(page.getByRole('banner')).toHaveCount(1)
 }
 
 /** Raw CDP touch drag: the coarse-pointer path for swipes the locator
@@ -267,11 +345,7 @@ async function readReflexCoin(
     })
 }
 
-async function playReflex(
-    page: Page,
-    _shell: GameShellPage,
-    mode: PlayMode
-) {
+async function playReflex(page: Page, _shell: GameShellPage, mode: PlayMode) {
     const canvas = page.locator('#game-canvas-container canvas')
     // Coins expire: retry taps until one lands (bounded, ~5s total).
     for (let attempt = 0; attempt < 8; attempt += 1) {
@@ -286,14 +360,16 @@ async function playReflex(
             } else {
                 await page.mouse.click(x, y)
             }
-            const correct = await evaluateState(page, () =>
-                (
-                    window as Window & {
-                        reflexGame?: {
-                            getState: () => { correctClicks: number }
+            const correct = await evaluateState(
+                page,
+                () =>
+                    (
+                        window as Window & {
+                            reflexGame?: {
+                                getState: () => { correctClicks: number }
+                            }
                         }
-                    }
-                ).reflexGame?.getState().correctClicks
+                    ).reflexGame?.getState().correctClicks
             )
             if ((correct ?? 0) > 0) {
                 break
@@ -303,14 +379,16 @@ async function playReflex(
     }
     await expect
         .poll(() =>
-            evaluateState(page, () =>
-                (
-                    window as Window & {
-                        reflexGame?: {
-                            getState: () => { coinsCollected: number }
+            evaluateState(
+                page,
+                () =>
+                    (
+                        window as Window & {
+                            reflexGame?: {
+                                getState: () => { coinsCollected: number }
+                            }
                         }
-                    }
-                ).reflexGame?.getState().coinsCollected
+                    ).reflexGame?.getState().coinsCollected
             )
         )
         .toBeGreaterThanOrEqual(1)
@@ -439,9 +517,7 @@ async function playRhythmReactor(
                 return false
             }
             const remaining = note.hitTimeSeconds - state.elapsedSeconds
-            return remaining > 0 && remaining <= 0.1
-                ? note.laneIndex
-                : false
+            return remaining > 0 && remaining <= 0.1 ? note.laneIndex : false
         },
         undefined,
         { polling: 20, timeout: 15_000 }
@@ -462,17 +538,19 @@ async function playRhythmReactor(
 
 async function readAsteroidPlayerX(page: Page): Promise<number> {
     return (
-        (await evaluateState(page, () =>
-            (
-                window as Window & {
-                    asteroidDriftGame?: {
-                        getState: () => {
-                            isActive: boolean
-                            player: { x: number }
+        (await evaluateState(
+            page,
+            () =>
+                (
+                    window as Window & {
+                        asteroidDriftGame?: {
+                            getState: () => {
+                                isActive: boolean
+                                player: { x: number }
+                            }
                         }
                     }
-                }
-            ).asteroidDriftGame?.getState().player.x
+                ).asteroidDriftGame?.getState().player.x
         )) ?? 0
     )
 }
@@ -605,8 +683,7 @@ async function playPotionSorter(
     const undosBefore = Number(
         await page.locator('#potion-sorter-undos').innerText()
     )
-    const tube = (index: number) =>
-        page.locator(`[data-tube-index="${index}"]`)
+    const tube = (index: number) => page.locator(`[data-tube-index="${index}"]`)
     if (mode === 'touch') {
         await tube(sourceIndex).tap()
         await tube(destIndex).tap()
@@ -631,14 +708,18 @@ async function playPotionSorter(
 
 async function readGravityFlips(page: Page): Promise<number> {
     return (
-        (await evaluateState(page, () =>
-            (
-                window as Window & {
-                    gravityFlipGame?: {
-                        getGame: () => { getState: () => { flips: number } }
+        (await evaluateState(
+            page,
+            () =>
+                (
+                    window as Window & {
+                        gravityFlipGame?: {
+                            getGame: () => { getState: () => { flips: number } }
+                        }
                     }
-                }
-            ).gravityFlipGame?.getGame().getState().flips
+                ).gravityFlipGame
+                    ?.getGame()
+                    .getState().flips
         )) ?? 0
     )
 }
@@ -777,20 +858,21 @@ async function firstPlayableSudokuCell(
 }
 
 const sudokuCell = (page: Page, cell: { row: number; col: number }) =>
-    page.locator(
-        `.sudoku-cell[data-row="${cell.row}"][data-col="${cell.col}"]`
-    )
+    page.locator(`.sudoku-cell[data-row="${cell.row}"][data-col="${cell.col}"]`)
 
-async function playSudoku(
-    page: Page,
-    shell: GameShellPage,
-    mode: PlayMode
-) {
+async function playSudoku(page: Page, shell: GameShellPage, mode: PlayMode) {
     const cell = sudokuCell(page, await firstPlayableSudokuCell(page))
     if (mode === 'touch') {
-        await cell.tap()
-        await shell.dock.getByRole('button', { name: 'Enter 5' }).tap()
-        await expect(cell).toHaveText('5')
+        // EVERY pad button maps to its own digit: select, place 1-9 one
+        // at a time (each placement releases the selection), asserting
+        // the exact button→digit mapping per tap.
+        for (let digit = 1; digit <= 9; digit += 1) {
+            await cell.tap()
+            await shell.dock
+                .getByRole('button', { name: `Enter ${digit}` })
+                .tap()
+            await expect(cell).toHaveText(String(digit))
+        }
         // The placement released the selection — reselect, then clear.
         await cell.tap()
         await shell.dock.getByRole('button', { name: 'Clear cell' }).tap()
@@ -803,11 +885,7 @@ async function playSudoku(
     }
 }
 
-async function playIceSlide(
-    page: Page,
-    _shell: GameShellPage,
-    mode: PlayMode
-) {
+async function playIceSlide(page: Page, _shell: GameShellPage, mode: PlayMode) {
     // A stage clear opens #stage-clear-overlay and LOCKS input until
     // Continue — dismiss a leftover overlay before input and after.
     const dismissStageClear = async () => {
@@ -914,8 +992,7 @@ async function satelliteScreenPoint(page: Page) {
     const box = await canvas.boundingBox()
     requireBox(box, 'Satellite Sync canvas')
     const scale =
-        (Math.min(box.width, box.height) * 0.42) /
-        ringRadius(sat.rings - 1)
+        (Math.min(box.width, box.height) * 0.42) / ringRadius(sat.rings - 1)
     const world = polarToWorld(sat.ring, sat.angle)
     return {
         x: box.x + box.width / 2 + world.x * scale,
@@ -925,18 +1002,22 @@ async function satelliteScreenPoint(page: Page) {
 
 async function readSatelliteAim(page: Page): Promise<number> {
     return (
-        (await evaluateState(page, () =>
-            (
-                window as Window & {
-                    satelliteSyncGame?: {
-                        getGame: () => {
-                            getState: () => {
-                                satellites: { aimAngle: number }[]
+        (await evaluateState(
+            page,
+            () =>
+                (
+                    window as Window & {
+                        satelliteSyncGame?: {
+                            getGame: () => {
+                                getState: () => {
+                                    satellites: { aimAngle: number }[]
+                                }
                             }
                         }
                     }
-                }
-            ).satelliteSyncGame?.getGame().getState().satellites[0].aimAngle
+                ).satelliteSyncGame
+                    ?.getGame()
+                    .getState().satellites[0].aimAngle
         )) ?? 0
     )
 }
@@ -986,10 +1067,13 @@ async function playSatelliteSync(
         await page.mouse.up()
     }
     await expect
-        .poll(async () => {
-            const aim = await readSatelliteAim(page)
-            return Math.abs(aim - aimBefore) > 5
-        }, { timeout: 5000 })
+        .poll(
+            async () => {
+                const aim = await readSatelliteAim(page)
+                return Math.abs(aim - aimBefore) > 5
+            },
+            { timeout: 5000 }
+        )
         .toBe(true)
 }
 
@@ -1006,6 +1090,9 @@ const ROUTES: RolloutRoute[] = [
         title: 'Quick Math',
         kicker: kickerOf(GameID.QUICK_MATH),
         boardId: 'quick-math-container',
+        // boardFit="auto" (host height follows content) — the ONLY
+        // explicit aspect-gate opt-out; omitted would default to square.
+        boardAspect: null,
         hud: ['Score', 'Time', 'Correct', 'Questions'],
         requireDock: false,
         inputOnStart: true,
@@ -1020,6 +1107,9 @@ const ROUTES: RolloutRoute[] = [
         title: 'Word Scramble',
         kicker: kickerOf(GameID.WORD_SCRAMBLE),
         boardId: 'game-board',
+        // No boardFit prop: the default square aspect-ratio host — the
+        // square gate stays ON (never silently skipped).
+        boardAspect: 1,
         hud: ['Score', 'Time', 'Correct', 'Words'],
         requireDock: false,
         inputOnStart: true,
@@ -1152,6 +1242,8 @@ const ROUTES: RolloutRoute[] = [
         title: 'Potion Sorter',
         kicker: kickerOf(GameID.POTION_SORTER),
         boardId: 'potion-sorter-container',
+        // boardFit="auto" (wrapping tube grid) — explicit opt-out.
+        boardAspect: null,
         hud: ['Score', 'Time', 'Moves', 'Undos'],
         requireDock: true,
         hintLast: true,
@@ -1228,6 +1320,9 @@ const ROUTES: RolloutRoute[] = [
         title: 'Ice Slide',
         kicker: kickerOf(GameID.ICE_SLIDE),
         boardId: 'game-board',
+        // boardFit="auto" — explicit opt-out (the only omitted-aspect
+        // canvas route; the host height follows the canvas).
+        boardAspect: null,
         canvasSelector: '#game-canvas-container canvas',
         canvasAfterStart: true,
         hud: ['Score', 'Level', 'Moves', 'Crystals'],
@@ -1261,26 +1356,24 @@ const ROUTES: RolloutRoute[] = [
 
 async function readEvaderPlayerX(page: Page): Promise<number> {
     return (
-        (await evaluateState(page, () =>
-            (
-                window as Window & {
-                    evaderGame?: {
-                        getState: () => {
-                            isActive: boolean
-                            player: { x: number }
+        (await evaluateState(
+            page,
+            () =>
+                (
+                    window as Window & {
+                        evaderGame?: {
+                            getState: () => {
+                                isActive: boolean
+                                player: { x: number }
+                            }
                         }
                     }
-                }
-            ).evaderGame?.getState().player.x
+                ).evaderGame?.getState().player.x
         )) ?? 0
     )
 }
 
-async function playEvader(
-    page: Page,
-    shell: GameShellPage,
-    mode: PlayMode
-) {
+async function playEvader(page: Page, shell: GameShellPage, mode: PlayMode) {
     const originX = await readEvaderPlayerX(page)
     if (mode === 'touch') {
         // Hold WHILE polling (the released hold cannot accumulate speed).
@@ -1333,6 +1426,10 @@ test.describe('Standard shell rollout — desktop 1280×800 (keyboard play, fit,
             } else {
                 await startRun(page, shell, route)
             }
+            // Playing-state chrome gate (after Start, per review): the
+            // landmark set excludes the sheet dialog, so it holds whether
+            // the run is live or a short run already reached Results.
+            await expectNoLegacyChrome(page)
             // Input lands IMMEDIATELY after Start: short-lived runs
             // (Asteroid Drift's deterministic intro asteroid, Gravity
             // Flip's authored spike) can end within seconds, and the
@@ -1380,6 +1477,9 @@ test.describe('Standard shell rollout — phone 390×844 touch', () => {
             } else {
                 await startRun(page, shell, route, true)
             }
+            // Playing-state chrome gate (see the desktop describe — the
+            // landmark set is sheet-state independent).
+            await expectNoLegacyChrome(page)
             // Input before the layout reads: see the desktop describe —
             // short-lived runs end within seconds of Start.
             await route.play(page, shell, 'touch')
@@ -1392,9 +1492,14 @@ test.describe('Standard shell rollout — phone 390×844 touch', () => {
 /* Modal-blocked input (browser, 390×844): open Help, Records and the
  * reward dialog must own the keyboard — no Ice Slide arrows, no
  * Satellite Sync target locks, no Sudoku `P` resume beneath them. The
- * Help-only equivalents that lived in play-coverage.spec.ts (Satellite
- * Sync) and standard-game-shell.spec.ts (Sudoku) MOVED here and grew
- * the Records + reward legs — one home per behaviour. */
+ * reward leg fires the card with NO sheet open (where the app PARKS it
+ * — a queued reward never blocks live keys, which the leg proves with a
+ * landed move) and then presents it over a sheet, proving the displayed
+ * card blocks the same key that was landing moments earlier and that
+ * dismissal plus closing the sheet hands the keys back. The Help-only
+ * equivalents that lived in play-coverage.spec.ts (Satellite Sync) and
+ * standard-game-shell.spec.ts (Sudoku) MOVED here and grew the Records
+ * + reward legs — one home per behaviour. */
 /* ------------------------------------------------------------------ */
 
 /** Realistic reward payload (the shape the score service passes through
@@ -1480,7 +1585,9 @@ test.describe('Standard shell rollout — modal-blocked input (390×844 touch)',
                             }
                         }
                     }
-                ).iceSlideGame?.getGame()?.getState()
+                ).iceSlideGame
+                    ?.getGame()
+                    ?.getState()
                 if (!state) {
                     throw new Error('Ice Slide debug handle not ready')
                 }
@@ -1504,30 +1611,68 @@ test.describe('Standard shell rollout — modal-blocked input (390×844 touch)',
         await shell.recordsBack()
         await shell.expectNoSheet()
 
-        // Reward dialog over Help: the modal card presents above the open
-        // sheet (non-running phase) and still owns the keyboard.
-        await shell.openHelpFromTools()
-        await shell.expectSheet('How to play')
+        // Reward with NO sheet open (run live): mid-run the card PARKS —
+        // a modal over live play would own the keys while the run keeps
+        // moving — so the queued reward never blocks, and the same arrow
+        // still slides (Down clears First Frost; the stage-clear overlay
+        // is dismissed so it cannot swallow the later presses).
+        const dismissStageClear = async () => {
+            const overlay = page.locator('#stage-clear-overlay')
+            if (await overlay.isVisible()) {
+                await page.locator('#stage-clear-continue-btn').click()
+                await expect(overlay).toBeHidden()
+            }
+        }
         await bridgeWindow(page).showAchievement(REWARD_ACHIEVEMENT)
         const reward = shell.rewardDialog()
-        await expect(reward).toBeVisible({ timeout: 8000 })
-        await page.keyboard.press('ArrowDown')
-        expect(await slideState()).toEqual(before)
-        await shell.dismissAllRewards()
-        await expect(reward).not.toBeVisible()
-        // The Help sheet beneath the dismissed reward still owns the keys.
-        await page.keyboard.press('ArrowDown')
-        expect(await slideState()).toEqual(before)
-
-        // Back on the board the same arrow slides (First Frost clears).
-        await shell.helpBack()
+        // See the Satellite Sync leg: the parked card presents only on
+        // sheet-open, so a short bound is safe.
+        await expect(reward).not.toBeVisible({ timeout: 2500 })
         await shell.expectNoSheet()
         await page.keyboard.press('ArrowDown')
-        await expect(page.locator('#ice-slide-level')).toHaveText('2', {
-            timeout: 5000,
-        })
-        const after = await slideState()
-        expect(after.moves).toBeGreaterThan(before.moves)
+        const afterPark = await slideState()
+        expect(afterPark.moves).toBeGreaterThan(before.moves)
+        await dismissStageClear()
+
+        // Opening a sheet presents the PARKED card above it. While the
+        // card is displayed the arrow is inert (any open dialog owns the
+        // keyboard); dismissing it leaves the sheet — still open — owning
+        // the keys, and only closing that sheet hands the arrow back.
+        await shell.openRecordsFromTools()
+        await shell.expectSheet('Records')
+        await expect(reward).toBeVisible({ timeout: 8000 })
+        await page.keyboard.press('ArrowDown')
+        expect(await slideState()).toEqual(afterPark)
+        await shell.dismissAllRewards()
+        await expect(reward).not.toBeVisible()
+        await page.keyboard.press('ArrowDown')
+        expect(await slideState()).toEqual(afterPark)
+        await shell.recordsBack()
+        await shell.expectNoSheet()
+
+        // Back on the board the same key slides again: press the arrows
+        // until the game ACCEPTS one (level 2's solution may need several
+        // slides in an unknown direction — pointer-play precedent).
+        const accepted = async () => {
+            for (const key of [
+                'ArrowDown',
+                'ArrowRight',
+                'ArrowUp',
+                'ArrowLeft',
+            ]) {
+                await page.keyboard.press(key)
+                const state = await slideState()
+                if (state.moves > afterPark.moves) {
+                    await dismissStageClear()
+                    return state
+                }
+            }
+            return null
+        }
+        expect(
+            await accepted(),
+            'a slide is accepted after the modals close'
+        ).not.toBeNull()
     })
 
     test('Satellite Sync: target locks are blocked behind Help, Records and a reward dialog', async ({
@@ -1541,6 +1686,15 @@ test.describe('Standard shell rollout — modal-blocked input (390×844 touch)',
         await shell.goto()
         await shell.waitForNotificationBridge()
         await startWhenReady(page, '#game-canvas-container canvas')
+
+        // The 60s level timer keeps running behind every sheet (the game
+        // is nonpausable) and this journey legitimately exceeds it, so
+        // skew Date.now BACKWARD — the same control the settlement tests
+        // use forward — to keep the run live for the whole leg.
+        await page.evaluate(() => {
+            const realNow = Date.now
+            Date.now = () => realNow() - 180_000
+        })
 
         // Pre-aim satellite 0 at target 0 through the debug handle so the
         // keyboard path always has a live snap candidate.
@@ -1604,11 +1758,52 @@ test.describe('Standard shell rollout — modal-blocked input (390×844 touch)',
         await shell.recordsBack()
         await shell.expectNoSheet()
 
-        // Reward dialog above Help: still blocked beneath the card.
-        await shell.openHelpFromTools()
-        await shell.expectSheet('How to play')
+        // Reward with NO sheet open (run live): the card PARKS — a modal
+        // over live play would own the keys while the run keeps moving —
+        // and the same lock keys still land (target 0 locks).
         await bridgeWindow(page).showAchievement(REWARD_ACHIEVEMENT)
         const reward = shell.rewardDialog()
+        // The parked card can only present when a sheet opens (the park
+        // gate), so a short bound is safe here — and required: Satellite
+        // Sync's level timer keeps running (nonpausable), so the leg must
+        // not burn seconds the run does not have.
+        await expect(reward).not.toBeVisible({ timeout: 2500 })
+        await shell.expectNoSheet()
+        await pressLockKeys()
+        await expect.poll(() => lockedState()).toBe(true)
+
+        // Re-aim satellite 0 at target 1 through the handle: beginAim
+        // GRABS the satellite (unlocking its previous target — the same
+        // pointer path, game.test.ts precedent) so the SAME lock keys
+        // have work to do again; aimAtTarget alone never unlocks.
+        await page.evaluate(() => {
+            const game = (
+                window as Window & {
+                    satelliteSyncGame?: {
+                        getGame: () => {
+                            update: (dt: number) => void
+                            beginAim: (satId: string) => void
+                            aimAtTarget: (
+                                satId: string,
+                                targetId: string
+                            ) => unknown
+                        }
+                    }
+                }
+            ).satelliteSyncGame?.getGame()
+            game?.update(0)
+            game?.beginAim('sat-0')
+            game?.aimAtTarget('sat-0', 'target-1')
+        })
+        await expect.poll(() => lockedState()).toBe(false)
+
+        // Opening a sheet presents the PARKED card above it; the lock
+        // keys are inert while it is displayed, and stay inert right
+        // after the dismissal because the sheet beneath is still open
+        // (a modal card only ever presents over a sheet). Closing the
+        // sheet hands the keys back and target 0 locks again.
+        await shell.openRecordsFromTools()
+        await shell.expectSheet('Records')
         await expect(reward).toBeVisible({ timeout: 8000 })
         await pressLockKeys()
         expect(await lockedState()).toBe(false)
@@ -1616,9 +1811,7 @@ test.describe('Standard shell rollout — modal-blocked input (390×844 touch)',
         await expect(reward).not.toBeVisible()
         await pressLockKeys()
         expect(await lockedState()).toBe(false)
-
-        // Back on the board the same keys lock the target.
-        await shell.helpBack()
+        await shell.recordsBack()
         await shell.expectNoSheet()
         await pressLockKeys()
         await expect.poll(() => lockedState()).toBe(true)
@@ -1724,14 +1917,38 @@ test.describe('Standard shell rollout — modal-blocked input (390×844 touch)',
         await shell.recordsBack()
         await shell.expectNoSheet()
 
-        // Reward dialog above Help: still blocked beneath the card.
-        await shell.openHelpFromTools()
-        await shell.expectSheet('How to play')
+        // Reward with NO sheet open (run resumed after Records closed,
+        // cell still selected): the card PARKS — a modal over live play
+        // would own the keys — and '1' still places; Backspace clears the
+        // cell again so the blocked legs below have work to do.
         await bridgeWindow(page).showAchievement(REWARD_ACHIEVEMENT)
         const reward = shell.rewardDialog()
+        // See the Satellite Sync leg: the parked card presents only on
+        // sheet-open, so a short bound is safe.
+        await expect(reward).not.toBeVisible({ timeout: 2500 })
+        await shell.expectNoSheet()
+        await page.keyboard.press('1')
+        await expect(cell).toHaveText('1')
+        // The placement released the selection (placeNumber clears it) —
+        // reselect, then clear via the guarded Backspace path.
+        await cell.click()
+        await page.keyboard.press('Backspace')
+        await expect(cell).toHaveText('')
+        // clearSelectedCell releases the selection too — reselect so the
+        // blocked legs below press into an armed cell.
+        await cell.click()
+        await expect(cell).toHaveText('')
+
+        // Opening the Pause sheet (the run auto-pauses) presents the
+        // PARKED card above it: a digit cannot place beneath the
+        // displayed card. (The Pause sheet itself resumes on 'p' BY
+        // DESIGN — its dialog-wide resume handler — so 'p' is not a
+        // blocker probe under Pause; the resume proof stays below, after
+        // the sheet is closed.) After the dismissal the sheet is still
+        // open and still owns the keys; only Resume hands them back.
+        await shell.openPause()
         await expect(reward).toBeVisible({ timeout: 8000 })
         await page.keyboard.press('1')
-        await page.keyboard.press('p')
         const blockedReward = await sudokuState()
         expect(blockedReward.isPaused).toBe(true)
         expect(blockedReward.selectedCell).toEqual(playable)
@@ -1739,22 +1956,17 @@ test.describe('Standard shell rollout — modal-blocked input (390×844 touch)',
         await shell.dismissAllRewards()
         await expect(reward).not.toBeVisible()
         await page.keyboard.press('1')
-        await page.keyboard.press('p')
         const blockedAfter = await sudokuState()
         expect(blockedAfter.isPaused).toBe(true)
         expect(blockedAfter.selectedCell).toEqual(playable)
         await expect(cell).toHaveText('')
 
-        // Back on the board (Help resumes the paused run on close) the
-        // same keys reach the game again.
-        await shell.helpBack()
-        await shell.expectNoSheet()
+        // Resume (run live again): the same keys reach the game again.
+        await shell.resume()
         await page.keyboard.press('1')
         await expect(cell).toHaveText('1')
         await page.keyboard.press('p')
-        await expect
-            .poll(async () => (await sudokuState()).isPaused)
-            .toBe(true)
+        await expect.poll(async () => (await sudokuState()).isPaused).toBe(true)
     })
 })
 
@@ -1772,8 +1984,7 @@ async function installExpeditionCrypto(page: Page): Promise<void> {
     await page.addInitScript(
         (seeds: [number[], number[]]) => {
             const [seedA, seedB] = seeds
-            const nativeGetRandomValues =
-                crypto.getRandomValues.bind(crypto)
+            const nativeGetRandomValues = crypto.getRandomValues.bind(crypto)
             let expeditionCalls = 0
             crypto.getRandomValues = <T extends ArrayBufferView<ArrayBuffer>>(
                 array: T
@@ -2026,14 +2237,14 @@ test.describe('Standard shell rollout — handle save and settlement (desktop)',
         await expect.poll(() => scores.count(), { timeout: 10_000 }).toBe(1)
     })
 
-    test('a delayed save released after replay refreshes Records and never reopens Results', async ({
+    test('a delayed save released during an active replay refreshes open Records and never replaces the new run', async ({
         page,
     }) => {
         test.setTimeout(120_000)
         await signInTestUser(page)
-        // Hold the run's score POST so the save is still pending when the
-        // player clicks Play again; route.continue() then delivers the
-        // REAL response (a pure ordering gate — Mine Grid precedent).
+        // Hold the run's score POST so the save is still pending while
+        // the player replays; route.continue() then delivers the REAL
+        // response (a pure ordering gate — Mine Grid precedent).
         let releaseSave!: () => void
         const saveGate = new Promise<void>(resolve => {
             releaseSave = resolve
@@ -2061,36 +2272,69 @@ test.describe('Standard shell rollout — handle save and settlement (desktop)',
             'Saving score…'
         )
 
-        // Play again WITHOUT waiting for the save to settle.
+        // Play again WITHOUT waiting for the save to settle — then START
+        // the new run and make an observable move, so the stale
+        // settlement races an ACTIVE run, not an idle Start sheet.
         await results.getByRole('button', { name: 'Play again' }).click()
-        const startSheet = page.locator('dialog[data-sheet="start"]')
-        await expect(startSheet).toBeVisible()
+        await shell.expectStartSheet()
+        await shell.start()
+        await shell.expectNoSheet()
+        await expectVisibleGameSurface(page, '#game-canvas-container canvas')
+        await scoreCampaignRun(page)
+        const replayState = {
+            score: await page.locator('#ice-slide-score').innerText(),
+            level: await page.locator('#ice-slide-level').innerText(),
+        }
 
-        // Release: the stale settlement refreshes the records lifecycle
-        // but must never reopen Results or flip the session to finished.
+        // OPEN the Records sheet over the live replay and capture its
+        // pre-settlement state: run 1's save is still pending, so the
+        // fresh user's Personal best row cannot show it yet.
+        await shell.openRecordsFromTools()
+        await expect(shell.sheet).toHaveAttribute('data-sheet', 'records')
+        const bestBefore = (await shell.recordsBestValue().innerText()).trim()
+
+        // Release: run 1's settlement refreshes the OPEN Records sheet —
+        // and must never replace the active run or reopen Results.
         releaseSave()
-        // Any reward the real save earned presents above the Start sheet.
+        // Any reward the real save earned presents above Records.
         await shell.dismissAllRewards()
-        await expect(shell.sheet).toHaveAttribute('data-sheet', 'start')
+        await expect(shell.sheet).toHaveAttribute('data-sheet', 'records')
         await expect(page.locator('dialog[data-sheet="results"]')).toHaveCount(
             0
         )
-
-        // Records refreshed: the new personal best equals the saved run.
         const savedScore = posts[0]?.score
         expect(savedScore, 'exactly one POST was captured').toBeDefined()
-        await shell.openRecordsFromSheet()
-        await expect(shell.sheet).toHaveAttribute('data-sheet', 'records')
+        expect(
+            Number.isNaN(Number(bestBefore.replace(/,/g, ''))),
+            `pre-settlement best shows no value yet (got: ${bestBefore})`
+        ).toBe(true)
         await expect
-            .poll(async () =>
-                Number(
-                    (
-                        (await shell.recordsBestValue().innerText()) ?? '0'
-                    ).replace(/,/g, '')
-                )
+            .poll(
+                async () => (await shell.recordsBestValue().innerText()).trim(),
+                { timeout: 15000 }
             )
-            .toBe(savedScore as number)
-        // Server truth: the best score route persisted the run.
+            .toBe(String(savedScore as number))
+
+        // The replay was not replaced by the stale settlement: same run
+        // score/level, still live (End run tool up), no Results reopened
+        // and no stranded save-status line anywhere.
+        await shell.recordsBack()
+        await shell.expectNoSheet()
+        await expect(page.locator('#ice-slide-score')).toHaveText(
+            replayState.score
+        )
+        await expect(page.locator('#ice-slide-level')).toHaveText(
+            replayState.level
+        )
+        await expect(
+            page.getByRole('button', { name: 'End run' })
+        ).toBeVisible()
+        await expect(page.locator('dialog[data-sheet="results"]')).toHaveCount(
+            0
+        )
+        await expect(page.locator('.std-save-status')).toHaveCount(0)
+
+        // Server truth: the best score route persisted run 1.
         const best = await page.evaluate(async () => {
             const response = await fetch('/api/scores/best?gameId=ice_slide')
             return (await response.json()) as { bestScore: number | null }
@@ -2150,18 +2394,23 @@ test.describe('Standard shell rollout — handle save and settlement (desktop)',
         const results = page.locator('dialog[data-sheet="results"]')
         await expect(results).toBeVisible()
         // R21: the run summary is Results-sheet content, not in-board
-        // markup hidden behind the mandatory modal.
+        // markup hidden behind the mandatory modal. A zero-point local
+        // finish renders NO save-status line (nothing is eligible to
+        // submit) and sends no POST — the Expedition stop lands on the
+        // LOCAL Results sheet while a zero-score Campaign stop falls
+        // back to the Start sheet (per-mode landing, R35).
         const summary = results.locator('#expedition-summary')
         await expect(summary).toBeVisible()
+        await expect(results.locator('.std-save-status')).toHaveCount(0)
         await expect(results.locator('#expedition-summary-seed')).toHaveText(
             EXPEDITION_SEED_A_HEX
         )
         await expect(
             results.locator('#expedition-summary-progress')
         ).toHaveText('0 / 6 stages')
-        await expect(
-            results.locator('#expedition-summary-stars')
-        ).toHaveText('0 / 18 stars')
+        await expect(results.locator('#expedition-summary-stars')).toHaveText(
+            '0 / 18 stars'
+        )
         // Return to Start: the same-run replay is labelled Retry Seed.
         await results.getByRole('button', { name: 'Play again' }).click()
         const startSheet = page.locator('dialog[data-sheet="start"]')
