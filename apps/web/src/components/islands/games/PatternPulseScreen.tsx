@@ -322,6 +322,7 @@ export default function PatternPulseScreen({
           running={running}
           pausable={false}
           onEndGame={handleEndGame}
+          onRestart={handleRestart}
         />
       }
       hud={[

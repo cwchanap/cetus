@@ -346,6 +346,7 @@ export default function SignalSwitchScreen({
           running={running}
           pausable={false}
           onEndGame={handleEndGame}
+          onRestart={handleRestart}
         />
       }
       hud={[

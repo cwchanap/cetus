@@ -52,6 +52,13 @@ export interface ShellToolsProps {
   onPause?: () => void
   /** Manual stop preserved from the pre-shell End Game controls. */
   onEndGame?: () => void
+  /**
+   * I1: the nonpausable screens' Restart tool — their only restart path
+   * (no Pause sheet exists for them). Renders only while a run is live;
+   * wired to the session's reset lifecycle (discards the attempt, no
+   * score submission).
+   */
+  onRestart?: () => void
 }
 
 export function ShellTools({
@@ -59,6 +66,7 @@ export function ShellTools({
   onRecords,
   onPause,
   onEndGame,
+  onRestart,
   running,
   pausable,
 }: ShellToolsProps) {
@@ -147,6 +155,27 @@ export function ShellTools({
               fill="currentColor"
               stroke="none"
             />
+          </svg>
+        </button>
+      ) : undefined}
+      {running && onRestart ? (
+        <button
+          type="button"
+          aria-label="Restart"
+          data-game-key-passthrough=""
+          onKeyDown={handleToolKeyDown(onRestart)}
+          onKeyUp={handleToolKeyUp}
+          onClick={onRestart}
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            aria-hidden="true"
+          >
+            <path d="M3 12a9 9 0 1 0 3-6.7" />
+            <path d="M3 4v5h5" />
           </svg>
         </button>
       ) : undefined}

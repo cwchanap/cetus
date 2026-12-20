@@ -308,6 +308,7 @@ export default function AsteroidDriftScreen({
           running={running}
           pausable={false}
           onEndGame={handleEndGame}
+          onRestart={handleRestart}
         />
       }
       hud={[

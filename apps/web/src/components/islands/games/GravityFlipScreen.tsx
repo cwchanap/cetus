@@ -333,6 +333,7 @@ export default function GravityFlipScreen({ signedIn }: { signedIn: boolean }) {
           running={running}
           pausable={capabilities.pausable}
           onEndGame={handleEndGame}
+          onRestart={handleRestart}
         />
       }
       hud={[
