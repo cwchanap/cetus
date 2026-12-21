@@ -200,7 +200,7 @@ describe('WordScrambleScreen', () => {
     // Responsive sizing for the 390px viewport (Ruling R1): clamp font +
     // break-words — asserted by class, never a pixel width.
     const word = container.querySelector('#scrambled-word')
-    expect(word?.className).toContain('text-[clamp(1.25rem,6vw,2.5rem)]')
+    expect(word?.className).toContain('text-[clamp(1.5rem,7vw,3.25rem)]')
     expect(word?.className).toContain('break-words')
     // The legacy in-board counter strip and the dead difficulty badge are
     // retired — the HUD shows Words/Correct now.
