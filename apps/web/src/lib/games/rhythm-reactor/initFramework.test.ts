@@ -315,6 +315,17 @@ describe('initRhythmReactorGameFramework', () => {
         ).toHaveTextContent('100')
     })
 
+    it('ticks the shell clock through the countdown timer (onTimeUpdate)', async () => {
+        handle = await initRhythmReactorGameFramework(getContainer())
+        handle!.game.start()
+        // One real GameTimer second elapses: the captured onTimeUpdate
+        // writes the ceil'd remainder into the shell HUD span.
+        vi.advanceTimersByTime(1000)
+        expect(
+            document.getElementById('rhythm-reactor-time')
+        ).toHaveTextContent('59s')
+    })
+
     it('announces judgments and completion through the live region', async () => {
         handle = await initRhythmReactorGameFramework(getContainer())
         stubFinalSave(handle!)

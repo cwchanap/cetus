@@ -249,11 +249,12 @@ export default function RhythmReactorScreen({
           />
         )
         break
+      /* c8 ignore start -- unreachable: the game is nonpausable and
+         renders no Pause tool; a typed no-op keeps the switch exhaustive */
       case 'pause':
-        // Unreachable for a nonpausable game; a typed no-op keeps the
-        // switch exhaustive without rendering a Pause tool.
         sheetContent = null
         break
+      /* c8 ignore end */
       case 'help':
         sheetTitle = HELP_SHEET_DEFAULT_TITLE
         sheetContent = (

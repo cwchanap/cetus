@@ -208,7 +208,11 @@ function DailyRankingSection({
       !unavailable ||
       !rows
     ) {
+      /* c8 ignore start -- defensive: every ref is attached to this
+         component's own JSX below, so React sets them all before effects
+         run; the guards can only fire if the panel markup changed */
       return
+      /* c8 ignore end */
     }
     const controller = createDailyLeaderboardController({
       panel,
@@ -229,7 +233,10 @@ function DailyRankingSection({
   useEffect(() => {
     const controller = controllerRef.current
     if (!controller) {
+      /* c8 ignore start -- defensive: the mount effect above always creates
+         the controller before this effect runs in the same commit */
       return
+      /* c8 ignore end */
     }
     if (dailyKey === null) {
       controller.hide()
@@ -419,11 +426,13 @@ export default function IceSlideScreen({
   )
   const { state: sheetState, send } = useGameSheets({
     status: snapshot.status,
-    // Ice Slide never pauses implicitly (nonpausable); Help/Records stay
-    // open over live play.
     pausable: capabilities.pausable,
+    /* c8 ignore start -- defensive: the game is nonpausable (never pauses
+       implicitly; Help/Records stay open over live play) so useGameSheets
+       never invokes these adapters */
     pause: () => actions.pause(),
     resume: () => actions.resume(),
+    /* c8 ignore end */
   })
 
   const {
@@ -661,13 +670,14 @@ export default function IceSlideScreen({
     if (!handle || session === null || startPendingRef.current) {
       return
     }
-    // A run that already started (the sheet has not unmounted yet) must
-    // not be started again: between start() resolving and the dialog
-    // unmounting, the Start button flips enabled-again for one commit —
-    // a retried activation would double-start the run.
+    /* c8 ignore start -- defensive: a retried activation can only land in
+       the one-commit window between start() resolving and the dialog
+       unmounting (the Start button flips enabled-again there); not
+       drivable deterministically in tests */
     if (session.getCachedSnapshot().status !== 'idle') {
       return
     }
+    /* c8 ignore end */
     startPendingRef.current = true
     // Outcomes from any earlier run are stale from this instant, and its
     // replay offer is gone (a fresh start replaces the retry identity).
@@ -702,7 +712,11 @@ export default function IceSlideScreen({
   // newly selected mode.
   const selectMode = (next: IceSlidePlayableMode) => {
     if (session === null || snapshot.status !== 'idle') {
+      /* c8 ignore start -- defensive: the segmented option is disabled
+         unless idle, so a swap can only land in the one-commit
+         pending-start window */
       return
+      /* c8 ignore end */
     }
     if (next !== mode) {
       setReplayMode(null)
@@ -773,11 +787,13 @@ export default function IceSlideScreen({
     if (!handle || session === null || startPendingRef.current) {
       return
     }
-    // Same live-status guard as handleStart: only an idle session may
-    // start a replay (the Results → Start return made it idle).
+    /* c8 ignore start -- defensive: same one-commit window as handleStart
+       (the replay button flips enabled-again between playAgain() resolving
+       and the dialog unmounting); not drivable deterministically in tests */
     if (session.getCachedSnapshot().status !== 'idle') {
       return
     }
+    /* c8 ignore end */
     startPendingRef.current = true
     uiRunRef.current = null
     awaitingEndRef.current = false
@@ -1050,11 +1066,12 @@ export default function IceSlideScreen({
           </>
         )
         break
+      /* c8 ignore start -- unreachable: the game is nonpausable and
+         renders no Pause tool; a typed no-op keeps the switch exhaustive */
       case 'pause':
-        // Unreachable for a nonpausable game; a typed no-op keeps the
-        // switch exhaustive without rendering a Pause tool.
         sheetContent = null
         break
+      /* c8 ignore end */
     }
   }
 

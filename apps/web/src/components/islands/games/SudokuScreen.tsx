@@ -293,7 +293,11 @@ export default function SudokuScreen({ signedIn }: { signedIn: boolean }) {
   // runs; the idle guard keeps an eager fireEvent-style call a no-op too.
   const selectDifficulty = (difficulty: SudokuProjected['difficulty']) => {
     if (snapshot.status !== 'idle') {
+      /* c8 ignore start -- defensive: the difficulty options are disabled
+         unless idle, so a swap can only land in the one-commit
+         pending-start window (the game also rejects live runs itself) */
       return
+      /* c8 ignore end */
     }
     init.current?.game.newGame(difficulty)
   }

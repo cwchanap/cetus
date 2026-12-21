@@ -353,6 +353,22 @@ describe('QuickMathScreen', () => {
     })
   })
 
+  it('a confirmed close while idle never moves focus to the answer input (O5 idle guard)', async () => {
+    render(<QuickMathScreen signedIn={false} />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+
+    // The Start sheet is open over an idle session: the confirmed-close
+    // report fires, but the O5 refocus guard drops it — no live run, so
+    // the (disabled) answer input must not take focus.
+    sheetDialog().dispatchEvent(
+      new CustomEvent(SHEET_CONFIRMED_CLOSE_EVENT, { bubbles: true })
+    )
+    await new Promise<void>(resolve => queueMicrotask(() => resolve()))
+    expect(document.getElementById('answer-input')).not.toHaveFocus()
+  })
+
   it('shows the Start sheet first: three rules, Start disabled until ready', async () => {
     render(<QuickMathScreen signedIn={false} />)
 

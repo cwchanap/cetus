@@ -118,6 +118,21 @@ describe('ShellTools', () => {
     })
   }
 
+  it('foreign keys on a focused tool are no-ops: no action, keyup stays unprevented', () => {
+    const tools = renderTools()
+    for (const { action } of TOOLS) {
+      const { spy, button } = tools[action]
+      // A key outside Enter/Space must fall through both handlers untouched
+      // (no activation, and the keyup must not swallow Firefox's click).
+      const down = dispatchKey(button, 'keydown', 'a')
+      const up = dispatchKey(button, 'keyup', 'a')
+      expect(spy).not.toHaveBeenCalled()
+      expect(down.defaultPrevented).toBe(false)
+      expect(up.defaultPrevented).toBe(false)
+      spy.mockClear()
+    }
+  })
+
   it('renders the Restart tool only while a run is live AND a restart handler is given (I1)', () => {
     const onRestart = vi.fn()
     // Not running + handler → absent; running + no handler → absent.

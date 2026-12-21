@@ -22,7 +22,10 @@ export function useAnswerInputFocus(isRunning: boolean): void {
     useEffect(() => {
         const dialog = document.querySelector('dialog[data-game-sheet]')
         if (!dialog) {
+            /* c8 ignore start -- defensive: the Start sheet dialog exists at
+               mount when this effect runs (screens render it on mount) */
             return
+            /* c8 ignore end */
         }
         const onSheetClose = () => {
             if (!runningRef.current) {

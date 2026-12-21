@@ -238,7 +238,11 @@ export default function PotionSorterScreen({
   // call a no-op too.
   const selectDifficulty = (difficulty: PotionSorterDifficulty) => {
     if (snapshot.status !== 'idle') {
+      /* c8 ignore start -- defensive: the difficulty options are disabled
+         unless idle, so a swap can only land in the one-commit
+         pending-start window */
       return
+      /* c8 ignore end */
     }
     init.current?.game.newGame(difficulty)
   }
@@ -258,7 +262,11 @@ export default function PotionSorterScreen({
   // announcer only spoke when an undo actually happened.
   const handleUndo = () => {
     if (!game) {
+      /* c8 ignore start -- defensive: the undo dock is disabled unless a
+         run is live with no sheet, and a live run always has the game
+         mounted */
       return
+      /* c8 ignore end */
     }
     if (game.undo()) {
       const status = document.getElementById('potion-sorter-status')
@@ -389,11 +397,12 @@ export default function PotionSorterScreen({
           />
         )
         break
+      /* c8 ignore start -- unreachable: the game is nonpausable and
+         renders no Pause tool; a typed no-op keeps the switch exhaustive */
       case 'pause':
-        // Unreachable for a nonpausable game; a typed no-op keeps the
-        // switch exhaustive without rendering a Pause tool.
         sheetContent = null
         break
+      /* c8 ignore end */
     }
   }
 

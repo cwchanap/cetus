@@ -140,6 +140,10 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
     return true
   }
 
+  // Settable per test: the screen reads stats.result for the Results
+  // headline (Solved / Timeout / Game Over).
+  statsResult: 'solved' | 'timeout' = 'solved'
+
   getGameStats(): BaseGameStats {
     return {
       finalScore: this.state.score,
@@ -147,7 +151,7 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
       gameCompleted: this.state.isGameOver,
       difficulty: 'easy',
       solved: true,
-      result: 'solved',
+      result: this.statsResult,
       movesMade: 10,
       undosUsed: 1,
     } as BaseGameStats
@@ -680,6 +684,22 @@ describe('PotionSorterScreen', () => {
     expect(results.getByText('1')).toBeInTheDocument()
     expect(results.getByText('Time left')).toBeInTheDocument()
     expect(results.getByText('01:35')).toBeInTheDocument()
+  })
+
+  it('opens the Results sheet with the Timeout headline for a timed-out run', async () => {
+    await renderStarted()
+
+    stubGame.statsResult = 'timeout'
+    stubGame.end()
+
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    // The stats' result drives the headline: a run the clock ran out on
+    // reads Timeout, not Solved.
+    expect(
+      within(sheetDialog()).getByRole('heading', { name: 'Timeout' })
+    ).toBeInTheDocument()
   })
 
   it('keeps the Help sheet to the three legacy sections', async () => {
