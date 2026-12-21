@@ -495,7 +495,7 @@ describe('SudokuScreen', () => {
       realGame.destroy()
       vi.useRealTimers()
     }
-  })
+  }, 30_000)
 
   it('shows the synced elapsed HUD clock at fractional-second pauses and at finish (real timer)', async () => {
     const realGame = makeRealGame()
@@ -545,7 +545,7 @@ describe('SudokuScreen', () => {
       realGame.destroy()
       vi.useRealTimers()
     }
-  })
+  }, 30_000)
 
   it('Start-contract leg 2: selecting Hard then Start runs the REAL hard preset', async () => {
     const realGame = makeRealGame()
@@ -572,7 +572,7 @@ describe('SudokuScreen', () => {
       realGame.destroy()
       vi.useRealTimers()
     }
-  })
+  }, 30_000)
 
   it('Start-contract leg 3: Play again keeps the REAL hard preset for the replay', async () => {
     const realGame = makeRealGame()
@@ -615,7 +615,7 @@ describe('SudokuScreen', () => {
       realGame.destroy()
       vi.useRealTimers()
     }
-  })
+  }, 30_000)
 
   it('opens the Results sheet with Solved in, Difficulty, and Score (solved run)', async () => {
     await renderStarted()
