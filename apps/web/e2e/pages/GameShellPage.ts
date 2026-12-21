@@ -760,8 +760,15 @@ async function waitForLayout(page: Page) {
 }
 
 async function expectSiteFontFacesLoaded(page: Page) {
+    // Race the readiness promise against a ~10s budget: on a slow runner
+    // document.fonts.status can sit in "loading" well past the default
+    // navigation settle, and awaiting it forever would time out the whole
+    // leg instead of letting the report below judge the real state.
     await page.evaluate(async () => {
-        await document.fonts.ready
+        await Promise.race([
+            document.fonts.ready,
+            new Promise(resolve => setTimeout(resolve, 10_000)),
+        ])
     })
     const report = await page.evaluate(() => {
         const normalizeFamily = (value: string) =>

@@ -619,43 +619,95 @@ async function playRhythmReactor(
     mode: PlayMode
 ) {
     const before = await rhythmInputCount(page)
-    // Stability drains on expired notes: time the press into the first
-    // note's good window (±0.16s) instead of pressing blindly.
-    const laneIndex = await page.waitForFunction(
-        () => {
-            const game = (
-                window as Window & {
-                    rhythmReactorGame?: {
-                        game: {
-                            getState: () => {
-                                elapsedSeconds: number
-                                pendingNotes: Array<{
-                                    laneIndex: number
-                                    hitTimeSeconds: number
-                                }>
+    // Stability drains on expired notes, and CI's slow runner made the old
+    // cross-process press lose the race against the ±0.16s window (or the
+    // note's expiry → "Miss." layout shift). So the window poll now fires
+    // the hit SYNCHRONOUSLY in-page — through the real document keydown
+    // listener / the lane button's own click() — the moment the first note
+    // enters the window; no runner-speed gap exists in-page. The follow-up
+    // real Playwright input is deliberately timing-free: an active,
+    // unpaused game counts every hitLane as a hit OR a stray press, so it
+    // only has to prove the transport (CDP keyboard/touch) still works.
+    const lane = (await (
+        await page.waitForFunction(
+            (playMode: PlayMode) => {
+                const game = (
+                    window as Window & {
+                        rhythmReactorGame?: {
+                            game: {
+                                getState: () => {
+                                    elapsedSeconds: number
+                                    pendingNotes: Array<{
+                                        laneIndex: number
+                                        hitTimeSeconds: number
+                                    }>
+                                }
                             }
                         }
                     }
+                ).rhythmReactorGame?.game
+                if (!game) {
+                    return null
                 }
-            ).rhythmReactorGame?.game
-            if (!game) {
-                return false
-            }
-            const state = game.getState()
-            const note = state.pendingNotes[0]
-            if (!note) {
-                return false
-            }
-            const remaining = note.hitTimeSeconds - state.elapsedSeconds
-            return remaining > 0 && remaining <= 0.1 ? note.laneIndex : false
-        },
-        undefined,
-        { polling: 20, timeout: 15_000 }
-    )
-    const lane = (await laneIndex.jsonValue()) as number
-    const laneButton = shell.dock.locator(`[data-rhythm-lane="${lane}"]`)
+                const state = game.getState()
+                const note = state.pendingNotes[0]
+                if (!note) {
+                    return null
+                }
+                const remaining = note.hitTimeSeconds - state.elapsedSeconds
+                if (!(remaining > 0 && remaining <= 0.1)) {
+                    return null
+                }
+                if (playMode === 'keyboard') {
+                    // Mirror isGameKeyBlocked (lib/keyboard.ts): the
+                    // keydown must bubble to the document listener
+                    // (initFramework) from a non-dialog, non-editable,
+                    // non-button target — move focus off any such element
+                    // so document.activeElement is the dispatch target.
+                    const active =
+                        document.activeElement instanceof HTMLElement
+                            ? document.activeElement
+                            : null
+                    if (
+                        active &&
+                        (active.isContentEditable ||
+                            active.closest(
+                                'button, a, input, textarea, select'
+                            ))
+                    ) {
+                        active.blur()
+                    }
+                    ;(document.activeElement ?? document.body).dispatchEvent(
+                        new KeyboardEvent('keydown', {
+                            key: 'dfjk'[note.laneIndex],
+                            bubbles: true,
+                            cancelable: true,
+                        })
+                    )
+                } else {
+                    // React onClick on the lane button → game.hitLane.
+                    document
+                        .querySelector<HTMLElement>(
+                            `[data-rhythm-lane="${note.laneIndex}"]`
+                        )
+                        ?.click()
+                }
+                // Wrapped (lane 0 alone is falsy) — waitForFunction gates
+                // on a truthy return.
+                return { lane: note.laneIndex }
+            },
+            mode,
+            { polling: 20, timeout: 15_000 }
+        )
+    ).jsonValue()) as { lane: number }
+    const laneButton = shell.dock.locator(`[data-rhythm-lane="${lane.lane}"]`)
+    await expect
+        .poll(() => rhythmInputCount(page))
+        .toBeGreaterThanOrEqual(before + 1)
+    // Timing-free real Playwright input on the same lane: hit or stray
+    // both advance the count, so this only verifies the real transport.
     if (mode === 'keyboard') {
-        await page.keyboard.press('dfjk'[lane])
+        await page.keyboard.press('dfjk'[lane.lane])
     } else if (mode === 'touch') {
         await laneButton.tap()
     } else {
@@ -663,7 +715,7 @@ async function playRhythmReactor(
     }
     await expect
         .poll(() => rhythmInputCount(page))
-        .toBeGreaterThanOrEqual(before + 1)
+        .toBeGreaterThanOrEqual(before + 2)
 }
 
 async function readAsteroidPlayerX(page: Page): Promise<number> {

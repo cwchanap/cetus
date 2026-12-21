@@ -1420,7 +1420,9 @@ test.describe('Path Navigator (mobile)', () => {
         // Responsive canvas: CSS width fits the viewport and height scales
         // from the intrinsic 4:3 aspect ratio (no frozen pixel dimensions).
         const canvas = page.locator('#path-navigator-container canvas')
-        await expect(canvas).toBeVisible()
+        // Hydration + game init on a slow runner can exceed the default
+        // 5s (the shell gates below already allow 15s).
+        await expect(canvas).toBeVisible({ timeout: 15_000 })
         const canvasBox = await canvas.boundingBox()
         if (!canvasBox) {
             throw new Error('canvas not laid out')
@@ -1483,16 +1485,30 @@ test.describe('Path Navigator (mobile)', () => {
         if (!box) {
             throw new Error('pad button not laid out')
         }
+        // Hold UNTIL the repeat cadence has produced ≥ 3 steps (immediate
+        // step + two 80ms repeats), polling WHILE the touch is still down;
+        // a released hold cannot accumulate steps, so a slow runner just
+        // holds longer instead of undercounting (the old fixed 200ms hold
+        // released before the repeats ever fired on CI).
         await touchPress([
             { x: box.x + box.width / 2, y: box.y + box.height / 2 },
         ])
-        await page.waitForTimeout(200)
-        await touchRelease()
         await expect
             .poll(async () => (await readPathNavigatorCursor(page)).x, {
                 timeout: 5000,
             })
             .toBeGreaterThanOrEqual(origin.x + 75)
+        const heldX = (await readPathNavigatorCursor(page)).x
+        await touchRelease()
+        // Repeats stop with the touch: at most ONE in-flight repeat tick
+        // may land at the release boundary (the tick fires while the
+        // pointerup is still crossing processes); after a settle longer
+        // than the 80ms cadence the cursor must be frozen.
+        await page.waitForTimeout(150)
+        const settledX = (await readPathNavigatorCursor(page)).x
+        expect(settledX).toBeLessThanOrEqual(heldX + 25)
+        await page.waitForTimeout(120)
+        expect((await readPathNavigatorCursor(page)).x).toBe(settledX)
     })
 })
 
