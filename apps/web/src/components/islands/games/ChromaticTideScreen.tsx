@@ -330,7 +330,7 @@ export default function ChromaticTideScreen({
       case 'pause':
         sheetContent = null
         break
-      /* c8 ignore end */
+      /* c8 ignore stop */
     }
   }
 

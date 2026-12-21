@@ -242,7 +242,7 @@ export default function PotionSorterScreen({
          unless idle, so a swap can only land in the one-commit
          pending-start window */
       return
-      /* c8 ignore end */
+      /* c8 ignore stop */
     }
     init.current?.game.newGame(difficulty)
   }
@@ -266,7 +266,7 @@ export default function PotionSorterScreen({
          run is live with no sheet, and a live run always has the game
          mounted */
       return
-      /* c8 ignore end */
+      /* c8 ignore stop */
     }
     if (game.undo()) {
       const status = document.getElementById('potion-sorter-status')
@@ -402,7 +402,7 @@ export default function PotionSorterScreen({
       case 'pause':
         sheetContent = null
         break
-      /* c8 ignore end */
+      /* c8 ignore stop */
     }
   }
 

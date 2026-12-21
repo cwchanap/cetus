@@ -215,7 +215,7 @@ export default function SatelliteSyncScreen({
        never invokes these adapters */
     pause: () => actions.pause(),
     resume: () => actions.resume(),
-    /* c8 ignore end */
+    /* c8 ignore stop */
   })
 
   const {
@@ -426,9 +426,12 @@ export default function SatelliteSyncScreen({
   // (Retry re-runs the same sequence).
   const handleStart = () => {
     const handle = initRef.current
+    /* c8 ignore start -- defensive: same-tick double activation; the Start
+       button is disabled while pending, so a second activation cannot commit */
     if (!handle || session === null || startPendingRef.current) {
       return
     }
+    /* c8 ignore stop */
     // A run that already started (the sheet has not unmounted yet) must
     // not be started again: between start() resolving and the dialog
     // unmounting, the Start button flips enabled-again for one commit.
@@ -616,7 +619,7 @@ export default function SatelliteSyncScreen({
       case 'pause':
         sheetContent = null
         break
-      /* c8 ignore end */
+      /* c8 ignore stop */
     }
   }
 

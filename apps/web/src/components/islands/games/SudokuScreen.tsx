@@ -297,7 +297,7 @@ export default function SudokuScreen({ signedIn }: { signedIn: boolean }) {
          unless idle, so a swap can only land in the one-commit
          pending-start window (the game also rejects live runs itself) */
       return
-      /* c8 ignore end */
+      /* c8 ignore stop */
     }
     init.current?.game.newGame(difficulty)
   }

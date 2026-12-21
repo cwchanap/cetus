@@ -267,7 +267,7 @@ export default function WordScrambleScreen({
       case 'pause':
         sheetContent = null
         break
-      /* c8 ignore end */
+      /* c8 ignore stop */
       case 'help':
         sheetTitle = HELP_SHEET_DEFAULT_TITLE
         sheetContent = (

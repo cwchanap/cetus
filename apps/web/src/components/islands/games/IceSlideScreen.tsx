@@ -212,7 +212,7 @@ function DailyRankingSection({
          component's own JSX below, so React sets them all before effects
          run; the guards can only fire if the panel markup changed */
       return
-      /* c8 ignore end */
+      /* c8 ignore stop */
     }
     const controller = createDailyLeaderboardController({
       panel,
@@ -236,7 +236,7 @@ function DailyRankingSection({
       /* c8 ignore start -- defensive: the mount effect above always creates
          the controller before this effect runs in the same commit */
       return
-      /* c8 ignore end */
+      /* c8 ignore stop */
     }
     if (dailyKey === null) {
       controller.hide()
@@ -432,7 +432,7 @@ export default function IceSlideScreen({
        never invokes these adapters */
     pause: () => actions.pause(),
     resume: () => actions.resume(),
-    /* c8 ignore end */
+    /* c8 ignore stop */
   })
 
   const {
@@ -677,7 +677,7 @@ export default function IceSlideScreen({
     if (session.getCachedSnapshot().status !== 'idle') {
       return
     }
-    /* c8 ignore end */
+    /* c8 ignore stop */
     startPendingRef.current = true
     // Outcomes from any earlier run are stale from this instant, and its
     // replay offer is gone (a fresh start replaces the retry identity).
@@ -716,7 +716,7 @@ export default function IceSlideScreen({
          unless idle, so a swap can only land in the one-commit
          pending-start window */
       return
-      /* c8 ignore end */
+      /* c8 ignore stop */
     }
     if (next !== mode) {
       setReplayMode(null)
@@ -784,16 +784,19 @@ export default function IceSlideScreen({
   // comes from the initializer's onGameStart callback like a fresh start.
   const handleReplay = () => {
     const handle = initRef.current
+    /* c8 ignore start -- defensive: the replay button is disabled while
+       pending, and a finished run always leaves handle and session set */
     if (!handle || session === null || startPendingRef.current) {
       return
     }
+    /* c8 ignore stop */
     /* c8 ignore start -- defensive: same one-commit window as handleStart
        (the replay button flips enabled-again between playAgain() resolving
        and the dialog unmounting); not drivable deterministically in tests */
     if (session.getCachedSnapshot().status !== 'idle') {
       return
     }
-    /* c8 ignore end */
+    /* c8 ignore stop */
     startPendingRef.current = true
     uiRunRef.current = null
     awaitingEndRef.current = false
@@ -1071,7 +1074,7 @@ export default function IceSlideScreen({
       case 'pause':
         sheetContent = null
         break
-      /* c8 ignore end */
+      /* c8 ignore stop */
     }
   }
 

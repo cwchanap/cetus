@@ -25,7 +25,7 @@ export function useAnswerInputFocus(isRunning: boolean): void {
             /* c8 ignore start -- defensive: the Start sheet dialog exists at
                mount when this effect runs (screens render it on mount) */
             return
-            /* c8 ignore end */
+            /* c8 ignore stop */
         }
         const onSheetClose = () => {
             if (!runningRef.current) {

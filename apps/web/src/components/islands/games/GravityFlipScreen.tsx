@@ -311,7 +311,7 @@ export default function GravityFlipScreen({ signedIn }: { signedIn: boolean }) {
       case 'pause':
         sheetContent = null
         break
-      /* c8 ignore end */
+      /* c8 ignore stop */
     }
   }
 
