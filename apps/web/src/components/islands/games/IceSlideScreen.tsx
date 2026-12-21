@@ -212,7 +212,7 @@ function DailyRankingSection({
          component's own JSX below, so React sets them all before effects
          run; the guards can only fire if the panel markup changed */
       return
-      /* c8 ignore end */
+      /* c8 ignore stop */
     }
     const controller = createDailyLeaderboardController({
       panel,
@@ -236,7 +236,7 @@ function DailyRankingSection({
       /* c8 ignore start -- defensive: the mount effect above always creates
          the controller before this effect runs in the same commit */
       return
-      /* c8 ignore end */
+      /* c8 ignore stop */
     }
     if (dailyKey === null) {
       controller.hide()
@@ -435,7 +435,7 @@ export default function IceSlideScreen({
        never invokes these adapters */
     pause: () => actions.pause(),
     resume: () => actions.resume(),
-    /* c8 ignore end */
+    /* c8 ignore stop */
   })
 
   const {
@@ -678,7 +678,7 @@ export default function IceSlideScreen({
     if (session.getCachedSnapshot().status !== 'idle') {
       return
     }
-    /* c8 ignore end */
+    /* c8 ignore stop */
     startPendingRef.current = true
     uiRunRef.current = null
     awaitingEndRef.current = false
@@ -720,7 +720,7 @@ export default function IceSlideScreen({
          unless idle, so a swap can only land in the one-commit
          pending-start window */
       return
-      /* c8 ignore end */
+      /* c8 ignore stop */
     }
     if (next !== mode) {
       setReplayMode(null)
@@ -1026,7 +1026,7 @@ export default function IceSlideScreen({
       case 'pause':
         sheetContent = null
         break
-      /* c8 ignore end */
+      /* c8 ignore stop */
     }
   }
 
