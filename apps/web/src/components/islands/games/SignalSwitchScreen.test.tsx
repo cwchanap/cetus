@@ -287,9 +287,11 @@ describe('SignalSwitchScreen', () => {
     )
     expect(
       container.querySelector('#signal-switch-integrity')?.textContent
-    ).toBe(String(SIGNAL_SWITCH_RULES.startingIntegrity))
+    ).toBe(
+      `${SIGNAL_SWITCH_RULES.startingIntegrity}/${SIGNAL_SWITCH_RULES.startingIntegrity}`
+    )
     expect(container.querySelector('#signal-switch-combo')?.textContent).toBe(
-      '0'
+      '×0'
     )
     // 90s of the 90s duration = a full timer bar.
     expect(container.querySelector('.std-tbar')).toHaveAttribute(
@@ -306,9 +308,11 @@ describe('SignalSwitchScreen', () => {
     await waitFor(() => {
       expect(
         container.querySelector('#signal-switch-integrity')?.textContent
-      ).toBe('2')
+      ).toBe(
+        `${SIGNAL_SWITCH_RULES.startingIntegrity - 1}/${SIGNAL_SWITCH_RULES.startingIntegrity}`
+      )
       expect(container.querySelector('#signal-switch-combo')?.textContent).toBe(
-        '3'
+        '×3'
       )
     })
     const buttons = dockButtons(container)
