@@ -710,6 +710,7 @@ test.describe('Memory Matrix', () => {
             'dialog[data-game-sheet][data-sheet="results"]'
         )
         await expect(results).toBeVisible()
+        // M2: a manual end with time remaining is a neutral completion.
         await expect(
             results.getByRole('heading', { name: 'Run complete' })
         ).toBeVisible()
@@ -836,6 +837,7 @@ test.describe('Word Scramble', () => {
             'dialog[data-game-sheet][data-sheet="results"]'
         )
         await expect(results).toBeVisible()
+        // M2: a manual end with time remaining is a neutral completion.
         await expect(
             results.getByRole('heading', { name: 'RUN ENDED' })
         ).toBeVisible()
