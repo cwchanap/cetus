@@ -768,10 +768,15 @@ async function waitForLayout(page: Page) {
 
 async function expectSiteFontFacesLoaded(page: Page) {
     // Hydration can request another face after `ready` resolves, so retry the
-    // whole report rather than asserting one snapshot.
+    // whole report rather than asserting one snapshot. Each attempt races
+    // readiness against a ~10s budget so a slow runner fails with the
+    // detailed face report instead of hanging inside the wait.
     await expect(async () => {
         await page.evaluate(async () => {
-            await document.fonts.ready
+            await Promise.race([
+                document.fonts.ready,
+                new Promise(resolve => setTimeout(resolve, 10_000)),
+            ])
         })
         const report = await page.evaluate(() => {
             const normalizeFamily = (value: string) =>
