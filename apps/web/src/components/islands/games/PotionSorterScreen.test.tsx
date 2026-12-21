@@ -140,6 +140,10 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
     return true
   }
 
+  // Settable per test: the screen reads stats.result for the Results
+  // headline (Solved / Timeout / Game Over).
+  statsResult: 'solved' | 'timeout' = 'solved'
+
   getGameStats(): BaseGameStats {
     return {
       finalScore: this.state.score,
@@ -147,7 +151,7 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
       gameCompleted: this.state.isGameOver,
       difficulty: 'easy',
       solved: true,
-      result: 'solved',
+      result: this.statsResult,
       movesMade: 10,
       undosUsed: 1,
     } as BaseGameStats
@@ -757,25 +761,15 @@ describe('PotionSorterScreen', () => {
 
   it('labels a timeout result as Timeout', async () => {
     await renderStarted()
-    vi.spyOn(stubGame, 'getGameStats').mockImplementation(
-      () =>
-        ({
-          finalScore: stubGame.getState().score,
-          timeElapsed: 300,
-          gameCompleted: true,
-          difficulty: 'medium',
-          solved: false,
-          result: 'timeout',
-          movesMade: 10,
-          undosUsed: 1,
-        }) as BaseGameStats
-    )
 
+    stubGame.statsResult = 'timeout'
     stubGame.end()
 
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
+    // The stats' result drives the headline: a run the clock ran out on
+    // reads Timeout, not Solved.
     expect(
       within(sheetDialog()).getByRole('heading', { name: 'Timeout' })
     ).toBeInTheDocument()
