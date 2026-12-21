@@ -389,4 +389,52 @@ describe('MemoryMatrixScreen', () => {
     expect(stubGame.listenerCount('end')).toBe(0)
     expect(stubGame.listenerCount('state-change')).toBe(0)
   })
+
+  it('the Records tool opens Records from a live run and Back returns to the board', async () => {
+    await renderStarted()
+    // Nonpausable: no Pause tool exists; the clock keeps running.
+    expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Records' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+      expect(sheetDialog().open).toBe(true)
+    })
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Records' })
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+  })
+
+  it('the Help tool opens Help from a live run; Got it returns, Esc dismisses', async () => {
+    await renderStarted()
+
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+      expect(sheetDialog().open).toBe(true)
+    })
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'How to play' })
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    // Live-run sheets are dismissible: Esc (dialog cancel) → back to board.
+    fireEvent.click(screen.getByRole('button', { name: 'Records' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    })
+    fireEvent(sheetDialog(), new Event('cancel', { cancelable: true }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+  })
 })

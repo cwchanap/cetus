@@ -971,4 +971,50 @@ describe('SatelliteSyncScreen (standard game shell, handle pattern)', () => {
       }
     })
   })
+  it('the Records tool opens Records from a live run and Back resumes the loop', async () => {
+    await renderStarted()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Records' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+      expect(sheetDialog().open).toBe(true)
+    })
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Records' })
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+      expect(boardHost()).toHaveFocus()
+    })
+  })
+
+  it('the Help tool opens Help from a live run; Got it returns, Esc dismisses', async () => {
+    await renderStarted()
+
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+      expect(sheetDialog().open).toBe(true)
+    })
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'How to play' })
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    // Live-run sheets are dismissible: Esc (dialog cancel) → back to board.
+    fireEvent.click(screen.getByRole('button', { name: 'Records' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    })
+    fireEvent(sheetDialog(), new Event('cancel', { cancelable: true }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+  })
 })

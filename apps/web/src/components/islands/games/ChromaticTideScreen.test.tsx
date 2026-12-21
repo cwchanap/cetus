@@ -530,4 +530,104 @@ describe('ChromaticTideScreen', () => {
     })
     expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull()
   })
+
+  it('the Records tool opens Records from a live run and Back returns to the board', async () => {
+    await renderStarted()
+    // Nonpausable: no Pause tool; Restart is the only run-reset path.
+    expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Records' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+      expect(sheetDialog().open).toBe(true)
+    })
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Records' })
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+  })
+
+  it('the Help tool opens Help from a live run; Got it returns, Esc dismisses', async () => {
+    await renderStarted()
+
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+      expect(sheetDialog().open).toBe(true)
+    })
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'How to play' })
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    // Live-run sheets are dismissible: Esc (dialog cancel) → back to board.
+    fireEvent.click(screen.getByRole('button', { name: 'Records' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    })
+    fireEvent(sheetDialog(), new Event('cancel', { cancelable: true }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+  })
+  it('dock buttons own their keyboard activation: repeats and foreign keys are no-ops', async () => {
+    const { container } = await renderStarted()
+    const dock = dockButtons(container)[0]
+
+    fireEvent.keyDown(dock, { key: 'Enter', repeat: true })
+    fireEvent.keyDown(dock, { key: 'a' })
+    fireEvent.keyUp(dock, { key: 'a' })
+    fireEvent.keyUp(dock, { key: 'Enter' })
+    // The early returns kept the board untouched: still live, sheet closed.
+    expect(sheetDialog().open).toBe(false)
+  })
+
+  it('the Results heading and outcome label follow the run outcome', async () => {
+    await renderStarted()
+
+    stubGame.addScore(100, 'outcome')
+    vi.spyOn(stubGame, 'getGameStats').mockReturnValue({
+      outcome: 'timeout',
+    } as unknown as BaseGameStats)
+    stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    // outcomeLabel('timeout') renders the sheet kicker (dropped only when
+    // it would repeat the heading).
+    expect(
+      within(sheetDialog()).getByRole('heading', { name: 'Time up' })
+    ).toBeInTheDocument()
+
+    // Back to a live run, then a mid-run end: 'Run complete' with '—'.
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Play again' })
+    )
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    vi.spyOn(stubGame, 'getGameStats').mockReturnValue({
+      outcome: 'playing',
+    } as unknown as BaseGameStats)
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    // 'Run complete' outcome drops the kicker (V3: it would repeat).
+    expect(
+      within(sheetDialog()).getByRole('heading', { name: 'Run complete' })
+    ).toBeInTheDocument()
+  })
 })
