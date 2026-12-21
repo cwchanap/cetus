@@ -944,4 +944,37 @@ describe('useBaseGameScreen', () => {
     expect(stubGame.listenerCount('state-change')).toBe(0)
     expect(stubGame.listenerCount('score-update')).toBe(0)
   })
+
+  it('cleans up an initializer that resolves after unmount', async () => {
+    let resolveInit!: (value: HookInit) => void
+    initGameMock.mockImplementationOnce(
+      () =>
+        new Promise<HookInit>(resolve => {
+          resolveInit = resolve
+        })
+    )
+    const view = render(<HookScreen />)
+    await waitFor(() => {
+      expect(initGameMock).toHaveBeenCalledTimes(1)
+    })
+    // Unmount while the initializer is still in flight, then let it
+    // resolve: the mounted renderer must be torn down, not leaked, and
+    // no debug handle may appear.
+    view.unmount()
+    delete (window as WindowWithHookGame).hookGame
+    resolveInit({
+      game: stubGame,
+      renderer: {},
+      cleanup: cleanupMock,
+      restart: () => {},
+      getState: () => stubGame.getState(),
+    })
+    await waitFor(() => {
+      expect(cleanupMock).toHaveBeenCalledTimes(1)
+    })
+    expect((window as WindowWithHookGame).hookGame).toBeUndefined()
+    // The disposed resolution returned before the session existed, so the
+    // adapter never subscribed and no listeners leak on the stub.
+    expect(stubGame.listenerCount('end')).toBe(0)
+  })
 })
