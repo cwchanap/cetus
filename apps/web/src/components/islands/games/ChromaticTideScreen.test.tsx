@@ -524,5 +524,4 @@ describe('ChromaticTideScreen', () => {
     })
     expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull()
   })
-
 })

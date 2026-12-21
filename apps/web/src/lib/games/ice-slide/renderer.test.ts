@@ -170,7 +170,9 @@ describe('ice-slide renderer', () => {
         newer.id = 'newer-canvas'
         container.appendChild(newer)
         const failingApp = {
-            init: vi.fn().mockRejectedValue(new Error('autoDetectRenderer failed')),
+            init: vi
+                .fn()
+                .mockRejectedValue(new Error('autoDetectRenderer failed')),
             get canvas(): HTMLCanvasElement {
                 throw new TypeError(
                     "Cannot read properties of undefined (reading 'canvas')"

@@ -2935,9 +2935,7 @@ test.describe('Standard shell rollout — Ice Slide Expedition board fit (C2)', 
                 undo: rect(undo),
                 reset: rect(reset),
                 hint: rect(hint),
-                hintDisplay: hint
-                    ? getComputedStyle(hint).display
-                    : 'none',
+                hintDisplay: hint ? getComputedStyle(hint).display : 'none',
                 innerWidth: window.innerWidth,
                 innerHeight: window.innerHeight,
                 overflow:

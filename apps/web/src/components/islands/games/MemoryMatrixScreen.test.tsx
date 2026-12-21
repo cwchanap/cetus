@@ -310,7 +310,9 @@ describe('MemoryMatrixScreen', () => {
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
     })
-    expect(screen.getByText(/Win bonus: \+5 per second left/)).toBeInTheDocument()
+    expect(
+      screen.getByText(/Win bonus: \+5 per second left/)
+    ).toBeInTheDocument()
     expect(screen.queryByText(/Per match.*Time bonus/)).toBeNull()
     // The rules no longer imply a per-match speed bonus.
     expect(screen.queryByText(/Faster matches score more/)).toBeNull()

@@ -764,5 +764,4 @@ describe('PotionSorterScreen', () => {
     })
     expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull()
   })
-
 })
