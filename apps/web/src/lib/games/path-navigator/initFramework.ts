@@ -78,8 +78,6 @@ export async function initPathNavigatorGameFramework(
     // fixed 800×600 box that overflowed phones.
     const app = renderer.getApp()
     if (app) {
-        app.canvas.style.border = '2px solid rgba(6, 182, 212, 0.5)'
-        app.canvas.style.borderRadius = '8px'
         app.canvas.style.width = '100%'
         app.canvas.style.height = 'auto'
     }

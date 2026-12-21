@@ -275,7 +275,7 @@ describe('RhythmReactorScreen', () => {
       `${RHYTHM_REACTOR_RULES.duration}s`
     )
     expect(container.querySelector('#rhythm-reactor-combo')?.textContent).toBe(
-      '0'
+      '×0'
     )
     expect(
       container.querySelector('#rhythm-reactor-stability')?.textContent
@@ -295,7 +295,7 @@ describe('RhythmReactorScreen', () => {
     await waitFor(() => {
       expect(
         container.querySelector('#rhythm-reactor-combo')?.textContent
-      ).toBe('5')
+      ).toBe('×5')
       expect(
         container.querySelector('#rhythm-reactor-stability')?.textContent
       ).toBe('64')
