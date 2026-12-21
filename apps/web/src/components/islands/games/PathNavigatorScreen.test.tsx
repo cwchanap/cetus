@@ -108,6 +108,9 @@ function mutateState(game: StubGame, level: number): void {
   // a state-change notification refreshes the session projection.
   emit('score-update', { score: game.getState().score })
   state.currentLevel = level
+  // The real state always carries the fixed total (PathNavigatorState.
+  // totalLevels); the stub mirrors it so the HUD renders `n/4`.
+  state.totalLevels = 4
   emit('state-change', { state: game.getState() })
 }
 
@@ -226,7 +229,7 @@ describe('PathNavigatorScreen', () => {
       '60s'
     )
     expect(container.querySelector('#path-navigator-level')?.textContent).toBe(
-      '1'
+      '1/4'
     )
     // 60s of the 60s duration = a full timer bar.
     expect(container.querySelector('.std-tbar')).toHaveAttribute(
@@ -243,7 +246,7 @@ describe('PathNavigatorScreen', () => {
     await waitFor(() => {
       expect(
         container.querySelector('#path-navigator-level')?.textContent
-      ).toBe('3')
+      ).toBe('3/4')
     })
   })
 

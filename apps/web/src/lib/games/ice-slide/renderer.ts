@@ -49,8 +49,6 @@ export async function setupPixiJS(
 
         canvas = app.canvas
         container.appendChild(canvas)
-        canvas.style.border = '2px solid rgba(111, 227, 255, 0.35)'
-        canvas.style.borderRadius = '12px'
         canvas.style.boxShadow = '0 0 30px rgba(111, 227, 255, 0.25)'
         canvas.style.touchAction = 'none'
         // Board fit: auto width/height with both max constraints keeps the

@@ -219,7 +219,7 @@ describe('PatternPulseScreen', () => {
     )
     expect(
       container.querySelector('#pattern-pulse-mistakes')?.textContent
-    ).toBe('0')
+    ).toBe('0/3')
     // 60s of the 60s duration = a full timer bar.
     expect(container.querySelector('.std-tbar')).toHaveAttribute(
       'aria-valuenow',
@@ -249,7 +249,7 @@ describe('PatternPulseScreen', () => {
     })
     expect(
       container.querySelector('#pattern-pulse-mistakes')?.textContent
-    ).toBe('1')
+    ).toBe('1/3')
     expect(container.querySelector('#pattern-status')?.textContent).toBe(
       'REPEAT'
     )

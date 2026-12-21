@@ -313,7 +313,7 @@ export default function RhythmReactorScreen({
         },
         {
           label: 'Combo',
-          value: snapshot.projected.combo,
+          value: `×${snapshot.projected.combo}`,
           id: 'rhythm-reactor-combo',
         },
         {

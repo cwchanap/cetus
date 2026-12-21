@@ -224,6 +224,16 @@ describe('MemoryMatrixScreen', () => {
     ).toBe(true)
   })
 
+  it('renders the desktop hint row for the board (HPA-1292 visual parity)', async () => {
+    const { container } = await renderStarted()
+
+    // Desktop-only row (the shell hides .std-hint behind the phone media
+    // query); the wording matches the sibling screens' click-or-tap hints.
+    const hint = container.querySelector('.std-hint')
+    expect(hint).not.toBeNull()
+    expect(hint?.textContent).toBe('Click or tap cards to flip')
+  })
+
   it('renders the 4-stat HUD in order (Score, Time, Pairs, Accuracy) with the 60s timer bar', async () => {
     const { container } = await renderStarted()
 

@@ -2,9 +2,10 @@ import type { ReactNode } from 'react'
 import type { GameSessionSnapshot } from '@cetus/app-core'
 import { GameID } from '@cetus/shared/games'
 import type { BaseGameState } from '@cetus/games'
-import type {
-  PatternPulseState,
-  PatternPulseStats,
+import {
+  createPatternPulseConfig,
+  type PatternPulseState,
+  type PatternPulseStats,
 } from '@cetus/games/pattern-pulse/types'
 import { GameSheet } from '@/components/games/standard/GameSheet'
 import {
@@ -29,6 +30,10 @@ interface PatternPulseProjected {
 }
 
 const INITIAL_TIME = 60
+
+// Denominator for the HUD's `0/3` mistakes counter — the same config
+// default the initializer plays with (no logic change).
+const MISTAKE_LIMIT = createPatternPulseConfig().mistakeLimit
 
 /** Idle/phase status text — same mapping the legacy HUD used. */
 function statusText(state: PatternPulseState): string {
@@ -337,7 +342,7 @@ export default function PatternPulseScreen({
         },
         {
           label: 'Mistakes',
-          value: snapshot.projected.mistakes,
+          value: `${snapshot.projected.mistakes}/${MISTAKE_LIMIT}`,
           id: 'pattern-pulse-mistakes',
         },
       ]}
@@ -349,7 +354,7 @@ export default function PatternPulseScreen({
         <div className="flex h-full w-full flex-col">
           <div
             id="pattern-pulse-board"
-            className="grid min-h-0 flex-1 grid-cols-2 gap-3"
+            className="grid min-h-0 flex-1 grid-cols-2 gap-3 p-1.5"
             role="group"
             aria-label="Pattern Pulse signal pads"
           >

@@ -128,9 +128,6 @@ export class AsteroidDriftRenderer extends PixiJSRenderer {
         this.backgroundGraphic
             .rect(0, 0, width, height)
             .fill({ color: fieldColor })
-        this.backgroundGraphic
-            .rect(0.5, 0.5, width - 1, height - 1)
-            .stroke({ color: 0x155e75, width: 1, alpha: 0.8 })
         for (const dot of ASTEROID_DRIFT_STAR_DOTS) {
             this.backgroundGraphic
                 .circle(dot.x * width, dot.y * height, dot.r)

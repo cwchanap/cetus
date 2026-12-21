@@ -154,11 +154,13 @@ const CHROMATIC_TIDE_HELP_SECTIONS: HelpSection[] = [
   },
 ]
 
-// Mockup dock styling (Signal Switch precedent); buttons grow equally on
-// wide rows, but min-w-max keeps every complete label ("Magenta" + swatch)
-// visible and lets the row wrap instead of clipping on 360–390px phones.
+// Mockup dock styling (Signal Switch precedent). Balanced wrap: the ~30%
+// basis puts three buttons on the first row and two on the second at
+// 360–390px, and flex-grow lets the second row's buttons fill the row —
+// min-w-max still keeps every complete label ("Magenta" + swatch) visible
+// instead of clipping.
 const dockButtonClasses = cn(
-  'flex h-12 min-w-max flex-1 select-none items-center justify-center gap-1.5 rounded-xl border-2',
+  'flex h-12 min-w-max grow basis-[30%] select-none items-center justify-center gap-1.5 rounded-xl border-2',
   'border-cetus-accent/50 bg-cetus-accent/10 font-mono text-sm tracking-wide',
   'text-cetus-accent cursor-pointer touch-none transition-colors',
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cetus-accent/60',

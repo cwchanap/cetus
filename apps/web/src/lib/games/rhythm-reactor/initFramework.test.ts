@@ -306,7 +306,7 @@ describe('initRhythmReactorGameFramework', () => {
         // (performPerfectRhythmInput reads the HUD in the same evaluate).
         expect(
             document.getElementById('rhythm-reactor-combo')
-        ).toHaveTextContent('1')
+        ).toHaveTextContent('×1')
         expect(
             document.getElementById('rhythm-reactor-stability')
         ).toHaveTextContent('64')
@@ -366,7 +366,7 @@ describe('initRhythmReactorGameFramework', () => {
         // The same-tick writer re-syncs the HUD spans too.
         expect(
             document.getElementById('rhythm-reactor-combo')
-        ).toHaveTextContent('0')
+        ).toHaveTextContent('×0')
         expect(
             document.getElementById('rhythm-reactor-time')
         ).toHaveTextContent(`${RHYTHM_REACTOR_RULES.duration}s`)

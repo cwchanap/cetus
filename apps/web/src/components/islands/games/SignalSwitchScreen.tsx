@@ -350,12 +350,12 @@ export default function SignalSwitchScreen({
         },
         {
           label: 'Integrity',
-          value: snapshot.projected.integrity,
+          value: `${snapshot.projected.integrity}/${SIGNAL_SWITCH_RULES.startingIntegrity}`,
           id: 'signal-switch-integrity',
         },
         {
           label: 'Combo',
-          value: snapshot.projected.combo,
+          value: `×${snapshot.projected.combo}`,
           id: 'signal-switch-combo',
         },
       ]}

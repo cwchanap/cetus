@@ -3231,7 +3231,7 @@ test.describe('Signal Switch', () => {
 
         // Idle HUD values derive from the frozen rules constants.
         await expect(page.locator('#signal-switch-integrity')).toHaveText(
-            String(SIGNAL_SWITCH_RULES.startingIntegrity)
+            `${SIGNAL_SWITCH_RULES.startingIntegrity}/${SIGNAL_SWITCH_RULES.startingIntegrity}`
         )
         await expect(page.locator('#signal-switch-time')).toHaveText(
             `${SIGNAL_SWITCH_RULES.duration}s`
@@ -3256,12 +3256,12 @@ test.describe('Signal Switch', () => {
         await gates.nth(0).click()
         await advanceSignalSwitchRun(page, 'safe-pass')
 
-        await expect(page.locator('#signal-switch-combo')).toHaveText('1')
+        await expect(page.locator('#signal-switch-combo')).toHaveText('×1')
         await expect(page.locator('#signal-switch-score')).toHaveText(
             String(SIGNAL_SWITCH_BASE_PASS_POINTS)
         )
         await expect(page.locator('#signal-switch-integrity')).toHaveText(
-            String(SIGNAL_SWITCH_RULES.startingIntegrity)
+            `${SIGNAL_SWITCH_RULES.startingIntegrity}/${SIGNAL_SWITCH_RULES.startingIntegrity}`
         )
 
         // Leaving every further drone mismatched (spawn excludes the
@@ -3299,9 +3299,9 @@ test.describe('Signal Switch', () => {
         await start.click()
         await expect(page.locator('dialog[data-game-sheet]')).not.toBeVisible()
         await expect(page.locator('#signal-switch-integrity')).toHaveText(
-            String(SIGNAL_SWITCH_RULES.startingIntegrity)
+            `${SIGNAL_SWITCH_RULES.startingIntegrity}/${SIGNAL_SWITCH_RULES.startingIntegrity}`
         )
-        await expect(page.locator('#signal-switch-combo')).toHaveText('0')
+        await expect(page.locator('#signal-switch-combo')).toHaveText('×0')
         await expect(page.locator('#signal-switch-score')).toHaveText('0')
     })
 
@@ -3374,7 +3374,7 @@ test.describe('Rhythm Reactor', () => {
 
         await expect(page.locator('#rhythm-reactor-time')).toHaveText('60s')
         await expect(page.locator('#rhythm-reactor-score')).toHaveText('0')
-        await expect(page.locator('#rhythm-reactor-combo')).toHaveText('0')
+        await expect(page.locator('#rhythm-reactor-combo')).toHaveText('×0')
         await expect(page.locator('#rhythm-reactor-stability')).toHaveText('60')
 
         // Standard shell (HPA-1292): the Start sheet gates the run; the
@@ -3405,7 +3405,7 @@ test.describe('Rhythm Reactor', () => {
                 lastJudgment: 'perfect',
             },
             hud: {
-                combo: '1',
+                combo: '×1',
                 stability: '64',
                 score: '100',
             },
@@ -3424,7 +3424,7 @@ test.describe('Rhythm Reactor', () => {
                 lastJudgment: 'perfect',
             },
             hud: {
-                combo: '1',
+                combo: '×1',
                 stability: '64',
                 score: '100',
             },

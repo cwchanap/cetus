@@ -379,7 +379,7 @@ export default function WordScrambleScreen({
             <div className="flex min-h-16 items-center justify-center px-2">
               <span
                 id="scrambled-word"
-                className="block text-center font-bold break-words text-white cetus-wordmark cetus-wordmark--glow text-[clamp(1.25rem,6vw,2.5rem)]"
+                className="block text-center font-bold break-words text-white cetus-wordmark cetus-wordmark--glow text-[clamp(1.5rem,7vw,3.25rem)]"
                 style={{ fontFamily: 'var(--cetus-display-font)' }}
               >
                 READY?

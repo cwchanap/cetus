@@ -27,6 +27,7 @@ import type { PathNavigatorDirection } from '@/lib/games/path-navigator/initFram
 
 interface PathNavigatorProjected {
   level: number
+  totalLevels: number
 }
 
 const INITIAL_TIME = 60
@@ -34,13 +35,14 @@ const INITIAL_TIME = 60
 /** Hold-repeat cadence (ms) for the D-pad: ~12.5 steps/s while held. */
 export const REPEAT_MS = 80
 
-/** Stable null-session default so SSR markup matches the legacy route. */
+/** Stable null-session default so SSR markup matches the legacy route.
+ * totalLevels 4 = the game's fixed GAME_LEVELS count (mirrors state). */
 const IDLE_PATH_NAVIGATOR_SNAPSHOT: GameSessionSnapshot<PathNavigatorProjected> =
   {
     status: 'idle',
     score: 0,
     timeRemaining: INITIAL_TIME,
-    projected: { level: 1 },
+    projected: { level: 1, totalLevels: 4 },
     result: null,
   }
 
@@ -53,8 +55,14 @@ function createPathNavigatorProjector() {
   let cached: PathNavigatorProjected = IDLE_PATH_NAVIGATOR_SNAPSHOT.projected
   return (state: BaseGameState): PathNavigatorProjected => {
     const navigatorState = state as PathNavigatorState
-    if (cached.level !== navigatorState.currentLevel) {
-      cached = { level: navigatorState.currentLevel }
+    if (
+      cached.level !== navigatorState.currentLevel ||
+      cached.totalLevels !== navigatorState.totalLevels
+    ) {
+      cached = {
+        level: navigatorState.currentLevel,
+        totalLevels: navigatorState.totalLevels,
+      }
     }
     return cached
   }
@@ -346,7 +354,7 @@ export default function PathNavigatorScreen({
         },
         {
           label: 'Level',
-          value: snapshot.projected.level,
+          value: `${snapshot.projected.level}/${snapshot.projected.totalLevels}`,
           id: 'path-navigator-level',
         },
       ]}

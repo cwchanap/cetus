@@ -214,12 +214,10 @@ describe('AsteroidDriftRenderer', () => {
         const height = ASTEROID_DRIFT_RULES.canvasHeight
 
         expect(background.rect).toHaveBeenCalledWith(0, 0, width, height)
-        expect(background.rect).toHaveBeenCalledWith(
-            0.5,
-            0.5,
-            width - 1,
-            height - 1
-        )
+        // The legacy 1px arena border stroke is gone (HPA-1292 visual
+        // parity): the only rect is the full-canvas field fill.
+        expect(background.rect).toHaveBeenCalledTimes(1)
+        expect(background.stroke).not.toHaveBeenCalled()
         expect(background.circle).toHaveBeenCalledTimes(
             ASTEROID_DRIFT_STAR_DOTS.length
         )

@@ -377,6 +377,7 @@ export default function MemoryMatrixScreen({
       boardId="memory-matrix-container"
       boardAspect={4 / 3}
       boardMaxPx={640}
+      hint="Click or tap cards to flip"
     >
       {/* One persistent sheet dialog: content/title swap in place, the
           board is never unmounted. Start/Results are mandatory. */}

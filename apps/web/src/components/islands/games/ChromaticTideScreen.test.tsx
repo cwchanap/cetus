@@ -331,6 +331,12 @@ describe('ChromaticTideScreen', () => {
       expect(classTokens(button)).not.toContain('min-w-0')
       expect(classTokens(button)).not.toContain('truncate')
       expect(classTokens(button)).not.toContain('overflow-hidden')
+      // Balanced wrap (5 buttons → 3 + 2 rows at 390px): every button
+      // grows to fill its row and its ~30% basis puts three buttons per
+      // row, so neither row leaves an orphan full-width button.
+      expect(classTokens(button)).toContain('grow')
+      expect(classTokens(button)).toContain('basis-[30%]')
+      expect(classTokens(button)).not.toContain('flex-1')
     }
 
     // The accessible name carries the current territory state.
