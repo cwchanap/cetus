@@ -1,4 +1,3 @@
-import { fireEvent } from '@testing-library/dom'
 import {
     type Mock,
     afterEach,
@@ -71,32 +70,19 @@ vi.mock('@cetus/games/core/errors', async importOriginal => {
     return { ...actual, handleGameError: vi.fn() }
 })
 
-// React owns the HUD badges/buttons/overlay (HPA-393); the initializer
-// needs the board host the island ref-passes plus the bespoke gate
-// controls card (looked up by its frozen id, outside the board host).
+// React owns the HUD/dock gate buttons (HPA-1292); the initializer needs
+// the board host the island ref-passes (canvas + live region inside).
 function setupDOM(): void {
     document.body.innerHTML = `
         <div id="signal-switch-container">
             <div id="signal-switch-canvas"></div>
             <p id="signal-switch-status" aria-live="polite"></p>
         </div>
-        <div id="gate-controls" role="group" aria-label="Lane gates">
-            <button type="button" data-signal-lane="0"></button>
-            <button type="button" data-signal-lane="1"></button>
-            <button type="button" data-signal-lane="2"></button>
-            <button type="button" data-signal-lane="3"></button>
-        </div>
     `
 }
 
 function getContainer(): HTMLElement {
     return document.getElementById('signal-switch-container') as HTMLElement
-}
-
-function laneButtons(): HTMLButtonElement[] {
-    return Array.from(
-        document.querySelectorAll<HTMLButtonElement>('[data-signal-lane]')
-    )
 }
 
 function statusText(): string {
@@ -192,30 +178,6 @@ describe('initSignalSwitchGameFramework', () => {
         expect(h.rendererInstances[0].render).toHaveBeenCalledTimes(1)
     })
 
-    it('labels every lane button from catalog metadata and keeps them disabled until Start', async () => {
-        handle = await initSignalSwitchGameFramework(getContainer())
-        const buttons = laneButtons()
-
-        expect(buttons).toHaveLength(
-            SIGNAL_SWITCH_RULES.laneUnlockSeconds.length
-        )
-        // Catalog-derived copy: glyphs and labels come from SIGNAL_SWITCH_SIGNALS.
-        expect(buttons.map(button => button.textContent)).toEqual([
-            'Lane 1: ● Cyan',
-            'Lane 2: ● Cyan',
-            'Lane 3: ● Cyan',
-            'Lane 4: ● Cyan',
-        ])
-        for (const [index, button] of buttons.entries()) {
-            expect(button.disabled).toBe(true)
-            expect(button.getAttribute('aria-label')).toBe(
-                `Lane ${index + 1} gate, Cyan ${
-                    ['Circle', 'Circle', 'Circle', 'Circle'][index]
-                }`
-            )
-        }
-    })
-
     it('starts exactly one rAF update/render loop without state-change rendering', async () => {
         handle = await initSignalSwitchGameFramework(getContainer())
         const renderMock = h.rendererInstances[0].render
@@ -241,49 +203,6 @@ describe('initSignalSwitchGameFramework', () => {
         )
         expect(renderMock).toHaveBeenCalledTimes(initialRenderCount + 2)
         expect(requestAnimationFrame).toHaveBeenCalledTimes(3)
-    })
-
-    it('rejects locked-lane clicks before unlock and accepts them after', async () => {
-        handle = await initSignalSwitchGameFramework(getContainer())
-        // Keep drones airborne so no crash ends the run mid-test.
-        ;(
-            handle!.game as unknown as { config: { gateX: number } }
-        ).config.gateX = 1_000_000
-        handle!.game.start()
-
-        // Locked lane (index 2 unlocks at 30s): disabled and rejected.
-        expect(laneButtons()[2].disabled).toBe(true)
-        laneButtons()[2].dispatchEvent(
-            new MouseEvent('click', { bubbles: true })
-        )
-        expect(handle!.game.getState().gateSignals[2]).toBe('cyan')
-
-        for (let i = 0; i < 300; i += 1) {
-            handle!.game.update(0.1)
-        }
-
-        expect(handle!.game.getState().activeLaneCount).toBe(3)
-        expect(laneButtons()[3].disabled).toBe(true)
-        expect(laneButtons()[2].disabled).toBe(false)
-        fireEvent.click(laneButtons()[2])
-        expect(handle!.game.getState().gateSignals[2]).toBe('magenta')
-        expect(laneButtons()[2].textContent).toBe('Lane 3: ▲ Magenta')
-    })
-
-    it('delegated gate-controls clicks cycle the matching lane', async () => {
-        handle = await initSignalSwitchGameFramework(getContainer())
-        handle!.game.start()
-
-        fireEvent.click(laneButtons()[0])
-        fireEvent.click(laneButtons()[1])
-        // Clicking the group itself (not a lane) must be a no-op.
-        fireEvent.click(document.getElementById('gate-controls')!)
-
-        const gateSignals = handle!.game.getState().gateSignals
-        expect(gateSignals[0]).toBe('magenta')
-        expect(gateSignals[1]).toBe('magenta')
-        expect(gateSignals[2]).toBe('cyan')
-        expect(gateSignals[3]).toBe('cyan')
     })
 
     it('keyboard 1-4 cycles the matching lane', async () => {
@@ -341,18 +260,55 @@ describe('initSignalSwitchGameFramework', () => {
         expect(handle!.game.getState().gateSignals[0]).toBe('cyan')
     })
 
-    it('focused lane button does not double activate via key plus click', async () => {
+    it('open-dialog and button-target keydowns never reach lane input (isGameKeyBlocked)', async () => {
         handle = await initSignalSwitchGameFramework(getContainer())
         handle!.game.start()
-        const laneButton = laneButtons()[0]
-        laneButton.focus()
+        const dialog = document.createElement('dialog')
+        dialog.setAttribute('open', '')
+        const button = document.createElement('button')
+        const passthroughButton = document.createElement('button')
+        passthroughButton.setAttribute('data-game-key-passthrough', '')
+        document.body.append(dialog, button, passthroughButton)
 
-        laneButton.dispatchEvent(
+        document.dispatchEvent(
             new KeyboardEvent('keydown', { key: '1', bubbles: true })
         )
-        laneButton.click()
+        button.dispatchEvent(
+            new KeyboardEvent('keydown', { key: '1', bubbles: true })
+        )
+        // Even the dock-passthrough marker cannot beat a modal: ANY open
+        // dialog blocks first.
+        passthroughButton.dispatchEvent(
+            new KeyboardEvent('keydown', { key: '1', bubbles: true })
+        )
 
-        expect(handle!.game.getState().gateSignals[0]).toBe('magenta')
+        expect(handle!.game.getState().gateSignals[0]).toBe('cyan')
+    })
+
+    it('dock-passthrough buttons (data-game-key-passthrough) pass lane keys through after click-focus', async () => {
+        handle = await initSignalSwitchGameFramework(getContainer())
+        if (!handle) {
+            throw new Error('framework init returned undefined')
+        }
+        handle.game.start()
+        // The React dock's gate buttons carry this marker (DirectionPad
+        // precedent); click/Tab focus must not swallow 1–4 steering.
+        const button = document.createElement('button')
+        button.setAttribute('data-signal-lane', '0')
+        button.setAttribute('data-game-key-passthrough', '')
+        document.body.append(button)
+        button.focus()
+        expect(document.activeElement).toBe(button)
+
+        button.dispatchEvent(
+            new KeyboardEvent('keydown', {
+                key: '1',
+                bubbles: true,
+                cancelable: true,
+            })
+        )
+
+        expect(handle.game.getState().gateSignals[0]).toBe('magenta')
     })
 
     it('prevents default only on a successful key cycle', async () => {
@@ -399,7 +355,11 @@ describe('initSignalSwitchGameFramework', () => {
 
         expect(statusText()).toBe('Lane 3 online.')
 
-        fireEvent.click(laneButtons()[0])
+        // A gate change (keyboard lane 1) must not overwrite the unlock
+        // announcement.
+        document.dispatchEvent(
+            new KeyboardEvent('keydown', { key: '1', bubbles: true })
+        )
         expect(statusText()).toBe('Lane 3 online.')
     })
 
@@ -427,13 +387,15 @@ describe('initSignalSwitchGameFramework', () => {
         )
     })
 
-    it('reset resets the run and re-syncs the bespoke gate controls', async () => {
+    it('reset resets the run and announces nothing until the next unlock', async () => {
         handle = await initSignalSwitchGameFramework(getContainer())
         ;(
             handle!.game as unknown as { config: { gateX: number } }
         ).config.gateX = 1_000_000
         handle!.game.start()
-        fireEvent.click(laneButtons()[0])
+        document.dispatchEvent(
+            new KeyboardEvent('keydown', { key: '1', bubbles: true })
+        )
         expect(
             handle!.game.getState().gateSignals.some(s => s === 'magenta')
         ).toBe(true)
@@ -451,10 +413,6 @@ describe('initSignalSwitchGameFramework', () => {
         expect(
             handle!.game.getState().gateSignals.every(s => s === 'cyan')
         ).toBe(true)
-        for (const button of laneButtons()) {
-            expect(button.disabled).toBe(true)
-            expect(button.textContent).toContain('Cyan')
-        }
     })
 
     it('systems failure announces the lost signal and disables the gates', async () => {
@@ -470,12 +428,6 @@ describe('initSignalSwitchGameFramework', () => {
         await vi.waitFor(() =>
             expect(statusText()).toBe('Signal lost. Systems failed.')
         )
-        // Terminal callback must re-sync controls: active-lane buttons are
-        // enabled during the run and would otherwise stay enabled. The
-        // overlay title/labels are React-owned (SignalSwitchScreen tests).
-        for (const button of laneButtons()) {
-            expect(button.disabled).toBe(true)
-        }
     })
 
     it('timeout announces the completed shift and disables the gates', async () => {
@@ -492,9 +444,6 @@ describe('initSignalSwitchGameFramework', () => {
                 'Shift complete. You survived the full run.'
             )
         )
-        for (const button of laneButtons()) {
-            expect(button.disabled).toBe(true)
-        }
     })
 
     it('active run beforeunload prevents navigation and sets returnValue', async () => {

@@ -32,6 +32,8 @@ export class AsteroidDriftGame extends BaseGame<
     private entitySequence = 0
     private keyboardHeldDirections = new Set<AsteroidDriftDirection>()
     private touchHeldDirections = new Set<AsteroidDriftDirection>()
+    /** Display-only peak of the achieved post-clamp speed, per run. */
+    private maxSpeedPeak = 0
 
     constructor(
         config: Partial<AsteroidDriftConfig> &
@@ -138,6 +140,7 @@ export class AsteroidDriftGame extends BaseGame<
             outcome: this.state.outcome,
             survivalSeconds: Math.floor(this.survivalSeconds()),
             orbsCollected: this.state.orbsCollected,
+            maxSpeed: Math.round(this.maxSpeedPeak),
         }
     }
 
@@ -167,6 +170,7 @@ export class AsteroidDriftGame extends BaseGame<
         this.asteroidSpawnAccumulator = -this.config.openingRandomSpawnGrace
         this.orbSpawnAccumulator = 0
         this.entitySequence = 0
+        this.maxSpeedPeak = 0
         this.keyboardHeldDirections.clear()
         this.touchHeldDirections.clear()
         this.state.asteroids.push(
@@ -185,6 +189,7 @@ export class AsteroidDriftGame extends BaseGame<
         this.asteroidSpawnAccumulator = 0
         this.orbSpawnAccumulator = 0
         this.entitySequence = 0
+        this.maxSpeedPeak = 0
         this.keyboardHeldDirections.clear()
         this.touchHeldDirections.clear()
     }
@@ -266,6 +271,12 @@ export class AsteroidDriftGame extends BaseGame<
             player.velocityX *= scale
             player.velocityY *= scale
         }
+        // Display-only peak of the achieved (post-clamp) speed; reset with
+        // the other per-run counters, never read by scoring.
+        this.maxSpeedPeak = Math.max(
+            this.maxSpeedPeak,
+            Math.hypot(player.velocityX, player.velocityY)
+        )
 
         player.x += player.velocityX * step
         player.y += player.velocityY * step

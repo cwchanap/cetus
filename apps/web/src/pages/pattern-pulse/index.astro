@@ -1,26 +1,29 @@
 ---
 import AppLayout from '@/layouts/AppLayout.astro'
 import PatternPulseScreen from '@/components/islands/games/PatternPulseScreen'
+import GameBar from '@/components/ui/GameBar.astro'
+
+const user = Astro.locals.user
 ---
 
 <AppLayout
   title="Pattern Pulse - Cetus Minigames"
   description="Watch the signal, then repeat the growing pattern before time runs out"
-  navigation={[
-    { href: '/', label: 'Home' },
-    { href: '#', label: 'Pattern Pulse' },
-  ]}
   includeFooter={false}
+  rewardModal
 >
-  <PatternPulseScreen client:load />
+  <Fragment slot="header">
+    <GameBar />
+  </Fragment>
+  <PatternPulseScreen client:load signedIn={Boolean(user)} />
 </AppLayout>
 
 <style is:global>
-  /* Static pads live in the PatternPulseScreen island (HPA-393), so these
-     selectors must be global — Astro-scoped styles would never match
-     island-rendered elements. The renderer only toggles data attributes,
-     so all visual affordance lives here. Pads are never natively disabled
-     — [aria-disabled='true'] keys the gated treatment. */
+  /* Static pads live in the PatternPulseScreen island, so these selectors
+     must be global — Astro-scoped styles would never match island-rendered
+     elements. The renderer only toggles data attributes, so all visual
+     affordance lives here. Pads are never natively disabled —
+     [aria-disabled='true'] keys the gated treatment. */
   .pattern-pulse-pad {
     display: flex;
     align-items: center;

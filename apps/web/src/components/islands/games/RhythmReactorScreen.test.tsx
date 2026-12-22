@@ -8,7 +8,14 @@ import {
   afterEach,
 } from 'vitest'
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  createEvent,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import {
   BaseGame,
   type BaseGameConfig,
@@ -20,14 +27,31 @@ import {
   RHYTHM_REACTOR_RULES,
   type RhythmReactorJudgment,
 } from '@cetus/games/rhythm-reactor/types'
+import { installDialogStubs } from '@/test/dialog-stubs'
+import { isGameKeyBlocked } from '@/lib/keyboard'
 
-const { initRhythmReactorGameFrameworkMock } = vi.hoisted(() => ({
-  initRhythmReactorGameFrameworkMock: vi.fn(),
-}))
+const { initRhythmReactorGameFrameworkMock, recordsClient } = vi.hoisted(
+  () => ({
+    initRhythmReactorGameFrameworkMock: vi.fn(),
+    recordsClient: {
+      getBestScore: vi.fn(),
+      getLeaderboard: vi.fn(),
+    },
+  })
+)
 
 vi.mock('@/lib/games/rhythm-reactor/initFramework', () => ({
   initRhythmReactorGameFramework: initRhythmReactorGameFrameworkMock,
 }))
+
+// The island's records hook builds its default client from this factory;
+// tests observe fetches through the shared fake and keep every real
+// fetch/HTTP behavior out of jsdom.
+vi.mock('@cetus/api-client/api-client', async importOriginal => {
+  const actual =
+    await importOriginal<typeof import('@cetus/api-client/api-client')>()
+  return { ...actual, createApiClient: () => recordsClient }
+})
 
 import RhythmReactorScreen from './RhythmReactorScreen'
 
@@ -81,6 +105,15 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
   }
 
   cleanup(): void {}
+
+  // Dock input path: the lane buttons call game.hitLane directly.
+  hitLane(_laneIndex: number): {
+    accepted: boolean
+    judgment: 'perfect' | 'good' | 'miss' | null
+    points: number
+  } {
+    return { accepted: true, judgment: 'perfect', points: 100 }
+  }
 }
 
 type WindowWithRhythmReactorGame = Window & {
@@ -88,8 +121,6 @@ type WindowWithRhythmReactorGame = Window & {
 }
 
 type StubPatch = {
-  perfectHits?: number
-  goodHits?: number
   combo?: number
   stability?: number
   lastJudgment?: RhythmReactorJudgment | null
@@ -111,12 +142,70 @@ function mutateState(game: StubGame, patch: StubPatch): void {
   ).emit('state-change', { state: game.getState() })
 }
 
+function sheetDialog(): HTMLDialogElement {
+  const dialog = document.querySelector('dialog[data-game-sheet]')
+  if (!dialog) {
+    throw new Error('sheet dialog missing')
+  }
+  return dialog as HTMLDialogElement
+}
+
+function dockButtons(container: HTMLElement): HTMLButtonElement[] {
+  return Array.from(
+    container.querySelectorAll<HTMLButtonElement>(
+      '.std-dock [data-rhythm-lane]'
+    )
+  )
+}
+
+async function renderStarted() {
+  const view = render(<RhythmReactorScreen signedIn={false} />)
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+  await waitFor(() => {
+    expect(sheetDialog().open).toBe(false)
+  })
+  return view
+}
+
+// Mirrors initFramework's KEY_TO_LANE.
+const KEY_TO_LANE: Record<string, number> = { d: 0, f: 1, j: 2, k: 3 }
+
 describe('RhythmReactorScreen', () => {
   let stubGame: StubGame
   let cleanupMock: Mock
+  let restoreDialogStubs: () => void
+
+  // Mirrors initFramework's document keydown routing (real isGameKeyBlocked
+  // guard + KEY_TO_LANE): the mocked initializer installs it on mount so
+  // tests exercise the true passthrough path from the real dock buttons.
+  const documentKeyHandler: EventListener = event => {
+    const keyboardEvent = event as KeyboardEvent
+    if (
+      keyboardEvent.repeat ||
+      keyboardEvent.ctrlKey ||
+      keyboardEvent.metaKey ||
+      keyboardEvent.altKey ||
+      isGameKeyBlocked(keyboardEvent)
+    ) {
+      return
+    }
+    const laneIndex = KEY_TO_LANE[keyboardEvent.key.toLowerCase()]
+    if (laneIndex === undefined || !stubGame) {
+      return
+    }
+    if (stubGame.hitLane(laneIndex).accepted) {
+      keyboardEvent.preventDefault()
+    }
+  }
 
   beforeEach(() => {
     vi.clearAllMocks()
+    recordsClient.getBestScore.mockReset()
+    recordsClient.getLeaderboard.mockReset()
+    restoreDialogStubs = installDialogStubs()
     stubGame = new StubGame(GameID.RHYTHM_REACTOR, {
       duration: RHYTHM_REACTOR_RULES.duration,
       pausable: false,
@@ -124,33 +213,34 @@ describe('RhythmReactorScreen', () => {
       submitScore: vi.fn(async () => ({ success: true })),
     })
     cleanupMock = vi.fn()
-    initRhythmReactorGameFrameworkMock.mockResolvedValue({
-      game: stubGame,
-      renderer: {},
-      getGame: () => stubGame,
-      getState: () => stubGame.getState(),
-      cleanup: cleanupMock,
+    initRhythmReactorGameFrameworkMock.mockImplementation(async () => {
+      document.addEventListener('keydown', documentKeyHandler)
+      return {
+        game: stubGame,
+        renderer: {},
+        getGame: () => stubGame,
+        getState: () => stubGame.getState(),
+        cleanup: cleanupMock,
+      }
     })
   })
 
   afterEach(() => {
     // Stops any timer interval a test started.
     stubGame?.destroy()
+    document.removeEventListener('keydown', documentKeyHandler)
+    restoreDialogStubs()
+    document.body.innerHTML = ''
   })
 
-  it('mounts the initializer on the ref host element and publishes the debug handle', async () => {
-    const { container } = render(<RhythmReactorScreen />)
+  it('mounts the initializer on the shell board host and publishes the debug handle', async () => {
+    const { container } = render(<RhythmReactorScreen signedIn={false} />)
 
-    // SSR/host markup keeps the frozen e2e selectors.
-    const host = container.querySelector('#rhythm-reactor-container')
-    expect(host).not.toBeNull()
-    for (const id of [
-      'rhythm-reactor-canvas',
-      'rhythm-reactor-status',
-      'rhythm-reactor-controls',
-    ]) {
-      expect(container.querySelector(`#${id}`)).not.toBeNull()
-    }
+    const host = container.querySelector('.std-board-host')
+    expect(host).toHaveAttribute('id', 'rhythm-reactor-container')
+    // The frozen e2e selectors ride the board slot inside the host.
+    expect(container.querySelector('#rhythm-reactor-canvas')).not.toBeNull()
+    expect(container.querySelector('#rhythm-reactor-status')).not.toBeNull()
 
     await waitFor(() => {
       expect(initRhythmReactorGameFrameworkMock).toHaveBeenCalledTimes(1)
@@ -161,193 +251,264 @@ describe('RhythmReactorScreen', () => {
     ).toBeDefined()
   })
 
-  it('renders the idle HUD byte-equal to the legacy route', () => {
-    const { container } = render(<RhythmReactorScreen />)
+  it('sizes the board for the wide Pixi canvas (40/21 aspect, 800px max)', () => {
+    const { container } = render(<RhythmReactorScreen signedIn={false} />)
 
-    expect(container.querySelector('#score')?.textContent).toBe('0')
-    expect(container.querySelector('#time-remaining')?.textContent).toBe(
-      String(RHYTHM_REACTOR_RULES.duration)
+    const host = container.querySelector('.std-board-host')
+    expect(host?.getAttribute('style')).toContain('--std-board-max: 800px')
+    expect(host?.getAttribute('style')).toContain(
+      '--std-board-aspect: 1.9047619047619047'
+    )
+  })
+
+  it('shows the HUD 4 items in order (Score first) plus the timer bar', () => {
+    const { container } = render(<RhythmReactorScreen signedIn={false} />)
+
+    const hudLabels = Array.from(
+      container.querySelectorAll('.std-hud .std-stat-label')
+    ).map(el => el.textContent)
+    expect(hudLabels).toEqual(['Score', 'Time', 'Combo', 'Stability'])
+    expect(container.querySelector('#rhythm-reactor-score')?.textContent).toBe(
+      '0'
+    )
+    expect(container.querySelector('#rhythm-reactor-time')?.textContent).toBe(
+      `${RHYTHM_REACTOR_RULES.duration}s`
     )
     expect(container.querySelector('#rhythm-reactor-combo')?.textContent).toBe(
       '0'
     )
-    expect(container.querySelector('#rhythm-reactor-hits')?.textContent).toBe(
-      '0'
-    )
-    expect(
-      container.querySelector('#rhythm-reactor-judgment')?.textContent
-    ).toBe('READY')
     expect(
       container.querySelector('#rhythm-reactor-stability')?.textContent
     ).toBe(String(RHYTHM_REACTOR_RULES.initialStability))
-    // Custom control card: start/reset pair, no end/pause buttons.
-    expect(container.querySelector('#end-btn')).toBeNull()
-    expect(container.querySelector('#pause-btn')).toBeNull()
-    expect(container.querySelector('#start-btn')).not.toHaveStyle({
-      display: 'none',
-    })
-    // Pre-hydration lane copy: four disabled lane buttons.
-    const lanes = container.querySelectorAll(
-      '#rhythm-reactor-controls [data-rhythm-lane]'
+    // 60s of the 60s duration = a full timer bar.
+    expect(container.querySelector('.std-tbar')).toHaveAttribute(
+      'aria-valuenow',
+      '100'
     )
-    expect(lanes).toHaveLength(4)
-    expect([...lanes].map(lane => lane.textContent)).toEqual([
-      'Lane 1 · D',
-      'Lane 2 · F',
-      'Lane 3 · J',
-      'Lane 4 · K',
-    ])
-    for (const lane of lanes) {
-      expect(lane).toBeDisabled()
-    }
   })
 
-  it('starts the run through session actions and hides the start button', async () => {
-    const { container } = render(<RhythmReactorScreen />)
-    await waitFor(() => {
-      expect(initRhythmReactorGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
+  it('projects combo and stability into the HUD', async () => {
+    const { container } = await renderStarted()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
-
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-      expect(container.querySelector('#start-btn')).toHaveStyle({
-        display: 'none',
-      })
-    })
-  })
-
-  it('projects combo, hits, judgment, and stability into the HUD spans', async () => {
-    const { container } = render(<RhythmReactorScreen />)
-    await waitFor(() => {
-      expect(initRhythmReactorGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
-
-    mutateState(stubGame, {
-      perfectHits: 3,
-      goodHits: 2,
-      combo: 5,
-      stability: 64,
-      lastJudgment: 'perfect',
-    })
+    mutateState(stubGame, { combo: 5, stability: 64 })
 
     await waitFor(() => {
       expect(
         container.querySelector('#rhythm-reactor-combo')?.textContent
       ).toBe('5')
-      expect(container.querySelector('#rhythm-reactor-hits')?.textContent).toBe(
-        '5'
-      )
-      expect(
-        container.querySelector('#rhythm-reactor-judgment')?.textContent
-      ).toBe('PERFECT')
       expect(
         container.querySelector('#rhythm-reactor-stability')?.textContent
       ).toBe('64')
     })
   })
 
-  it('Reset applies one reset and re-syncs the bespoke lane controls', async () => {
-    const { container } = render(<RhythmReactorScreen />)
+  it('renders the always-visible 4-lane dock with hintLast order (dock before hint)', () => {
+    const { container } = render(<RhythmReactorScreen signedIn={false} />)
+
+    const dock = container.querySelector('.std-dock')
+    expect(dock).not.toBeNull()
+    // Always visible: no touch-only modifier.
+    expect(dock).not.toHaveClass('std-dock-touch-only')
+    const buttons = dockButtons(container)
+    expect(buttons.map(button => button.textContent)).toEqual([
+      'D',
+      'F',
+      'J',
+      'K',
+    ])
+
+    // hintLast: the desktop hint row renders AFTER the dock row.
+    const rows = Array.from(
+      container.querySelector('.std-stage')?.children ?? []
+    ).map(el => el.className)
+    expect(rows.indexOf('std-dock')).toBeGreaterThan(
+      rows.indexOf('std-board-host')
+    )
+    expect(rows.indexOf('std-hint')).toBeGreaterThan(rows.indexOf('std-dock'))
+  })
+
+  it('dock lanes are disabled unless running and every enabled lane calls hitLane', async () => {
+    const hitLane = vi.spyOn(stubGame, 'hitLane')
+    const { container } = render(<RhythmReactorScreen signedIn={false} />)
+
+    // Idle: everything disabled.
+    for (const button of dockButtons(container)) {
+      expect(button).toBeDisabled()
+    }
+
+    await renderStarted()
+    // Running: all four lanes live for the whole run.
+    const buttons = dockButtons(container)
+    for (const button of buttons) {
+      expect(button).toBeEnabled()
+    }
+
+    // Exercise EVERY lane button → its index so an off-by-one on any
+    // button fails.
+    for (let lane = 0; lane < buttons.length; lane += 1) {
+      fireEvent.click(dockButtons(container)[lane])
+    }
+    expect(hitLane.mock.calls.map(([lane]) => lane)).toEqual([0, 1, 2, 3])
+  })
+
+  it('click-focused dock buttons pass DFJK through to the game; open dialogs still block', async () => {
+    const hitLane = vi.spyOn(stubGame, 'hitLane')
+    const { container } = await renderStarted()
+
+    // After a click the button keeps focus (jsdom does not move focus on
+    // click, so focus it explicitly like a real browser would). The lane
+    // key must bubble from the REAL dock button (target === button) to the
+    // document handler — the DirectionPad passthrough marker keeps the
+    // focused button from swallowing it — and reach the game: exactly one
+    // hitLane per lane.
+    const buttons = dockButtons(container)
+    for (const [index, button] of buttons.entries()) {
+      fireEvent.click(button)
+      // Clear AFTER the click: the click's own onClick already hit the
+      // game; only the keyboard route counts below.
+      hitLane.mockClear()
+      button.focus()
+      expect(document.activeElement).toBe(button)
+      fireEvent.keyDown(button, { key: 'dfjk'.charAt(index) })
+      expect(hitLane).toHaveBeenCalledTimes(1)
+      expect(hitLane).toHaveBeenLastCalledWith(index)
+    }
+
+    // Modal blocking still holds — ANY open dialog blocks, even a key
+    // dispatched from the passthrough dock: the key never reaches the game.
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
     await waitFor(() => {
-      expect(initRhythmReactorGameFrameworkMock).toHaveBeenCalledTimes(1)
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    hitLane.mockClear()
+    const blocked = new KeyboardEvent('keydown', {
+      key: 'd',
+      bubbles: true,
+      cancelable: true,
+    })
+    buttons[0].dispatchEvent(blocked)
+    expect(hitLane).not.toHaveBeenCalled()
+    expect(isGameKeyBlocked(blocked)).toBe(true)
+  })
+
+  it('Space activates a focused dock button exactly once — keyup cannot re-fire', async () => {
+    const hitLane = vi.spyOn(stubGame, 'hitLane')
+    const { container } = await renderStarted()
+    const button = dockButtons(container)[0]
+
+    button.focus()
+    // Firefox can synthesize a Space click on keyup even when the keydown
+    // default was prevented — the button's keyup guard must keep the
+    // activation at exactly one.
+    fireEvent.keyDown(button, { key: ' ' })
+    expect(hitLane).toHaveBeenCalledTimes(1)
+    fireEvent.keyUp(button, { key: ' ' })
+    expect(hitLane).toHaveBeenCalledTimes(1)
+
+    // jsdom does not synthesize Firefox's keyup click, so the guard's
+    // preventDefault itself is pinned: a cancelable keyup for Space and
+    // Enter must arrive default-prevented on the dock buttons.
+    for (const key of [' ', 'Enter']) {
+      const up = createEvent.keyUp(button, { key, cancelable: true })
+      fireEvent(button, up)
+      expect(up.defaultPrevented).toBe(true)
+    }
+  })
+
+  it('disables the dock while a sheet is open over the live run', async () => {
+    const { container } = await renderStarted()
+
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
     })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-    })
-    mutateState(stubGame, { combo: 2, lastJudgment: 'good' })
+    for (const button of dockButtons(container)) {
+      expect(button).toBeDisabled()
+    }
+  })
 
-    const resetSpy = vi.spyOn(stubGame, 'reset')
-    fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
+  it('shows the Start sheet first: three rules, Start disabled until ready', async () => {
+    render(<RhythmReactorScreen signedIn={false} />)
 
-    expect(stubGame.getState().isActive).toBe(false)
-    expect(stubGame.getState().gameStarted).toBe(false)
-    // One reset per click: actions.reset()+restart() used to reset twice.
-    expect(resetSpy).toHaveBeenCalledTimes(1)
+    expect(sheetDialog().open).toBe(true)
+    expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Rhythm Reactor' })
+    ).toBeInTheDocument()
+    expect(screen.getAllByRole('listitem')).toHaveLength(3)
+    expect(screen.getByRole('button', { name: 'Start' })).toBeDisabled()
+
     await waitFor(() => {
-      expect(container.querySelector('#start-btn')).not.toHaveStyle({
-        display: 'none',
-      })
-      // Reset restores the idle judgment (legacy READY sync).
-      expect(
-        container.querySelector('#rhythm-reactor-judgment')?.textContent
-      ).toBe('READY')
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
     })
   })
 
-  it('opens the overlay with RHYTHM RUN COMPLETE and every final stat', async () => {
-    render(<RhythmReactorScreen />)
+  it('Help has exactly the Rules / Scoring / Controls sections', async () => {
+    render(<RhythmReactorScreen signedIn={false} />)
     await waitFor(() => {
-      expect(initRhythmReactorGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
-
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-    })
-    stubGame.addScore(730, 'perfect')
-    await stubGame.end()
-
-    const overlay = document.querySelector('#game-over-overlay')
-    await waitFor(() => {
-      expect(overlay).not.toHaveClass('hidden')
-    })
-    // The legacy route shipped a static overlay title; its end handler
-    // never rewrote #game-over-title.
-    expect(document.querySelector('#game-over-title')?.textContent).toBe(
-      'RHYTHM RUN COMPLETE'
-    )
-    expect(document.querySelector('#final-score')?.textContent).toBe('730')
-    expect(document.querySelector('#final-hits')?.textContent).toBe('7')
-    expect(document.querySelector('#final-misses')?.textContent).toBe('3')
-    expect(document.querySelector('#final-stray-presses')?.textContent).toBe(
-      '2'
-    )
-    expect(document.querySelector('#final-perfect')?.textContent).toBe('4')
-    expect(document.querySelector('#final-good')?.textContent).toBe('3')
-    expect(document.querySelector('#final-max-combo')?.textContent).toBe('5')
-    // One-decimal accuracy (legacy syncHud formatting).
-    expect(document.querySelector('#final-accuracy')?.textContent).toBe('83.3%')
-    expect(document.querySelector('#final-stability')?.textContent).toBe('74')
-  })
-
-  it('Play Again immediately starts a fresh run (legacy auto-start)', async () => {
-    render(<RhythmReactorScreen />)
-    await waitFor(() => {
-      expect(initRhythmReactorGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
-
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-    })
-    await stubGame.end()
-    await waitFor(() => {
-      expect(document.querySelector('#game-over-overlay')).not.toHaveClass(
-        'hidden'
-      )
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
     })
 
     fireEvent.click(
-      document.querySelector('#play-again-btn') as HTMLButtonElement
+      within(sheetDialog()).getByRole('button', { name: 'How to play' })
     )
-
-    // BaseGame.start() clears the completed run and immediately starts it.
     await waitFor(() => {
-      expect(stubGame.getState()).toMatchObject({
-        isActive: true,
-        isGameOver: false,
-        gameStarted: true,
-      })
-      expect(document.querySelector('#game-over-overlay')).toHaveClass('hidden')
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
     })
+
+    const details = document.querySelectorAll('details')
+    expect(details).toHaveLength(3)
+    expect(details[0].querySelector('summary')).toHaveTextContent('Rules')
+    expect(details[1].querySelector('summary')).toHaveTextContent('Scoring')
+    expect(details[2].querySelector('summary')).toHaveTextContent('Controls')
+  })
+
+  it('opens Results with RHYTHM RUN COMPLETE and the three stats', async () => {
+    await renderStarted()
+
+    stubGame.addScore(730, 'perfect')
+    await stubGame.end()
+
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    // The legacy route shipped a static overlay title; its end handler
+    // never rewrote it.
+    expect(
+      within(sheetDialog()).getByRole('heading', {
+        name: 'RHYTHM RUN COMPLETE',
+      })
+    ).toBeInTheDocument()
+    expect(document.querySelector('#final-score')?.textContent).toBe('730')
+    const values = Array.from(
+      sheetDialog().querySelectorAll('.std-rows dd')
+    ).map(dd => dd.textContent)
+    expect(values).toEqual(['7', '5', '83.3%'])
+  })
+
+  it('Play again returns to the Start sheet without auto-starting', async () => {
+    await renderStarted()
+
+    stubGame.addScore(200, 'perfect')
+    await stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Play again' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+      expect(sheetDialog().open).toBe(true)
+    })
+    expect(stubGame.getState().isActive).toBe(false)
+    expect(stubGame.getState().score).toBe(0)
   })
 
   it('cleans up listeners, debug handle and initializer on unmount', async () => {
-    const { unmount } = render(<RhythmReactorScreen />)
+    const { unmount } = render(<RhythmReactorScreen signedIn={false} />)
     await waitFor(() => {
       expect(initRhythmReactorGameFrameworkMock).toHaveBeenCalledTimes(1)
     })
@@ -358,7 +519,8 @@ describe('RhythmReactorScreen', () => {
     expect(
       (window as WindowWithRhythmReactorGame).rhythmReactorGame
     ).toBeUndefined()
-    // Session adapter (six events) and the initializer's end listener are gone.
+    // Session adapter (six events) and the shared forwarder's end listener
+    // are gone.
     expect(stubGame.listenerCount('start')).toBe(0)
     expect(stubGame.listenerCount('end')).toBe(0)
     expect(stubGame.listenerCount('state-change')).toBe(0)

@@ -16,7 +16,7 @@ import type {
     BaseGameStats,
 } from '@cetus/games/core/types'
 import { handleGameError } from '@cetus/games/core/errors'
-import { isEditableTarget } from '@/lib/keyboard'
+import { isGameKeyBlocked } from '@/lib/keyboard'
 import { forwardBaseGameResults } from '@/lib/games/core/notificationForwarder'
 import { submitScore } from '@/lib/services/scoreService'
 
@@ -79,12 +79,12 @@ export async function initRhythmReactorGameFramework(
         trackedListeners.push({ target, type, handler })
     }
 
-    // The HUD badges and score/time spans keep a synchronous DOM writer
-    // (HPA-393): the frozen e2e reads them in the same JS tick as a
+    // The shell HUD spans keep a synchronous DOM writer (HPA-1292): the
+    // frozen e2e reads score/combo/stability in the same JS tick as a
     // debug-handle mutation (performPerfectRhythmInput), which React's
     // batched re-render can never satisfy. React renders the same values
     // from the session projection; both writers derive from the same state
-    // with identical formulas. Overlay/buttons/final stats are React-only.
+    // with identical formulas. Sheets/buttons are React-only.
     const setText = (id: string, value: string): void => {
         const element = document.getElementById(id)
         if (element) {
@@ -93,35 +93,18 @@ export async function initRhythmReactorGameFramework(
     }
 
     const syncHud = (state: RhythmReactorState): void => {
-        const hits = state.perfectHits + state.goodHits
-        const judgment = state.lastJudgment?.toUpperCase() ?? 'READY'
         setText('rhythm-reactor-combo', String(state.combo))
-        setText('rhythm-reactor-hits', String(hits))
-        setText('rhythm-reactor-judgment', judgment)
         setText('rhythm-reactor-stability', String(state.stability))
-        setText('score', String(state.score))
-        setText('time-remaining', String(state.timeRemaining))
+        setText('rhythm-reactor-score', String(state.score))
+        // Same format as the React HUD (Math.ceil + 's') so the same-tick
+        // write never disagrees with the projection it refreshes.
+        setText('rhythm-reactor-time', `${Math.ceil(state.timeRemaining)}s`)
     }
 
     const announce = (message: string): void => {
         const element = document.getElementById('rhythm-reactor-status')
         if (element) {
             element.textContent = message
-        }
-    }
-
-    // The bespoke lane-button controls live in the React-owned sidebar
-    // card (outside the board host), so they are looked up by their
-    // frozen id — same pattern as Signal Switch's gate controls (HPA-393).
-    const laneButtons = Array.from(
-        document.querySelectorAll<HTMLButtonElement>(
-            '#rhythm-reactor-controls [data-rhythm-lane]'
-        )
-    )
-
-    const syncControls = (state: RhythmReactorState): void => {
-        for (const button of laneButtons) {
-            button.disabled = !state.isActive || state.isGameOver
         }
     }
 
@@ -151,11 +134,10 @@ export async function initRhythmReactorGameFramework(
     const enhancedCallbacks: BaseGameCallbacks = {
         onStateChange: (state: BaseGameState) => {
             const rhythmReactorState = state as RhythmReactorState
-            // React owns the overlay/buttons/final stats (HPA-393); the
-            // callbacks keep the HUD badges (same-tick e2e contract), the
-            // bespoke lane controls and the polite live announcer in sync.
+            // React owns the HUD, sheets and the lane dock (HPA-1292); the
+            // callbacks keep the same-tick e2e writer and the polite live
+            // announcer in sync.
             syncHud(rhythmReactorState)
-            syncControls(rhythmReactorState)
             trackAnnouncements(rhythmReactorState)
             // A fresh idle state (reset, or the resetInternal inside
             // start()) restores the ready announcement — no separate
@@ -167,17 +149,15 @@ export async function initRhythmReactorGameFramework(
                 announce('Ready.')
             }
         },
-        onScoreUpdate: (score: number) => setText('score', String(score)),
+        onScoreUpdate: (score: number) =>
+            setText('rhythm-reactor-score', String(score)),
         onTimeUpdate: (timeRemaining: number) =>
-            setText('time-remaining', String(timeRemaining)),
+            setText('rhythm-reactor-time', `${Math.ceil(timeRemaining)}s`),
         onStart: () => {
             lastJudgmentAnnouncement = ''
             announce('Rhythm Reactor started.')
         },
         onEnd: (_finalScore: number, _stats: BaseGameStats) => {
-            // end() flips isActive without emitting a final state change, so
-            // re-sync here or active-lane buttons stay enabled after game over.
-            syncControls(game.getState())
             announce('Run complete.')
         },
     }
@@ -188,9 +168,8 @@ export async function initRhythmReactorGameFramework(
     // toasts (HPA-393); replaces the former per-game toast bridge.
     const removeForwarder = forwardBaseGameResults(game)
 
-    // React owns the start/reset/play-again buttons (HPA-393); the bespoke
-    // lane controls stay initializer-wired.
-    const laneControls = document.getElementById('rhythm-reactor-controls')
+    // React owns the sheets and the lane dock (HPA-1292); the dock calls
+    // game.hitLane directly.
     const canvas = renderer.getApp()?.canvas ?? null
 
     if (canvas) {
@@ -198,14 +177,6 @@ export async function initRhythmReactorGameFramework(
         canvas.style.height = 'auto'
     }
 
-    const laneClickHandler: EventListener = event => {
-        const target = event.target instanceof Element ? event.target : null
-        const button = target?.closest('[data-rhythm-lane]')
-        if (!button || !laneControls?.contains(button)) {
-            return
-        }
-        game.hitLane(Number((button as HTMLElement).dataset.rhythmLane))
-    }
     const keyboardHandler: EventListener = event => {
         const keyboardEvent = event as KeyboardEvent
         if (
@@ -213,16 +184,7 @@ export async function initRhythmReactorGameFramework(
             keyboardEvent.ctrlKey ||
             keyboardEvent.metaKey ||
             keyboardEvent.altKey ||
-            isEditableTarget(keyboardEvent.target)
-        ) {
-            return
-        }
-        // Enter/Space on a focused button synthesizes a click, which would
-        // double-fire lane hits through laneClickHandler. Lane keys (D/F/J/K)
-        // must stay reachable while a lane button holds focus.
-        if (
-            keyboardEvent.target instanceof HTMLButtonElement &&
-            (keyboardEvent.key === 'Enter' || keyboardEvent.key === ' ')
+            isGameKeyBlocked(keyboardEvent)
         ) {
             return
         }
@@ -243,13 +205,11 @@ export async function initRhythmReactorGameFramework(
             'You have a game in progress. Are you sure you want to leave?'
     }
 
-    listen(laneControls, 'click', laneClickHandler)
     listen(document, 'keydown', keyboardHandler)
     listen(window, 'beforeunload', beforeUnloadHandler)
 
     renderer.render(game.getState())
     syncHud(game.getState())
-    syncControls(game.getState())
 
     let frameId: number | null = null
     let lastFrameTime: number | null = null

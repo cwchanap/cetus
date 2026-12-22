@@ -588,20 +588,46 @@ describe('Satellite Sync island markup', () => {
 })
 
 describe('Pattern Pulse island markup', () => {
-    it('keeps the static pad board in the island and the route thin', () => {
+    it('keeps the shell route thin and the static pad board in the island', () => {
         expect(patternPulseRouteMarkup).toContain(
             "import PatternPulseScreen from '@/components/islands/games/PatternPulseScreen'"
         )
         expect(patternPulseRouteMarkup).toContain('client:load')
+        expect(patternPulseRouteMarkup).toContain('GameBar')
+        expect(patternPulseRouteMarkup).toContain('rewardModal')
+        expect(patternPulseRouteMarkup).toContain('signedIn={Boolean(user)}')
         expect(patternPulseRouteMarkup).not.toMatch(/<script[^>]*>/)
+        expect(patternPulseRouteMarkup).not.toContain('navigation={[')
+        // The board styles the DOM pads need stay on the route (global —
+        // island-rendered elements never match Astro-scoped styles).
+        expect(patternPulseRouteMarkup).toContain('.pattern-pulse-pad')
+    })
+
+    it('renders the standard shell square board with the 2×2 pads and status line, no legacy chrome', () => {
+        expect(patternPulseIslandMarkup).toContain('StandardGameShell')
         expect(patternPulseIslandMarkup).toContain(
-            'id="pattern-pulse-container"'
+            'boardId="pattern-pulse-container"'
         )
+        expect(patternPulseIslandMarkup).toContain('boardAspect={1}')
+        expect(patternPulseIslandMarkup).toContain('boardMaxPx={520}')
         expect(patternPulseIslandMarkup).toContain('id="pattern-pulse-board"')
         expect(
             patternPulseIslandMarkup.match(/data-pattern-pad="[0-3]"/g)
         ).toHaveLength(4)
+        // Dock rule 1: the pads are buttons in the board slot — the marker
+        // keeps a clicked/Tab-focused pad from swallowing keys 1–4.
+        expect(
+            patternPulseIslandMarkup.match(/data-game-key-passthrough/g)
+        ).toHaveLength(4)
+        // No JS key path on the pads: their only keyboard activation is the
+        // browser's native click synthesis (one click per Enter/Space); the
+        // numeric routing itself lives in the initializer's document handler.
+        expect(patternPulseIslandMarkup).not.toMatch(/onKeyDown/)
         expect(patternPulseIslandMarkup).toContain('id="pattern-status"')
+        // Legacy overlay chrome is gone; the pads are the board, not a
+        // dock.
+        expect(patternPulseIslandMarkup).not.toContain('game-over-overlay')
+        expect(patternPulseIslandMarkup).not.toContain('std-dock')
     })
 })
 
@@ -645,49 +671,55 @@ describe('Gravity Flip island markup', () => {
 })
 
 describe('Asteroid Drift island markup', () => {
-    it('keeps the thin route with the island import and no root script', () => {
+    it('keeps the shell route thin with the board CSS and no D-pad styles', () => {
         expect(asteroidDriftMarkup).toContain(
             "import AsteroidDriftScreen from '@/components/islands/games/AsteroidDriftScreen'"
         )
         expect(asteroidDriftMarkup).toContain('client:load')
+        expect(asteroidDriftMarkup).toContain('GameBar')
+        expect(asteroidDriftMarkup).toContain('rewardModal')
+        expect(asteroidDriftMarkup).toContain('signedIn={Boolean(user)}')
         expect(asteroidDriftMarkup).not.toMatch(/<script[^>]*>/)
+        expect(asteroidDriftMarkup).not.toContain('navigation={[')
+        // The canvas sizing stays; the legacy D-pad CSS is gone (the dock
+        // is the shell's shared DirectionPad, shell-styled).
+        expect(asteroidDriftMarkup).toContain('#asteroid-drift-canvas canvas')
+        expect(asteroidDriftMarkup).not.toContain('dpad-btn')
+        expect(asteroidDriftMarkup).not.toContain('asteroid-drift-dpad')
     })
 
-    it('keeps stable board, D-pad, HUD, and final-stat ids in the island', () => {
-        // Board, HUD badges, D-pad controls and final-stat ids moved into
-        // the island (HPA-393) with the class attribute spelled className
-        // in TSX.
-        for (const id of [
-            'asteroid-drift-container',
-            'asteroid-drift-canvas',
-            'asteroid-drift-status',
-            'orbs-collected',
-            'ship-speed',
-            'asteroid-drift-dpad',
-            'final-outcome',
-            'final-survival',
-            'final-orbs',
-            'start-btn',
-            'reset-btn',
-        ]) {
+    it('renders the standard shell board and DirectionPad dock with no legacy chrome', () => {
+        // Board host + canvas host + live region keep their frozen ids;
+        // HUD stats, D-pad controls and final-stat ids moved onto the
+        // standard shell (HPA-1292).
+        expect(asteroidDriftIslandMarkup).toContain('StandardGameShell')
+        expect(asteroidDriftIslandMarkup).toContain(
+            'boardId="asteroid-drift-container"'
+        )
+        for (const id of ['asteroid-drift-canvas', 'asteroid-drift-status']) {
             expect(asteroidDriftIslandMarkup).toContain(`id="${id}"`)
         }
-        const dpadButtons =
-            asteroidDriftIslandMarkup.match(
-                /<button[^>]*data-direction=[^>]*>/g
-            ) ?? []
-        expect(dpadButtons).toHaveLength(4)
-        for (const direction of ['up', 'left', 'down', 'right']) {
-            expect(dpadButtons.join('\n')).toContain(
-                `data-direction="${direction}"`
-            )
+        for (const id of [
+            "id: 'asteroid-drift-score'",
+            "id: 'asteroid-drift-time'",
+            "id: 'asteroid-drift-orbs'",
+            "id: 'asteroid-drift-speed'",
+        ]) {
+            expect(asteroidDriftIslandMarkup).toContain(id)
         }
-        for (const button of dpadButtons) {
-            expect(button).toContain('type="button"')
-            expect(button).toContain('tabIndex={-1}')
-            expect(button).toContain('aria-label=')
-        }
-        expect(asteroidDriftIslandMarkup).not.toContain('id="end-btn"')
+        expect(asteroidDriftIslandMarkup).toContain('<DirectionPad')
+        expect(asteroidDriftIslandMarkup).toContain('std-dock-touch-only')
+        expect(asteroidDriftIslandMarkup).toContain('pressDirection')
+        expect(asteroidDriftIslandMarkup).toContain('releaseDirection')
+        expect(asteroidDriftIslandMarkup).toContain('boardAspect={5 / 3}')
+        expect(asteroidDriftIslandMarkup).toContain('boardMaxPx={800}')
+        expect(asteroidDriftIslandMarkup).toContain('maxSpeed')
+        // Retired chrome: legacy D-pad, custom control card and overlay.
+        expect(asteroidDriftIslandMarkup).not.toContain('asteroid-drift-dpad')
+        expect(asteroidDriftIslandMarkup).not.toContain('data-direction')
+        expect(asteroidDriftIslandMarkup).not.toContain('dpad-btn')
+        expect(asteroidDriftIslandMarkup).not.toContain('id="reset-btn"')
+        expect(asteroidDriftIslandMarkup).not.toContain('game-over-overlay')
     })
 })
 
@@ -752,86 +784,104 @@ const rhythmReactorIslandMarkup = readFileSync(
     'utf-8'
 )
 
-describe('Signal Switch island markup', () => {
+describe('Signal Switch standard-shell route and island', () => {
     it('keeps the thin route with the island import and no root script', () => {
         expect(signalSwitchMarkup).toContain(
             "import SignalSwitchScreen from '@/components/islands/games/SignalSwitchScreen'"
         )
         expect(signalSwitchMarkup).toContain('client:load')
+        expect(signalSwitchMarkup).toContain('rewardModal')
+        expect(signalSwitchMarkup).toContain('GameBar')
         expect(signalSwitchMarkup).not.toMatch(/<script[^>]*>/)
+        // No legacy breadcrumb prop and no page-scoped gate-button CSS.
+        expect(signalSwitchMarkup).not.toContain('navigation=')
+        expect(signalSwitchMarkup).not.toContain('gate-button')
     })
 
-    it('keeps stable board, control, and final-stat ids with four lane gates', () => {
-        // Board, HUD badges, bespoke gate controls and final-stat ids moved
-        // into the island (HPA-393) with the class attribute spelled
-        // className in TSX.
-        for (const id of [
-            'signal-switch-container',
-            'signal-switch-canvas',
-            'signal-switch-status',
-            'gate-controls',
-            'signal-switch-integrity',
-            'signal-switch-combo',
-            'signal-switch-safe-passes',
-            'signal-switch-lanes',
-            'signal-switch-speed',
-            'final-outcome',
-            'final-safe-passes',
-            'final-crashes',
-            'final-max-combo',
-            'final-integrity',
-            'start-btn',
-            'reset-btn',
-        ]) {
-            expect(signalSwitchIslandMarkup).toContain(`id="${id}"`)
-        }
+    it('renders the standard shell with the always-visible gate dock and no legacy chrome', () => {
+        const source = signalSwitchIslandMarkup
+        // Migrated island (HPA-1292): shell-rendered board host, HUD ids
+        // and the inline dock; the bespoke gate-controls card and its
+        // page-scoped CSS are gone.
+        expect(source).toContain('StandardGameShell')
+        expect(source).toContain('boardAspect={20 / 9}')
+        expect(source).toContain('boardMaxPx={800}')
+        expect(source).toContain('hintLast')
+        expect(source).not.toContain('std-dock-touch-only')
         // The bespoke lane-gate markers render from the four-entry rule
         // constant; the RTL test counts the rendered buttons, the e2e
         // asserts the runtime selector structure.
-        expect(signalSwitchIslandMarkup).toContain('data-signal-lane={index}')
-        expect(signalSwitchIslandMarkup).not.toContain('id="end-btn"')
+        expect(source).toContain('data-signal-lane={index}')
+        expect(source).not.toContain('id="gate-controls"')
+        expect(source).not.toContain('id="signal-switch-speed"')
+        expect(source).not.toContain('id="signal-switch-lanes"')
+        expect(source).not.toContain('id="signal-switch-safe-passes"')
+        expect(source).not.toContain('id="reset-btn"')
+        // The board host id rides the shell's boardId prop; the board-slot
+        // ids are JSX attributes.
+        expect(source).toContain('boardId="signal-switch-container"')
+        for (const id of ['signal-switch-canvas', 'signal-switch-status']) {
+            expect(source).toContain(`id="${id}"`)
+        }
+        // HUD ids ride the ShellHudItem id prop (`id: '...'` in source).
+        for (const id of [
+            'signal-switch-score',
+            'signal-switch-time',
+            'signal-switch-integrity',
+            'signal-switch-combo',
+        ]) {
+            expect(source).toContain(`'${id}'`)
+        }
+        expect(source).not.toContain('id="end-btn"')
     })
 })
 
-describe('Rhythm Reactor island markup', () => {
+describe('Rhythm Reactor standard-shell route and island', () => {
     it('keeps the thin route with the island import and no root script', () => {
         expect(rhythmReactorMarkup).toContain(
             "import RhythmReactorScreen from '@/components/islands/games/RhythmReactorScreen'"
         )
         expect(rhythmReactorMarkup).toContain('client:load')
+        expect(rhythmReactorMarkup).toContain('rewardModal')
+        expect(rhythmReactorMarkup).toContain('GameBar')
         expect(rhythmReactorMarkup).not.toMatch(/<script[^>]*>/)
+        // No legacy breadcrumb prop and no page-scoped lane-button CSS.
+        expect(rhythmReactorMarkup).not.toContain('navigation=')
+        expect(rhythmReactorMarkup).not.toContain('rhythm-lane-button')
     })
 
-    it('keeps the board, lane controls, HUD, and final-stat ids in the island', () => {
-        // Board, HUD badges, bespoke lane controls and final-stat ids moved
-        // into the island (HPA-393) with the class attribute spelled
-        // className in TSX.
+    it('renders the standard shell with the always-visible lane dock and no legacy chrome', () => {
         const source = rhythmReactorIslandMarkup
-        expect(source).toContain('id="rhythm-reactor-controls"')
-        // The bespoke lane markers render from the four-entry lane list;
-        // the RTL test counts the rendered buttons, the e2e asserts the
-        // runtime selector structure (Signal Switch precedent).
+        // Migrated island (HPA-1292): shell-rendered board host, HUD ids
+        // and the inline dock; the bespoke lane-controls card and its
+        // page-scoped CSS are gone.
+        expect(source).toContain('StandardGameShell')
+        expect(source).toContain('boardAspect={40 / 21}')
+        expect(source).toContain('boardMaxPx={800}')
+        expect(source).toContain('hintLast')
+        expect(source).not.toContain('std-dock-touch-only')
+        // The lane markers render from the four-entry key list; the RTL
+        // test counts the rendered buttons, the e2e asserts the runtime
+        // selector structure (Signal Switch precedent).
         expect(source).toContain('data-rhythm-lane={index}')
-        for (const id of [
-            'rhythm-reactor-container',
-            'rhythm-reactor-canvas',
-            'rhythm-reactor-status',
-            'rhythm-reactor-combo',
-            'rhythm-reactor-hits',
-            'rhythm-reactor-judgment',
-            'rhythm-reactor-stability',
-            'final-hits',
-            'final-misses',
-            'final-stray-presses',
-            'final-perfect',
-            'final-good',
-            'final-max-combo',
-            'final-accuracy',
-            'final-stability',
-            'start-btn',
-            'reset-btn',
-        ]) {
+        expect(source).not.toContain('id="rhythm-reactor-controls"')
+        expect(source).not.toContain('id="rhythm-reactor-hits"')
+        expect(source).not.toContain('id="rhythm-reactor-judgment"')
+        expect(source).not.toContain('id="reset-btn"')
+        // The board host id rides the shell's boardId prop; the board-slot
+        // ids are JSX attributes.
+        expect(source).toContain('boardId="rhythm-reactor-container"')
+        for (const id of ['rhythm-reactor-canvas', 'rhythm-reactor-status']) {
             expect(source).toContain(`id="${id}"`)
+        }
+        // HUD ids ride the ShellHudItem id prop (`id: '...'` in source).
+        for (const id of [
+            'rhythm-reactor-score',
+            'rhythm-reactor-time',
+            'rhythm-reactor-combo',
+            'rhythm-reactor-stability',
+        ]) {
+            expect(source).toContain(`'${id}'`)
         }
         expect(source).not.toContain('id="end-btn"')
     })

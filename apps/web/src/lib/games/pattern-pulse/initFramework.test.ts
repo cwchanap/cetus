@@ -6,13 +6,15 @@ import type { PatternPad } from '@cetus/games/pattern-pulse/types'
 function setupDOM(): void {
     // React owns the HUD/shared buttons/overlay (HPA-393); the initializer
     // only needs the board host (and its static pads) the island ref-passes.
+    // The pads mirror the island markup incl. the data-game-key-passthrough
+    // marker (dock rule 1) so the real document guard sees the same targets.
     document.body.innerHTML = `
         <div id="pattern-pulse-container">
             <div id="pattern-pulse-board">
-                <button type="button" data-pattern-pad="0">▲</button>
-                <button type="button" data-pattern-pad="1">●</button>
-                <button type="button" data-pattern-pad="2">◆</button>
-                <button type="button" data-pattern-pad="3">✦</button>
+                <button type="button" data-pattern-pad="0" data-game-key-passthrough="">▲</button>
+                <button type="button" data-pattern-pad="1" data-game-key-passthrough="">●</button>
+                <button type="button" data-pattern-pad="2" data-game-key-passthrough="">◆</button>
+                <button type="button" data-pattern-pad="3" data-game-key-passthrough="">✦</button>
             </div>
         </div>
     `
@@ -152,6 +154,62 @@ describe('initPatternPulseGameFramework', () => {
             })
         )
         expect(handle?.game.getState().inputIndex).toBe(0)
+    })
+
+    it('open-dialog keydowns never reach pad input; focused pads route keys 1-4 through the real handler (isGameKeyBlocked)', async () => {
+        const mounted = await initPatternPulseGameFramework(getContainer())
+        handle = mounted
+        if (!mounted) {
+            throw new Error('framework init returned undefined')
+        }
+        const game = mounted.game
+        game.start()
+        advanceToInput(mounted)
+        const pressPad = vi.spyOn(game, 'pressPad')
+
+        // An open sheet dialog (Help/Records/Results/reward) owns the
+        // keyboard: blocked keydowns must not answer the sequence — not
+        // from the document, and not even from a focused passthrough pad.
+        const dialog = document.createElement('dialog')
+        dialog.setAttribute('open', '')
+        const plain = document.createElement('button')
+        document.body.append(dialog, plain)
+        for (let pad = 0; pad < 4; pad++) {
+            padButton(pad as PatternPad).focus()
+            padButton(pad as PatternPad).dispatchEvent(
+                new KeyboardEvent('keydown', {
+                    key: String(pad + 1),
+                    bubbles: true,
+                })
+            )
+        }
+        document.dispatchEvent(
+            new KeyboardEvent('keydown', { key: '1', bubbles: true })
+        )
+        expect(pressPad).not.toHaveBeenCalled()
+
+        // ...and with the dialog closed each focused pad (a clicked/Tabbed
+        // board button carrying data-game-key-passthrough) routes its own
+        // numeric key 1–4 from the REAL pad target through the real
+        // document handler to the correct pad, while a plain button still
+        // blocks.
+        dialog.remove()
+        for (let pad = 0; pad < 4; pad++) {
+            const button = padButton(pad as PatternPad)
+            button.focus()
+            button.dispatchEvent(
+                new KeyboardEvent('keydown', {
+                    key: String(pad + 1),
+                    bubbles: true,
+                })
+            )
+            expect(pressPad).toHaveBeenCalledTimes(pad + 1)
+            expect(pressPad).toHaveBeenLastCalledWith(pad)
+        }
+        plain.dispatchEvent(
+            new KeyboardEvent('keydown', { key: '1', bubbles: true })
+        )
+        expect(pressPad).toHaveBeenCalledTimes(4)
     })
 
     it('routes renderer pad clicks to the game', async () => {
