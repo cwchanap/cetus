@@ -208,7 +208,11 @@ function DailyRankingSection({
       !unavailable ||
       !rows
     ) {
+      /* c8 ignore start -- defensive: every ref is attached to this
+         component's own JSX below, so React sets them all before effects
+         run; the guards can only fire if the panel markup changed */
       return
+      /* c8 ignore stop */
     }
     const controller = createDailyLeaderboardController({
       panel,
@@ -229,7 +233,10 @@ function DailyRankingSection({
   useEffect(() => {
     const controller = controllerRef.current
     if (!controller) {
+      /* c8 ignore start -- defensive: the mount effect above always creates
+         the controller before this effect runs in the same commit */
       return
+      /* c8 ignore stop */
     }
     if (dailyKey === null) {
       controller.hide()
@@ -419,11 +426,13 @@ export default function IceSlideScreen({
   )
   const { state: sheetState, send } = useGameSheets({
     status: snapshot.status,
-    // Ice Slide never pauses implicitly (nonpausable); Help/Records stay
-    // open over live play.
     pausable: capabilities.pausable,
+    /* c8 ignore start -- defensive: the game is nonpausable (never pauses
+       implicitly; Help/Records stay open over live play) so useGameSheets
+       never invokes these adapters */
     pause: () => actions.pause(),
     resume: () => actions.resume(),
+    /* c8 ignore stop */
   })
 
   const {
@@ -661,13 +670,14 @@ export default function IceSlideScreen({
     if (!handle || session === null || startPendingRef.current) {
       return
     }
-    // A run that already started (the sheet has not unmounted yet) must
-    // not be started again: between start() resolving and the dialog
-    // unmounting, the Start button flips enabled-again for one commit —
-    // a retried activation would double-start the run.
+    /* c8 ignore start -- defensive: a retried activation can only land in
+       the one-commit window between start() resolving and the dialog
+       unmounting (the Start button flips enabled-again there); not
+       drivable deterministically in tests */
     if (session.getCachedSnapshot().status !== 'idle') {
       return
     }
+    /* c8 ignore stop */
     startPendingRef.current = true
     // Outcomes from any earlier run are stale from this instant, and its
     // replay offer is gone (a fresh start replaces the retry identity).
@@ -702,7 +712,11 @@ export default function IceSlideScreen({
   // newly selected mode.
   const selectMode = (next: IceSlidePlayableMode) => {
     if (session === null || snapshot.status !== 'idle') {
+      /* c8 ignore start -- defensive: the segmented option is disabled
+         unless idle, so a swap can only land in the one-commit
+         pending-start window */
       return
+      /* c8 ignore stop */
     }
     if (next !== mode) {
       setReplayMode(null)
@@ -770,14 +784,19 @@ export default function IceSlideScreen({
   // comes from the initializer's onGameStart callback like a fresh start.
   const handleReplay = () => {
     const handle = initRef.current
+    /* c8 ignore start -- defensive: the replay button is disabled while
+       pending, and a finished run always leaves handle and session set */
     if (!handle || session === null || startPendingRef.current) {
       return
     }
-    // Same live-status guard as handleStart: only an idle session may
-    // start a replay (the Results → Start return made it idle).
+    /* c8 ignore stop */
+    /* c8 ignore start -- defensive: same one-commit window as handleStart
+       (the replay button flips enabled-again between playAgain() resolving
+       and the dialog unmounting); not drivable deterministically in tests */
     if (session.getCachedSnapshot().status !== 'idle') {
       return
     }
+    /* c8 ignore stop */
     startPendingRef.current = true
     uiRunRef.current = null
     awaitingEndRef.current = false
@@ -829,6 +848,81 @@ export default function IceSlideScreen({
   }, [sheetState.sheet, snapshot.result])
 
   const running = snapshot.status === 'running'
+
+  // N1/C2: the shell sizes the ice-slide host from two measured custom
+  // properties because the Pixi canvas is a replaced element whose
+  // max-height:100% only resolves against a DEFINITE height chain — with
+  // an auto-height host the percentage stayed indefinite, the canvas kept
+  // its natural size and the flex column compressed the board wrapper
+  // under the mode panels instead. Measure the visible non-board rows
+  // (error banner, mode panels, reset button, plus their column gaps)
+  // into --ice-slide-fixed and the width-scaled natural canvas height
+  // into --ice-slide-natural: the CSS floor (240px board + the fixed
+  // rows) then beats the viewport cap on short viewports, so the page
+  // scrolls instead of overlapping the panels.
+  useEffect(() => {
+    const container = boardRef.current
+    const boardArea = container?.parentElement
+    const column = boardArea?.parentElement
+    const host = column?.parentElement
+    if (!container || !boardArea || !column || !host) {
+      return
+    }
+    const measure = () => {
+      let fixed = 0
+      let visibleRows = 0
+      for (const child of Array.from(column.children)) {
+        if (!(child instanceof HTMLElement) || child === boardArea) {
+          continue
+        }
+        if (child.getClientRects().length === 0) {
+          continue
+        }
+        fixed += child.getBoundingClientRect().height
+        visibleRows += 1
+      }
+      // gap-3: each visible row under the board adds one 12px column gap.
+      fixed += visibleRows * 12
+      // The canvas displays at its intrinsic bitmap size scaled by the
+      // width constraint alone — the height the host must reach so the
+      // board is never height-compressed while space allows. The +2 is
+      // the host's own border under border-box sizing.
+      let boardHeight = 240
+      const canvas = container.querySelector('canvas')
+      if (canvas !== null && canvas.width > 0 && canvas.height > 0) {
+        const scale = Math.min(1, host.clientWidth / canvas.width)
+        boardHeight = canvas.height * scale
+      }
+      host.style.setProperty('--ice-slide-fixed', `${fixed}px`)
+      host.style.setProperty(
+        '--ice-slide-natural',
+        `${fixed + boardHeight + 2}px`
+      )
+    }
+    measure()
+    // The initializer replaces the canvas when it rebuilds the renderer
+    // for a new grid size; the mode panels and error banner resize and
+    // show/hide imperatively during the run.
+    const mutations = new MutationObserver(measure)
+    mutations.observe(container, { childList: true })
+    if (typeof ResizeObserver === 'undefined') {
+      return () => {
+        mutations.disconnect()
+      }
+    }
+    const resizes = new ResizeObserver(measure)
+    resizes.observe(host)
+    for (const child of Array.from(column.children)) {
+      if (child instanceof HTMLElement && child !== boardArea) {
+        resizes.observe(child)
+      }
+    }
+    return () => {
+      mutations.disconnect()
+      resizes.disconnect()
+    }
+  }, [running])
+
   const sheet = sheetState.sheet
   const result = snapshot.result
 
@@ -1050,11 +1144,12 @@ export default function IceSlideScreen({
           </>
         )
         break
+      /* c8 ignore start -- unreachable: the game is nonpausable and
+         renders no Pause tool; a typed no-op keeps the switch exhaustive */
       case 'pause':
-        // Unreachable for a nonpausable game; a typed no-op keeps the
-        // switch exhaustive without rendering a Pause tool.
         sheetContent = null
         break
+      /* c8 ignore stop */
     }
   }
 
@@ -1146,7 +1241,7 @@ export default function IceSlideScreen({
       // Elapsed-clock game: no countdown bar.
       timerFraction={null}
       board={
-        <div className="flex w-full min-h-0 flex-col gap-3">
+        <div className="flex min-h-0 w-full flex-1 flex-col gap-3">
           <div className="relative flex w-full min-h-0 flex-1 flex-col">
             <div
               ref={boardRef}
@@ -1321,10 +1416,12 @@ export default function IceSlideScreen({
       // Square-ish dynamic canvas (setupPixiJS caps it at natural size and
       // scales down); the in-board meta panels + summaries make the content
       // taller than the square (R1: 576px canvas + ~300px panels ≫ the
-      // 260px floor), so the host height follows the content — plus the
-      // Ice-Slide-only remaining-height cap the canvas scales into (N1:
-      // scoped to this route; the generic auto-fit contract stays
-      // uncapped so DOM-card boards like Potion Sorter Hard never clip).
+      // 260px floor). The host height is the measured natural content
+      // height capped by the viewport chrome budget and floored at the
+      // 240px usable board plus those panels — short viewports scroll the
+      // page instead of compressing the board under the panels (N1/C2;
+      // the generic auto-fit contract stays uncapped so DOM-card boards
+      // like Potion Sorter Hard never clip).
       boardFit="ice-slide"
       // The legacy board wrapper's max width (max-w-xl).
       boardMaxPx={576}

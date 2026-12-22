@@ -460,7 +460,11 @@ export async function initializeIceSlide(
         submission: IceSlideScoreSubmission | null
     ): void => {
         if (!game) {
+            /* c8 ignore start -- defensive: finishRun only fires from the
+               live game's onWin or the handle's stop(), which returns early
+               when the game is gone (no await between them and here) */
             return
+            /* c8 ignore stop */
         }
         const data = game.getGameData()
         const totalPar =

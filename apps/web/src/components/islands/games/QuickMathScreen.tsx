@@ -105,8 +105,8 @@ const QUICK_MATH_HELP_SECTIONS: HelpSection[] = [
     content: (
       <p>
         Each correct answer adds 20 points — there is no time bonus, speed just
-        means more answers. Subtraction results are never negative, and a
-        wrong answer never costs points.
+        means more answers. Subtraction results are never negative, and a wrong
+        answer never costs points.
       </p>
     ),
   },
@@ -252,11 +252,12 @@ export default function QuickMathScreen({ signedIn }: { signedIn: boolean }) {
           />
         )
         break
+      /* c8 ignore start -- unreachable: the game is nonpausable and
+         renders no Pause tool; a typed no-op keeps the switch exhaustive */
       case 'pause':
-        // Unreachable for a nonpausable game; a typed no-op keeps the
-        // switch exhaustive without rendering a Pause tool.
         sheetContent = null
         break
+      /* c8 ignore stop */
       case 'help':
         sheetTitle = HELP_SHEET_DEFAULT_TITLE
         sheetContent = (

@@ -197,11 +197,18 @@ describe('WordScrambleScreen', () => {
     ]) {
       expect(container.querySelector(`#${id}`)).not.toBeNull()
     }
-    // Responsive sizing for the 390px viewport (Ruling R1): clamp font +
-    // break-words — asserted by class, never a pixel width.
+    // Responsive sizing: break-words + min-w-0 wrap the rare long word
+    // instead of clipping it; the font-size itself lives in the co-located
+    // stylesheet (board-width cqw with a vw fallback — window-width vw
+    // clipped long words on short wide viewports, HPA-1292 review).
     const word = container.querySelector('#scrambled-word')
-    expect(word?.className).toContain('text-[clamp(1.25rem,6vw,2.5rem)]')
     expect(word?.className).toContain('break-words')
+    expect(word?.className).toContain('min-w-0')
+    expect(word?.className).not.toContain('clamp')
+    // The board content column is the query container the cqw font
+    // resolves against.
+    const column = container.querySelector('.std-board-host > div')
+    expect(column?.className).toContain('@container')
     // The legacy in-board counter strip and the dead difficulty badge are
     // retired — the HUD shows Words/Correct now.
     for (const id of [
@@ -511,5 +518,76 @@ describe('WordScrambleScreen', () => {
     expect(stubGame.listenerCount('start')).toBe(0)
     expect(stubGame.listenerCount('end')).toBe(0)
     expect(stubGame.listenerCount('score-update')).toBe(0)
+  })
+
+  it('the Records tool opens Records from a live run and Back returns to the board', async () => {
+    await renderStarted()
+    // Nonpausable: no Pause tool exists; the clock keeps running.
+    expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Records' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+      expect(sheetDialog().open).toBe(true)
+    })
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Records' })
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+  })
+
+  it('the Help tool opens Help from a live run; Got it returns, Esc dismisses', async () => {
+    await renderStarted()
+
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+      expect(sheetDialog().open).toBe(true)
+    })
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'How to play' })
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    // Live-run sheets are dismissible: Esc (dialog cancel) → back to board.
+    fireEvent.click(screen.getByRole('button', { name: 'Records' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    })
+    fireEvent(sheetDialog(), new Event('cancel', { cancelable: true }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+  })
+
+  it("the Start sheet's How to play opens Help and Got it returns to Start", async () => {
+    render(<WordScrambleScreen signedIn={false} />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'How to play' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'How to play' })
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+    expect(screen.getByRole('button', { name: 'Start' })).toBeInTheDocument()
   })
 })

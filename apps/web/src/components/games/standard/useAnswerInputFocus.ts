@@ -12,28 +12,34 @@ import { SHEET_CONFIRMED_CLOSE_EVENT } from './GameSheet'
  * is always last, after the shell's synchronous host focus.
  */
 export function useAnswerInputFocus(isRunning: boolean): void {
-  // The confirmed-close report is a synchronous DOM event: keep the live
-  // phase in a ref (updated pre-commit via the insertion effect) instead
-  // of closing over render state.
-  const runningRef = useRef(isRunning)
-  useInsertionEffect(() => {
-    runningRef.current = isRunning
-  })
-  useEffect(() => {
-    const dialog = document.querySelector('dialog[data-game-sheet]')
-    if (!dialog) {
-      return
-    }
-    const onSheetClose = () => {
-      if (!runningRef.current) {
-        return
-      }
-      queueMicrotask(() => {
-        document.getElementById('answer-input')?.focus()
-      })
-    }
-    dialog.addEventListener(SHEET_CONFIRMED_CLOSE_EVENT, onSheetClose)
-    return () =>
-      dialog.removeEventListener(SHEET_CONFIRMED_CLOSE_EVENT, onSheetClose)
-  }, [])
+    // The confirmed-close report is a synchronous DOM event: keep the live
+    // phase in a ref (updated pre-commit via the insertion effect) instead
+    // of closing over render state.
+    const runningRef = useRef(isRunning)
+    useInsertionEffect(() => {
+        runningRef.current = isRunning
+    })
+    useEffect(() => {
+        const dialog = document.querySelector('dialog[data-game-sheet]')
+        if (!dialog) {
+            /* c8 ignore start -- defensive: the Start sheet dialog exists at
+               mount when this effect runs (screens render it on mount) */
+            return
+            /* c8 ignore stop */
+        }
+        const onSheetClose = () => {
+            if (!runningRef.current) {
+                return
+            }
+            queueMicrotask(() => {
+                document.getElementById('answer-input')?.focus()
+            })
+        }
+        dialog.addEventListener(SHEET_CONFIRMED_CLOSE_EVENT, onSheetClose)
+        return () =>
+            dialog.removeEventListener(
+                SHEET_CONFIRMED_CLOSE_EVENT,
+                onSheetClose
+            )
+    }, [])
 }

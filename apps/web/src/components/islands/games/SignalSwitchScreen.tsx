@@ -286,11 +286,12 @@ export default function SignalSwitchScreen({
           />
         )
         break
+      /* c8 ignore start -- unreachable: the game is nonpausable and
+         renders no Pause tool; a typed no-op keeps the switch exhaustive */
       case 'pause':
-        // Unreachable for a nonpausable game; a typed no-op keeps the
-        // switch exhaustive without rendering a Pause tool.
         sheetContent = null
         break
+      /* c8 ignore stop */
       case 'help':
         sheetTitle = HELP_SHEET_DEFAULT_TITLE
         sheetContent = (
@@ -350,12 +351,12 @@ export default function SignalSwitchScreen({
         },
         {
           label: 'Integrity',
-          value: snapshot.projected.integrity,
+          value: `${snapshot.projected.integrity}/${SIGNAL_SWITCH_RULES.startingIntegrity}`,
           id: 'signal-switch-integrity',
         },
         {
           label: 'Combo',
-          value: snapshot.projected.combo,
+          value: `×${snapshot.projected.combo}`,
           id: 'signal-switch-combo',
         },
       ]}

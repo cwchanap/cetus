@@ -140,7 +140,10 @@ export function useBaseGameScreen<TInit extends BaseGameScreenInit, TProjected>(
         const mount = async () => {
             const container = boardRef.current
             if (!container) {
+                /* c8 ignore start -- defensive: the shell always renders
+                   the board host, so the ref is set before this effect runs */
                 return
+                /* c8 ignore stop */
             }
             try {
                 const initGame = await options.importInit()
@@ -292,7 +295,10 @@ export function useBaseGameScreen<TInit extends BaseGameScreenInit, TProjected>(
     const handleEndGame = () => {
         const init = initRef.current
         if (!init) {
+            /* c8 ignore start -- defensive: End Game is only reachable from
+               the Pause/Results sheets, which exist only for a mounted run */
             return
+            /* c8 ignore stop */
         }
         if (init.endGame) {
             void init.endGame()

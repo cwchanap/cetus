@@ -1471,6 +1471,69 @@ describe('initializeIceSlide', () => {
         handle.cleanup()
     })
 
+    it('settles unconfirmed without a code when the save call itself throws', async () => {
+        const callbacks = baseCallbacks()
+        const container = mountDom()
+        const handle = await initializeIceSlide(container, callbacks)
+        await handle.start()
+        handle.getGame()?.move('S')
+
+        // A rejection carries no transport result: the catch settles the
+        // run inline as unconfirmed with no code (still no banner path).
+        vi.mocked(saveGameScore).mockRejectedValueOnce(new Error('sdk threw'))
+        handle.stop()
+        await flushAsync()
+        expect(callbacks.onError).not.toHaveBeenCalled()
+        expect(callbacks.onRunEnded.mock.calls[1][0]).toMatchObject({
+            title: 'RUN ENDED',
+            saveStatus: 'unconfirmed',
+        })
+        expect(callbacks.onRunEnded.mock.calls[1][0].saveCode).toBeUndefined()
+        handle.cleanup()
+    })
+
+    it('a live pointer move whose deferred resize rejects fails the run', async () => {
+        swipeToDirection.mockReturnValue('S')
+        const callbacks = baseCallbacks()
+        const container = mountDom()
+        const handle = await initializeIceSlide(container, callbacks)
+        await handle.start()
+
+        const lastSetup = await vi.mocked(setupPixiJS).mock.results.at(-1)
+            ?.value
+        expect(lastSetup).toBeTruthy()
+        const el = lastSetup!.app.canvas as HTMLCanvasElement
+        vi.mocked(setupPixiJS).mockRejectedValueOnce(
+            new Error('swipe resize failed')
+        )
+
+        const down = new Event('pointerdown') as Event & {
+            clientX: number
+            clientY: number
+        }
+        Object.assign(down, { clientX: 10, clientY: 10 })
+        const up = new Event('pointerup') as Event & {
+            clientX: number
+            clientY: number
+        }
+        Object.assign(up, { clientX: 10, clientY: 50 })
+        el.dispatchEvent(down)
+        el.dispatchEvent(up)
+
+        // The swipe solves L1 (5x5 → 6x6): afterMove's deferred resize
+        // rejects while the run is live, so the ownership token is still
+        // fresh and the run fails (the keyboard path's twin is covered
+        // separately — this is the pointer path).
+        await vi.waitFor(() => {
+            expect(callbacks.onError).toHaveBeenCalledWith(
+                'Ice Slide Error',
+                'swipe resize failed'
+            )
+        })
+        expect(handle.getGame()).toBeNull()
+        handle.cleanup()
+    })
+
     it('cleanup tears down renderer and game', async () => {
         const container = mountDom()
         const handle = await initializeIceSlide(container, baseCallbacks())

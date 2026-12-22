@@ -287,9 +287,11 @@ describe('SignalSwitchScreen', () => {
     )
     expect(
       container.querySelector('#signal-switch-integrity')?.textContent
-    ).toBe(String(SIGNAL_SWITCH_RULES.startingIntegrity))
+    ).toBe(
+      `${SIGNAL_SWITCH_RULES.startingIntegrity}/${SIGNAL_SWITCH_RULES.startingIntegrity}`
+    )
     expect(container.querySelector('#signal-switch-combo')?.textContent).toBe(
-      '0'
+      '×0'
     )
     // 90s of the 90s duration = a full timer bar.
     expect(container.querySelector('.std-tbar')).toHaveAttribute(
@@ -306,9 +308,11 @@ describe('SignalSwitchScreen', () => {
     await waitFor(() => {
       expect(
         container.querySelector('#signal-switch-integrity')?.textContent
-      ).toBe('2')
+      ).toBe(
+        `${SIGNAL_SWITCH_RULES.startingIntegrity - 1}/${SIGNAL_SWITCH_RULES.startingIntegrity}`
+      )
       expect(container.querySelector('#signal-switch-combo')?.textContent).toBe(
-        '3'
+        '×3'
       )
     })
     const buttons = dockButtons(container)
@@ -677,4 +681,62 @@ describe('SignalSwitchScreen', () => {
     expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull()
   })
 
+  it('the Records tool opens Records from a live run and Back returns to the board', async () => {
+    await renderStarted()
+    // Nonpausable: no Pause tool; Restart is the only run-reset path.
+    expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Records' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+      expect(sheetDialog().open).toBe(true)
+    })
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Records' })
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+  })
+
+  it('the Help tool opens Help from a live run; Got it returns, Esc dismisses', async () => {
+    await renderStarted()
+
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+      expect(sheetDialog().open).toBe(true)
+    })
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'How to play' })
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    // Live-run sheets are dismissible: Esc (dialog cancel) → back to board.
+    fireEvent.click(screen.getByRole('button', { name: 'Records' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    })
+    fireEvent(sheetDialog(), new Event('cancel', { cancelable: true }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+  })
+  it('dock buttons own their keyboard activation: repeats and foreign keys are no-ops', async () => {
+    const { container } = await renderStarted()
+    const dock = dockButtons(container)[0]
+
+    fireEvent.keyDown(dock, { key: 'Enter', repeat: true })
+    fireEvent.keyDown(dock, { key: 'a' })
+    fireEvent.keyUp(dock, { key: 'a' })
+    fireEvent.keyUp(dock, { key: 'Enter' })
+    // The early returns kept the board untouched: still live, sheet closed.
+    expect(sheetDialog().open).toBe(false)
+  })
 })

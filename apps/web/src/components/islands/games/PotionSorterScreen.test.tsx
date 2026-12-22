@@ -140,6 +140,10 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
     return true
   }
 
+  // Settable per test: the screen reads stats.result for the Results
+  // headline (Solved / Timeout / Game Over).
+  statsResult: 'solved' | 'timeout' = 'solved'
+
   getGameStats(): BaseGameStats {
     return {
       finalScore: this.state.score,
@@ -147,7 +151,7 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
       gameCompleted: this.state.isGameOver,
       difficulty: 'easy',
       solved: true,
-      result: 'solved',
+      result: this.statsResult,
       movesMade: 10,
       undosUsed: 1,
     } as BaseGameStats
@@ -682,6 +686,22 @@ describe('PotionSorterScreen', () => {
     expect(results.getByText('01:35')).toBeInTheDocument()
   })
 
+  it('opens the Results sheet with the Timeout headline for a timed-out run', async () => {
+    await renderStarted()
+
+    stubGame.statsResult = 'timeout'
+    stubGame.end()
+
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    // The stats' result drives the headline: a run the clock ran out on
+    // reads Timeout, not Solved.
+    expect(
+      within(sheetDialog()).getByRole('heading', { name: 'Timeout' })
+    ).toBeInTheDocument()
+  })
+
   it('keeps the Help sheet to the three legacy sections', async () => {
     await renderReady()
 
@@ -765,4 +785,141 @@ describe('PotionSorterScreen', () => {
     expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull()
   })
 
+  it('the Records tool opens Records from a live run and Back returns to the board', async () => {
+    await renderStarted()
+    // Nonpausable: no Pause tool; Restart is the only run-reset path.
+    expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Records' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+      expect(sheetDialog().open).toBe(true)
+    })
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Records' })
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+  })
+
+  it('the Help tool opens Help from a live run; Got it returns, Esc dismisses', async () => {
+    await renderStarted()
+
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+      expect(sheetDialog().open).toBe(true)
+    })
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'How to play' })
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    // Live-run sheets are dismissible: Esc (dialog cancel) → back to board.
+    fireEvent.click(screen.getByRole('button', { name: 'Records' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    })
+    fireEvent(sheetDialog(), new Event('cancel', { cancelable: true }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+  })
+  it('dock buttons own their keyboard activation: repeats and foreign keys are no-ops', async () => {
+    const { container } = await renderStarted()
+    const dock = dockButtons(container)[0]
+
+    fireEvent.keyDown(dock, { key: 'Enter', repeat: true })
+    fireEvent.keyDown(dock, { key: 'a' })
+    fireEvent.keyUp(dock, { key: 'a' })
+    fireEvent.keyUp(dock, { key: 'Enter' })
+    // The early returns kept the board untouched: still live, sheet closed.
+    expect(sheetDialog().open).toBe(false)
+  })
+
+  // The mocked initializer fails at mount — the Start sheet surfaces
+  // the fatal error with a Retry that re-runs initialization.
+  it('surfaces a fatal init error on the Start sheet; Retry re-runs initialization', async () => {
+    initPotionSorterGameFrameworkMock.mockResolvedValueOnce(undefined)
+    render(<PotionSorterScreen signedIn={false} />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Could not load the game.'
+      )
+    })
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
+    expect(
+      within(sheetDialog()).getByRole('button', { name: 'Start' })
+    ).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    expect(initPotionSorterGameFrameworkMock).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  // A thrown start keeps the Start sheet open with the start-error
+  // message; Retry (the once-mock consumed) restarts the run.
+  it('a thrown start keeps the Start sheet with a start-error Retry', async () => {
+    await renderReady()
+
+    vi.spyOn(stubGame, 'start').mockImplementationOnce(() => {
+      throw new Error('start failed')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+
+    expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    expect(sheetDialog().open).toBe(true)
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Could not start the run.'
+    )
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(stubGame.getState().isActive).toBe(true)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  // Idle sheets never carry the time warning — the note is rendered
+  // only while a run is live.
+  it('Help and Records from the Start sheet show no time-keeps-running note', async () => {
+    await renderReady()
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'How to play' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    expect(
+      screen.queryByText('Time keeps running while this sheet is open.')
+    ).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Records' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    })
+    expect(
+      screen.queryByText('Time keeps running while this sheet is open.')
+    ).not.toBeInTheDocument()
+  })
 })

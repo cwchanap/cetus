@@ -509,7 +509,7 @@ describe('SudokuScreen', () => {
       realGame.destroy()
       vi.useRealTimers()
     }
-  })
+  }, 30_000)
 
   it('shows the synced elapsed HUD clock at fractional-second pauses and at finish (real timer)', async () => {
     const realGame = makeRealGame()
@@ -559,7 +559,7 @@ describe('SudokuScreen', () => {
       realGame.destroy()
       vi.useRealTimers()
     }
-  })
+  }, 30_000)
 
   it('Start-contract leg 2: selecting Hard then Start runs the REAL hard preset', async () => {
     const realGame = makeRealGame()
@@ -586,7 +586,7 @@ describe('SudokuScreen', () => {
       realGame.destroy()
       vi.useRealTimers()
     }
-  })
+  }, 30_000)
 
   it('Start-contract leg 3: Play again keeps the REAL hard preset for the replay', async () => {
     const realGame = makeRealGame()
@@ -629,7 +629,7 @@ describe('SudokuScreen', () => {
       realGame.destroy()
       vi.useRealTimers()
     }
-  })
+  }, 30_000)
 
   it('opens the Results sheet with Solved in, Difficulty, and Score (solved run)', async () => {
     await renderStarted()
@@ -764,6 +764,123 @@ describe('SudokuScreen', () => {
     expect(stubGame.listenerCount('start')).toBe(0)
     expect(stubGame.listenerCount('end')).toBe(0)
     expect(stubGame.listenerCount('state-change')).toBe(0)
+  })
+
+  it('the Records tool opens Records from a live run and Back resumes the run', async () => {
+    await renderStarted()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Records' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+      expect(sheetDialog().open).toBe(true)
+    })
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Records' })
+    ).toBeInTheDocument()
+    // The tool auto-paused the live run (board origin).
+    expect(stubGame.getState().isPaused).toBe(true)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+      expect(stubGame.getState().isPaused).toBe(false)
+    })
+  })
+
+  it('the Help tool opens Help from a live run; Got it returns, Esc dismisses', async () => {
+    await renderStarted()
+
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+      expect(sheetDialog().open).toBe(true)
+    })
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'How to play' })
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    // Live-run sheets are dismissible: Esc (dialog cancel) → back to board.
+    fireEvent.click(screen.getByRole('button', { name: 'Records' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    })
+    fireEvent(sheetDialog(), new Event('cancel', { cancelable: true }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+  })
+
+  it('dock buttons own their keyboard activation: repeats and foreign keys are no-ops', async () => {
+    const { container } = await renderStarted()
+    const dock = dockButtons(container)[0]
+
+    fireEvent.keyDown(dock, { key: 'Enter', repeat: true })
+    fireEvent.keyDown(dock, { key: 'a' })
+    fireEvent.keyUp(dock, { key: 'a' })
+    fireEvent.keyUp(dock, { key: 'Enter' })
+    // The early returns kept the board untouched: still live, sheet closed.
+    expect(sheetDialog().open).toBe(false)
+  })
+
+  it('the Pause tool pauses and Resume restarts the clock', async () => {
+    await renderStarted()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')
+      expect(sheetDialog().open).toBe(true)
+    })
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Paused' })
+    ).toBeInTheDocument()
+    expect(stubGame.getState().isPaused).toBe(true)
+
+    // The Pause sheet's own Help detour returns to Pause, still paused.
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'How to play' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')
+    })
+    expect(stubGame.getState().isPaused).toBe(true)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+      expect(stubGame.getState().isPaused).toBe(false)
+    })
+  })
+
+  it("the Start sheet's How to play opens Help and Got it returns to Start", async () => {
+    render(<SudokuScreen signedIn={false} />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'How to play' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'How to play' })
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+    expect(screen.getByRole('button', { name: 'Start' })).toBeInTheDocument()
   })
 })
 

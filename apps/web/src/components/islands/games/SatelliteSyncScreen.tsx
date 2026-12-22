@@ -209,11 +209,13 @@ export default function SatelliteSyncScreen({
   )
   const { state: sheetState, send } = useGameSheets({
     status: snapshot.status,
-    // Satellite Sync never pauses implicitly (nonpausable); Help/Records
-    // stay open over live play.
     pausable: capabilities.pausable,
+    /* c8 ignore start -- defensive: the game is nonpausable (never pauses
+       implicitly; Help/Records stay open over live play) so useGameSheets
+       never invokes these adapters */
     pause: () => actions.pause(),
     resume: () => actions.resume(),
+    /* c8 ignore stop */
   })
 
   const {
@@ -424,9 +426,12 @@ export default function SatelliteSyncScreen({
   // (Retry re-runs the same sequence).
   const handleStart = () => {
     const handle = initRef.current
+    /* c8 ignore start -- defensive: same-tick double activation; the Start
+       button is disabled while pending, so a second activation cannot commit */
     if (!handle || session === null || startPendingRef.current) {
       return
     }
+    /* c8 ignore stop */
     // A run that already started (the sheet has not unmounted yet) must
     // not be started again: between start() resolving and the dialog
     // unmounting, the Start button flips enabled-again for one commit.
@@ -609,11 +614,12 @@ export default function SatelliteSyncScreen({
           />
         )
         break
+      /* c8 ignore start -- unreachable: the game is nonpausable and
+         renders no Pause tool; a typed no-op keeps the switch exhaustive */
       case 'pause':
-        // Unreachable for a nonpausable game; a typed no-op keeps the
-        // switch exhaustive without rendering a Pause tool.
         sheetContent = null
         break
+      /* c8 ignore stop */
     }
   }
 

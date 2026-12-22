@@ -619,43 +619,95 @@ async function playRhythmReactor(
     mode: PlayMode
 ) {
     const before = await rhythmInputCount(page)
-    // Stability drains on expired notes: time the press into the first
-    // note's good window (±0.16s) instead of pressing blindly.
-    const laneIndex = await page.waitForFunction(
-        () => {
-            const game = (
-                window as Window & {
-                    rhythmReactorGame?: {
-                        game: {
-                            getState: () => {
-                                elapsedSeconds: number
-                                pendingNotes: Array<{
-                                    laneIndex: number
-                                    hitTimeSeconds: number
-                                }>
+    // Stability drains on expired notes, and CI's slow runner made the old
+    // cross-process press lose the race against the ±0.16s window (or the
+    // note's expiry → "Miss." layout shift). So the window poll now fires
+    // the hit SYNCHRONOUSLY in-page — through the real document keydown
+    // listener / the lane button's own click() — the moment the first note
+    // enters the window; no runner-speed gap exists in-page. The follow-up
+    // real Playwright input is deliberately timing-free: an active,
+    // unpaused game counts every hitLane as a hit OR a stray press, so it
+    // only has to prove the transport (CDP keyboard/touch) still works.
+    const lane = (await (
+        await page.waitForFunction(
+            (playMode: PlayMode) => {
+                const game = (
+                    window as Window & {
+                        rhythmReactorGame?: {
+                            game: {
+                                getState: () => {
+                                    elapsedSeconds: number
+                                    pendingNotes: Array<{
+                                        laneIndex: number
+                                        hitTimeSeconds: number
+                                    }>
+                                }
                             }
                         }
                     }
+                ).rhythmReactorGame?.game
+                if (!game) {
+                    return null
                 }
-            ).rhythmReactorGame?.game
-            if (!game) {
-                return false
-            }
-            const state = game.getState()
-            const note = state.pendingNotes[0]
-            if (!note) {
-                return false
-            }
-            const remaining = note.hitTimeSeconds - state.elapsedSeconds
-            return remaining > 0 && remaining <= 0.1 ? note.laneIndex : false
-        },
-        undefined,
-        { polling: 20, timeout: 15_000 }
-    )
-    const lane = (await laneIndex.jsonValue()) as number
-    const laneButton = shell.dock.locator(`[data-rhythm-lane="${lane}"]`)
+                const state = game.getState()
+                const note = state.pendingNotes[0]
+                if (!note) {
+                    return null
+                }
+                const remaining = note.hitTimeSeconds - state.elapsedSeconds
+                if (!(remaining > 0 && remaining <= 0.1)) {
+                    return null
+                }
+                if (playMode === 'keyboard') {
+                    // Mirror isGameKeyBlocked (lib/keyboard.ts): the
+                    // keydown must bubble to the document listener
+                    // (initFramework) from a non-dialog, non-editable,
+                    // non-button target — move focus off any such element
+                    // so document.activeElement is the dispatch target.
+                    const active =
+                        document.activeElement instanceof HTMLElement
+                            ? document.activeElement
+                            : null
+                    if (
+                        active &&
+                        (active.isContentEditable ||
+                            active.closest(
+                                'button, a, input, textarea, select'
+                            ))
+                    ) {
+                        active.blur()
+                    }
+                    ;(document.activeElement ?? document.body).dispatchEvent(
+                        new KeyboardEvent('keydown', {
+                            key: 'dfjk'[note.laneIndex],
+                            bubbles: true,
+                            cancelable: true,
+                        })
+                    )
+                } else {
+                    // React onClick on the lane button → game.hitLane.
+                    document
+                        .querySelector<HTMLElement>(
+                            `[data-rhythm-lane="${note.laneIndex}"]`
+                        )
+                        ?.click()
+                }
+                // Wrapped (lane 0 alone is falsy) — waitForFunction gates
+                // on a truthy return.
+                return { lane: note.laneIndex }
+            },
+            mode,
+            { polling: 20, timeout: 15_000 }
+        )
+    ).jsonValue()) as { lane: number }
+    const laneButton = shell.dock.locator(`[data-rhythm-lane="${lane.lane}"]`)
+    await expect
+        .poll(() => rhythmInputCount(page))
+        .toBeGreaterThanOrEqual(before + 1)
+    // Timing-free real Playwright input on the same lane: hit or stray
+    // both advance the count, so this only verifies the real transport.
     if (mode === 'keyboard') {
-        await page.keyboard.press('dfjk'[lane])
+        await page.keyboard.press('dfjk'[lane.lane])
     } else if (mode === 'touch') {
         await laneButton.tap()
     } else {
@@ -663,7 +715,7 @@ async function playRhythmReactor(
     }
     await expect
         .poll(() => rhythmInputCount(page))
-        .toBeGreaterThanOrEqual(before + 1)
+        .toBeGreaterThanOrEqual(before + 2)
 }
 
 async function readAsteroidPlayerX(page: Page): Promise<number> {
@@ -2910,8 +2962,9 @@ test.describe('Standard shell rollout — Ice Slide Expedition board fit (C2)', 
 
     /** The LIVE-run board-fit contract (C2): square canvas, and the whole
      * live-run chrome — canvas, Expedition panel, Undo, the live-only
-     * Reset — inside the host box and the viewport, no page overflow, and
-     * the hint row inside the viewport (desktop). */
+     * Reset — inside the host box AND the viewport on ALL FOUR sides, no
+     * page overflow; the hint row inside the viewport on all four sides and
+     * BELOW the board (desktop), hidden by CSS (phone, not measured). */
     async function expectLiveStageFits(
         page: Page,
         expectHint: boolean
@@ -2934,6 +2987,8 @@ test.describe('Standard shell rollout — Ice Slide Expedition board fit (C2)', 
                 undo: rect(undo),
                 reset: rect(reset),
                 hint: rect(hint),
+                hintDisplay: hint ? getComputedStyle(hint).display : 'none',
+                innerWidth: window.innerWidth,
                 innerHeight: window.innerHeight,
                 overflow:
                     document.documentElement.scrollHeight - window.innerHeight,
@@ -2958,11 +3013,16 @@ test.describe('Standard shell rollout — Ice Slide Expedition board fit (C2)', 
             ['reset', reset],
         ] as const
         for (const [name, box] of controls) {
+            // Host containment: all four sides.
             expect(box.bottom, name).toBeLessThanOrEqual(host.bottom + 1)
             expect(box.right, name).toBeLessThanOrEqual(host.right + 1)
             expect(box.top, name).toBeGreaterThanOrEqual(host.top - 1)
             expect(box.left, name).toBeGreaterThanOrEqual(host.left - 1)
+            // Viewport containment: all four sides.
             expect(box.bottom, name).toBeLessThanOrEqual(geo.innerHeight + 1)
+            expect(box.right, name).toBeLessThanOrEqual(geo.innerWidth + 1)
+            expect(box.top, name).toBeGreaterThanOrEqual(-1)
+            expect(box.left, name).toBeGreaterThanOrEqual(-1)
         }
         // No page overflow at all.
         expect(geo.overflow).toBeLessThanOrEqual(0)
@@ -2970,7 +3030,19 @@ test.describe('Standard shell rollout — Ice Slide Expedition board fit (C2)', 
             if (!geo.hint) {
                 throw new Error('hint row missing')
             }
+            // Desktop: the hint row sits inside the viewport (all four
+            // sides) and BELOW the board (the shell column's next row).
             expect(geo.hint.bottom).toBeLessThanOrEqual(geo.innerHeight + 1)
+            expect(geo.hint.right).toBeLessThanOrEqual(geo.innerWidth + 1)
+            expect(geo.hint.top).toBeGreaterThanOrEqual(-1)
+            expect(geo.hint.left).toBeGreaterThanOrEqual(-1)
+            expect(geo.hint.top, 'hint below the board').toBeGreaterThanOrEqual(
+                canvas.bottom - 1
+            )
+        } else {
+            // Phone: the hint is hidden by CSS (standard-shell.css
+            // `.std-hint` in the ≤640px block) — assert hidden, not measured.
+            expect(geo.hintDisplay, 'hint hidden on phone').toBe('none')
         }
     }
 
@@ -2992,6 +3064,99 @@ test.describe('Standard shell rollout — Ice Slide Expedition board fit (C2)', 
         await page.goto('/ice-slide')
         await reachLiveSixthStage(page)
         await expectLiveStageFits(page, false)
+    })
+
+    /** The short-viewport contract (C2): when the 240px usable-board floor
+     * plus the live panels beats the viewport cap, the PAGE scrolls — the
+     * Expedition panel never covers the board and nothing clips behind the
+     * host's overflow:hidden. */
+    async function expectLiveStageScrollsUnclipped(page: Page): Promise<void> {
+        const geo = await page.evaluate(() => {
+            const host = document.querySelector('.std-board-host')
+            const canvas = document.querySelector(
+                '#game-canvas-container canvas'
+            )
+            const meta = document.getElementById('expedition-meta')
+            const undo = document.getElementById('expedition-undo-btn')
+            const reset = document.getElementById('reset-btn')
+            const hud = document.querySelector('.std-hud')
+            const rect = (el: Element | null) =>
+                el ? el.getBoundingClientRect() : null
+            return {
+                host: rect(host),
+                canvas: rect(canvas),
+                meta: rect(meta),
+                undo: rect(undo),
+                reset: rect(reset),
+                hud: rect(hud),
+                innerWidth: window.innerWidth,
+                overflow:
+                    document.documentElement.scrollHeight - window.innerHeight,
+                horizontalOverflow:
+                    document.documentElement.scrollWidth - window.innerWidth,
+            }
+        })
+        const { host, canvas, meta, undo, reset, hud } = geo
+        if (!host || !canvas || !meta || !undo || !reset || !hud) {
+            throw new Error('live-run geometry elements missing')
+        }
+        // The host never floats back over the HUD/timer bar.
+        expect(host.top).toBeGreaterThanOrEqual(hud.bottom - 1)
+        // The usable-board floor holds: no compression below 240px.
+        expect(canvas.height).toBeGreaterThanOrEqual(239)
+        expect(Math.abs(canvas.width - canvas.height)).toBeLessThan(4)
+        // The review defect: the info panel must start BELOW the board,
+        // never cover it.
+        expect(meta.top).toBeGreaterThanOrEqual(canvas.bottom - 1)
+        // Every live-run control inside the host box (clip check) — the
+        // viewport is NOT required to contain them: the page scrolls.
+        const controls = [
+            ['canvas', canvas],
+            ['expedition panel', meta],
+            ['undo', undo],
+            ['reset', reset],
+        ] as const
+        for (const [name, box] of controls) {
+            expect(box.bottom, name).toBeLessThanOrEqual(host.bottom + 1)
+            expect(box.right, name).toBeLessThanOrEqual(host.right + 1)
+            expect(box.top, name).toBeGreaterThanOrEqual(host.top - 1)
+            expect(box.left, name).toBeGreaterThanOrEqual(host.left - 1)
+        }
+        // The page scrolls vertically, never horizontally.
+        expect(geo.overflow).toBeGreaterThan(0)
+        expect(geo.horizontalOverflow).toBeLessThanOrEqual(0)
+    }
+
+    test('live sixth stage scrolls instead of overlapping on short viewports (C2)', async ({
+        page,
+    }) => {
+        test.setTimeout(200_000)
+        await page.setViewportSize({ width: 390, height: 844 })
+        await page.goto('/ice-slide')
+        await reachLiveSixthStage(page)
+        // The reported overlap viewports: iPhone SE-class, the 390×664
+        // variant and the short desktop window. Resizing one live run
+        // exercises the measurement observers on the responsive path.
+        for (const viewport of [
+            { width: 375, height: 667 },
+            { width: 390, height: 664 },
+            { width: 1366, height: 650 },
+        ]) {
+            await page.setViewportSize(viewport)
+            // The ResizeObserver-driven remeasure settles asynchronously.
+            await expect
+                .poll(
+                    async () =>
+                        await page.evaluate(
+                            () =>
+                                document.documentElement.scrollHeight -
+                                window.innerHeight
+                        ),
+                    { timeout: 5000 }
+                )
+                .toBeGreaterThan(0)
+            await expectLiveStageScrollsUnclipped(page)
+        }
     })
 })
 
@@ -3024,6 +3189,7 @@ test.describe('Standard shell rollout — Potion Sorter board fit (N1)', () => {
                 el ? el.getBoundingClientRect() : null
             return {
                 host: rect(host),
+                hud: rect(document.querySelector('.std-hud')),
                 tubeTops: tubes.map(t => rect(t)?.top ?? -1),
                 tubeBottoms: tubes.map(t => rect(t)?.bottom ?? -1),
                 horizontalOverflow:
@@ -3033,6 +3199,13 @@ test.describe('Standard shell rollout — Potion Sorter board fit (N1)', () => {
         if (!geo.host) {
             throw new Error('board host missing')
         }
+        if (!geo.hud) {
+            throw new Error('HUD missing')
+        }
+        // A centered fixed-height stage must not let a taller auto-fit
+        // board overflow upward over the HUD/timer bar; the stage grows
+        // and the page scrolls instead.
+        expect(geo.host.top).toBeGreaterThanOrEqual(geo.hud.bottom - 1)
         // The full Hard idle board (9 wrapped tubes) rendered.
         expect(geo.tubeBottoms.length).toBe(9)
         // No clipping (N1): every tube inside the host box — the host is
@@ -3075,5 +3248,59 @@ test.describe('Standard shell rollout — Potion Sorter board fit (N1)', () => {
             page.locator('#potion-sorter-board [data-tube-index]:not([hidden])')
         ).toHaveCount(9)
         await expectHardBoardUnclipped(page)
+    })
+})
+
+test.describe('Standard shell rollout — Word Scramble long-word fit (HPA-1292 review)', () => {
+    /** The longest word in the bank (13 letters) rendered as a live
+     * challenge: the word must stay inside the board host horizontally —
+     * window-width vw sizing clipped it behind the host's overflow:hidden
+     * on short wide viewports. */
+    async function expectLongWordUnclipped(page: Page): Promise<void> {
+        const geo = await page.evaluate(() => {
+            const host = document.querySelector('.std-board-host')
+            const word = document.getElementById('scrambled-word')
+            const rect = (el: Element | null) =>
+                el ? el.getBoundingClientRect() : null
+            return {
+                host: rect(host),
+                word: rect(word),
+                wordScroll: word ? word.scrollWidth : 0,
+                wordClient: word ? word.clientWidth : 0,
+                horizontalOverflow:
+                    document.documentElement.scrollWidth - window.innerWidth,
+            }
+        })
+        if (!geo.host || !geo.word) {
+            throw new Error('word scramble geometry missing')
+        }
+        // No letter pixels lost outside the host's clip box; the word
+        // itself has no internal overflow either (it fits or wraps).
+        expect(geo.word.left).toBeGreaterThanOrEqual(geo.host.left - 1)
+        expect(geo.word.right).toBeLessThanOrEqual(geo.host.right + 1)
+        expect(geo.wordScroll).toBeLessThanOrEqual(geo.wordClient + 1)
+        expect(geo.horizontalOverflow).toBeLessThanOrEqual(0)
+    }
+
+    test('the longest word never clips inside the board host', async ({
+        page,
+    }) => {
+        for (const viewport of [
+            { width: 1280, height: 600 },
+            { width: 390, height: 844 },
+        ]) {
+            await page.setViewportSize(viewport)
+            await page.goto('/word-scramble')
+            // The worst case the initializer can write: the bank's longest
+            // word (13 letters), uppercased like a live challenge.
+            await page.evaluate(() => {
+                const word = document.getElementById('scrambled-word')
+                if (!word) {
+                    throw new Error('scrambled word missing')
+                }
+                word.textContent = 'EXTRAORDINARY'
+            })
+            await expectLongWordUnclipped(page)
+        }
     })
 })

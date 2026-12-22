@@ -254,11 +254,12 @@ export default function AsteroidDriftScreen({
           />
         )
         break
-      // Unreachable for a nonpausable game; a typed no-op keeps the
-      // switch exhaustive without rendering a Pause tool.
+      /* c8 ignore start -- unreachable: the game is nonpausable and
+         renders no Pause tool; a typed no-op keeps the switch exhaustive */
       case 'pause':
         sheetContent = null
         break
+      /* c8 ignore stop */
       case 'help':
         sheetTitle = HELP_SHEET_DEFAULT_TITLE
         sheetContent = (

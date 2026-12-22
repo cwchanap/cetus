@@ -231,6 +231,13 @@ describe('StandardGameShell', () => {
     const rest = shellCss
       .replace(/@supports\s*not\s*\(width:\s*1cqw\)\s*\{[\s\S]*?\n\}/, '')
       .replace(/\/\*[\s\S]*?\*\//g, '')
+      // C2: the ice-slide CQ rule is the one deliberate exception — its
+      // stage drops size containment so the page can scroll, and the host
+      // cap uses the same measured viewport budget as the fallback.
+      .replace(
+        /\.std-board-host\[data-board-fit='ice-slide'\] \{[\s\S]*?\n {2}\}/g,
+        ''
+      )
     expect(rest).not.toContain('--std-chrome')
     expect(rest).not.toMatch(/max-(?:width|height)\s*:[^;]*--std-chrome/)
     // Match and strip ONLY the container-units block, not every @supports.
@@ -241,11 +248,19 @@ describe('StandardGameShell', () => {
       throw new Error('@supports (width: 1cqw) block missing')
     }
     expect(containerQuery).toContain('var(--std-board-max')
-    // The CQ path is untouched by S4: it keeps its cqh-based sizing and
-    // never consults the fallback's viewport clamps (--std-chrome and
-    // dvh never appear there).
-    expect(containerQuery).not.toContain('--std-chrome')
-    expect(containerQuery).not.toContain('dvh')
+    // The CQ path is untouched by S4 outside Ice Slide: it keeps its
+    // cqh-based sizing and never consults the fallback's viewport clamps
+    // (--std-chrome and dvh appear ONLY inside the ice-slide rule, whose
+    // stage drops size containment so the page can scroll — its cap
+    // needs the same measured viewport budget as the fallback).
+    const cqWithoutIceSlide = containerQuery
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(
+        /\.std-board-host\[data-board-fit='ice-slide'\] \{[\s\S]*?\n {2}\}/,
+        ''
+      )
+    expect(cqWithoutIceSlide).not.toContain('--std-chrome')
+    expect(cqWithoutIceSlide).not.toContain('dvh')
     // Size containment only behind @supports: in the non-CQ fallback the
     // stage must grow with its square board (the page scrolls vertically),
     // not clamp it into overflowing neighboring rows.
@@ -330,6 +345,17 @@ describe('StandardGameShell', () => {
     expect(containerQuery).toContain(
       'width: min(100cqw, var(--std-board-max, 560px));'
     )
+    // The CQ stage keeps cqw sizing but must grow with the content-sized
+    // host; size containment would center a taller board upward over the
+    // HUD instead of letting the page scroll. Ice Slide shares the rule:
+    // its measured host height is content-driven the same way.
+    expect(containerQuery).toContain(
+      ".std-stage:has(> .std-board-host[data-board-fit='auto'])"
+    )
+    expect(containerQuery).toContain(
+      ".std-stage:has(> .std-board-host[data-board-fit='ice-slide'])"
+    )
+    expect(containerQuery).toContain('container-type: inline-size')
     // The non-CQ fallback drops its 288px-floored height cap for the
     // marker too — otherwise enlarged-text content taller than the floor
     // stays clipped behind overflow:hidden there. jsdom cannot compute the
@@ -369,7 +395,10 @@ describe('StandardGameShell', () => {
     )
     expect(autoBlock).not.toContain('max-height')
     expect(autoBlock).not.toContain('display: flex')
-    // The cap lives ONLY on the Ice Slide modifier.
+    // The Ice Slide modifier carries the explicit measured height, the
+    // 240px-plus-panels floor and the viewport chrome-budget cap (C2:
+    // short viewports scroll the page instead of compressing the board
+    // under the mode panels).
     const iceSlideBlock = cqBlock('ice-slide')
     expect(iceSlideBlock).toBeTruthy()
     expect(iceSlideBlock).toContain(
@@ -377,9 +406,16 @@ describe('StandardGameShell', () => {
     )
     expect(iceSlideBlock).toContain('display: flex')
     expect(iceSlideBlock).toContain('flex-direction: column')
+    expect(iceSlideBlock).toContain('height: var(--ice-slide-natural, auto);')
     expect(iceSlideBlock).toContain(
-      'max-height: calc(100cqh - var(--std-below, 0px));'
+      'min-height: calc(242px + var(--ice-slide-fixed, 0px));'
     )
+    expect(iceSlideBlock).toContain(
+      'max-height: calc(100dvh - 56px - var(--std-chrome, 0px));'
+    )
+    // The cqh cap is gone: the ice-slide stage shares the auto-fit
+    // inline containment so a floor-bound host grows the page instead.
+    expect(iceSlideBlock).not.toContain('100cqh')
   })
 
   it('applies the portrait width cap in the container-unit path', () => {
@@ -699,6 +735,40 @@ describe('StandardGameShell', () => {
     // The CQ path sizes the board from the container units alone: the
     // fallback variable stays at its 0px default.
     expect(stage?.getAttribute('style')).toContain('--std-chrome: 0px')
+    supportsSpy.mockRestore()
+  })
+
+  it('measures --std-chrome for ice-slide even when container units are supported (C2)', () => {
+    mockVisibleLayout()
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+    const supportsSpy = vi.spyOn(CSS, 'supports').mockReturnValue(true)
+    render(
+      <StandardGameShell
+        {...props({
+          boardFit: 'ice-slide',
+          hint: <span>hint text</span>,
+        })}
+      />
+    )
+    // The ice-slide host cap is the measured viewport budget, not cqh —
+    // the chrome observer exists alongside the below-reserve observer.
+    expect(observerInstances.length).toBeGreaterThanOrEqual(2)
+    const trow = document.querySelector('.std-trow') as HTMLElement
+    const hud = document.querySelector('.std-hud') as HTMLElement
+    const hint = document.querySelector('.std-hint') as HTMLElement
+    mockRowLayout(trow, { height: 100, rendered: true })
+    mockRowLayout(hud, { height: 80, rendered: true })
+    // The phone media query hides the hint: no layout box, no 14px gap.
+    mockRowLayout(hint, { height: 0, rendered: false })
+    act(() => {
+      for (const observer of observerInstances) {
+        observer.fire()
+      }
+    })
+    // 28 stage padding + 100 title row + 80 HUD.
+    expect(
+      document.querySelector('.std-stage')?.getAttribute('style')
+    ).toContain('--std-chrome: 208px')
     supportsSpy.mockRestore()
   })
 

@@ -109,8 +109,8 @@ const MEMORY_MATRIX_HELP_SECTIONS: HelpSection[] = [
     title: 'Scoring',
     content: (
       <p>
-        Per match: +100 points. Win bonus: +5 per second left. The grid holds
-        24 pairs — the maximum score is 2,700 points.
+        Per match: +100 points. Win bonus: +5 per second left. The grid holds 24
+        pairs — the maximum score is 2,700 points.
       </p>
     ),
   },
@@ -296,11 +296,12 @@ export default function MemoryMatrixScreen({
           />
         )
         break
+      /* c8 ignore start -- unreachable: the game is nonpausable and
+         renders no Pause tool; a typed no-op keeps the switch exhaustive */
       case 'pause':
-        // Unreachable for a nonpausable game; a typed no-op keeps the
-        // switch exhaustive without rendering a Pause tool.
         sheetContent = null
         break
+      /* c8 ignore stop */
     }
   }
 
@@ -377,6 +378,7 @@ export default function MemoryMatrixScreen({
       boardId="memory-matrix-container"
       boardAspect={4 / 3}
       boardMaxPx={640}
+      hint="Click or tap cards to flip"
     >
       {/* One persistent sheet dialog: content/title swap in place, the
           board is never unmounted. Start/Results are mandatory. */}

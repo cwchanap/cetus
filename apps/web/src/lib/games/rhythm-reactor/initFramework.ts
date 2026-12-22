@@ -93,11 +93,12 @@ export async function initRhythmReactorGameFramework(
     }
 
     const syncHud = (state: RhythmReactorState): void => {
-        setText('rhythm-reactor-combo', String(state.combo))
+        // Same formats as the React HUD (combo `×n`, Math.ceil + 's') so
+        // the same-tick write never disagrees with the projection it
+        // refreshes.
+        setText('rhythm-reactor-combo', `×${state.combo}`)
         setText('rhythm-reactor-stability', String(state.stability))
         setText('rhythm-reactor-score', String(state.score))
-        // Same format as the React HUD (Math.ceil + 's') so the same-tick
-        // write never disagrees with the projection it refreshes.
         setText('rhythm-reactor-time', `${Math.ceil(state.timeRemaining)}s`)
     }
 
