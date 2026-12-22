@@ -379,6 +379,12 @@ function HookScreen({ signedIn = false }: { signedIn?: boolean }) {
             : undefined
         }
       >
+        <button
+          type="button"
+          data-testid="start-probe"
+          onClick={handleStart}
+          hidden
+        />
         {sheetContent}
       </GameSheet>
     </StandardGameShell>
@@ -496,6 +502,7 @@ describe('useBaseGameScreen', () => {
     expect(screen.getByRole('button', { name: 'Start' })).toBeDisabled()
     // The failed attempt published neither the game nor the debug handle.
     expect((window as WindowWithHookGame).hookGame).toBeUndefined()
+    expect(cleanupMock).toHaveBeenCalledTimes(1)
 
     projectorFailure = null
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
@@ -506,7 +513,7 @@ describe('useBaseGameScreen', () => {
     expect(initGameMock).toHaveBeenCalledTimes(2)
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect((window as WindowWithHookGame).hookGame).toBeDefined()
-    // Retrying tore down the failed attempt's mounted initializer too.
+    // Retrying did not clean the failed attempt a second time.
     expect(cleanupMock).toHaveBeenCalledTimes(1)
   })
 
@@ -544,6 +551,46 @@ describe('useBaseGameScreen', () => {
       first.stats.maxLength = 999
     }
     expect(handle?.getResult?.()?.stats?.maxLength).toBe(7)
+  })
+
+  it('ignores a Start invocation before initialization resolves', async () => {
+    let resolveInit: (init: HookInit | undefined) => void = () => {}
+    initGameMock.mockImplementation(
+      () =>
+        new Promise<HookInit | undefined>(resolve => {
+          resolveInit = resolve
+        })
+    )
+    render(<HookScreen />)
+    await waitFor(() => {
+      expect(initGameMock).toHaveBeenCalledTimes(1)
+    })
+
+    expect(screen.getByRole('button', { name: 'Start' })).toBeDisabled()
+    fireEvent.click(screen.getByTestId('start-probe'))
+    resolveInit({
+      game: stubGame,
+      renderer: {} as Record<string, never>,
+      cleanup: cleanupMock,
+      restart: () => stubGame.reset(),
+      getState: () => stubGame.getState(),
+      endGame: () => stubGame.end(),
+    })
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    expect(sheetDialog().open).toBe(true)
+    expect(stubGame.onGameStartCount).toBe(0)
+    expect(stubGame.getState().isActive).toBe(false)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(stubGame.onGameStartCount).toBe(1)
+    expect(stubGame.getState().isActive).toBe(true)
   })
 
   it('Start closes the dialog, focuses the board host and runs', async () => {
@@ -848,6 +895,35 @@ describe('useBaseGameScreen', () => {
     // the toast forwarder is attached once inside the real initializer
     // (asserted there), never duplicated on the hook side.
     expect(stubGame.listenerCount('end')).toBe(1)
+  })
+
+  it('cleans up an initializer that resolves after unmount without publishing the debug handle', async () => {
+    let resolveInit: (init: HookInit | undefined) => void = () => {}
+    initGameMock.mockImplementation(
+      () =>
+        new Promise<HookInit | undefined>(resolve => {
+          resolveInit = resolve
+        })
+    )
+    const { unmount } = render(<HookScreen />)
+    await waitFor(() => {
+      expect(initGameMock).toHaveBeenCalledTimes(1)
+    })
+
+    unmount()
+    resolveInit({
+      game: stubGame,
+      renderer: {} as Record<string, never>,
+      cleanup: cleanupMock,
+      restart: () => stubGame.reset(),
+      getState: () => stubGame.getState(),
+      endGame: () => stubGame.end(),
+    })
+
+    await waitFor(() => {
+      expect(cleanupMock).toHaveBeenCalledTimes(1)
+    })
+    expect((window as WindowWithHookGame).hookGame).toBeUndefined()
   })
 
   it('cleans up listeners, debug handle and initializer on unmount', async () => {

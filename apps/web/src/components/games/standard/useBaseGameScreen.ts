@@ -183,6 +183,10 @@ export function useBaseGameScreen<TInit extends BaseGameScreenInit, TProjected>(
                 ] = result
                 setSession(createdSession)
             } catch {
+                createdSession?.dispose()
+                createdSession = null
+                init?.cleanup()
+                init = null
                 if (!disposed) {
                     setInitError(true)
                 }
@@ -244,7 +248,7 @@ export function useBaseGameScreen<TInit extends BaseGameScreenInit, TProjected>(
         // and start the just-started run AGAIN. A THROWN start never sets the
         // guard (Retry must keep working); it re-arms whenever the Start sheet
         // renders again (play again / restart), see the effect below.
-        if (startAcceptedRef.current) {
+        if (!initRef.current || startAcceptedRef.current) {
             return
         }
         // The records hook snapshots the pre-run best from its freshness
