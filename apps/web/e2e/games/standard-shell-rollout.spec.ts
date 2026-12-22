@@ -2906,9 +2906,7 @@ test.describe('Standard shell rollout — Ice Slide Expedition board fit (C2)', 
                 undo: rect(undo),
                 reset: rect(reset),
                 hint: rect(hint),
-                hintDisplay: hint
-                    ? getComputedStyle(hint).display
-                    : 'none',
+                hintDisplay: hint ? getComputedStyle(hint).display : 'none',
                 innerWidth: window.innerWidth,
                 innerHeight: window.innerHeight,
                 overflow:
@@ -3104,6 +3102,7 @@ test.describe('Standard shell rollout — Potion Sorter board fit (N1)', () => {
                 el ? el.getBoundingClientRect() : null
             return {
                 host: rect(host),
+                hud: rect(document.querySelector('.std-hud')),
                 tubeTops: tubes.map(t => rect(t)?.top ?? -1),
                 tubeBottoms: tubes.map(t => rect(t)?.bottom ?? -1),
                 horizontalOverflow:
@@ -3113,6 +3112,13 @@ test.describe('Standard shell rollout — Potion Sorter board fit (N1)', () => {
         if (!geo.host) {
             throw new Error('board host missing')
         }
+        if (!geo.hud) {
+            throw new Error('HUD missing')
+        }
+        // A centered fixed-height stage must not let a taller auto-fit
+        // board overflow upward over the HUD/timer bar; the stage grows
+        // and the page scrolls instead.
+        expect(geo.host.top).toBeGreaterThanOrEqual(geo.hud.bottom - 1)
         // The full Hard idle board (9 wrapped tubes) rendered.
         expect(geo.tubeBottoms.length).toBe(9)
         // No clipping (N1): every tube inside the host box — the host is
@@ -3155,5 +3161,59 @@ test.describe('Standard shell rollout — Potion Sorter board fit (N1)', () => {
             page.locator('#potion-sorter-board [data-tube-index]:not([hidden])')
         ).toHaveCount(9)
         await expectHardBoardUnclipped(page)
+    })
+})
+
+test.describe('Standard shell rollout — Word Scramble long-word fit (HPA-1292 review)', () => {
+    /** The longest word in the bank (13 letters) rendered as a live
+     * challenge: the word must stay inside the board host horizontally —
+     * window-width vw sizing clipped it behind the host's overflow:hidden
+     * on short wide viewports. */
+    async function expectLongWordUnclipped(page: Page): Promise<void> {
+        const geo = await page.evaluate(() => {
+            const host = document.querySelector('.std-board-host')
+            const word = document.getElementById('scrambled-word')
+            const rect = (el: Element | null) =>
+                el ? el.getBoundingClientRect() : null
+            return {
+                host: rect(host),
+                word: rect(word),
+                wordScroll: word ? word.scrollWidth : 0,
+                wordClient: word ? word.clientWidth : 0,
+                horizontalOverflow:
+                    document.documentElement.scrollWidth - window.innerWidth,
+            }
+        })
+        if (!geo.host || !geo.word) {
+            throw new Error('word scramble geometry missing')
+        }
+        // No letter pixels lost outside the host's clip box; the word
+        // itself has no internal overflow either (it fits or wraps).
+        expect(geo.word.left).toBeGreaterThanOrEqual(geo.host.left - 1)
+        expect(geo.word.right).toBeLessThanOrEqual(geo.host.right + 1)
+        expect(geo.wordScroll).toBeLessThanOrEqual(geo.wordClient + 1)
+        expect(geo.horizontalOverflow).toBeLessThanOrEqual(0)
+    }
+
+    test('the longest word never clips inside the board host', async ({
+        page,
+    }) => {
+        for (const viewport of [
+            { width: 1280, height: 600 },
+            { width: 390, height: 844 },
+        ]) {
+            await page.setViewportSize(viewport)
+            await page.goto('/word-scramble')
+            // The worst case the initializer can write: the bank's longest
+            // word (13 letters), uppercased like a live challenge.
+            await page.evaluate(() => {
+                const word = document.getElementById('scrambled-word')
+                if (!word) {
+                    throw new Error('scrambled word missing')
+                }
+                word.textContent = 'EXTRAORDINARY'
+            })
+            await expectLongWordUnclipped(page)
+        }
     })
 })
