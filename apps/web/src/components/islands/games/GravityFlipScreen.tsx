@@ -325,6 +325,7 @@ export default function GravityFlipScreen({ signedIn }: { signedIn: boolean }) {
           onRecords={openRecords}
           running={running}
           pausable={capabilities.pausable}
+          onRestart={handleRestart}
         />
       }
       hud={[

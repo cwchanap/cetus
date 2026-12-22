@@ -173,7 +173,8 @@
    floor (the stage's 288px minimum minus its own 28px padding) opt out of
    the square aspect — the host height follows the board content, so
    overflow:hidden can never clip it. */
-.std-board-host[data-board-fit='auto'] {
+.std-board-host[data-board-fit='auto'],
+.std-board-host[data-board-fit='ice-slide'] {
   aspect-ratio: auto;
 }
 
@@ -217,7 +218,8 @@
      (e.g. enlarged text) through overflow:hidden — the marker drops the
      cap. overflow:hidden stays harmless: the host is exactly as tall as
      its content. */
-  .std-board-host[data-board-fit='auto'] {
+  .std-board-host[data-board-fit='auto'],
+  .std-board-host[data-board-fit='ice-slide'] {
     max-height: none;
   }
 }
@@ -250,9 +252,23 @@
 
   /* Content-fit: with no aspect the cqh term would still cap the width
      by the remaining height — drop it; the board takes the available
-     inline size (the height is content-driven). */
+     inline size (the height is content-driven). N1: this stays the FULL
+     auto-fit contract — height follows content, never capped (a cap here
+     re-introduced clipping on Potion Sorter Hard's wrapped rows). */
   .std-board-host[data-board-fit='auto'] {
     width: min(100cqw, var(--std-board-max, 560px));
+  }
+
+  /* C2 (Ice Slide) scoped by N1 to Ice Slide ONLY: the host still owns
+     the stage's remaining height — cap it so the canvas (a replaced
+     element, maxHeight 100% set by the renderer) scales down inside the
+     island's flex column while the bespoke mode panels below keep their
+     content height. Generic 'auto' boards are NOT capped (see above). */
+  .std-board-host[data-board-fit='ice-slide'] {
+    width: min(100cqw, var(--std-board-max, 560px));
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100cqh - var(--std-below, 0px));
   }
 }
 

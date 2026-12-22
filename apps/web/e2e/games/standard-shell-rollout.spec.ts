@@ -1551,7 +1551,7 @@ test.describe('Standard shell rollout — desktop 1280×800 (keyboard play, fit,
                 // The run's focus lands in the board's text input (the
                 // islands' Start-sheet close listener) — no board-focus
                 // gate.
-                await shell.start()
+                await shell.start(false)
                 await shell.expectNoSheet()
             } else {
                 await startRun(page, shell, route)
@@ -1602,7 +1602,7 @@ test.describe('Standard shell rollout — phone 390×844 touch', () => {
             await expectNoLegacyChrome(page, route.hintLast ?? true)
             await expect(shell.hint).toBeHidden()
             if (route.inputOnStart) {
-                await shell.start()
+                await shell.start(false)
                 await shell.expectNoSheet()
             } else {
                 await startRun(page, shell, route, true)
@@ -2327,7 +2327,7 @@ test.describe('Standard shell rollout — handle save and settlement (desktop)',
         expect(scores.count()).toBe(0)
     })
 
-    test('a zero-score Campaign stop returns to Start with zero POSTs and no pending save', async ({
+    test('a zero-score Campaign stop renders local Results with zero POSTs and no save-status line', async ({
         page,
     }) => {
         test.setTimeout(90_000)
@@ -2335,13 +2335,19 @@ test.describe('Standard shell rollout — handle save and settlement (desktop)',
         await page.goto('/ice-slide')
         await startWhenReady(page, '#game-canvas-container canvas')
 
-        // A zero-score Campaign stop is local: nothing fires, the session
-        // falls back to idle and the mandatory Start sheet reopens.
+        // Spec decision 5: a zero-score Campaign stop is a LOCAL finish —
+        // Results renders (no save-status line) with zero POSTs.
         await page.getByRole('button', { name: 'End run' }).click()
-        await expect(page.locator('dialog[data-sheet="start"]')).toBeVisible()
-        await expect(page.locator('dialog[data-sheet="results"]')).toHaveCount(
-            0
-        )
+        const results = page.locator('dialog[data-sheet="results"]')
+        await expect(results).toBeVisible()
+        await expect(results.locator('.std-save-status')).toHaveCount(0)
+        expect(scores.count()).toBe(0)
+
+        // Play again reopens Start with the Campaign replay offer.
+        await results.getByRole('button', { name: 'Play again' }).click()
+        const startSheet = page.locator('dialog[data-sheet="start"]')
+        await expect(startSheet).toBeVisible()
+        await expect(page.locator('#play-again-btn')).toBeVisible()
         await expect(page.locator('.std-save-status')).toHaveCount(0)
         expect(scores.count()).toBe(0)
     })
@@ -2527,8 +2533,8 @@ test.describe('Standard shell rollout — handle save and settlement (desktop)',
         // markup hidden behind the mandatory modal. A zero-point local
         // finish renders NO save-status line (nothing is eligible to
         // submit) and sends no POST — the Expedition stop lands on the
-        // LOCAL Results sheet while a zero-score Campaign stop falls
-        // back to the Start sheet (per-mode landing, R35).
+        // LOCAL Results sheet (so does a zero-score Campaign stop, spec
+        // decision 5).
         const summary = results.locator('#expedition-summary')
         await expect(summary).toBeVisible()
         await expect(results.locator('.std-save-status')).toHaveCount(0)
@@ -2547,5 +2553,527 @@ test.describe('Standard shell rollout — handle save and settlement (desktop)',
         await expect(startSheet).toBeVisible()
         await expect(page.locator('#play-again-btn')).toHaveText('Retry Seed')
         expect(scores.count()).toBe(0)
+    })
+})
+
+/* ------------------------------------------------------------------ */
+/* C2: Ice Slide Expedition board fit — the LARGEST Expedition board    */
+/* (9×9 template, 48px cells = 432px natural canvas) must fit the       */
+/* stage alongside the mode panels, Reset control and hint at both      */
+/* gate viewports. The board is seeded directly (worst case, not a      */
+/* lucky seed); the first move goes through the real keyboard path so   */
+/* the initializer rebuilds the renderer at the new size.               */
+/* ------------------------------------------------------------------ */
+
+test.describe('Standard shell rollout — mid-run sheet focus (O5)', () => {
+    test('Quick Math: keystrokes land in the answer input immediately after closing Help mid-run', async ({
+        page,
+    }) => {
+        test.setTimeout(90_000)
+        await page.goto('/quick-math')
+        await startWhenReady(page)
+
+        // Open Help MID-RUN (the run pauses behind it), then close it:
+        // typing must reach the answer input at once — the shared focus
+        // helper refocuses it after ANY confirmed close while the run is
+        // live, before the shell's board focus could swallow keys.
+        await page.getByRole('button', { name: 'How to play' }).click()
+        const sheet = page.locator('dialog[data-game-sheet][data-sheet="help"]')
+        await expect(sheet).toBeVisible()
+        await sheet.getByRole('button', { name: 'Got it' }).click()
+        await expect(page.locator('dialog[data-game-sheet]')).not.toBeVisible()
+
+        const answer = await readQuickMathProblem(page)
+        const before = Number(
+            await page.locator('#quick-math-score').innerText()
+        )
+        await page.keyboard.type(String(answer))
+        await page.keyboard.press('Enter')
+        await expect(page.locator('#quick-math-score')).toHaveText(
+            String(before + 20)
+        )
+    })
+})
+
+test.describe('Standard shell rollout — Ice Slide Expedition board fit (C2)', () => {
+    interface IceSlideMeasureState {
+        status: string
+        levelIndex: number
+        grid: string[][]
+        player: { row: number; col: number }
+        pendingRouteChoiceAfterStage: number | null
+    }
+
+    type WindowWithIceSlide = Window & {
+        iceSlideGame?: {
+            getGame: () => {
+                getState: () => IceSlideMeasureState
+                move: (d: 'N' | 'E' | 'S' | 'W') => void
+                start: (run: unknown) => void
+            } | null
+        }
+    }
+
+    /** BFS over (position, grid) — mirrors packages/games slide(). */
+    async function solveCurrentStage(page: Page): Promise<string[]> {
+        return page.evaluate(() => {
+            const g = (window as WindowWithIceSlide).iceSlideGame?.getGame()
+            if (!g) {
+                throw new Error('debug handle missing')
+            }
+            const st = g.getState()
+            const DIRS: Record<string, [number, number]> = {
+                N: [-1, 0],
+                E: [0, 1],
+                S: [1, 0],
+                W: [0, -1],
+            }
+            const order = ['N', 'E', 'S', 'W'] as const
+            const block = (c: string | undefined) =>
+                c === undefined || c === 'wall' || c === 'rock'
+            const gridKey = (grid: string[][]) => grid.flat().join('')
+            interface Node {
+                key: string
+                pos: { row: number; col: number }
+                grid: string[][]
+            }
+            const startKey =
+                st.player.row + ',' + st.player.col + '|' + gridKey(st.grid)
+            const start: Node = {
+                key: startKey,
+                pos: { ...st.player },
+                grid: st.grid.map(r => [...r]),
+            }
+            const seen = new Set([startKey])
+            const parent = new Map<string, { node: Node; dir: string }>()
+            let frontier: Node[] = [start]
+            let goal: Node | null = null
+            while (frontier.length && !goal) {
+                const next: Node[] = []
+                for (const node of frontier) {
+                    for (const d of order) {
+                        const [dr, dc] = DIRS[d]
+                        const grid = node.grid.map(r => [...r])
+                        let { row, col } = node.pos
+                        const nr = row + dr
+                        const nc = col + dc
+                        if (
+                            nr < 0 ||
+                            nr >= grid.length ||
+                            nc < 0 ||
+                            nc >= grid[0].length ||
+                            block(grid[nr][nc])
+                        ) {
+                            continue
+                        }
+                        let hazard = false
+                        while (true) {
+                            const cr = row + dr
+                            const cc = col + dc
+                            if (
+                                cr < 0 ||
+                                cr >= grid.length ||
+                                cc < 0 ||
+                                cc >= grid[0].length
+                            ) {
+                                break
+                            }
+                            const nxt = grid[cr][cc]
+                            if (block(nxt)) {
+                                break
+                            }
+                            if (grid[row][col] === 'fragile') {
+                                grid[row][col] = 'collapsed'
+                            }
+                            row = cr
+                            col = cc
+                            if (nxt === 'snow') {
+                                break
+                            }
+                            if (nxt === 'hazard' || nxt === 'collapsed') {
+                                hazard = true
+                                break
+                            }
+                            if (nxt === 'goal') {
+                                break
+                            }
+                        }
+                        if (hazard) {
+                            continue
+                        }
+                        if (grid[row][col] !== 'goal') {
+                            const key = row + ',' + col + '|' + gridKey(grid)
+                            if (seen.has(key)) {
+                                continue
+                            }
+                            seen.add(key)
+                            const child: Node = {
+                                key,
+                                pos: { row, col },
+                                grid,
+                            }
+                            parent.set(key, { node, dir: d })
+                            next.push(child)
+                            continue
+                        }
+                        const finalKey =
+                            'GOAL|' + row + ',' + col + '|' + gridKey(grid)
+                        const finalNode: Node = {
+                            key: finalKey,
+                            pos: { row, col },
+                            grid,
+                        }
+                        parent.set(finalKey, { node, dir: d })
+                        goal = finalNode
+                        break
+                    }
+                    if (goal) {
+                        break
+                    }
+                }
+                frontier = next
+            }
+            if (!goal) {
+                throw new Error('no solution')
+            }
+            const moves: string[] = []
+            let cur = goal
+            while (cur.key !== startKey) {
+                const edge = parent.get(cur.key)
+                if (!edge) {
+                    throw new Error('parent chain broken')
+                }
+                moves.unshift(edge.dir)
+                cur = edge.node
+            }
+            return moves
+        })
+    }
+
+    /** Replace the run with a crafted 6-stage Expedition of the largest
+     * boards: a valid run definition (is2 stage signatures) at 9×9. */
+    async function seedLargestExpeditionBoard(page: Page): Promise<void> {
+        await page.evaluate(() => {
+            const hash32 = (value: string): string => {
+                let hash = 0x811c9dc5
+                for (let i = 0; i < value.length; i++) {
+                    hash ^= value.charCodeAt(i)
+                    hash = Math.imul(hash, 0x01000193)
+                }
+                return (hash >>> 0).toString(16).padStart(8, '0')
+            }
+            const serializeRows = (rows: string[]): string =>
+                `${rows.length}x${rows[0].length}\u001f${rows.join('\u001e')}`
+            const signature = (def: {
+                rows: string[]
+                parMoves: number
+                difficulty: string
+            }): string => {
+                const payload = [
+                    'ice-slide-stage:v2',
+                    `rows=${serializeRows(def.rows)}`,
+                    `parMoves=${def.parMoves}`,
+                    'transform=identity',
+                    'mutationIds=[]',
+                    `difficulty=${def.difficulty}`,
+                    'objectiveIds=',
+                    'scoreMultiplierBps=10000',
+                ].join('\u001d')
+                return `is2-${hash32(payload)}`
+            }
+            const rows = [
+                '#########',
+                '#S...#..#',
+                '#.......#',
+                '#.......#',
+                '#...G...#',
+                '#.......#',
+                '#.......#',
+                '#.......#',
+                '#########',
+            ]
+            const stage = (i: number) => {
+                const def = { rows, parMoves: 6, difficulty: 'hard' }
+                return {
+                    id: 'measure:' + i,
+                    name: 'Measure ' + i,
+                    templateId: 'measure:' + i,
+                    difficulty: def.difficulty,
+                    rows: [...rows],
+                    parMoves: def.parMoves,
+                    transform: 'identity',
+                    mutationIds: [],
+                    objectiveIds: [],
+                    scoreMultiplierBps: 10000,
+                    signature: signature(def),
+                }
+            }
+            const seed = 'measure-seed'
+            const run = {
+                schemaVersion: 1,
+                generatorVersion: 1,
+                rulesetVersion: 1,
+                mode: 'expedition',
+                runKey: 'ice-slide:expedition:' + hash32(seed) + ':g1:r1',
+                seed,
+                stages: [1, 2, 3, 4, 5, 6].map(stage),
+            }
+            const game = (window as WindowWithIceSlide).iceSlideGame?.getGame()
+            if (!game) {
+                throw new Error('debug handle missing')
+            }
+            game.start(run)
+        })
+    }
+
+    async function reachLiveSixthStage(page: Page): Promise<void> {
+        await startWhenReady(page, '#game-canvas-container canvas')
+        await seedLargestExpeditionBoard(page)
+        await page.waitForTimeout(200)
+
+        const KEY: Record<string, string> = {
+            N: 'ArrowUp',
+            E: 'ArrowRight',
+            S: 'ArrowDown',
+            W: 'ArrowLeft',
+        }
+        // Solve stages 1–5 — C2 measures the LIVE sixth stage: the run
+        // chrome (Expedition panel, Undo, live-only Reset) exists only
+        // mid-run (winning opens Results and removes Reset).
+        for (let solved = 0; solved < 5; solved++) {
+            const moves = await solveCurrentStage(page)
+            let index = 0
+            for (const d of moves) {
+                if (index === 0) {
+                    // First move through the REAL keyboard path: the
+                    // initializer's afterMove rebuilds the 9×9 renderer.
+                    await page.keyboard.press(KEY[d])
+                } else {
+                    await page.evaluate(dir => {
+                        ;(window as WindowWithIceSlide).iceSlideGame
+                            ?.getGame()
+                            ?.move(dir as 'N' | 'E' | 'S' | 'W')
+                    }, d)
+                }
+                index++
+                await page.waitForTimeout(20)
+            }
+            await page.waitForTimeout(120)
+            const state = await page.evaluate(() => {
+                const g = (window as WindowWithIceSlide).iceSlideGame?.getGame()
+                const s = g?.getState()
+                return s
+                    ? {
+                          status: s.status,
+                          level: s.levelIndex,
+                          route: s.pendingRouteChoiceAfterStage,
+                      }
+                    : null
+            })
+            if (!state) {
+                throw new Error('game gone')
+            }
+            if (state.status === 'won') {
+                throw new Error('run won before the live sixth stage')
+            }
+            const overlay = page.locator('#stage-clear-overlay')
+            if (await overlay.isVisible()) {
+                await page.locator('#stage-clear-continue-btn').click()
+                await expect(overlay).toBeHidden()
+            }
+            const routeOverlay = page.locator(
+                '#expedition-route-choice-overlay'
+            )
+            if (await routeOverlay.isVisible()) {
+                await page.locator('#expedition-safe-btn').click()
+                await expect(routeOverlay).toBeHidden()
+            }
+            await page.waitForTimeout(120)
+        }
+        // The sixth stage is LIVE: playing on the largest 9×9 board.
+        await expect
+            .poll(
+                async () =>
+                    await page.evaluate(() => {
+                        const g = (
+                            window as WindowWithIceSlide
+                        ).iceSlideGame?.getGame()
+                        const s = g?.getState()
+                        return s
+                            ? { status: s.status, level: s.levelIndex }
+                            : null
+                    }),
+                { timeout: 10000 }
+            )
+            .toEqual({ status: 'playing', level: 5 })
+    }
+
+    /** The LIVE-run board-fit contract (C2): square canvas, and the whole
+     * live-run chrome — canvas, Expedition panel, Undo, the live-only
+     * Reset — inside the host box and the viewport, no page overflow, and
+     * the hint row inside the viewport (desktop). */
+    async function expectLiveStageFits(
+        page: Page,
+        expectHint: boolean
+    ): Promise<void> {
+        const geo = await page.evaluate(() => {
+            const host = document.querySelector('.std-board-host')
+            const canvas = document.querySelector(
+                '#game-canvas-container canvas'
+            )
+            const meta = document.getElementById('expedition-meta')
+            const undo = document.getElementById('expedition-undo-btn')
+            const reset = document.getElementById('reset-btn')
+            const hint = document.querySelector('.std-hint')
+            const rect = (el: Element | null) =>
+                el ? el.getBoundingClientRect() : null
+            return {
+                host: rect(host),
+                canvas: rect(canvas),
+                meta: rect(meta),
+                undo: rect(undo),
+                reset: rect(reset),
+                hint: rect(hint),
+                innerHeight: window.innerHeight,
+                overflow:
+                    document.documentElement.scrollHeight - window.innerHeight,
+            }
+        })
+        const { host, canvas, meta, undo, reset } = geo
+        if (!host || !canvas || !meta || !undo || !reset) {
+            throw new Error('live-run geometry elements missing')
+        }
+        // The 9×9 template is rendered and scales down to share the host
+        // with the LIVE mode panels (measured ~284px at 1280×800 vs 332px
+        // after the win — the containment contract governs, not a size
+        // floor).
+        expect(canvas.width).toBeGreaterThan(200)
+        // Ratio preserved: the height cap shrinks both axes.
+        expect(Math.abs(canvas.width - canvas.height)).toBeLessThan(4)
+        // Every live-run control inside the host box and the viewport.
+        const controls = [
+            ['canvas', canvas],
+            ['expedition panel', meta],
+            ['undo', undo],
+            ['reset', reset],
+        ] as const
+        for (const [name, box] of controls) {
+            expect(box.bottom, name).toBeLessThanOrEqual(host.bottom + 1)
+            expect(box.right, name).toBeLessThanOrEqual(host.right + 1)
+            expect(box.top, name).toBeGreaterThanOrEqual(host.top - 1)
+            expect(box.left, name).toBeGreaterThanOrEqual(host.left - 1)
+            expect(box.bottom, name).toBeLessThanOrEqual(geo.innerHeight + 1)
+        }
+        // No page overflow at all.
+        expect(geo.overflow).toBeLessThanOrEqual(0)
+        if (expectHint) {
+            if (!geo.hint) {
+                throw new Error('hint row missing')
+            }
+            expect(geo.hint.bottom).toBeLessThanOrEqual(geo.innerHeight + 1)
+        }
+    }
+
+    test('live sixth stage fits: board + Expedition panel + Undo + Reset at 1280×800 (C2)', async ({
+        page,
+    }) => {
+        test.setTimeout(150_000)
+        await page.setViewportSize({ width: 1280, height: 800 })
+        await page.goto('/ice-slide')
+        await reachLiveSixthStage(page)
+        await expectLiveStageFits(page, true)
+    })
+
+    test('live sixth stage fits: board + Expedition panel + Undo + Reset at 390×844 (C2)', async ({
+        page,
+    }) => {
+        test.setTimeout(150_000)
+        await page.setViewportSize({ width: 390, height: 844 })
+        await page.goto('/ice-slide')
+        await reachLiveSixthStage(page)
+        await expectLiveStageFits(page, false)
+    })
+})
+
+test.describe('Standard shell rollout — Potion Sorter board fit (N1)', () => {
+    // N1: the Ice Slide height cap must stay scoped to Ice Slide — the
+    // generic auto-fit contract must not clip Potion Sorter Hard's wrapped
+    // tube rows (2×184px + gap ≈ 376px of board content against the
+    // remaining-height cap of a short viewport, host overflow:hidden).
+    const selectHard = async (page: Page) => {
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
+        )
+        await expect(async () => {
+            await startSheet.getByText('Hard', { exact: true }).click()
+            await expect(page.getByRole('radio', { name: 'Hard' })).toBeChecked(
+                { timeout: 500 }
+            )
+        }).toPass({ timeout: 10000 })
+    }
+
+    async function expectHardBoardUnclipped(page: Page): Promise<void> {
+        const geo = await page.evaluate(() => {
+            const host = document.querySelector('.std-board-host')
+            const tubes = Array.from(
+                document.querySelectorAll(
+                    '#potion-sorter-board [data-tube-index]:not([hidden])'
+                )
+            )
+            const rect = (el: Element | null) =>
+                el ? el.getBoundingClientRect() : null
+            return {
+                host: rect(host),
+                tubeTops: tubes.map(t => rect(t)?.top ?? -1),
+                tubeBottoms: tubes.map(t => rect(t)?.bottom ?? -1),
+                horizontalOverflow:
+                    document.documentElement.scrollWidth - window.innerWidth,
+            }
+        })
+        if (!geo.host) {
+            throw new Error('board host missing')
+        }
+        // The full Hard idle board (9 wrapped tubes) rendered.
+        expect(geo.tubeBottoms.length).toBe(9)
+        // No clipping (N1): every tube inside the host box — the host is
+        // the overflow:hidden element, so containment here is the clip
+        // check. The generic auto-fit contract keeps height-follows-
+        // content: on a short viewport the PAGE scrolls vertically around
+        // the usable board (S4 fallback philosophy — never clip, never
+        // scroll horizontally), so a viewport/vertical-overflow gate would
+        // re-encode the capped behavior N1 removes.
+        for (const [index, bottom] of geo.tubeBottoms.entries()) {
+            expect(bottom, `tube ${index} bottom`).toBeLessThanOrEqual(
+                geo.host.bottom + 1
+            )
+            expect(
+                geo.tubeTops[index],
+                `tube ${index} top`
+            ).toBeGreaterThanOrEqual(geo.host.top - 1)
+        }
+        // Never horizontally (the plan's overflow gate).
+        expect(geo.horizontalOverflow).toBeLessThanOrEqual(0)
+    }
+
+    test('Hard idle board fits the host at 390×844 (N1)', async ({ page }) => {
+        await page.setViewportSize({ width: 390, height: 844 })
+        await page.goto('/potion-sorter')
+        await selectHard(page)
+        await expect(
+            page.locator('#potion-sorter-board [data-tube-index]:not([hidden])')
+        ).toHaveCount(9)
+        await expectHardBoardUnclipped(page)
+    })
+
+    test('Hard idle board fits the host on a short 1280×600 viewport (N1)', async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 1280, height: 600 })
+        await page.goto('/potion-sorter')
+        await selectHard(page)
+        await expect(
+            page.locator('#potion-sorter-board [data-tube-index]:not([hidden])')
+        ).toHaveCount(9)
+        await expectHardBoardUnclipped(page)
     })
 })

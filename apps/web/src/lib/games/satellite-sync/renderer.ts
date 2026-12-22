@@ -93,9 +93,11 @@ export async function setupScene(
     container: HTMLElement,
     rings: number
 ): Promise<RendererState> {
+    let app: Application | undefined
+    let canvas: HTMLCanvasElement | undefined
     try {
         const size = 520
-        const app = new Application()
+        app = new Application()
         await app.init({
             width: size,
             height: size,
@@ -104,23 +106,30 @@ export async function setupScene(
             resolution: window.devicePixelRatio || 1,
             autoDensity: true,
         })
-        container.appendChild(app.canvas)
-        app.canvas.style.border = '2px solid rgba(6, 182, 212, 0.3)'
-        app.canvas.style.borderRadius = '12px'
-        app.canvas.style.boxShadow = '0 0 30px rgba(6, 182, 212, 0.3)'
-        app.canvas.style.touchAction = 'none'
+        canvas = app.canvas
+        container.appendChild(canvas)
+        canvas.style.border = '2px solid rgba(6, 182, 212, 0.3)'
+        canvas.style.borderRadius = '12px'
+        canvas.style.boxShadow = '0 0 30px rgba(6, 182, 212, 0.3)'
+        canvas.style.touchAction = 'none'
         // Shell board-host fit (HPA-1292): the canvas scales to the host
         // width (boardMaxPx caps it) and keeps its aspect via height auto.
-        app.canvas.style.width = '100%'
-        app.canvas.style.height = 'auto'
+        canvas.style.width = '100%'
+        canvas.style.height = 'auto'
 
         const scene = new Graphics()
         app.stage.addChild(scene)
         const layout = buildLayout(size, size, rings)
         return { app, scene, layout }
     } catch (error) {
-        while (container.firstChild) {
-            container.removeChild(container.firstChild)
+        // Guard on partial initialization: without a canvas acquired from a
+        // successful init there is nothing to remove, and `app.canvas` /
+        // `app.destroy()` would throw a secondary TypeError masking the
+        // original failure (R41). Clear only OUR canvas — the container is
+        // shared and may already hold a newer setup's canvas (I4).
+        if (canvas) {
+            canvas.remove()
+            app?.destroy()
         }
         throw new Error(`Failed to initialize PixiJS: ${error}`, {
             cause: error,

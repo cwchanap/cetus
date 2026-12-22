@@ -80,7 +80,7 @@ function createMemoryMatrixProjector() {
 const MEMORY_MATRIX_RULES_TEXT = [
   'Click cards to flip them and find matching shape pairs',
   'Match all 24 pairs before the 60-second timer runs out',
-  'Faster matches score more — every second left counts',
+  'Clear the whole grid to win — only the win pays the time bonus',
 ]
 
 const MEMORY_MATRIX_HELP_SECTIONS: HelpSection[] = [
@@ -109,7 +109,7 @@ const MEMORY_MATRIX_HELP_SECTIONS: HelpSection[] = [
     title: 'Scoring',
     content: (
       <p>
-        Per match: +100 points. Time bonus: +5 per second left. The grid holds
+        Per match: +100 points. Win bonus: +5 per second left. The grid holds
         24 pairs — the maximum score is 2,700 points.
       </p>
     ),
@@ -252,14 +252,24 @@ export default function MemoryMatrixScreen({
         )
         break
       case 'results':
+        // M2: a manual end with time remaining is a neutral completion —
+        // only a natural expiry says the timer ran out.
         sheetTitle = resultStats
           ? resultStats.gameWon
             ? 'Victory'
-            : "Time's up"
+            : snapshot.timeRemaining > 0
+              ? 'Run complete'
+              : "Time's up"
           : 'Run complete'
         sheetContent = (
           <ResultsSheet
-            outcome={resultStats?.gameWon ? 'Victory' : 'Time up'}
+            outcome={
+              resultStats?.gameWon
+                ? 'Victory'
+                : snapshot.timeRemaining > 0
+                  ? 'Run complete'
+                  : 'Time up'
+            }
             score={snapshot.result?.score ?? snapshot.score}
             stats={[
               { label: 'Pairs found', value: resultsStats.pairsFound },

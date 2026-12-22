@@ -96,6 +96,141 @@ describe('initializeSatelliteSync', () => {
         handle.cleanup()
     })
 
+    // Shared callback bundle for the ownership tests.
+    const baseCallbacks = () => ({
+        onGameStart: vi.fn(),
+        onTimeUpdate: vi.fn(),
+        onScoreUpdate: vi.fn(),
+        onLock: vi.fn(),
+        onComboReset: vi.fn(),
+        onLevelClear: vi.fn(),
+        onFail: vi.fn(),
+        onWin: vi.fn(),
+    })
+
+    /** The shared pixi.js mock Application instance (one per module). */
+    async function mockApp(): Promise<{
+        init: ReturnType<typeof vi.fn>
+        destroy: ReturnType<typeof vi.fn>
+        canvas: HTMLCanvasElement
+    }> {
+        const { Application } = await import('pixi.js')
+        const app = new (
+            Application as unknown as new () => {
+                init: ReturnType<typeof vi.fn>
+                destroy: ReturnType<typeof vi.fn>
+                canvas: HTMLCanvasElement
+            }
+        )()
+        return app
+    }
+
+    // I4: async renderer setup must not outlive cleanup — a scene resolved
+    // after cleanup belongs to a disposed run: destroy it, install nothing
+    // (no game, no listeners, no loop).
+    it('discards a scene resolved after cleanup', async () => {
+        const container = setupDom()
+        const handle = await initializeSatelliteSync(container, baseCallbacks())
+        const app = await mockApp()
+
+        let resolveInit!: () => void
+        const pendingInit = new Promise<void>(resolve => {
+            resolveInit = resolve
+        })
+        app.init.mockReturnValueOnce(pendingInit)
+
+        const startPromise = handle.start()
+        handle.cleanup()
+        resolveInit()
+        await pendingInit
+        await startPromise.catch(() => {})
+
+        // The late scene was destroyed; no game was created and no
+        // keydown listener was wired for the disposed run.
+        expect(app.destroy).toHaveBeenCalled()
+        expect(handle.getGame()).toBeNull()
+        window.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })
+        )
+        expect(handle.getGame()).toBeNull()
+    })
+
+    // I4: a superseded start's late scene is discarded — only the
+    // superseding run may own a renderer/game/loop.
+    it("discards a superseded start's late scene", async () => {
+        const container = setupDom()
+        const handle = await initializeSatelliteSync(container, baseCallbacks())
+        const app = await mockApp()
+
+        let resolveFirst!: () => void
+        const pendingFirst = new Promise<void>(resolve => {
+            resolveFirst = resolve
+        })
+        app.init.mockReturnValueOnce(pendingFirst)
+
+        const first = handle.start()
+        // The superseding start bumps the generation and completes with
+        // the default (resolved) init.
+        await handle.start()
+        resolveFirst()
+        await pendingFirst
+        await first.catch(() => {})
+
+        // The late scene was destroyed; the LIVE run owns game + loop.
+        expect(app.destroy).toHaveBeenCalled()
+        expect(handle.getGame()).not.toBeNull()
+        expect(handle.getGame()?.getState().status).toBe('playing')
+        handle.cleanup()
+    })
+
+    // N2: the setup generation is PER HANDLE — old handle A's cleanup may
+    // not invalidate replacement handle B's pending setup (B used to
+    // destroy its own valid scene when A's cleanup ran late).
+    it("another handle's cleanup does not invalidate this handle's pending setup", async () => {
+        const container = setupDom()
+        const handleA = await initializeSatelliteSync(
+            container,
+            baseCallbacks()
+        )
+        const handleB = await initializeSatelliteSync(
+            container,
+            baseCallbacks()
+        )
+        const app = await mockApp()
+
+        let resolveA!: () => void
+        let resolveB!: () => void
+        const pendingA = new Promise<void>(resolve => {
+            resolveA = resolve
+        })
+        const pendingB = new Promise<void>(resolve => {
+            resolveB = resolve
+        })
+        app.init.mockReturnValueOnce(pendingA).mockReturnValueOnce(pendingB)
+
+        const startA = handleA.start()
+        const startB = handleB.start()
+
+        // Old handle A is cleaned up while BOTH setups are pending.
+        handleA.cleanup()
+
+        // B's setup resolves after A's cleanup — B's game must be live.
+        resolveB()
+        await pendingB
+        await startB
+        expect(handleB.getGame()).not.toBeNull()
+        expect(handleB.getGame()?.getState().status).toBe('playing')
+
+        // A's late scene resolves afterwards — discarded, B untouched.
+        resolveA()
+        await pendingA
+        await startA
+        expect(app.destroy).toHaveBeenCalled()
+        expect(handleB.getGame()).not.toBeNull()
+        expect(handleB.getGame()?.getState().status).toBe('playing')
+        handleB.cleanup()
+    })
+
     it('starts the game and forwards the level time budget via onTimeUpdate', async () => {
         const container = setupDom()
         const onTimeUpdate = vi.fn()

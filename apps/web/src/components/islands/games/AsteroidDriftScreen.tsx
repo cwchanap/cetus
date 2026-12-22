@@ -306,6 +306,7 @@ export default function AsteroidDriftScreen({
           onRecords={openRecords}
           running={running}
           pausable={false}
+          onRestart={handleRestart}
         />
       }
       hud={[

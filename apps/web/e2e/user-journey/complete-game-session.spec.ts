@@ -61,7 +61,8 @@ test.describe('Complete Game Session User Journey', () => {
         // Play Quick Math game: the standard shell gates the run behind the
         // mandatory Start sheet; the End run title-row tool ends it into
         // the uniform Results sheet.
-        await quickMath.start()
+        // Quick Math focuses the answer input on Start, not the board host.
+        await quickMath.start(false)
         // The closed dialog stays mounted — wait for the actual close so the
         // board (and its answer input) is interactive again.
         await quickMath.expectNoSheet()

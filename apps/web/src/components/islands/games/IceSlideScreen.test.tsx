@@ -403,6 +403,95 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
     })
   })
 
+  // I3: the pinned Daily run key must retire when the run identity is
+  // discarded (mode change) — otherwise a later idle Daily selection
+  // resurrects the OLD date in Records instead of the new UTC day.
+  it('retires the pinned Daily key when the run identity is discarded', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.setSystemTime(new Date('2026-08-10T12:00:00Z'))
+    try {
+      const { callbacks } = await renderReady()
+      fakeHandle.getGame.mockReturnValue({
+        getState: (): FakeGameState => ({
+          mode: 'daily',
+          runKey: 'ice-slide:daily:2026-08-10:g1:r1',
+          status: 'playing',
+        }),
+      })
+      fireEvent.click(screen.getByRole('radio', { name: 'Daily' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+      act(() => {
+        callbacks.onGameStart()
+      })
+      await waitFor(() => {
+        expect(sheetDialog().open).toBe(false)
+      })
+
+      // Finish Monday's Daily run → Results.
+      act(() => {
+        callbacks.onRunEnded?.(
+          outcome({
+            title: 'RUN ENDED',
+            completed: false,
+            score: 0,
+            saveStatus: undefined,
+          })
+        )
+      })
+      await waitFor(() => {
+        expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+      })
+
+      // Play again → Start (same-date replay offer). Change to Campaign:
+      // the run identity is discarded and the pinned key must retire.
+      fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
+      await waitFor(() => {
+        expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+      })
+      fireEvent.click(screen.getByRole('radio', { name: 'Campaign' }))
+      await waitFor(() => {
+        expect(screen.getByRole('radio', { name: 'Campaign' })).toBeChecked()
+      })
+
+      // Cross UTC midnight, select Daily again and open Records:
+      // TUESDAY's competition key must load, never Monday's.
+      vi.setSystemTime(new Date('2026-08-11T00:00:01Z'))
+      fireEvent.click(screen.getByRole('radio', { name: 'Daily' }))
+      await waitFor(() => {
+        expect(screen.getByRole('radio', { name: 'Daily' })).toBeChecked()
+      })
+      fireEvent.click(
+        within(sheetDialog()).getByRole('button', { name: 'Records' })
+      )
+      await waitFor(() => {
+        expect(loadMock).toHaveBeenCalledWith(
+          expect.stringContaining('2026-08-11')
+        )
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('Help scoring copy: the time bonus distinguishes Daily\u0027s five-minute budget (M3)', async () => {
+    await renderReady()
+
+    // Title-row tool (the Start sheet owns its own Help button too).
+    const toolsRow = document.querySelector('.std-tools')
+    if (!toolsRow) {
+      throw new Error('tools row missing')
+    }
+    const helpTool = toolsRow.querySelector('button[aria-label="How to play"]')
+    if (!helpTool) {
+      throw new Error('help tool missing')
+    }
+    fireEvent.click(helpTool)
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    expect(screen.getByText(/Daily 5:00/)).toBeInTheDocument()
+  })
+
   it('the Records sheet renders the Daily ranking child and hides it on cleanup', async () => {
     await renderStarted()
     // A started Daily run captures its run key.
@@ -445,6 +534,65 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
     // loading a competition key.
     expect(loadMock).not.toHaveBeenCalled()
     expect(document.getElementById('daily-leaderboard')).toHaveClass('hidden')
+  })
+
+  // O2: the title row is the shared ShellTools (Help + Records, no Pause
+  // — nonpausable) plus the live-only End run tool with its own R25
+  // keyboard contract.
+  it('renders ShellTools plus the live-only End run tool', async () => {
+    const { callbacks } = await renderReady()
+    const toolsRow = document.querySelector('.std-tools')
+    if (!toolsRow) {
+      throw new Error('tools row missing')
+    }
+    // Title-row tools (scoped — the Start sheet owns its own Help and
+    // Records buttons).
+    const titleTool = (label: string) =>
+      toolsRow.querySelector(`button[aria-label="${label}"]`)
+    expect(titleTool('How to play')).not.toBeNull()
+    expect(titleTool('Records')).not.toBeNull()
+    expect(titleTool('End run')).toBeNull()
+    expect(titleTool('Pause')).toBeNull()
+
+    // Live: the End run tool appears and owns its Space activation
+    // exactly once across keydown+keyup, with the keydown prevented.
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    act(() => {
+      callbacks.onGameStart()
+    })
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    const endRun = toolsRow.querySelector('button[aria-label="End run"]')
+    if (!endRun) {
+      throw new Error('End run tool missing')
+    }
+    // Click stops the run (the island falls back to idle; the tool
+    // unmounts) — a fresh run covers the keyboard contract below.
+    fireEvent.click(endRun)
+    expect(fakeHandle.stop).toHaveBeenCalledTimes(1)
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    act(() => {
+      callbacks.onGameStart()
+    })
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    const liveEndRun = toolsRow.querySelector('button[aria-label="End run"]')
+    if (!liveEndRun) {
+      throw new Error('End run tool missing after restart')
+    }
+    // Own keyboard activation (R25): Space activates exactly once across
+    // keydown+keyup, with the keydown prevented.
+    expect(fireEvent.keyDown(liveEndRun, { key: ' ', cancelable: true })).toBe(
+      false
+    )
+    expect(fakeHandle.stop).toHaveBeenCalledTimes(2)
+    fireEvent.keyUp(liveEndRun, { key: ' ' })
+    expect(fakeHandle.stop).toHaveBeenCalledTimes(2)
   })
 
   it('projects the four HUD stats from onHudSync', async () => {
@@ -507,17 +655,32 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
     expect(screen.queryByRole('button', { name: 'End run' })).toBeNull()
   })
 
-  it('a local zero-score Campaign stop returns to the Start sheet without a result', async () => {
-    await renderStarted()
+  it('a zero-score Campaign stop renders the LOCAL Results sheet without a save line', async () => {
+    const { callbacks } = await renderStarted()
+    // The real initializer now emits a local outcome for a previously
+    // PLAYING Campaign run even when nothing is eligible to submit
+    // (spec decision 5): make the stub stop() do the same.
+    fakeHandle.stop.mockImplementation(() => {
+      callbacks.onRunEnded?.(
+        outcome({
+          title: 'RUN ENDED',
+          completed: false,
+          score: 0,
+          saveStatus: undefined,
+        })
+      )
+    })
 
-    // The initializer fires no outcome for a zero-score Campaign stop:
-    // the session returns to idle and the mandatory Start sheet reopens.
     fireEvent.click(screen.getByRole('button', { name: 'End run' }))
     await waitFor(() => {
-      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
       expect(sheetDialog().open).toBe(true)
     })
-    expect(snapshotResultNull())
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'RUN ENDED' })
+    ).toBeInTheDocument()
+    expect(document.querySelector('.std-save-status')).toBeNull()
+    expect(snapshotResult()?.saveStatus).toBeUndefined()
     expect(screen.queryByRole('button', { name: 'End run' })).toBeNull()
   })
 

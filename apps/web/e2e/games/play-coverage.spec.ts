@@ -1953,14 +1953,17 @@ test.describe('Ice Slide', () => {
         const endRun = page.getByRole('button', { name: 'End run' })
         await expect(endRun).toBeVisible()
 
-        // A zero-score Campaign stop is local: back to the mandatory
-        // Start sheet with the idle mode selection enabled.
+        // A zero-score Campaign stop renders the local Results sheet
+        // (spec decision 5): no save-status line, and Play again returns
+        // to the mandatory Start sheet with the idle mode selection
+        // enabled.
         await endRun.click()
+        const results = page.locator('dialog[data-sheet="results"]')
+        await expect(results).toBeVisible()
+        await expect(results.locator('.std-save-status')).toHaveCount(0)
+        await results.getByRole('button', { name: 'Play again' }).click()
         const startSheet = page.locator('dialog[data-sheet="start"]')
         await expect(startSheet).toBeVisible()
-        await expect(page.locator('dialog[data-sheet="results"]')).toHaveCount(
-            0
-        )
 
         const campaignSegment = page.getByRole('radio', { name: 'Campaign' })
         const dailySegment = page.getByRole('radio', { name: 'Daily' })
@@ -2777,6 +2780,19 @@ test.describe('Mine Grid', () => {
 })
 
 test.describe('Pattern Pulse', () => {
+    const startWhenReady = async (page: Page) => {
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
+        )
+        await expect(startSheet).toBeVisible()
+        await expect(async () => {
+            const start = startSheet.getByRole('button', { name: 'Start' })
+            await expect(start).toBeEnabled({ timeout: 500 })
+            await start.click()
+            await expect(startSheet).not.toBeVisible({ timeout: 500 })
+        }).toPass({ timeout: 10000 })
+    }
+
     test('completes one random sequence and accepts a numeric shortcut', async ({
         page,
     }: {
@@ -2832,17 +2848,64 @@ test.describe('Pattern Pulse', () => {
         await page.keyboard.press(String(second[0] + 1))
         await expect.poll(async () => (await readState()).inputIndex).toBe(1)
 
-        // Reset through the debug handle (the shell has no mid-run reset
-        // button): back to idle READY with the initial 3-pad sequence.
-        await page.evaluate(() =>
-            (
-                window as Window & {
-                    patternPulseGame?: { restart: () => void }
-                }
-            ).patternPulseGame?.restart()
-        )
-        await expect(page.locator('#pattern-status')).toHaveText('READY')
+        // Restart through the REAL title-row tool (I1 — the nonpausable
+        // screens' only restart path): the reset lifecycle reopens Start,
+        // then a fresh run begins READY with the initial 3-pad sequence.
+        await page.getByRole('button', { name: 'Restart' }).click()
+        await expect(
+            page.locator('dialog[data-game-sheet][data-sheet="start"]')
+        ).toBeVisible()
+        await startWhenReady(page)
+        // A fresh run walks READY (showing) → INPUT ('REPEAT' status) —
+        // poll the live input phase with the initial 3-pad sequence.
+        await expect.poll(async () => (await readState()).phase).toBe('input')
+        await expect(page.locator('#pattern-status')).toHaveText('REPEAT')
         await expect(page.locator('#pattern-pulse-length')).toHaveText('3')
+    })
+
+    test('phone 390×844: the Restart tool restarts a live run (I1)', async ({
+        page,
+    }: {
+        page: Page
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 })
+        await page.goto('/pattern-pulse')
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
+        )
+        await expect(startSheet).toBeVisible()
+
+        // No Restart tool before the run is live.
+        expect(
+            await page.getByRole('button', { name: 'Restart' }).count()
+        ).toBe(0)
+        await startWhenReady(page)
+
+        const readState = () =>
+            page.evaluate(() => {
+                const handle = (
+                    window as Window & {
+                        patternPulseGame?: {
+                            getState: () => {
+                                phase: string
+                                sequence: number[]
+                            }
+                        }
+                    }
+                ).patternPulseGame
+                if (!handle) {
+                    throw new Error('Pattern Pulse debug handle not ready')
+                }
+                return handle.getState()
+            })
+        await expect.poll(async () => (await readState()).phase).toBe('input')
+
+        // Live: the tool is present and restarts the run.
+        await page.getByRole('button', { name: 'Restart' }).click()
+        await expect(startSheet).toBeVisible()
+        await startWhenReady(page)
+        await expect.poll(async () => (await readState()).phase).toBe('input')
+        expect((await readState()).sequence).toHaveLength(3)
     })
 })
 
@@ -2905,7 +2968,7 @@ test.describe('Potion Sorter', () => {
     const undoButton = (page: Page) =>
         page.getByRole('button', { name: 'Undo last pour' })
 
-    test('Easy pour+undo restores the board, debug-handle restart idles, solve shows Results, Play Again resets', async ({
+    test('Easy pour+undo restores the board, Restart tool idles, solve shows Results, Play Again resets', async ({
         page,
     }) => {
         await page.goto('/potion-sorter')
@@ -2922,16 +2985,13 @@ test.describe('Potion Sorter', () => {
         await expect(page.locator('#potion-sorter-undos')).toHaveText('1')
         expect(await readBoard(page)).toEqual(EASY_INITIAL_TUBES)
 
-        // Reset through the debug handle (the shell has no mid-run reset
-        // tool): the session reconciles to idle and the Start sheet reopens
-        // with the exact Easy duration showing.
-        await page.evaluate(() =>
-            (
-                window as Window & {
-                    potionSorterGame?: { restart: () => void }
-                }
-            ).potionSorterGame?.restart()
-        )
+        // Restart through the REAL title-row tool (I1): the session
+        // reconciles to idle and the Start sheet reopens with the exact
+        // Easy duration showing.
+        await page.getByRole('button', { name: 'Restart' }).click()
+        await expect(
+            page.locator('dialog[data-game-sheet][data-sheet="start"]')
+        ).toBeVisible()
         await expect(page.locator('#potion-sorter-moves')).toHaveText('0')
         await expect(page.locator('#potion-sorter-undos')).toHaveText('0')
         await expect(page.locator('#potion-sorter-time')).toHaveText('03:00')
@@ -3664,6 +3724,58 @@ test.describe('Asteroid Drift', () => {
             )
             .toBe(true)
     })
+
+    test('keyboard holds two directions for diagonal thrust (I5a)', async ({
+        page,
+    }) => {
+        // DESKTOP (1280×800) viewport (I5a) — the fine-pointer keyboard
+        // source is a set; the D-pad is hidden here and untouched.
+        await page.setViewportSize({ width: 1280, height: 800 })
+        await page.goto('/asteroid-drift')
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
+        )
+        await expect(startSheet).toBeVisible()
+        const start = startSheet.getByRole('button', { name: 'Start' })
+        await expect(start).toBeEnabled({ timeout: 15000 })
+        await start.click()
+        await expect(page.locator('dialog[data-game-sheet]')).not.toBeVisible()
+
+        // Two keys held together: both directions active (the keyboard
+        // source is a set — desktop diagonal thrust stays covered).
+        const startY = ASTEROID_DRIFT_RULES.canvasHeight / 2
+        await page.keyboard.down('w')
+        await page.keyboard.down('d')
+        await expect
+            .poll(async () => (await readAsteroidDrift(page)).held.sort(), {
+                timeout: 5000,
+            })
+            .toEqual(['right', 'up'])
+        // Both thrusts apply: the ship rises (up wins vertically while d
+        // pushes horizontally).
+        await expect
+            .poll(async () => (await readAsteroidDrift(page)).player.y, {
+                timeout: 5000,
+            })
+            .toBeLessThan(startY)
+        expect((await readAsteroidDrift(page)).player.x).toBeGreaterThan(
+            ASTEROID_DRIFT_RULES.canvasWidth / 2
+        )
+
+        // Releasing one key leaves the other held.
+        await page.keyboard.up('d')
+        await expect
+            .poll(async () => (await readAsteroidDrift(page)).held, {
+                timeout: 5000,
+            })
+            .toEqual(['up'])
+        await page.keyboard.up('w')
+        await expect
+            .poll(async () => (await readAsteroidDrift(page)).held, {
+                timeout: 5000,
+            })
+            .toEqual([])
+    })
 })
 
 test.describe('Asteroid Drift (mobile)', () => {
@@ -3759,22 +3871,45 @@ test.describe('Asteroid Drift (mobile)', () => {
         expect(momentum.held).not.toContain('right')
         expect(momentum.player.velocityX).toBeGreaterThan(0)
 
-        // Diagonal: up+right held together reports both directions.
+        // Diagonal per DirectionPad's real contract (I5a): each button owns
+        // ONE active press — a second pointer on the SAME button is
+        // ignored (still exactly ['left']) — while a second pointer on a
+        // DIFFERENT button holds BOTH directions simultaneously. Holding
+        // LEFT decelerates the rightward drift so the run survives.
+        await touchPress([await buttonCenter('left')])
+        await expect
+            .poll(async () => (await readAsteroidDrift(page)).held, {
+                timeout: 2500,
+            })
+            .toEqual(['left'])
+        // Second pointer, same button: the single active press refuses it.
         await touchPress([
-            await buttonCenter('up'),
-            await buttonCenter('right'),
+            await buttonCenter('left'),
+            await buttonCenter('left'),
         ])
+        await page.waitForTimeout(250)
+        expect((await readAsteroidDrift(page)).held).toEqual(['left'])
+
+        // Release, then hold BOTH directions from clean: a second pointer
+        // on a different button joins the hold — diagonal thrust.
+        await touchRelease()
+        await expect
+            .poll(async () => (await readAsteroidDrift(page)).held, {
+                timeout: 2500,
+            })
+            .toEqual([])
+        await touchPress([await buttonCenter('left'), await buttonCenter('up')])
         await expect
             .poll(async () => (await readAsteroidDrift(page)).held.sort(), {
-                timeout: 5000,
+                timeout: 2500,
             })
-            .toEqual(['right', 'up'])
+            .toEqual(['left', 'up'])
 
         // Release both cleanly.
         await touchRelease()
         await expect
             .poll(async () => (await readAsteroidDrift(page)).held, {
-                timeout: 5000,
+                timeout: 2500,
             })
             .toEqual([])
     })

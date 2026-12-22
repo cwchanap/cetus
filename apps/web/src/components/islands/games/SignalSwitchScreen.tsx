@@ -338,6 +338,7 @@ export default function SignalSwitchScreen({
           onRecords={openRecords}
           running={running}
           pausable={false}
+          onRestart={handleRestart}
         />
       }
       hud={[

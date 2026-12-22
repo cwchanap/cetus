@@ -320,6 +320,7 @@ export default function PatternPulseScreen({
           onRecords={openRecords}
           running={running}
           pausable={false}
+          onRestart={handleRestart}
         />
       }
       hud={[

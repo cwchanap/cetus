@@ -85,7 +85,11 @@ import { initializeIceSlide } from './init'
 import { saveGameScore } from '@/lib/services/scoreService'
 import { AchievementRarity } from '@cetus/shared/achievements'
 import { GameID } from '@cetus/shared/games'
-import { cleanup as rendererCleanup, setupPixiJS } from './renderer'
+import {
+    cleanup as rendererCleanup,
+    setupPixiJS,
+    type RendererState,
+} from './renderer'
 import { createIceSlideDailyRunDefinition } from '@cetus/games/ice-slide/daily'
 import {
     createIceSlideExpeditionRunDefinition,
@@ -158,6 +162,13 @@ function mountDom(): HTMLElement {
       </div>
     `
     return document.getElementById('game-canvas-container')!
+}
+
+/** Flush pending microtask/rejection chains (real timers). */
+async function flushAsync(): Promise<void> {
+    for (let i = 0; i < 5; i++) {
+        await new Promise(resolve => setTimeout(resolve, 0))
+    }
 }
 
 const baseCallbacks = () => ({
@@ -853,12 +864,23 @@ describe('initializeIceSlide', () => {
         handle.cleanup()
     })
 
-    it('does not submit score when stopping with zero points', async () => {
+    it('does not submit a zero-point stop but still reports the run locally', async () => {
+        const callbacks = baseCallbacks()
         const container = mountDom()
-        const handle = await initializeIceSlide(container, baseCallbacks())
+        const handle = await initializeIceSlide(container, callbacks)
         await handle.start()
         handle.stop()
         expect(saveGameScore).not.toHaveBeenCalled()
+        // Spec decision 5: a zero-point finish renders the LOCAL Results
+        // sheet — the outcome carries no save status (no save-status line).
+        expect(callbacks.onRunEnded).toHaveBeenCalledTimes(1)
+        expect(callbacks.onRunEnded).toHaveBeenCalledWith(
+            expect.objectContaining({
+                title: 'RUN ENDED',
+                completed: false,
+            })
+        )
+        expect(callbacks.onRunEnded.mock.calls[0][0].saveStatus).toBeUndefined()
         handle.cleanup()
     })
 
@@ -937,6 +959,163 @@ describe('initializeIceSlide', () => {
 
         expect(handle.getGame()).toBeNull()
         expect(callbacks.onError).not.toHaveBeenCalled()
+        handle.cleanup()
+    })
+
+    // I4: async renderer setup must not outlive cleanup — the resolved
+    // setup belongs to a disposed run and must install NOTHING (no
+    // canvas, no listeners) and destroy itself.
+    it('discards an initial renderer setup resolved after cleanup', async () => {
+        const callbacks = baseCallbacks()
+        const container = mountDom()
+        const handle = await initializeIceSlide(container, callbacks)
+
+        // The same shape the './renderer' mock produces (RendererState).
+        const lateRenderer = {
+            app: {
+                canvas: document.createElement('canvas'),
+                renderer: { resolution: 1 },
+                destroy: vi.fn(),
+            },
+            gridGraphic: { clear: vi.fn(), destroy: vi.fn() },
+            cellSize: 48,
+        } as unknown as RendererState
+        let resolveSetup!: (value: typeof lateRenderer) => void
+        const pendingSetup = new Promise<typeof lateRenderer>(resolve => {
+            resolveSetup = resolve
+        })
+        vi.mocked(setupPixiJS).mockReturnValueOnce(pendingSetup)
+
+        const startPromise = handle.start()
+        handle.cleanup()
+        resolveSetup(lateRenderer)
+        await pendingSetup
+        await startPromise.catch(() => {})
+
+        // The late result was destroyed (renderer cleanup) and never
+        // installed.
+        expect(rendererCleanup).toHaveBeenCalledWith(lateRenderer)
+        expect(container.firstElementChild).toBeNull()
+        expect(handle.getGame()).toBeNull()
+        // No input listeners were wired for the disposed run.
+        window.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })
+        )
+        expect(handle.getGame()).toBeNull()
+    })
+
+    // I4: a superseded start's late setup result is discarded — only the
+    // superseding run may own a renderer.
+    it("discards a superseded start's late renderer setup", async () => {
+        const container = mountDom()
+        const handle = await initializeIceSlide(container, baseCallbacks())
+
+        // The same shape the './renderer' mock produces (RendererState).
+        const lateRenderer = {
+            app: {
+                canvas: document.createElement('canvas'),
+                renderer: { resolution: 1 },
+                destroy: vi.fn(),
+            },
+            gridGraphic: { clear: vi.fn(), destroy: vi.fn() },
+            cellSize: 48,
+        } as unknown as RendererState
+        let resolveFirst!: (value: typeof lateRenderer) => void
+        const pendingFirst = new Promise<typeof lateRenderer>(resolve => {
+            resolveFirst = resolve
+        })
+        vi.mocked(setupPixiJS).mockReturnValueOnce(pendingFirst)
+
+        const first = handle.start()
+        // The superseding start bumps the generation and installs its own
+        // renderer with the default (resolved) mock.
+        await handle.start()
+        resolveFirst(lateRenderer)
+        await pendingFirst
+        await first.catch(() => {})
+
+        // The superseded setup was destroyed (renderer cleanup), never
+        // installed; the live run owns the renderer and plays on.
+        expect(rendererCleanup).toHaveBeenCalledWith(lateRenderer)
+        expect(handle.getGame()?.getState().status).toBe('playing')
+        handle.cleanup()
+    })
+
+    // I4: a superseded start's setup REJECTING late must not fail the live
+    // replacement — the ownership guard covers rejections too.
+    it("a superseded start's rejected setup does not fail the live run", async () => {
+        const callbacks = baseCallbacks()
+        const container = mountDom()
+        const handle = await initializeIceSlide(container, callbacks)
+
+        let rejectSetup!: (reason: Error) => void
+        const pendingSetup = new Promise<RendererState>((_, reject) => {
+            rejectSetup = reject
+        })
+        vi.mocked(setupPixiJS).mockReturnValueOnce(pendingSetup)
+
+        const first = handle.start()
+        // The superseding start installs its own renderer with the default
+        // (resolved) mock while the first setup is still pending.
+        await handle.start()
+        rejectSetup(new Error('stale setup failed'))
+        await first.catch(() => {})
+        await flushAsync()
+
+        // The stale rejection must neither error nor tear down the live run.
+        expect(callbacks.onError).not.toHaveBeenCalled()
+        expect(handle.getGame()?.getState().status).toBe('playing')
+        handle.cleanup()
+    })
+
+    // I4: the ownership guard only shields STALE rejections — the run's
+    // own deferred setup rejection still fails the run.
+    it('fails the run when its own deferred setup rejects', async () => {
+        const callbacks = baseCallbacks()
+        const container = mountDom()
+        const handle = await initializeIceSlide(container, callbacks)
+
+        let rejectSetup!: (reason: Error) => void
+        const pendingSetup = new Promise<RendererState>((_, reject) => {
+            rejectSetup = reject
+        })
+        vi.mocked(setupPixiJS).mockReturnValueOnce(pendingSetup)
+
+        const startPromise = handle.start()
+        rejectSetup(new Error('own setup failed'))
+        await expect(startPromise).rejects.toThrow('own setup failed')
+        expect(callbacks.onError).toHaveBeenCalledWith(
+            'Ice Slide Error',
+            'own setup failed'
+        )
+        expect(handle.getGame()).toBeNull()
+        handle.cleanup()
+    })
+
+    // I4: a superseded move's REJECTED resize must not fail the replacement.
+    it("a superseded move's rejected resize does not fail the live run", async () => {
+        const callbacks = baseCallbacks()
+        const container = mountDom()
+        const handle = await initializeIceSlide(container, callbacks)
+        await handle.start()
+
+        let rejectResize!: (reason: Error) => void
+        const pendingResize = new Promise<RendererState>((_, reject) => {
+            rejectResize = reject
+        })
+        vi.mocked(setupPixiJS).mockReturnValueOnce(pendingResize)
+
+        // Resize-triggering move (L1 5x5 -> L2 6x6), then a replacement
+        // start while the resize setup is pending.
+        window.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })
+        )
+        await handle.start()
+        rejectResize(new Error('stale resize failed'))
+        await flushAsync()
+
+        expect(callbacks.onError).not.toHaveBeenCalled()
+        expect(handle.getGame()?.getState().status).toBe('playing')
         handle.cleanup()
     })
 

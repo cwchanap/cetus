@@ -642,4 +642,39 @@ describe('SignalSwitchScreen', () => {
     expect(stubGame.listenerCount('end')).toBe(0)
     expect(stubGame.listenerCount('state-change')).toBe(0)
   })
+
+  // I1: the nonpausable screens' only restart path — the title-row
+  // Restart tool (the shell's R25 keyboard contract), live-only, wired to
+  // the reset lifecycle (discards the attempt, no score submission).
+  it('Restart tool: live-only, absent on Results, click restarts the run', async () => {
+    render(<SignalSwitchScreen signedIn={false} />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    // Idle (Start sheet): no Restart tool.
+    expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    // Live: present; click → reset lifecycle, the Start sheet reopens.
+    fireEvent.click(screen.getByRole('button', { name: 'Restart' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+    expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull()
+
+    // Results: absent there too.
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    await stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull()
+  })
+
 })

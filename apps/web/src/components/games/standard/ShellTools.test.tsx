@@ -7,12 +7,14 @@ const TOOLS = [
   { action: 'onHelp', name: 'How to play' },
   { action: 'onRecords', name: 'Records' },
   { action: 'onPause', name: 'Pause' },
+  { action: 'onRestart', name: 'Restart' },
 ] as const
 
 function renderTools() {
   const onHelp = vi.fn()
   const onRecords = vi.fn()
   const onPause = vi.fn()
+  const onRestart = vi.fn()
   render(
     <ShellTools
       onHelp={onHelp}
@@ -20,6 +22,7 @@ function renderTools() {
       running
       pausable
       onPause={onPause}
+      onRestart={onRestart}
     />
   )
   return {
@@ -39,6 +42,12 @@ function renderTools() {
       spy: onPause,
       button: screen.getByRole('button', {
         name: 'Pause',
+      }) as HTMLButtonElement,
+    },
+    onRestart: {
+      spy: onRestart,
+      button: screen.getByRole('button', {
+        name: 'Restart',
       }) as HTMLButtonElement,
     },
   }
@@ -108,6 +117,44 @@ describe('ShellTools', () => {
       expect(spy).toHaveBeenCalledTimes(calls + 1)
     })
   }
+
+  it('renders the Restart tool only while a run is live AND a restart handler is given (I1)', () => {
+    const onRestart = vi.fn()
+    // Not running + handler → absent; running + no handler → absent.
+    const { unmount } = render(
+      <ShellTools
+        onHelp={vi.fn()}
+        onRecords={vi.fn()}
+        running={false}
+        pausable={false}
+        onRestart={onRestart}
+      />
+    )
+    expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull()
+    unmount()
+    render(
+      <ShellTools
+        onHelp={vi.fn()}
+        onRecords={vi.fn()}
+        running
+        pausable={false}
+      />
+    )
+    expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull()
+    unmount()
+    // Running + handler → present, and clicking restarts.
+    render(
+      <ShellTools
+        onHelp={vi.fn()}
+        onRecords={vi.fn()}
+        running
+        pausable={false}
+        onRestart={onRestart}
+      />
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Restart' }))
+    expect(onRestart).toHaveBeenCalledTimes(1)
+  })
 
   // R25 regression proof (Gravity Flip stand-in): a document-level game
   // handler that preventDefaults Space — registered before the tools

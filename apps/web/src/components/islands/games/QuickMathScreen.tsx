@@ -1,4 +1,4 @@
-import { useEffect, useInsertionEffect, useRef, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import type { GameSessionSnapshot } from '@cetus/app-core'
 import { GameID } from '@cetus/shared/games'
 import type { BaseGameState } from '@cetus/games'
@@ -7,10 +7,8 @@ import type {
   QuickMathStats,
 } from '@cetus/games/quick-math/game'
 import { Button } from '@cetus/ui'
-import {
-  GameSheet,
-  SHEET_CONFIRMED_CLOSE_EVENT,
-} from '@/components/games/standard/GameSheet'
+import { GameSheet } from '@/components/games/standard/GameSheet'
+import { useAnswerInputFocus } from '@/components/games/standard/useAnswerInputFocus'
 import {
   HELP_SHEET_DEFAULT_TITLE,
   HelpSheet,
@@ -107,8 +105,8 @@ const QUICK_MATH_HELP_SECTIONS: HelpSection[] = [
     content: (
       <p>
         Each correct answer adds 20 points — there is no time bonus, speed just
-        means more answers. All subtraction results are positive, and a wrong
-        answer never costs points.
+        means more answers. Subtraction results are never negative, and a
+        wrong answer never costs points.
       </p>
     ),
   },
@@ -169,50 +167,11 @@ export default function QuickMathScreen({ signedIn }: { signedIn: boolean }) {
   const resultStats = snapshot.result?.stats as QuickMathStats | undefined
   const sheet = sheetState.sheet
 
-  // Focus preservation (HPA-1292 fix round 2, rekeyed in round 3): the
-  // initializer focuses the answer input as the run starts — while the
-  // mandatory Start sheet still owns the top layer — so the input loses
-  // focus and the shell's confirmed-close return puts it on the board
-  // host. That return runs synchronously inside GameSheet's
-  // SHEET_CONFIRMED_CLOSE_EVENT dispatch; the native `close` this listener
-  // used to key on is a task Chromium queues ~2 frames later, so
-  // keystrokes in that window landed on the board. Listen for the SAME
-  // confirmed-close event on the dialog element in bubble phase (a
-  // dialog-level listener runs before root's bubble listener, where the
-  // shell focuses the host) and defer the focus with queueMicrotask: the
-  // microtask runs only after the whole dispatch completes, i.e. after
-  // the shell's synchronous host focus — this move is always last.
-  const phaseRef = useRef(snapshot.status)
-  const sheetRef = useRef(sheet)
-  // Last sheet identity seen open: once the close is committed the dialog's
-  // data-sheet is already gone, so this is what says "the START sheet
-  // closed" (a Help/Records close mid-run must not steal the focus move).
-  const openedSheetRef = useRef(sheet)
-  useInsertionEffect(() => {
-    phaseRef.current = snapshot.status
-    sheetRef.current = sheet
-    if (sheet !== null) {
-      openedSheetRef.current = sheet
-    }
-  })
-  useEffect(() => {
-    const dialog = document.querySelector('dialog[data-game-sheet]')
-    if (!dialog) {
-      return
-    }
-    const onSheetClose = () => {
-      const closingSheet = sheetRef.current ?? openedSheetRef.current
-      if (closingSheet !== 'start' || phaseRef.current !== 'running') {
-        return
-      }
-      queueMicrotask(() => {
-        document.getElementById('answer-input')?.focus()
-      })
-    }
-    dialog.addEventListener(SHEET_CONFIRMED_CLOSE_EVENT, onSheetClose)
-    return () =>
-      dialog.removeEventListener(SHEET_CONFIRMED_CLOSE_EVENT, onSheetClose)
-  }, [])
+  // O5: shared answer-input focus — after ANY confirmed sheet close
+  // while the run is live (Start, Help, Records, Pause-resume) the
+  // input regains focus; the microtask keeps the move after the
+  // shell's synchronous host focus (R26).
+  useAnswerInputFocus(running)
   // With no active sheet the dialog stays mounted (open={false}) for close
   // and focus handling, but renders no sheet content and no title.
   let sheetTitle: ReactNode = null
@@ -250,10 +209,12 @@ export default function QuickMathScreen({ signedIn }: { signedIn: boolean }) {
         )
         break
       case 'results':
-        sheetTitle = "TIME'S UP!"
+        // M2: a manual end with time remaining is a neutral completion —
+        // only a natural expiry says the timer ran out.
+        sheetTitle = snapshot.timeRemaining > 0 ? 'RUN ENDED' : "TIME'S UP!"
         sheetContent = (
           <ResultsSheet
-            outcome="TIME'S UP!"
+            outcome={snapshot.timeRemaining > 0 ? 'RUN ENDED' : "TIME'S UP!"}
             score={snapshot.result?.score ?? snapshot.score}
             stats={[
               {

@@ -206,6 +206,9 @@ export class PathNavigatorGame extends BaseGame<
     /** Display-only accumulated time bonus (HPA-1292); never feeds scoring. */
     private timeBonusTotal = 0
 
+    /** Wall-clock instant of the last pause (I2: pause-aware play clocks). */
+    private pausedAtWallClock: number | null = null
+
     constructor(
         config: Partial<PathNavigatorConfig> &
             Pick<BaseGameConfig, 'submitScore'>,
@@ -265,10 +268,32 @@ export class PathNavigatorGame extends BaseGame<
         this.state.cursor.y = startPoint.y
     }
 
+    protected onGamePause(): void {
+        this.pausedAtWallClock = Date.now()
+    }
+
+    protected onGameResume(): void {
+        // Pause-aware play clocks (I2, as R10 did for Reflex lifetimes):
+        // rebase the run and level starts by the paused duration so Help/
+        // Records pauses never consume the level time bonus or inflate the
+        // elapsed-time stats.
+        if (this.pausedAtWallClock !== null) {
+            const pausedFor = Date.now() - this.pausedAtWallClock
+            this.pausedAtWallClock = null
+            if (this.state.gameStartTime !== null) {
+                this.state.gameStartTime += pausedFor
+            }
+            if (this.state.levelStartTime !== null) {
+                this.state.levelStartTime += pausedFor
+            }
+        }
+    }
+
     protected onGameReset(): void {
         this.state.gameStartTime = null
         this.state.levelStartTime = null
         this.timeBonusTotal = 0
+        this.pausedAtWallClock = null
     }
 
     update(_deltaTime: number): void {
@@ -284,8 +309,14 @@ export class PathNavigatorGame extends BaseGame<
     }
 
     getGameStats(): PathNavigatorStats {
+        // Pause-aware play clock (I2): a run ended while paused must not
+        // count the ongoing pause into the final elapsed statistics.
+        const now =
+            this.pausedAtWallClock !== null
+                ? this.pausedAtWallClock
+                : Date.now()
         const totalTime = this.state.gameStartTime
-            ? (Date.now() - this.state.gameStartTime) / 1000
+            ? (now - this.state.gameStartTime) / 1000
             : 0
 
         return {

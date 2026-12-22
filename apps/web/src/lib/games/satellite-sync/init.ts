@@ -17,10 +17,6 @@ import type { SatelliteSyncGameData } from '@cetus/shared/game-data'
 import { createRunGuard } from '@cetus/games'
 import type { SatelliteSyncCallbacks } from '@cetus/games/satellite-sync/types'
 
-// Module-scope guard so a second init call invalidates pending callbacks
-// from a prior instance (e.g., view-transition remount without cleanup).
-const runGuard = createRunGuard()
-
 export interface SatelliteSyncHandle {
     start: () => Promise<void>
     stop: () => void
@@ -75,7 +71,11 @@ export async function initializeSatelliteSync(
     let keyboardSelectedId: string | null = null
     let rafId: number | null = null
     let lastFrame = 0
-    runGuard.next()
+    // PER-HANDLE setup generation (N2): cleanup() invalidates only THIS
+    // handle's pending setup — a replacement handle's scene must survive
+    // an old handle's late cleanup (the island guarantees per-handle
+    // cleanup on unmount, so stale-across-handles needs no shared guard).
+    const runGuard = createRunGuard()
 
     const pointerHandlers: {
         down: ((e: PointerEvent) => void) | null
@@ -232,13 +232,23 @@ export async function initializeSatelliteSync(
 
     const start = async (): Promise<void> => {
         runGuard.next()
+        // Ownership token (I4): the generation this run belongs to.
+        const token = runGuard.current()
         if (game) {
             game.cleanup()
         }
         teardownRenderer()
 
         const sceneRings = Math.max(...SATELLITE_SYNC_LEVELS.map(l => l.rings))
-        renderer = await setupScene(container, sceneRings)
+        const scene = await setupScene(container, sceneRings)
+        // cleanup() or a superseding start bumped the generation while the
+        // scene was building — destroy the late result and install nothing
+        // (no renderer, no game, no listeners, no loop) for a disposed run.
+        if (runGuard.isStale(token)) {
+            rendererCleanup(scene)
+            return
+        }
+        renderer = scene
 
         game = new SatelliteSyncGame({
             onGameStart: () => {
@@ -440,6 +450,9 @@ export async function initializeSatelliteSync(
     }
 
     const cleanup = (): void => {
+        // Bump the generation (I4): a start() awaiting its scene belongs
+        // to a disposed run and must discard the late result.
+        runGuard.next()
         game?.cleanup()
         game = null
         teardownRenderer()

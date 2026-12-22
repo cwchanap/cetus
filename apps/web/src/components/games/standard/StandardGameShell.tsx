@@ -65,8 +65,11 @@ export interface StandardGameShellProps {
   /** 'aspect' (default) keeps the square aspect-ratio host. 'auto' lets
    * the host height follow the board's content — for DOM-card boards
    * taller than the shell's ~260px degenerate board floor (Ruling R7),
-   * which the square's overflow:hidden would clip. */
-  boardFit?: 'aspect' | 'auto'
+   * which the square's overflow:hidden would clip. 'ice-slide' is 'auto'
+   * PLUS the stage's remaining-height cap (N1: the Ice Slide canvas is a
+   * replaced element that scales to it; the generic 'auto' contract must
+   * stay uncapped so content-driven DOM boards never clip). */
+  boardFit?: 'aspect' | 'auto' | 'ice-slide'
   /** Render the desktop hint row after the dock row (routes whose dock is
    * visually attached under the board). */
   hintLast?: boolean
@@ -412,7 +415,7 @@ export function StandardGameShell({
           id={boardId}
           tabIndex={-1}
           className="std-board-host"
-          data-board-fit={boardFit === 'auto' ? 'auto' : undefined}
+          data-board-fit={boardFit === 'aspect' ? undefined : boardFit}
           style={
             {
               '--std-board-max': `${boardMaxPx}px`,

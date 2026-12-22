@@ -102,12 +102,14 @@ export class ReflexGame extends BaseGame<
 
     protected onGameResume(): void {
         // Preserve each object's remaining lifetime: shift expiries by the
-        // paused duration so paused wall-clock time never expires objects.
+        // paused duration so paused wall-clock time never expires objects,
+        // and shift spawn times so reaction times exclude the pause (M1).
         if (this.pausedAtWallClock !== null) {
             const pausedFor = Date.now() - this.pausedAtWallClock
             this.pausedAtWallClock = null
             this.state.objects.forEach(obj => {
                 obj.expirationTime += pausedFor
+                obj.spawnTime += pausedFor
             })
         }
         this.startSpawnTimer()

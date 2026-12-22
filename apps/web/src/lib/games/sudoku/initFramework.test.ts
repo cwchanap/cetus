@@ -268,13 +268,16 @@ describe('initSudokuGameFramework', () => {
             // Pause-button wiring moved to the SudokuScreen island (HPA-393);
             // the game lifecycle contract stays here (also used by the P key).
             result = await initFramework()
-            result!.game.start()
+            if (!result) {
+                throw new Error('framework init returned undefined')
+            }
+            result.game.start()
 
-            result!.game.pause()
-            expect(result!.game.getState().isPaused).toBe(true)
+            result.game.pause()
+            expect(result.game.getState().isPaused).toBe(true)
 
-            result!.game.resume()
-            expect(result!.game.getState().isPaused).toBe(false)
+            result.game.resume()
+            expect(result.game.getState().isPaused).toBe(false)
         })
     })
 
