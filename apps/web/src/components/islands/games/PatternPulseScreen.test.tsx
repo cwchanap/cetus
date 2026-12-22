@@ -515,4 +515,160 @@ describe('PatternPulseScreen', () => {
       expect(sheetDialog().open).toBe(false)
     })
   })
+
+  // The mocked initializer fails at mount — the Start sheet surfaces
+  // the fatal error with a Retry that re-runs initialization.
+  it('surfaces a fatal init error on the Start sheet; Retry re-runs initialization', async () => {
+    initPatternPulseGameFrameworkMock.mockResolvedValueOnce(undefined)
+    render(<PatternPulseScreen signedIn={false} />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Could not load the game.'
+      )
+    })
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
+    expect(
+      within(sheetDialog()).getByRole('button', { name: 'Start' })
+    ).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    expect(initPatternPulseGameFrameworkMock).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  // A thrown start keeps the Start sheet open with the start-error
+  // message; Retry (the once-mock consumed) restarts the run.
+  it('a thrown start keeps the Start sheet with a start-error Retry', async () => {
+    render(<PatternPulseScreen signedIn={false} />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+
+    vi.spyOn(stubGame, 'start').mockImplementationOnce(() => {
+      throw new Error('start failed')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+
+    expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    expect(sheetDialog().open).toBe(true)
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Could not start the run.'
+    )
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(stubGame.getState().isActive).toBe(true)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  // Idle sheets never carry the time warning — the note is rendered
+  // only while a run is live.
+  it('Help and Records from the Start sheet show no time-keeps-running note', async () => {
+    render(<PatternPulseScreen signedIn={false} />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'How to play' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    expect(
+      screen.queryByText('Time keeps running while this sheet is open.')
+    ).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Records' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    })
+    expect(
+      screen.queryByText('Time keeps running while this sheet is open.')
+    ).not.toBeInTheDocument()
+  })
+
+  // A manual stop whose outcome is neither timeout nor mistakes takes
+  // the neutral Results headline.
+  it('a manual end with a non-terminal outcome opens Results with Run complete', async () => {
+    render(<PatternPulseScreen signedIn={false} />)
+    await waitFor(() => {
+      expect(initPatternPulseGameFrameworkMock).toHaveBeenCalledTimes(1)
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(stubGame.getState().isActive).toBe(true)
+    })
+
+    stubGame.stubStats = {
+      outcome: 'playing',
+      completedRounds: 3,
+      longestSequence: 4,
+      mistakes: 0,
+      maxStreak: 3,
+    }
+    await stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    expect(
+      within(sheetDialog()).getByRole('heading', { name: 'Run complete' })
+    ).toBeInTheDocument()
+  })
+
+  // A game-driven pause (this screen renders no Pause tool of its own)
+  // still opens the shell's shared Pause sheet; dismissing it resumes.
+  it('a game-driven pause opens the shell Pause sheet; dismissing resumes', async () => {
+    const pausableGame = new StubGame(GameID.PATTERN_PULSE, {
+      duration: 60,
+      pausable: true,
+      resettable: true,
+      submitScore: vi.fn(async () => ({ success: true })),
+    })
+    initPatternPulseGameFrameworkMock.mockImplementationOnce(async () => ({
+      game: pausableGame,
+      renderer: {},
+      getGame: () => pausableGame,
+      getState: () => pausableGame.getState(),
+      cleanup: cleanupMock,
+    }))
+    render(<PatternPulseScreen signedIn={false} />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull()
+
+    pausableGame.pause()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')
+      expect(sheetDialog().open).toBe(true)
+    })
+    expect(pausableGame.getState().isPaused).toBe(true)
+
+    fireEvent(sheetDialog(), new Event('cancel', { cancelable: true }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+      expect(pausableGame.getState().isPaused).toBe(false)
+    })
+    expect(pausableGame.getState().isActive).toBe(true)
+
+    pausableGame.destroy()
+  })
 })

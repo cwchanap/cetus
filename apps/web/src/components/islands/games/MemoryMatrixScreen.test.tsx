@@ -437,4 +437,140 @@ describe('MemoryMatrixScreen', () => {
       expect(sheetDialog().open).toBe(false)
     })
   })
+
+  // The mocked initializer fails at mount — the Start sheet surfaces
+  // the fatal error with a Retry that re-runs initialization.
+  it('surfaces a fatal init error on the Start sheet; Retry re-runs initialization', async () => {
+    initMemoryMatrixGameFrameworkMock.mockResolvedValueOnce(undefined)
+    render(<MemoryMatrixScreen signedIn={false} />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Could not load the game.'
+      )
+    })
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
+    expect(
+      within(sheetDialog()).getByRole('button', { name: 'Start' })
+    ).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    expect(initMemoryMatrixGameFrameworkMock).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  // A thrown start keeps the Start sheet open with the start-error
+  // message; Retry (the once-mock consumed) restarts the run.
+  it('a thrown start keeps the Start sheet with a start-error Retry', async () => {
+    await renderReady()
+
+    vi.spyOn(stubGame, 'start').mockImplementationOnce(() => {
+      throw new Error('start failed')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+
+    expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    expect(sheetDialog().open).toBe(true)
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Could not start the run.'
+    )
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(stubGame.getState().isActive).toBe(true)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  // Idle sheets never carry the time warning — the note is rendered
+  // only while a run is live.
+  it('Help and Records from the Start sheet show no time-keeps-running note', async () => {
+    await renderReady()
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'How to play' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    expect(
+      screen.queryByText('Time keeps running while this sheet is open.')
+    ).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Records' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    })
+    expect(
+      screen.queryByText('Time keeps running while this sheet is open.')
+    ).not.toBeInTheDocument()
+  })
+
+  // A won run takes the Victory headline (both the sheet title and
+  // the outcome arm read gameWon).
+  it('a won run opens Results with the Victory headline', async () => {
+    await renderStarted()
+
+    vi.spyOn(stubGame, 'getGameStats').mockReturnValue({
+      finalScore: 900,
+      timeElapsed: 40,
+      gameCompleted: true,
+      matchesFound: 24,
+      totalAttempts: 30,
+      accuracy: 80,
+      gameWon: true,
+    } as BaseGameStats)
+    stubGame.addScore(900, 'win')
+    await stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    expect(
+      within(sheetDialog()).getByRole('heading', { name: 'Victory' })
+    ).toBeInTheDocument()
+  })
+
+  // An expiry with no win says the timer ran out (title + outcome
+  // arms), not the neutral completion.
+  it('a run that expires with no win opens Results with the timeout headlines', async () => {
+    await renderStarted()
+
+    mutateState(stubGame, { timeRemaining: 0 })
+    await stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    expect(
+      within(sheetDialog()).getByRole('heading', { name: "Time's up" })
+    ).toBeInTheDocument()
+  })
+
+  // A finished run whose stats payload is absent (bare end, no
+  // provisional stats) takes the neutral Results headline.
+  it('a finished run without result stats opens Results with the neutral headline', async () => {
+    await renderStarted()
+
+    vi.spyOn(stubGame, 'getGameStats').mockReturnValue(
+      undefined as unknown as BaseGameStats
+    )
+    stubGame.addScore(300, 'run')
+    await stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    expect(
+      within(sheetDialog()).getByRole('heading', { name: 'Run complete' })
+    ).toBeInTheDocument()
+  })
 })

@@ -1698,6 +1698,35 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
       expect(sheetDialog().open).toBe(false)
     })
   })
+
+  // A finished run whose outcome carries no resultStats (the Daily
+  // stop shape) renders the em-dash fallbacks for the two par stats.
+  it('Results without resultStats render the em-dash fallbacks', async () => {
+    const { callbacks } = await renderStarted()
+
+    act(() => {
+      callbacks.onRunEnded?.(
+        outcome({
+          title: 'RUN ENDED',
+          completed: false,
+          score: 0,
+          saveStatus: undefined,
+          resultStats: undefined,
+        })
+      )
+    })
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'RUN ENDED' })
+    ).toBeInTheDocument()
+
+    const values = Array.from(
+      sheetDialog().querySelectorAll('.std-rows dd')
+    ).map(dd => dd.textContent)
+    expect(values).toEqual(['—', '—', '0'])
+  })
 })
 
 /** The session's cached result (via the real bundle) — null after gates

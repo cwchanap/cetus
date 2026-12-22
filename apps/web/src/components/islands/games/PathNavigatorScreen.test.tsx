@@ -639,4 +639,56 @@ describe('PathNavigatorScreen', () => {
     })
     expect(screen.getByRole('button', { name: 'Start' })).toBeInTheDocument()
   })
+
+  // The mocked initializer fails at mount — the Start sheet surfaces
+  // the fatal error with a Retry that re-runs initialization.
+  it('surfaces a fatal init error on the Start sheet; Retry re-runs initialization', async () => {
+    initPathNavigatorGameFrameworkMock.mockResolvedValueOnce(undefined)
+    render(<PathNavigatorScreen signedIn={false} />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Could not load the game.'
+      )
+    })
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
+    expect(
+      within(sheetDialog()).getByRole('button', { name: 'Start' })
+    ).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    expect(initPathNavigatorGameFrameworkMock).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  // A thrown start keeps the Start sheet open with the start-error
+  // message; Retry (the once-mock consumed) restarts the run.
+  it('a thrown start keeps the Start sheet with a start-error Retry', async () => {
+    render(<PathNavigatorScreen signedIn={false} />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+
+    vi.spyOn(stubGame, 'start').mockImplementationOnce(() => {
+      throw new Error('start failed')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+
+    expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    expect(sheetDialog().open).toBe(true)
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Could not start the run.'
+    )
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(stubGame.getState().isActive).toBe(true)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
 })
