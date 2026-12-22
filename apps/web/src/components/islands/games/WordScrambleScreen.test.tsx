@@ -363,6 +363,76 @@ describe('WordScrambleScreen', () => {
     expect(details[2].querySelector('summary')).toHaveTextContent('Controls')
   })
 
+  it('Start-sheet Help and Records round-trip without a run', async () => {
+    recordsClient.getLeaderboard.mockResolvedValue({ leaderboard: [] })
+    render(<WordScrambleScreen signedIn={false} />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'How to play' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    expect(
+      screen.queryByText('Time keeps running while this sheet is open.')
+    ).not.toBeInTheDocument()
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Got it' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Records' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    })
+    expect(
+      screen.queryByText('Time keeps running while this sheet is open.')
+    ).not.toBeInTheDocument()
+    fireEvent.click(within(sheetDialog()).getByRole('button', { name: 'Back' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+
+    // Non-mandatory sheets also honor GameSheet's backdrop dismissal.
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Records' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    })
+    fireEvent.click(sheetDialog())
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+  })
+
+  it('Records from a live run warns that time keeps running and dismisses back to the board', async () => {
+    recordsClient.getLeaderboard.mockResolvedValue({ leaderboard: [] })
+    await renderStarted()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Records' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    })
+    expect(
+      screen.getByText('Time keeps running while this sheet is open.')
+    ).toBeInTheDocument()
+    expect(stubGame.getState().isActive).toBe(true)
+
+    fireEvent.click(sheetDialog())
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(stubGame.getState().isActive).toBe(true)
+  })
+
   it('the End run tool ends through the initializer and opens Results incl. Speed bonuses', async () => {
     const { container } = await renderStarted()
 
@@ -441,6 +511,54 @@ describe('WordScrambleScreen', () => {
     })
     expect(stubGame.getState().isActive).toBe(false)
     expect(stubGame.getState().score).toBe(0)
+  })
+
+  it('shows a retryable init error and recovers', async () => {
+    initWordScrambleGameFrameworkMock.mockRejectedValueOnce(
+      new Error('init failed')
+    )
+    render(<WordScrambleScreen signedIn={false} />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Could not load the game.'
+      )
+    })
+    fireEvent.click(
+      within(screen.getByRole('alert')).getByRole('button', { name: 'Retry' })
+    )
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    expect(initWordScrambleGameFrameworkMock).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('shows a retryable Start error when start throws and recovers', async () => {
+    render(<WordScrambleScreen signedIn={false} />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    vi.spyOn(stubGame, 'start').mockImplementationOnce(() => {
+      throw new Error('start failed')
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Could not start the run.'
+      )
+    })
+    expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+
+    fireEvent.click(
+      within(screen.getByRole('alert')).getByRole('button', { name: 'Retry' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+      expect(stubGame.getState().isActive).toBe(true)
+    })
   })
 
   it('cleans up listeners, debug handle and initializer on unmount', async () => {

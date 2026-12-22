@@ -292,6 +292,92 @@ describe('ReflexScreen', () => {
     expect(details[2].querySelector('summary')).toHaveTextContent('Controls')
   })
 
+  it('Help from the toolbar and the Pause sheet round-trips without losing the run', async () => {
+    render(<ReflexScreen signedIn={false} />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    // The board tool auto-pauses a pausable live run; Back resumes it.
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+      expect(stubGame.getState().isPaused).toBe(true)
+    })
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Got it' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+      expect(stubGame.getState().isPaused).toBe(false)
+    })
+
+    // Pause-sheet Help returns to Pause, and Resume returns to the board.
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')
+    })
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'How to play' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Got it' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')
+    })
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Resume' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+      expect(stubGame.getState().isPaused).toBe(false)
+    })
+    expect(stubGame.getState().isActive).toBe(true)
+  })
+
+  it('Records auto-pauses a live run and returns through Back or backdrop dismissal', async () => {
+    recordsClient.getLeaderboard.mockResolvedValue({ leaderboard: [] })
+    render(<ReflexScreen signedIn={false} />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Records' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+      expect(stubGame.getState().isPaused).toBe(true)
+    })
+    fireEvent.click(within(sheetDialog()).getByRole('button', { name: 'Back' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+      expect(stubGame.getState().isPaused).toBe(false)
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Records' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+      expect(stubGame.getState().isPaused).toBe(true)
+    })
+    fireEvent.click(sheetDialog())
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+      expect(stubGame.getState().isPaused).toBe(false)
+    })
+    expect(stubGame.getState().isActive).toBe(true)
+  })
+
   it('ends through the Pause sheet and opens Results with the three stats', async () => {
     const { container } = render(<ReflexScreen signedIn={false} />)
     await waitFor(() => {
@@ -356,6 +442,52 @@ describe('ReflexScreen', () => {
     })
     expect(stubGame.getState().isActive).toBe(false)
     expect(stubGame.getState().score).toBe(0)
+  })
+
+  it('shows a retryable init error and recovers', async () => {
+    initReflexGameFrameworkMock.mockRejectedValueOnce(new Error('init failed'))
+    render(<ReflexScreen signedIn={false} />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Could not load the game.'
+      )
+    })
+    fireEvent.click(
+      within(screen.getByRole('alert')).getByRole('button', { name: 'Retry' })
+    )
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    expect(initReflexGameFrameworkMock).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('shows a retryable Start error when start throws and recovers', async () => {
+    render(<ReflexScreen signedIn={false} />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    vi.spyOn(stubGame, 'start').mockImplementationOnce(() => {
+      throw new Error('start failed')
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Could not start the run.'
+      )
+    })
+    expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+
+    fireEvent.click(
+      within(screen.getByRole('alert')).getByRole('button', { name: 'Retry' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+      expect(stubGame.getState().isActive).toBe(true)
+    })
   })
 
   it('cleans up listeners, debug handle and initializer on unmount', async () => {
