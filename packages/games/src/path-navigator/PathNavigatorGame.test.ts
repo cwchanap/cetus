@@ -424,6 +424,59 @@ describe('PathNavigatorGame', () => {
         })
     })
 
+    describe('timeBonusTotal (HPA-1292 display-only counter)', () => {
+        it('should expose timeBonusTotal through getGameStats (0 before any level)', () => {
+            game.start()
+
+            expect(game.getGameStats().timeBonusTotal).toBe(0)
+        })
+
+        it('should add exactly the completed level timeBonus to timeBonusTotal', () => {
+            game.start()
+
+            // Fake clock frozen at the level start: levelTime is 0s, so the
+            // bonus is the full (15 - 0) x level.timeBonus.
+            game.updatePlayerPosition(
+                GAME_LEVELS[0].path.endPoint.x,
+                GAME_LEVELS[0].path.endPoint.y
+            )
+
+            const expectedBonus = Math.max(
+                0,
+                Math.floor((15 - 0) * GAME_LEVELS[0].timeBonus)
+            )
+            expect(game.getGameStats().timeBonusTotal).toBe(expectedBonus)
+        })
+
+        it('should keep the score for the same level completion unchanged', () => {
+            game.start()
+
+            game.updatePlayerPosition(
+                GAME_LEVELS[0].path.endPoint.x,
+                GAME_LEVELS[0].path.endPoint.y
+            )
+
+            const expectedScore =
+                GAME_LEVELS[0].basePoints +
+                Math.max(0, Math.floor((15 - 0) * GAME_LEVELS[0].timeBonus))
+            expect(game.getState().score).toBe(expectedScore)
+        })
+
+        it('should reset timeBonusTotal to 0 on replay (reset + start)', () => {
+            game.start()
+            game.updatePlayerPosition(
+                GAME_LEVELS[0].path.endPoint.x,
+                GAME_LEVELS[0].path.endPoint.y
+            )
+            expect(game.getGameStats().timeBonusTotal).toBeGreaterThan(0)
+
+            game.reset()
+            game.start()
+
+            expect(game.getGameStats().timeBonusTotal).toBe(0)
+        })
+    })
+
     describe('getGameData (achievement data)', () => {
         it('should preserve pathsCompleted and perfectPaths fields', () => {
             game.start()

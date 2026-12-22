@@ -73,6 +73,8 @@ export interface PathNavigatorStats extends BaseGameStats {
     averageTimePerLevel: number
     pathViolations: number
     perfectLevels: number // Levels completed without path violations
+    /** Display-only accumulated time bonus; never feeds scoring. */
+    timeBonusTotal: number
 }
 
 export interface CollisionResult {

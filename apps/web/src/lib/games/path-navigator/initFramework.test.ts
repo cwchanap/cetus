@@ -193,6 +193,121 @@ describe('initPathNavigatorGameFramework', () => {
         })
     })
 
+    describe('keyboard guard (HPA-1292)', () => {
+        it('should not move the cursor while a dialog is open, then move after it closes', async () => {
+            instance = await initPathNavigatorGameFramework(getContainer())
+            const nav = instance
+            if (!nav) {
+                throw new Error('init returned no instance')
+            }
+            nav.game.start()
+
+            const dialog = document.createElement('dialog')
+            dialog.setAttribute('open', '')
+            document.body.appendChild(dialog)
+            document.dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'ArrowRight' })
+            )
+            expect(nav.getState().cursor.x).toBe(50)
+
+            dialog.remove()
+            document.dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'ArrowRight' })
+            )
+            expect(nav.getState().cursor.x).toBe(75)
+        })
+    })
+
+    describe('movePlayer (HPA-1292 shared D-pad step)', () => {
+        it('should apply the same 25px clamped cardinal step as the arrow keys', async () => {
+            instance = await initPathNavigatorGameFramework(getContainer())
+            const nav = instance
+            if (!nav) {
+                throw new Error('init returned no instance')
+            }
+            nav.game.start()
+
+            nav.movePlayer('right')
+            expect(nav.getState().cursor.x).toBe(75)
+
+            nav.movePlayer('up')
+            expect(nav.getState().cursor.y).toBe(275)
+        })
+
+        it('should not move before the run starts', async () => {
+            instance = await initPathNavigatorGameFramework(getContainer())
+            const nav = instance
+            if (!nav) {
+                throw new Error('init returned no instance')
+            }
+
+            nav.movePlayer('right')
+
+            expect(nav.getState().cursor.x).toBe(50)
+        })
+
+        it('should clamp the step at all four board boundaries', async () => {
+            // One fresh run per edge (a clamped edge step can leave the
+            // path, which ends the run); the step must land exactly on the
+            // boundary value, never past it (0 / width / height).
+            const edges = [
+                {
+                    direction: 'left',
+                    seed: { x: 10, y: 300 },
+                    expected: { x: 0, y: 300 },
+                },
+                {
+                    direction: 'right',
+                    seed: { x: 790, y: 300 },
+                    expected: { x: 800, y: 300 },
+                },
+                {
+                    direction: 'up',
+                    seed: { x: 400, y: 10 },
+                    expected: { x: 400, y: 0 },
+                },
+                {
+                    direction: 'down',
+                    seed: { x: 400, y: 590 },
+                    expected: { x: 400, y: 600 },
+                },
+            ] as const
+
+            for (const edge of edges) {
+                instance?.cleanup()
+                instance = await initPathNavigatorGameFramework(getContainer())
+                const nav = instance
+                if (!nav) {
+                    throw new Error('init returned no instance')
+                }
+                nav.game.start()
+                nav.game.setCursorPosition(edge.seed.x, edge.seed.y)
+
+                nav.movePlayer(edge.direction)
+
+                expect(nav.getState().cursor.x).toBe(edge.expected.x)
+                expect(nav.getState().cursor.y).toBe(edge.expected.y)
+            }
+        })
+    })
+
+    describe('canvas sizing (HPA-1292)', () => {
+        it('should scale the canvas to the shell host (100% width, auto height)', async () => {
+            instance = await initPathNavigatorGameFramework(getContainer())
+            const nav = instance
+            if (!nav) {
+                throw new Error('init returned no instance')
+            }
+
+            const app = nav.renderer.getApp()
+            if (!app) {
+                throw new Error('renderer returned no app')
+            }
+            expect(app.canvas.style.width).toBe('100%')
+            expect(app.canvas.style.height).toBe('auto')
+        })
+    })
+
     describe('cleanup', () => {
         it('should not throw and should tear down listeners', async () => {
             instance = await initPathNavigatorGameFramework(getContainer())

@@ -1315,18 +1315,168 @@ test.describe('Bejeweled', () => {
 })
 
 test.describe('Path Navigator', () => {
-    test('starts and shows end-game overlay when ended', async ({ page }) => {
+    test('starts, steps with the arrow keys, and ends via the Pause sheet', async ({
+        page,
+    }) => {
         await page.goto('/path-navigator')
         await expectVisibleGameSurface(page, '#path-navigator-container canvas')
-        await expect(page.locator('#score')).toHaveText('0')
+        await expect(page.locator('#path-navigator-score')).toHaveText('0')
 
-        await startGameWhenReady(page)
-        await expect(page.locator('#end-btn')).toBeVisible()
-
-        await page.locator('#end-btn').click()
-        await expect(page.locator('#game-over-overlay')).not.toHaveClass(
-            /hidden/
+        // Standard shell (HPA-1292): the Start sheet gates the run; End Game
+        // lives in the Pause sheet (pausable game, Snake precedent). The
+        // touch D-pad is the shell DirectionPad dock — hidden on this
+        // fine-pointer viewport.
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
         )
+        await expect(startSheet).toBeVisible()
+        const start = startSheet.getByRole('button', { name: 'Start' })
+        await expect(start).toBeEnabled({ timeout: 15000 })
+        await start.click()
+        await expect(page.locator('dialog[data-game-sheet]')).not.toBeVisible()
+        await expect(page.locator('.std-dock')).toBeHidden()
+
+        // One arrow step = exactly the shared 25px clamped cardinal step.
+        const before = await readPathNavigatorCursor(page)
+        await page.keyboard.press('ArrowRight')
+        await expect
+            .poll(async () => (await readPathNavigatorCursor(page)).x)
+            .toBe(before.x + 25)
+
+        await page.getByRole('button', { name: 'Pause', exact: true }).click()
+        const pauseSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="pause"]'
+        )
+        await expect(pauseSheet).toBeVisible()
+        await pauseSheet.getByRole('button', { name: 'End Game' }).click()
+        const results = page.locator(
+            'dialog[data-game-sheet][data-sheet="results"]'
+        )
+        await expect(results).toBeVisible()
+        await expect(results.getByText('Time bonus')).toBeVisible()
+    })
+})
+
+async function readPathNavigatorCursor(page: Page): Promise<{
+    x: number
+    y: number
+}> {
+    return page.evaluate(() => {
+        const handle = (
+            window as Window & {
+                pathNavigatorGame?: {
+                    getState: () => { cursor: { x: number; y: number } }
+                }
+            }
+        ).pathNavigatorGame
+        if (!handle) {
+            throw new Error('Path Navigator debug handle not ready')
+        }
+        const cursor = handle.getState().cursor
+        return { x: cursor.x, y: cursor.y }
+    })
+}
+
+test.describe('Path Navigator (mobile)', () => {
+    // isMobile + hasTouch flip the pointer/hover media features so the
+    // touch D-pad dock (hidden for fine pointers) renders like on a phone.
+    test.use({
+        viewport: { width: 390, height: 844 },
+        isMobile: true,
+        hasTouch: true,
+    })
+
+    test('canvas fits 390px and the D-pad taps and holds step the runner', async ({
+        page,
+    }) => {
+        await page.goto('/path-navigator')
+
+        // No horizontal overflow on the narrow viewport (the legacy fixed
+        // 800×600 board overflowed 390px phones).
+        expect(
+            await page.evaluate(
+                () =>
+                    document.documentElement.scrollWidth <=
+                    document.documentElement.clientWidth
+            )
+        ).toBe(true)
+
+        // Responsive canvas: CSS width fits the viewport and height scales
+        // from the intrinsic 4:3 aspect ratio (no frozen pixel dimensions).
+        const canvas = page.locator('#path-navigator-container canvas')
+        await expect(canvas).toBeVisible()
+        const canvasBox = await canvas.boundingBox()
+        if (!canvasBox) {
+            throw new Error('canvas not laid out')
+        }
+        expect(canvasBox.width).toBeLessThanOrEqual(390)
+        expect(canvasBox.height).toBeGreaterThan(0)
+
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
+        )
+        await expect(startSheet).toBeVisible()
+        const start = startSheet.getByRole('button', { name: 'Start' })
+        await expect(start).toBeEnabled({ timeout: 15000 })
+        await start.click()
+        await expect(page.locator('dialog[data-game-sheet]')).not.toBeVisible()
+
+        const dpad = page.locator('.std-dock')
+        await expect(dpad).toBeVisible()
+
+        // One tap = exactly one 25px step on the tapped axis and none on
+        // the other — asserted per direction via the debug handle, so a
+        // swapped or cancelled pair cannot mask a wrong mapping.
+        const origin = await readPathNavigatorCursor(page)
+        await dpad.getByRole('button', { name: 'Up' }).tap()
+        await expect
+            .poll(async () => await readPathNavigatorCursor(page))
+            .toEqual({ x: origin.x, y: origin.y - 25 })
+
+        await dpad.getByRole('button', { name: 'Down' }).tap()
+        await expect
+            .poll(async () => await readPathNavigatorCursor(page))
+            .toEqual({ x: origin.x, y: origin.y })
+
+        await dpad.getByRole('button', { name: 'Left' }).tap()
+        await expect
+            .poll(async () => await readPathNavigatorCursor(page))
+            .toEqual({ x: origin.x - 25, y: origin.y })
+
+        await dpad.getByRole('button', { name: 'Right' }).tap()
+        await expect
+            .poll(async () => await readPathNavigatorCursor(page))
+            .toEqual({ x: origin.x, y: origin.y })
+
+        // Hold right for ≥ 2× the 80ms repeat cadence (200ms) BEFORE
+        // releasing, so the immediate step + two repeats (≥ 3 steps) have
+        // fired — a short hold would undercount the repeat cadence.
+        const client = await page.context().newCDPSession(page)
+        const touchPress = (points: Array<{ x: number; y: number }>) =>
+            client.send('Input.dispatchTouchEvent', {
+                type: 'touchStart',
+                touchPoints: points,
+            })
+        const touchRelease = () =>
+            client.send('Input.dispatchTouchEvent', {
+                type: 'touchEnd',
+                touchPoints: [],
+            })
+        const right = dpad.getByRole('button', { name: 'Right' })
+        const box = await right.boundingBox()
+        if (!box) {
+            throw new Error('pad button not laid out')
+        }
+        await touchPress([
+            { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+        ])
+        await page.waitForTimeout(200)
+        await touchRelease()
+        await expect
+            .poll(async () => (await readPathNavigatorCursor(page)).x, {
+                timeout: 5000,
+            })
+            .toBeGreaterThanOrEqual(origin.x + 75)
     })
 })
 
@@ -2589,43 +2739,72 @@ test.describe('Potion Sorter', () => {
             )
         )
 
-    // Difficulty listeners attach inside the async init, so retry until the
-    // HUD difficulty reflects the selection (same pattern as Sudoku).
+    // Difficulty is the Start sheet's segmented option (HPA-1292 shell):
+    // the radio rides visually hidden inside its segment label, so the
+    // click goes through the visible label; retry until init resolves.
     const selectDifficulty = async (page: Page, label: string) => {
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
+        )
         await expect(async () => {
-            await page.locator(`#${label.toLowerCase()}-btn`).click()
-            await expect(page.locator('#difficulty')).toHaveText(label, {
+            await startSheet.getByText(label, { exact: true }).click()
+            await expect(page.getByRole('radio', { name: label })).toBeChecked({
                 timeout: 500,
             })
         }).toPass({ timeout: 10000 })
     }
 
-    test('Easy pour+undo restores the board, Reset idles, solve shows overlay, Play Again resets', async ({
+    // Shell route: the run starts through the mandatory Start sheet; the
+    // sheet dialog closes once the run is live.
+    const startWhenReady = async (page: Page) => {
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
+        )
+        await expect(async () => {
+            const start = startSheet.getByRole('button', { name: 'Start' })
+            await expect(start).toBeEnabled({ timeout: 500 })
+            await start.click()
+            await expect(startSheet).not.toBeVisible({ timeout: 500 })
+        }).toPass({ timeout: 10000 })
+    }
+
+    // The dock Undo replaces the legacy #undo-btn.
+    const undoButton = (page: Page) =>
+        page.getByRole('button', { name: 'Undo last pour' })
+
+    test('Easy pour+undo restores the board, debug-handle restart idles, solve shows Results, Play Again resets', async ({
         page,
     }) => {
         await page.goto('/potion-sorter')
         await expect(page.locator('#potion-sorter-board')).toBeVisible()
         await selectDifficulty(page, 'Easy')
 
-        await startGameWhenReady(page)
+        await startWhenReady(page)
 
         // One pour, then undo it: moves stay cumulative, board restores.
         await page.locator('[data-tube-index="0"]').click()
         await page.locator('[data-tube-index="3"]').click()
-        await page.locator('#undo-btn').click()
-        await expect(page.locator('#moves')).toHaveText('1')
-        await expect(page.locator('#undos')).toHaveText('1')
+        await undoButton(page).click()
+        await expect(page.locator('#potion-sorter-moves')).toHaveText('1')
+        await expect(page.locator('#potion-sorter-undos')).toHaveText('1')
         expect(await readBoard(page)).toEqual(EASY_INITIAL_TUBES)
 
-        // Reset returns to idle with the exact Easy duration showing.
-        await page.locator('#reset-btn').click()
-        await expect(page.locator('#moves')).toHaveText('0')
-        await expect(page.locator('#undos')).toHaveText('0')
-        await expect(page.locator('#start-btn')).toBeVisible()
-        await expect(page.locator('#time-remaining')).toHaveText('180')
+        // Reset through the debug handle (the shell has no mid-run reset
+        // tool): the session reconciles to idle and the Start sheet reopens
+        // with the exact Easy duration showing.
+        await page.evaluate(() =>
+            (
+                window as Window & {
+                    potionSorterGame?: { restart: () => void }
+                }
+            ).potionSorterGame?.restart()
+        )
+        await expect(page.locator('#potion-sorter-moves')).toHaveText('0')
+        await expect(page.locator('#potion-sorter-undos')).toHaveText('0')
+        await expect(page.locator('#potion-sorter-time')).toHaveText('03:00')
 
         // The authored Easy preset solves in exactly these 10 pours.
-        await startGameWhenReady(page)
+        await startWhenReady(page)
         const easySolution: Array<[number, number]> = [
             [0, 3],
             [2, 0],
@@ -2643,30 +2822,32 @@ test.describe('Potion Sorter', () => {
             await page.locator(`[data-tube-index="${destination}"]`).click()
         }
 
-        await expect(page.locator('#game-over-overlay')).not.toHaveClass(
-            /hidden/
+        // Solved runs open the mandatory Results sheet (no overlay chrome):
+        // score + exactly Moves / Undos / Time left.
+        const results = page.locator(
+            'dialog[data-game-sheet][data-sheet="results"]'
         )
-        await expect(page.locator('#final-difficulty')).toHaveText('Easy')
-        await expect(page.locator('#final-moves')).toHaveText('10')
+        await expect(results).toBeVisible()
         const finalScore = Number(
-            await page.locator('#final-score').textContent()
+            await results.locator('#final-score').textContent()
         )
         expect(finalScore).toBeGreaterThan(0)
-        await expect(page.locator('#final-time')).toHaveText(/^\d{2}:\d{2}$/)
+        const statValues = results.locator('.std-rows dd')
+        await expect(statValues).toHaveText(['10', /\d+/, /\d{2}:\d{2}/])
 
-        // Play Again = Reset-to-idle: exact 180 on the clock, no racy
-        // "timer is not decrementing" assertion.
-        await page.locator('#play-again-btn').click()
-        await expect(page.locator('#game-over-overlay')).toHaveClass(/hidden/)
-        await expect(page.locator('#start-btn')).toBeVisible()
-        await expect(page.locator('#time-remaining')).toHaveText('180')
-        await expect(page.locator('#difficulty')).toHaveText('Easy')
-        await expect(page.locator('#easy-btn')).toHaveAttribute(
-            'aria-pressed',
-            'true'
+        // Play Again = back to the Start sheet (never a silent auto-start);
+        // the Easy preset is retained and the HUD is fresh.
+        await results.getByRole('button', { name: 'Play again' }).click()
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
         )
-        await expect(page.locator('#moves')).toHaveText('0')
-        await expect(page.locator('#undos')).toHaveText('0')
+        await expect(startSheet).toBeVisible()
+        await expect(page.getByRole('radio', { name: 'Easy' })).toBeChecked()
+        await expect(page.locator('#potion-sorter-moves')).toHaveText('0')
+        await expect(page.locator('#potion-sorter-undos')).toHaveText('0')
+        // Idle clock shows the exact Easy duration (180s) before starting.
+        await expect(page.locator('#potion-sorter-time')).toHaveText('03:00')
+        await startWhenReady(page)
         expect(await readBoard(page)).toEqual(EASY_INITIAL_TUBES)
     })
 
@@ -2675,6 +2856,7 @@ test.describe('Potion Sorter', () => {
     }) => {
         await page.setViewportSize({ width: 375, height: 812 })
         await page.goto('/potion-sorter')
+        await expect(page.locator('#potion-sorter-board')).toBeVisible()
         await selectDifficulty(page, 'Hard')
 
         const tubes = page.locator('[data-tube-index]')
@@ -2697,26 +2879,47 @@ test.describe('Potion Sorter', () => {
 })
 
 test.describe('Gravity Flip', () => {
-    test('loses to the authored spike and Play Again re-arms a fresh run', async ({
+    // Shell route: the run starts through the mandatory Start sheet; the
+    // sheet dialog closes once the run is live.
+    const startWhenReady = async (page: Page) => {
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
+        )
+        await expect(async () => {
+            const start = startSheet.getByRole('button', { name: 'Start' })
+            await expect(start).toBeEnabled({ timeout: 500 })
+            await start.click()
+            await expect(startSheet).not.toBeVisible({ timeout: 500 })
+        }).toPass({ timeout: 10000 })
+    }
+
+    test('loses to the authored spike, Results opens, Play Again re-arms a fresh run', async ({
         page,
     }) => {
         await page.goto('/gravity-flip')
         await expectVisibleGameSurface(page, '#gravity-flip-canvas canvas')
-        await expect(page.locator('#gravity-direction')).toHaveText('FLOOR ↓')
 
-        await startGameWhenReady(page)
-        await expect(page.locator('#game-over-overlay')).not.toHaveClass(
-            /hidden/,
-            { timeout: 8000 }
-        )
-        await expect(page.locator('#game-over-title')).toHaveText(
-            'GRAVITY LOST'
-        )
-        await expect(page.locator('#final-outcome')).toHaveText('Collision')
+        await startWhenReady(page)
 
-        await page.locator('#play-again-btn').click()
-        await expect(page.locator('#start-btn')).toHaveCSS('display', 'none')
-        await expect(page.locator('#gravity-direction')).toHaveText('FLOOR ↓')
+        // A collision ends the run in the model quickly; the mandatory
+        // Results sheet opens over the still-mounted canvas.
+        const results = page.locator(
+            'dialog[data-game-sheet][data-sheet="results"]'
+        )
+        await expect(results).toBeVisible({ timeout: 8000 })
+        await expect(
+            results.getByRole('heading', { name: 'Gravity lost' })
+        ).toBeVisible()
+        const finalScore = Number(
+            await results.locator('#final-score').textContent()
+        )
+        expect(finalScore).toBeGreaterThanOrEqual(0)
+
+        // Play again returns to the Start sheet on the SAME canvas.
+        await results.getByRole('button', { name: 'Play again' }).click()
+        await expect(
+            page.locator('dialog[data-game-sheet][data-sheet="start"]')
+        ).toBeVisible()
 
         await expect
             .poll(() =>
@@ -2734,14 +2937,34 @@ test.describe('Gravity Flip', () => {
                             }
                         ).gravityFlipGame
                             ?.getGame()
-                            .getState().gameStarted &&
-                        document
-                            .getElementById('game-over-overlay')
-                            ?.classList.contains('hidden')
+                            .getState().gameStarted
                     )
                 )
             )
-            .toBe(true)
+            .toBe(false)
+
+        // Space flips through the guarded document handler once the next
+        // run is live (the dock button also flips; covered by unit tests).
+        await startWhenReady(page)
+        await page.keyboard.press(' ')
+        await expect
+            .poll(() =>
+                page.evaluate(
+                    () =>
+                        (
+                            window as Window & {
+                                gravityFlipGame?: {
+                                    getGame(): {
+                                        getState(): { flips: number }
+                                    }
+                                }
+                            }
+                        ).gravityFlipGame
+                            ?.getGame()
+                            .getState().flips
+                )
+            )
+            .toBeGreaterThan(0)
     })
 })
 

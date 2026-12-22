@@ -8,7 +8,13 @@ import {
   afterEach,
 } from 'vitest'
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import {
   BaseGame,
   type BaseGameConfig,
@@ -16,15 +22,55 @@ import {
   type BaseGameStats,
 } from '@cetus/games'
 import { GameID } from '@cetus/shared/games'
-import type { GravityFlipOutcome } from '@cetus/games/gravity-flip/types'
+import type {
+  GravityFlipOutcome,
+  GravityFlipState,
+} from '@cetus/games/gravity-flip/types'
+import { installDialogStubs } from '@/test/dialog-stubs'
 
-const { initGravityFlipGameFrameworkMock } = vi.hoisted(() => ({
+const {
+  initGravityFlipGameFrameworkMock,
+  recordsClient,
+  captureBestBaselineMock,
+} = vi.hoisted(() => ({
   initGravityFlipGameFrameworkMock: vi.fn(),
+  recordsClient: {
+    getBestScore: vi.fn(),
+    getLeaderboard: vi.fn(),
+  },
+  captureBestBaselineMock: vi.fn(),
 }))
 
 vi.mock('@/lib/games/gravity-flip/initFramework', () => ({
   initGravityFlipGameFramework: initGravityFlipGameFrameworkMock,
 }))
+
+// The island's records hook builds its default client from this factory;
+// tests observe fetches through the shared fake and keep every real
+// fetch/HTTP behavior out of jsdom.
+vi.mock('@cetus/api-client/api-client', async importOriginal => {
+  const actual =
+    await importOriginal<typeof import('@cetus/api-client/api-client')>()
+  return { ...actual, createApiClient: () => recordsClient }
+})
+
+// Spy wrapper around the real captureBestBaseline: the shared records
+// hook calls it when the island's Start handler invokes captureBaseline.
+vi.mock('@/components/games/standard/useGameRecords', async importOriginal => {
+  const actual =
+    await importOriginal<
+      typeof import('@/components/games/standard/useGameRecords')
+    >()
+  return {
+    ...actual,
+    captureBestBaseline: (
+      best: Parameters<typeof actual.captureBestBaseline>[0]
+    ) => {
+      captureBestBaselineMock(best)
+      return actual.captureBestBaseline(best)
+    },
+  }
+})
 
 import GravityFlipScreen from './GravityFlipScreen'
 
@@ -52,7 +98,7 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
       isPaused: false,
       isGameOver: false,
       gameStarted: false,
-      // Gravity Flip-projected fields the island's projector reads.
+      // Gravity-Flip-projected fields the island's projector reads.
       outcome: 'playing',
       gravity: 'down',
       distance: 0,
@@ -60,6 +106,14 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
       flips: 0,
       worldSpeed: 220,
     } as BaseGameState
+  }
+
+  // The dock calls this directly; count flips without the physics loop.
+  flipCallCount = 0
+
+  flipGravity(): boolean {
+    this.flipCallCount += 1
+    return true
   }
 
   update(): void {}
@@ -78,16 +132,11 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
   cleanup(): void {}
 }
 
-type WindowWithGravityFlipGame = Window & {
-  gravityFlipGame?: { cleanup: () => void }
-}
-
 type StubPatch = {
-  gravity?: 'down' | 'up'
+  gravity?: GravityFlipState['gravity']
   distance?: number
   starsCollected?: number
   flips?: number
-  worldSpeed?: number
 }
 
 function mutateState(game: StubGame, patch: StubPatch): void {
@@ -106,12 +155,63 @@ function mutateState(game: StubGame, patch: StubPatch): void {
   ).emit('state-change', { state: game.getState() })
 }
 
+function sheetDialog(): HTMLDialogElement {
+  const dialog = document.querySelector('dialog[data-game-sheet]')
+  if (!dialog) {
+    throw new Error('sheet dialog missing')
+  }
+  return dialog as HTMLDialogElement
+}
+
+function boardHost(): HTMLElement {
+  const host = document.querySelector('.std-board-host')
+  if (!host) {
+    throw new Error('board host missing')
+  }
+  return host as HTMLElement
+}
+
+function dockButton(container: HTMLElement): HTMLButtonElement {
+  const button = container.querySelector<HTMLButtonElement>('.std-dock button')
+  if (!button) {
+    throw new Error('dock flip button missing')
+  }
+  return button
+}
+
+async function renderReady(signedIn = false) {
+  const view = render(<GravityFlipScreen signedIn={signedIn} />)
+  await waitFor(() => {
+    expect(initGravityFlipGameFrameworkMock).toHaveBeenCalledTimes(1)
+  })
+  // The session commits a tick after init resolves — wait, never assume.
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+  })
+  return view
+}
+
+async function renderStarted(signedIn = false) {
+  const view = await renderReady(signedIn)
+  fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+  await waitFor(() => {
+    expect(sheetDialog().open).toBe(false)
+    expect(boardHost()).toHaveFocus()
+  })
+  return view
+}
+
 describe('GravityFlipScreen', () => {
   let stubGame: StubGame
   let cleanupMock: Mock
+  let restoreDialogStubs: () => void
 
   beforeEach(() => {
     vi.clearAllMocks()
+    recordsClient.getBestScore.mockReset()
+    recordsClient.getLeaderboard.mockReset()
+    captureBestBaselineMock.mockReset()
+    restoreDialogStubs = installDialogStubs()
     stubGame = new StubGame(GameID.GRAVITY_FLIP, {
       duration: 60,
       pausable: false,
@@ -123,236 +223,229 @@ describe('GravityFlipScreen', () => {
       game: stubGame,
       renderer: {},
       getGame: () => stubGame,
-      getState: () => stubGame.getState(),
       cleanup: cleanupMock,
+      getState: () => stubGame.getState(),
     })
   })
 
   afterEach(() => {
     // Stops any timer interval a test started.
     stubGame?.destroy()
+    restoreDialogStubs()
+    document.body.innerHTML = ''
   })
 
-  it('mounts the initializer on the ref host element and publishes the debug handle', async () => {
-    const { container } = render(<GravityFlipScreen />)
+  it('mounts the initializer on the shell board host and publishes the debug handle', async () => {
+    const { container } = render(<GravityFlipScreen signedIn={false} />)
 
-    // SSR/host markup keeps the frozen e2e selectors.
-    const host = container.querySelector('#gravity-flip-container')
-    expect(host).not.toBeNull()
-    for (const id of [
-      'gravity-flip-canvas',
-      'gravity-flip-status',
-      'flip-btn',
-    ]) {
-      expect(container.querySelector(`#${id}`)).not.toBeNull()
-    }
+    // The shell host keeps the ref; the frozen e2e ids ride the board slot.
+    const host = container.querySelector('.std-board-host')
+    expect(host).toHaveAttribute('id', 'gravity-flip-container')
+    expect(container.querySelector('#gravity-flip-canvas')).not.toBeNull()
+    expect(container.querySelector('#gravity-flip-status')).not.toBeNull()
 
     await waitFor(() => {
       expect(initGravityFlipGameFrameworkMock).toHaveBeenCalledTimes(1)
     })
     expect(initGravityFlipGameFrameworkMock).toHaveBeenCalledWith(host)
-    expect((window as WindowWithGravityFlipGame).gravityFlipGame).toBeDefined()
+    expect(
+      (window as Window & { gravityFlipGame?: unknown }).gravityFlipGame
+    ).toBeDefined()
   })
 
-  it('renders the idle HUD byte-equal to the legacy route', () => {
-    const { container } = render(<GravityFlipScreen />)
+  it('sizes the wide board with boardAspect 5/2 and an 800px cap', () => {
+    const { container } = render(<GravityFlipScreen signedIn={false} />)
 
-    expect(container.querySelector('#score')?.textContent).toBe('0')
-    expect(container.querySelector('#time-remaining')?.textContent).toBe('60')
-    expect(container.querySelector('#gravity-direction')?.textContent).toBe(
-      'FLOOR ↓'
+    const host = container.querySelector('.std-board-host') as HTMLElement
+    // boardAspect={5 / 2} + boardMaxPx={800} ride the host's CSS vars.
+    expect(host.style.getPropertyValue('--std-board-aspect')).toBe('2.5')
+    expect(host.style.getPropertyValue('--std-board-max')).toBe('800px')
+  })
+
+  it('renders the 4-stat HUD in order (Score, Time, Stars, Distance)', async () => {
+    const { container } = await renderStarted()
+
+    const labels = Array.from(
+      container.querySelectorAll('.std-stat-label')
+    ).map(el => el.textContent)
+    expect(labels).toEqual(['Score', 'Time', 'Stars', 'Distance'])
+    expect(container.querySelector('#gravity-flip-score')?.textContent).toBe(
+      '0'
     )
-    expect(container.querySelector('#distance-traveled')?.textContent).toBe('0')
-    expect(container.querySelector('#stars-collected')?.textContent).toBe('0')
-    expect(container.querySelector('#flip-count')?.textContent).toBe('0')
-    // Pre-hydration world speed keeps the legacy em-dash placeholder.
-    expect(container.querySelector('#world-speed')?.textContent).toBe('—')
-    // Custom control card: start/reset pair plus the flip button, no end.
-    expect(container.querySelector('#end-btn')).toBeNull()
-    expect(container.querySelector('#pause-btn')).toBeNull()
-    expect(container.querySelector('#start-btn')).not.toHaveStyle({
-      display: 'none',
-    })
-    expect(container.querySelector('#flip-btn')).toHaveTextContent(
-      'FLIP GRAVITY'
+    expect(container.querySelector('#gravity-flip-time')?.textContent).toBe(
+      '60s'
     )
-  })
+    expect(container.querySelector('#gravity-flip-stars')?.textContent).toBe(
+      '0'
+    )
+    expect(container.querySelector('#gravity-flip-distance')?.textContent).toBe(
+      '0'
+    )
 
-  it('starts the run through session actions and hides the start button', async () => {
-    const { container } = render(<GravityFlipScreen />)
-    await waitFor(() => {
-      expect(initGravityFlipGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
+    // 60s timer bar at full.
+    expect(container.querySelector('.std-tbar')).toHaveAttribute(
+      'aria-valuenow',
+      '100'
+    )
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
-
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-      expect(container.querySelector('#start-btn')).toHaveStyle({
-        display: 'none',
-      })
-    })
-  })
-
-  it('projects state changes into the HUD badge spans', async () => {
-    const { container } = render(<GravityFlipScreen />)
-    await waitFor(() => {
-      expect(initGravityFlipGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
-
+    // Projected HUD fields follow the live state.
     mutateState(stubGame, {
-      gravity: 'up',
-      distance: 1234.7,
-      starsCollected: 3,
-      flips: 7,
-      worldSpeed: 155.4,
+      distance: 1234.6,
+      starsCollected: 2,
+      flips: 5,
     })
-
     await waitFor(() => {
-      expect(container.querySelector('#gravity-direction')?.textContent).toBe(
-        'CEILING ↑'
+      expect(
+        container.querySelector('#gravity-flip-distance')?.textContent
+      ).toBe('1234')
+      expect(container.querySelector('#gravity-flip-stars')?.textContent).toBe(
+        '2'
       )
-      expect(container.querySelector('#distance-traveled')?.textContent).toBe(
-        '1234'
+    })
+  })
+
+  it('renders the always-visible Flip dock with hintLast order and the passthrough marker', async () => {
+    const { container } = await renderStarted()
+
+    const dock = container.querySelector('.std-dock')
+    expect(dock).not.toBeNull()
+    // Always visible: no touch-only modifier.
+    expect(dock).not.toHaveClass('std-dock-touch-only')
+    const flip = dockButton(container)
+    expect(flip).toBeEnabled()
+    expect(flip.textContent).toBe('Flip gravity')
+    expect(flip).toHaveAttribute('data-game-key-passthrough', '')
+
+    // The accessible name carries the current gravity state.
+    expect(flip).toHaveAttribute(
+      'aria-label',
+      'Flip gravity (pulling to the floor)'
+    )
+    mutateState(stubGame, { gravity: 'up' })
+    await waitFor(() => {
+      expect(flip).toHaveAttribute(
+        'aria-label',
+        'Flip gravity (pulling to the ceiling)'
       )
-      expect(container.querySelector('#stars-collected')?.textContent).toBe('3')
-      expect(container.querySelector('#flip-count')?.textContent).toBe('7')
-      // Same rounding as the legacy syncHud.
-      expect(container.querySelector('#world-speed')?.textContent).toBe('155')
-    })
-  })
-
-  it('Reset resets the session back to idle', async () => {
-    const { container } = render(<GravityFlipScreen />)
-    await waitFor(() => {
-      expect(initGravityFlipGameFrameworkMock).toHaveBeenCalledTimes(1)
     })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-    })
-
-    fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
-
-    expect(stubGame.getState().isActive).toBe(false)
-    expect(stubGame.getState().gameStarted).toBe(false)
-    await waitFor(() => {
-      expect(container.querySelector('#start-btn')).not.toHaveStyle({
-        display: 'none',
-      })
-    })
-  })
-
-  it('opens the overlay with GRAVITY LOST / Collision final stats on collision', async () => {
-    render(<GravityFlipScreen />)
-    await waitFor(() => {
-      expect(initGravityFlipGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
-
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-    })
-    stubGame.addScore(420, 'star')
-    await stubGame.end()
-
-    const overlay = document.querySelector('#game-over-overlay')
-    await waitFor(() => {
-      expect(overlay).not.toHaveClass('hidden')
-    })
-    expect(document.querySelector('#game-over-title')?.textContent).toBe(
-      'GRAVITY LOST'
+    // hintLast: the desktop hint row renders AFTER the dock row.
+    const rows = Array.from(
+      container.querySelector('.std-stage')?.children ?? []
+    ).map(el => el.className)
+    expect(rows.indexOf('std-dock')).toBeGreaterThan(
+      rows.indexOf('std-board-host')
     )
-    expect(document.querySelector('#final-outcome')?.textContent).toBe(
-      'Collision'
-    )
-    expect(document.querySelector('#final-score')?.textContent).toBe('420')
-    expect(document.querySelector('#final-distance')?.textContent).toBe('1234')
-    expect(document.querySelector('#final-stars')?.textContent).toBe('2')
-    expect(document.querySelector('#final-flips')?.textContent).toBe('5')
+    expect(rows.indexOf('std-hint')).toBeGreaterThan(rows.indexOf('std-dock'))
   })
 
-  it('renders RUN COMPLETE / Survived from a survived outcome', async () => {
-    render(<GravityFlipScreen />)
-    await waitFor(() => {
-      expect(initGravityFlipGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
+  it('dock Flip clicks call flipGravity and are disabled while idle or under a sheet', async () => {
+    const flipGravity = vi.spyOn(stubGame, 'flipGravity')
+    const { container } = await renderReady()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
+    // Idle: disabled.
+    expect(dockButton(container)).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
     await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
+      expect(sheetDialog().open).toBe(false)
     })
-    stubGame.stubStats = {
-      outcome: 'survived',
-      distance: 9999,
-      starsCollected: 12,
-      flips: 30,
+    expect(dockButton(container)).toBeEnabled()
+
+    fireEvent.click(dockButton(container))
+    expect(flipGravity).toHaveBeenCalledTimes(1)
+
+    // A sheet over the live run locks the dock again.
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    expect(dockButton(container)).toBeDisabled()
+  })
+
+  it('Space and Enter each activate a focused dock Flip exactly once — repeat and keyup cannot re-fire', async () => {
+    const flipGravity = vi.spyOn(stubGame, 'flipGravity')
+    const { container } = await renderStarted()
+    const button = dockButton(container)
+
+    button.focus()
+    for (const key of [' ', 'Enter']) {
+      // Firefox can synthesize a click on keyup even when the keydown
+      // default was prevented — the button activates exactly once on
+      // keydown, never on repeat or keyup, and cancelable keyups must
+      // arrive default-prevented.
+      fireEvent.keyDown(button, { key })
+      expect(flipGravity).toHaveBeenCalledTimes(1)
+
+      fireEvent.keyDown(button, { key, repeat: true })
+      expect(flipGravity).toHaveBeenCalledTimes(1)
+
+      const up = fireEvent.keyUp(button, { key, cancelable: true })
+      expect(up).toBe(false)
+      expect(flipGravity).toHaveBeenCalledTimes(1)
+
+      flipGravity.mockClear()
     }
-    await stubGame.end()
-
-    await waitFor(() => {
-      expect(document.querySelector('#game-over-overlay')).not.toHaveClass(
-        'hidden'
-      )
-    })
-    expect(document.querySelector('#game-over-title')?.textContent).toBe(
-      'RUN COMPLETE'
-    )
-    expect(document.querySelector('#final-outcome')?.textContent).toBe(
-      'Survived'
-    )
-    expect(document.querySelector('#final-stars')?.textContent).toBe('12')
   })
 
-  it('Play Again immediately starts a fresh run (legacy auto-start)', async () => {
-    render(<GravityFlipScreen />)
-    await waitFor(() => {
-      expect(initGravityFlipGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
+  it('opens the Results sheet with Distance, Stars, and Flips', async () => {
+    await renderStarted()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
+    stubGame.addScore(900, 'distance')
+    stubGame.end()
+
     await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
-    await stubGame.end()
-    await waitFor(() => {
-      expect(document.querySelector('#game-over-overlay')).not.toHaveClass(
-        'hidden'
-      )
-    })
+    // The outcome is the dialog heading (GameSheet owns it).
+    expect(
+      within(sheetDialog()).getByRole('heading', { name: 'Gravity lost' })
+    ).toBeInTheDocument()
+    const results = within(sheetDialog())
+    expect(results.getByText('Distance')).toBeInTheDocument()
+    expect(results.getByText('1234')).toBeInTheDocument()
+    expect(results.getByText('Stars')).toBeInTheDocument()
+    expect(results.getByText('2')).toBeInTheDocument()
+    expect(results.getByText('Flips')).toBeInTheDocument()
+    expect(results.getByText('5')).toBeInTheDocument()
+  })
+
+  it('keeps the Help sheet to the three legacy sections', async () => {
+    await renderReady()
 
     fireEvent.click(
-      document.querySelector('#play-again-btn') as HTMLButtonElement
+      within(sheetDialog()).getByRole('button', { name: 'How to play' })
     )
-
-    // BaseGame.start() clears the completed run and immediately starts it.
     await waitFor(() => {
-      expect(stubGame.getState()).toMatchObject({
-        isActive: true,
-        isGameOver: false,
-        gameStarted: true,
-        gravity: 'down',
-        flips: 0,
-        distance: 0,
-      })
-      expect(document.querySelector('#game-over-overlay')).toHaveClass('hidden')
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
     })
+
+    const headings = Array.from(
+      sheetDialog().querySelectorAll('h3, h4, summary')
+    ).map(el => el.textContent)
+    expect(headings).toEqual(['Rules', 'Scoring', 'Controls'])
+  })
+
+  it('has no legacy flip button id', () => {
+    const { container } = render(<GravityFlipScreen signedIn={false} />)
+
+    // The bespoke initializer-wired flip button is gone; the Start sheet's
+    // #start-btn is the shell's own control and stays.
+    expect(container.querySelector('#flip-btn')).toBeNull()
+    expect(container.querySelector('#reset-btn')).toBeNull()
   })
 
   it('cleans up listeners, debug handle and initializer on unmount', async () => {
-    const { unmount } = render(<GravityFlipScreen />)
-    await waitFor(() => {
-      expect(initGravityFlipGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
+    const { unmount } = await renderReady()
 
     unmount()
 
     expect(cleanupMock).toHaveBeenCalledTimes(1)
     expect(
-      (window as WindowWithGravityFlipGame).gravityFlipGame
+      (window as Window & { gravityFlipGame?: unknown }).gravityFlipGame
     ).toBeUndefined()
-    // Session adapter (six events) and the initializer's end listener are gone.
+    // Session adapter (six events + state-change) and the shared
+    // forwarder's end listener are gone.
     expect(stubGame.listenerCount('start')).toBe(0)
     expect(stubGame.listenerCount('end')).toBe(0)
     expect(stubGame.listenerCount('state-change')).toBe(0)
