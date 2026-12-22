@@ -406,6 +406,7 @@ async function renderReady() {
 describe('useBaseGameScreen', () => {
   let stubGame: StubGame
   let cleanupMock: Mock
+  let endGameMock: Mock
   let submitScoreMock: Mock
   let restoreDialogStubs: () => void
 
@@ -424,6 +425,7 @@ describe('useBaseGameScreen', () => {
       submitScore: submitScoreMock,
     })
     cleanupMock = vi.fn()
+    endGameMock = vi.fn(() => stubGame.end())
     initGameMock.mockImplementation(
       async (container: HTMLElement): Promise<HookInit | undefined> => {
         void container
@@ -433,7 +435,7 @@ describe('useBaseGameScreen', () => {
           cleanup: cleanupMock,
           restart: () => stubGame.reset(),
           getState: () => stubGame.getState(),
-          endGame: () => stubGame.end(),
+          endGame: endGameMock,
         }
       }
     )
@@ -827,6 +829,7 @@ describe('useBaseGameScreen', () => {
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
+    expect(endGameMock).toHaveBeenCalledTimes(1)
     expect(stubGame.getState().isGameOver).toBe(true)
     expect(document.querySelector('#final-score')?.textContent).toBe('5')
   })
