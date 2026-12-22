@@ -1,16 +1,11 @@
 import { DOMRenderer } from '@/lib/games/renderers/DOMRenderer'
 import type { RendererConfig } from '@/lib/games/renderers/types'
-import type {
-    QuickMathState,
-    QuickMathStats,
-    MathQuestion,
-} from '@cetus/games/quick-math/game'
+import type { QuickMathState, MathQuestion } from '@cetus/games/quick-math/game'
 
 export interface QuickMathRendererConfig extends RendererConfig {
     questionContainer: string
     answerInput: string
     submitButton: string
-    statsContainer?: string
 }
 
 export class QuickMathRenderer extends DOMRenderer {
@@ -18,11 +13,6 @@ export class QuickMathRenderer extends DOMRenderer {
     private questionElement: HTMLElement | null = null
     private answerInput: HTMLInputElement | null = null
     private submitButton: HTMLButtonElement | null = null
-    private statsElements: {
-        questions?: HTMLElement
-        correct?: HTMLElement
-        sessionScore?: HTMLElement
-    } = {}
 
     constructor(config: QuickMathRendererConfig) {
         super(config)
@@ -42,15 +32,6 @@ export class QuickMathRenderer extends DOMRenderer {
         this.submitButton = document.querySelector(
             this.config.submitButton
         ) as HTMLButtonElement
-
-        // Find stats elements. React owns the shared #score / #time-remaining
-        // badges (HPA-393); the board-embedded session counters stay here.
-        this.statsElements = {
-            questions:
-                document.getElementById('current-questions') || undefined,
-            correct: document.getElementById('current-correct') || undefined,
-            sessionScore: document.getElementById('current-score') || undefined,
-        }
 
         if (!this.questionElement || !this.answerInput || !this.submitButton) {
             throw new Error('Required Quick Math DOM elements not found')
@@ -107,20 +88,8 @@ export class QuickMathRenderer extends DOMRenderer {
     }
 
     public renderGameState(state: QuickMathState): void {
-        // Update stats display
-        if (this.statsElements.questions) {
-            this.statsElements.questions.textContent =
-                state.questionsAnswered.toString()
-        }
-        if (this.statsElements.correct) {
-            this.statsElements.correct.textContent =
-                state.correctAnswers.toString()
-        }
-        if (this.statsElements.sessionScore) {
-            this.statsElements.sessionScore.textContent = state.score.toString()
-        }
-
-        // Update input state based on game state
+        // The in-board counter strip is gone (HPA-1292): the shell HUD owns
+        // Questions/Correct/Score. Only the input state stays renderer-driven.
         if (this.answerInput) {
             this.answerInput.disabled = !state.isActive
         }
@@ -160,19 +129,6 @@ export class QuickMathRenderer extends DOMRenderer {
             'border-red-400',
             'border-2'
         )
-    }
-
-    public renderStats(stats: QuickMathStats): void {
-        // Update final stats in game over overlay
-        const totalQuestionsElement = document.getElementById('total-questions')
-        const accuracyElement = document.getElementById('accuracy')
-
-        if (totalQuestionsElement) {
-            totalQuestionsElement.textContent = stats.totalQuestions.toString()
-        }
-        if (accuracyElement) {
-            accuracyElement.textContent = `${stats.accuracy}%`
-        }
     }
 
     public getAnswerValue(): string {

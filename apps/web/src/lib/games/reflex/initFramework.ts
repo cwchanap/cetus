@@ -63,9 +63,14 @@ export async function initReflexGameFramework(
         return undefined
     }
 
-    // Style the canvas only after successful initialization
+    // Style the canvas only after successful initialization: the shell's
+    // board host owns the frame and the square canvas scales to it — fixed
+    // CSS pixels overflowed the 390px viewport (HPA-1292).
     const app = renderer.getApp()
     if (app) {
+        app.canvas.style.display = 'block'
+        app.canvas.style.width = '100%'
+        app.canvas.style.height = 'auto'
         app.canvas.style.border = '2px solid rgba(6, 182, 212, 0.3)'
         app.canvas.style.borderRadius = '12px'
         app.canvas.style.boxShadow = '0 0 30px rgba(6, 182, 212, 0.3)'

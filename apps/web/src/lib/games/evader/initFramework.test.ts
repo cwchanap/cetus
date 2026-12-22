@@ -1,6 +1,5 @@
 // initFramework unit tests for Evader
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { screen, fireEvent } from '@testing-library/dom'
 import { initEvaderGameFramework } from './initFramework'
 import {
     AchievementRarity,
@@ -82,16 +81,11 @@ vi.mock('pixi.js', () => {
 })
 
 // React owns the HUD/buttons/overlay (HPA-393); the initializer only needs
-// the board host the island ref-passes plus the static D-pad markup.
+// the board host the island ref-passes. The touch D-pad is the shell's
+// DirectionPad (HPA-1292), rendered by the island — no #dpad markup here.
 function setupDOM() {
     document.body.innerHTML = `
         <div id="game-canvas-container"></div>
-        <div id="dpad">
-            <button data-key="ArrowUp" aria-label="Move up">↑</button>
-            <button data-key="ArrowDown" aria-label="Move down">↓</button>
-            <button data-key="ArrowLeft" aria-label="Move left">←</button>
-            <button data-key="ArrowRight" aria-label="Move right">→</button>
-        </div>
     `
 }
 
@@ -142,6 +136,20 @@ describe('initEvaderGameFramework', () => {
             expect(result).toBeDefined()
             expect(result!.game.getState().timeRemaining).toBe(30)
             result!.cleanup()
+        })
+
+        it('scales the canvas inside the shell board host (width 100%, height auto)', async () => {
+            const result = await initEvaderGameFramework(getContainer())
+            if (!result) {
+                throw new Error('init failed')
+            }
+            const canvas = result.renderer.getApp()?.canvas
+            expect(canvas).toBeDefined()
+            // Fixed CSS pixels overflowed the 390px viewport; the shell
+            // board host owns the frame instead (HPA-1292).
+            expect(canvas?.style.width).toBe('100%')
+            expect(canvas?.style.height).toBe('auto')
+            result.cleanup()
         })
     })
 
@@ -252,87 +260,44 @@ describe('initEvaderGameFramework', () => {
             expect(game.pressedKeys.has('up')).toBe(false)
             result!.cleanup()
         })
-    })
 
-    describe('touch controls (D-pad)', () => {
-        // jsdom lacks full PointerEvent support, so pointer events are
-        // synthesized as MouseEvent with the pointer event name. The handlers
-        // registered in setupTouchControls listen for 'pointerdown' etc. and
-        // jsdom dispatches MouseEvent to those listeners by event name.
-        it('pointerdown on D-pad button calls pressKey', async () => {
+        it('blocks movement keydown while a dialog is open but still releases on keyup', async () => {
             const result = await initEvaderGameFramework(getContainer())
             result!.game.start()
 
-            const upBtn = screen.getByRole('button', { name: 'Move up' })
-            fireEvent.pointerDown(upBtn)
+            // Baseline: a movement keydown outside any dialog presses.
+            document.dispatchEvent(
+                new KeyboardEvent('keydown', {
+                    key: 'ArrowUp',
+                    bubbles: true,
+                })
+            )
             expect(result!.game.pressedKeys.has('up')).toBe(true)
-            result!.cleanup()
-        })
 
-        it('pointerup on D-pad button calls releaseKey', async () => {
-            const result = await initEvaderGameFramework(getContainer())
-            result!.game.start()
-
-            const rightBtn = screen.getByRole('button', { name: 'Move right' })
-            fireEvent.pointerDown(rightBtn)
-            expect(result!.game.pressedKeys.has('right')).toBe(true)
-
-            fireEvent.pointerUp(rightBtn)
-            expect(result!.game.pressedKeys.has('right')).toBe(false)
-            result!.cleanup()
-        })
-
-        it('pointerleave releases the key when finger slides off button', async () => {
-            const result = await initEvaderGameFramework(getContainer())
-            result!.game.start()
-
-            const downBtn = screen.getByRole('button', { name: 'Move down' })
-            fireEvent.pointerDown(downBtn)
-            fireEvent.pointerLeave(downBtn)
-            expect(result!.game.pressedKeys.has('down')).toBe(false)
-            result!.cleanup()
-        })
-
-        it('releases implicit pointer capture on pointerdown so pointerleave fires on touch', async () => {
-            const result = await initEvaderGameFramework(getContainer())
-            result!.game.start()
-
-            const upBtn = screen.getByRole('button', { name: 'Move up' })
-            const releaseSpy = vi.fn()
-            upBtn.releasePointerCapture = releaseSpy
-
-            // Custom event needed so pointerId can be configured explicitly.
-            const event = new MouseEvent('pointerdown', { bubbles: true })
-            Object.defineProperty(event, 'pointerId', { value: 7 })
-
-            upBtn.dispatchEvent(event)
-            expect(releaseSpy).toHaveBeenCalledWith(7)
-            result!.cleanup()
-        })
-
-        it('cleanup removes D-pad listeners', async () => {
-            const result = await initEvaderGameFramework(getContainer())
-            result!.game.start()
-            const pressSpy = vi.spyOn(result!.game, 'pressKey')
-            result!.cleanup()
-
-            const upBtn = screen.getByRole('button', { name: 'Move up' })
-            fireEvent.pointerDown(upBtn)
-            expect(pressSpy).not.toHaveBeenCalled()
-        })
-
-        it('does not register a stuck key when pressed before the game starts', async () => {
-            // The D-pad press handler gates on game.getState().isActive so a
-            // press before start doesn't leave a stuck key in pressedKeys.
-            // This is the touch equivalent of the keyboard isActive gate.
-            const result = await initEvaderGameFramework(getContainer())
-            // Deliberately do NOT call game.start() — game is inactive.
-            expect(result!.game.getState().isActive).toBe(false)
-
-            const leftBtn = screen.getByRole('button', { name: 'Move left' })
-            fireEvent.pointerDown(leftBtn)
-
+            // An open sheet dialog (Help/Records/Pause/Results/reward) owns
+            // the keyboard: the blocked keydown must not add a hold...
+            const dialog = document.createElement('dialog')
+            dialog.setAttribute('open', '')
+            document.body.appendChild(dialog)
+            document.dispatchEvent(
+                new KeyboardEvent('keydown', {
+                    key: 'ArrowLeft',
+                    bubbles: true,
+                })
+            )
             expect(result!.game.pressedKeys.has('left')).toBe(false)
+
+            // ...while the unguarded keyup still releases the held key so
+            // inputs cannot stick under the modal.
+            document.dispatchEvent(
+                new KeyboardEvent('keyup', {
+                    key: 'ArrowUp',
+                    bubbles: true,
+                })
+            )
+            expect(result!.game.pressedKeys.has('up')).toBe(false)
+
+            dialog.remove()
             result!.cleanup()
         })
     })

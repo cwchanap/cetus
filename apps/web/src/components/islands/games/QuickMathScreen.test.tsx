@@ -8,7 +8,13 @@ import {
   afterEach,
 } from 'vitest'
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import {
   BaseGame,
   type BaseGameConfig,
@@ -16,14 +22,28 @@ import {
   type BaseGameStats,
 } from '@cetus/games'
 import { GameID } from '@cetus/shared/games'
+import { installDialogStubs } from '@/test/dialog-stubs'
 
-const { initQuickMathFrameworkMock } = vi.hoisted(() => ({
+const { initQuickMathFrameworkMock, recordsClient } = vi.hoisted(() => ({
   initQuickMathFrameworkMock: vi.fn(),
+  recordsClient: {
+    getBestScore: vi.fn(),
+    getLeaderboard: vi.fn(),
+  },
 }))
 
 vi.mock('@/lib/games/quick-math/init', () => ({
   initQuickMathFramework: initQuickMathFrameworkMock,
 }))
+
+// The island's records hook builds its default client from this factory;
+// tests observe fetches through the shared fake and keep every real
+// fetch/HTTP behavior out of jsdom.
+vi.mock('@cetus/api-client/api-client', async importOriginal => {
+  const actual =
+    await importOriginal<typeof import('@cetus/api-client/api-client')>()
+  return { ...actual, createApiClient: () => recordsClient }
+})
 
 import QuickMathScreen from './QuickMathScreen'
 
@@ -66,18 +86,59 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
   }
 
   cleanup(): void {}
+
+  // The island projects QuickMathState fields; the test drives the same
+  // shape the real QuickMathFrameworkGame produces (20 points per
+  // correct answer).
+  submitAnswer(_answer: string): boolean {
+    const quickMathState = this.state as unknown as {
+      questionsAnswered: number
+      correctAnswers: number
+    }
+    quickMathState.questionsAnswered++
+    quickMathState.correctAnswers++
+    this.addScore(20, 'correct_answer')
+    return true
+  }
 }
 
 type WindowWithQuickMathGame = Window & {
   quickMathGame?: { cleanup: () => void }
 }
 
+function sheetDialog(): HTMLDialogElement {
+  const dialog = document.querySelector('dialog[data-game-sheet]')
+  if (!dialog) {
+    throw new Error('sheet dialog missing')
+  }
+  return dialog as HTMLDialogElement
+}
+
+async function renderStarted(signedIn = false) {
+  const view = render(<QuickMathScreen signedIn={signedIn} />)
+  await waitFor(() => {
+    expect(initQuickMathFrameworkMock).toHaveBeenCalledTimes(1)
+  })
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+  await waitFor(() => {
+    expect(sheetDialog().open).toBe(false)
+  })
+  return view
+}
+
 describe('QuickMathScreen', () => {
   let stubGame: StubGame
   let cleanupMock: Mock
+  let restoreDialogStubs: () => void
 
   beforeEach(() => {
     vi.clearAllMocks()
+    recordsClient.getBestScore.mockReset()
+    recordsClient.getLeaderboard.mockReset()
+    restoreDialogStubs = installDialogStubs()
     stubGame = new StubGame(GameID.QUICK_MATH, {
       duration: 60,
       pausable: false,
@@ -95,24 +156,15 @@ describe('QuickMathScreen', () => {
   afterEach(() => {
     // Stops any timer interval a test started.
     stubGame?.destroy()
+    restoreDialogStubs()
+    document.body.innerHTML = ''
   })
 
-  it('mounts the initializer on the ref host element and publishes the debug handle', async () => {
-    const { container } = render(<QuickMathScreen />)
+  it('mounts the initializer on the shell board host and publishes the debug handle', async () => {
+    const { container } = render(<QuickMathScreen signedIn={false} />)
 
-    // SSR/host markup keeps the frozen e2e selectors.
-    const host = container.querySelector('#quick-math-container')
-    expect(host).not.toBeNull()
-    for (const id of [
-      'question',
-      'answer-input',
-      'submit-answer',
-      'current-questions',
-      'current-correct',
-      'current-score',
-    ]) {
-      expect(container.querySelector(`#${id}`)).not.toBeNull()
-    }
+    const host = container.querySelector('.std-board-host')
+    expect(host).toHaveAttribute('id', 'quick-math-container')
 
     await waitFor(() => {
       expect(initQuickMathFrameworkMock).toHaveBeenCalledTimes(1)
@@ -121,146 +173,215 @@ describe('QuickMathScreen', () => {
     expect((window as WindowWithQuickMathGame).quickMathGame).toBeDefined()
   })
 
-  it('renders the idle HUD byte-equal to the legacy route', () => {
-    const { container } = render(<QuickMathScreen />)
+  it('keeps the frozen board trio ids and never renders in-board counters', () => {
+    const { container } = render(<QuickMathScreen signedIn={false} />)
 
     expect(container.querySelector('#question')?.textContent).toBe('Ready?')
-    expect(container.querySelector('#score')?.textContent).toBe('0')
-    expect(container.querySelector('#time-remaining')?.textContent).toBe('60')
-    expect(
-      (container.querySelector('#answer-input') as HTMLInputElement).disabled
-    ).toBe(true)
-    expect(
-      (container.querySelector('#submit-answer') as HTMLButtonElement).disabled
-    ).toBe(true)
-    // Legacy GamePage props: no pause/reset buttons on Quick Math.
-    expect(container.querySelector('#pause-btn')).toBeNull()
-    expect(container.querySelector('#reset-btn')).toBeNull()
+    expect(container.querySelector('#answer-input')).not.toBeNull()
+    expect(container.querySelector('#submit-answer')).not.toBeNull()
+    // The legacy in-board counter strip is retired — the HUD shows
+    // Questions/Correct now.
+    for (const id of [
+      'current-questions',
+      'current-correct',
+      'current-score',
+    ]) {
+      expect(container.querySelector(`#${id}`)).toBeNull()
+    }
   })
 
-  it('starts the run through session actions and swaps start for end', async () => {
-    const { container } = render(<QuickMathScreen />)
-    // #start-btn gates on the session (disabled until the initializer is
-    // wired) so an eager pre-hydration click is never silently lost.
-    const startBtn = screen.getByRole('button', { name: 'Start Game' })
-    expect(startBtn).toBeDisabled()
+  it('shows the HUD 4 items in order (Score first) plus the timer bar', () => {
+    const { container } = render(<QuickMathScreen signedIn={false} />)
+
+    const hudLabels = Array.from(
+      container.querySelectorAll('.std-hud .std-stat-label')
+    ).map(el => el.textContent)
+    expect(hudLabels).toEqual(['Score', 'Time', 'Correct', 'Questions'])
+    expect(container.querySelector('#quick-math-score')?.textContent).toBe('0')
+    expect(container.querySelector('#quick-math-time')?.textContent).toBe('60s')
+    // 60s of the 60s duration = a full timer bar.
+    expect(container.querySelector('.std-tbar')).toHaveAttribute(
+      'aria-valuenow',
+      '100'
+    )
+  })
+
+  it('projects answers into the HUD counters', async () => {
+    const { container } = await renderStarted()
+
+    // The stub's submitAnswer mirrors the real game's state shape
+    // (+1 answered, +1 correct, +20 score).
+    stubGame.submitAnswer('42')
+
     await waitFor(() => {
-      expect(initQuickMathFrameworkMock).toHaveBeenCalledTimes(1)
-      expect(startBtn).toBeEnabled()
+      expect(
+        container.querySelector('#quick-math-questions')?.textContent
+      ).toBe('1')
+      expect(container.querySelector('#quick-math-correct')?.textContent).toBe(
+        '1'
+      )
+      expect(container.querySelector('#quick-math-score')?.textContent).toBe(
+        '20'
+      )
     })
+  })
 
-    fireEvent.click(startBtn)
-
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-      expect(container.querySelector('#start-btn')).toHaveStyle({
-        display: 'none',
+  it('restores answer-input focus once the Start sheet closes with a run live', async () => {
+    // The real initializer enables and focuses the answer input as the run
+    // starts — while the Start sheet still owns the top layer, so the
+    // focus is lost when it closes and the shell returns focus to the
+    // board host. Mirror the real enable/focus so jsdom can actually
+    // focus the input (a disabled control is not focusable).
+    initQuickMathFrameworkMock.mockImplementation(async () => {
+      stubGame.on('start', () => {
+        const input = document.getElementById(
+          'answer-input'
+        ) as HTMLInputElement | null
+        if (input) {
+          input.disabled = false
+          input.focus()
+        }
       })
+      return { game: stubGame, renderer: {}, cleanup: cleanupMock }
     })
-    expect(screen.getByRole('button', { name: 'End Game' })).toBeVisible()
+
+    await renderStarted()
+
+    expect(document.activeElement).toBe(document.getElementById('answer-input'))
   })
 
-  it('projects score and time updates into the shared badges', async () => {
-    const { container } = render(<QuickMathScreen />)
+  it('wins the focus race when the native close lands after the running-phase commit', async () => {
+    // The finding: browsers queue the dialog's native `close` as a task
+    // AFTER the React commit, so the shell's confirmed-close focus return
+    // can land after a state-transition effect. The fix listens on the
+    // dialog element, so reproduce the exact ordering: hold the close
+    // event back until the shell has fully rendered the running phase.
+    initQuickMathFrameworkMock.mockImplementation(async () => {
+      stubGame.on('start', () => {
+        const input = document.getElementById(
+          'answer-input'
+        ) as HTMLInputElement | null
+        if (input) {
+          input.disabled = false
+          input.focus()
+        }
+      })
+      return { game: stubGame, renderer: {}, cleanup: cleanupMock }
+    })
+
+    render(<QuickMathScreen signedIn={false} />)
     await waitFor(() => {
       expect(initQuickMathFrameworkMock).toHaveBeenCalledTimes(1)
     })
-
-    stubGame.addScore(20, 'correct_answer')
     await waitFor(() => {
-      expect(container.querySelector('#score')?.textContent).toBe('20')
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
     })
 
-    // The renderer no longer writes the shared badges (HPA-393); React
-    // projects them from the session snapshot. The adapter snapshots
-    // getState(), so mutate the state before emitting the event.
-    const state = (
-      stubGame as unknown as {
-        state: Record<string, unknown>
-      }
-    ).state
-    state.timeRemaining = 42
-    ;(
-      stubGame as unknown as {
-        emit: (type: string, data?: unknown) => void
-      }
-    ).emit('time-update', { time: 42 })
+    // Drop the stub's synchronous close event; deliver it by hand below.
+    const dialog = sheetDialog()
+    dialog.close = function closeWithoutEvent(this: HTMLDialogElement) {
+      this.open = false
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
     await waitFor(() => {
-      expect(container.querySelector('#time-remaining')?.textContent).toBe('42')
+      expect(
+        screen.getByRole('button', { name: 'End run' })
+      ).toBeInTheDocument()
+    })
+    expect(dialog.open).toBe(false)
+    // No close delivered yet: the initializer's start-time focus holds.
+    expect(document.activeElement).toBe(document.getElementById('answer-input'))
+
+    // Deliver the queued close: GameSheet reports it, the shell's handler
+    // returns focus to the board host, then the screen's element-phase
+    // listener hands focus to the answer input LAST.
+    dialog.dispatchEvent(new Event('close'))
+    await waitFor(() => {
+      expect(document.activeElement).toBe(
+        document.getElementById('answer-input')
+      )
     })
   })
 
-  it('ends through the End Game button and opens the overlay with final stats', async () => {
-    render(<QuickMathScreen />)
+  it('shows the Start sheet first: three rules, Start disabled until ready', async () => {
+    render(<QuickMathScreen signedIn={false} />)
+
+    expect(sheetDialog().open).toBe(true)
+    expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Quick Math' })
+    ).toBeInTheDocument()
+    expect(screen.getAllByRole('listitem')).toHaveLength(3)
+    expect(screen.getByRole('button', { name: 'Start' })).toBeDisabled()
+
     await waitFor(() => {
-      expect(initQuickMathFrameworkMock).toHaveBeenCalledTimes(1)
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+  })
+
+  it('Help has exactly the Rules / Scoring / Controls sections', async () => {
+    await renderStarted()
+
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
     })
 
-    const startBtn = screen.getByRole('button', { name: 'Start Game' })
-    await waitFor(() => {
-      expect(startBtn).toBeEnabled()
-    })
-    fireEvent.click(startBtn)
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-    })
+    const details = document.querySelectorAll('details')
+    expect(details).toHaveLength(3)
+    expect(details[0].querySelector('summary')).toHaveTextContent('Rules')
+    expect(details[1].querySelector('summary')).toHaveTextContent('Scoring')
+    expect(details[2].querySelector('summary')).toHaveTextContent('Controls')
+  })
+
+  it('the End run tool ends through the game and opens Results with the three stats', async () => {
+    const { container } = await renderStarted()
+
     stubGame.addScore(40, 'correct_answer')
-
-    fireEvent.click(screen.getByRole('button', { name: 'End Game' }))
+    fireEvent.click(screen.getByRole('button', { name: 'End run' }))
 
     await waitFor(() => {
       expect(stubGame.getState().isGameOver).toBe(true)
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
-    const overlay = document.querySelector('#game-over-overlay')
-    await waitFor(() => {
-      expect(overlay).not.toHaveClass('hidden')
-    })
-    // Quick Math's overlay title is the frozen GamePage overlayTitle prop.
-    expect(document.querySelector('#game-over-title')?.textContent).toBe(
-      "TIME'S UP!"
-    )
-    expect(document.querySelector('#final-score')?.textContent).toBe('40')
-    expect(document.querySelector('#total-questions')?.textContent).toBe('7')
-    expect(document.querySelector('#accuracy')?.textContent).toBe('86%')
+    expect(
+      screen.getByRole('heading', { level: 2, name: "TIME'S UP!" })
+    ).toBeInTheDocument()
+    expect(container.querySelector('#final-score')?.textContent).toBe('40')
+    const resultsSheet = within(sheetDialog())
+    expect(resultsSheet.getByText('Questions')).toBeInTheDocument()
+    expect(resultsSheet.getByText('Correct')).toBeInTheDocument()
+    expect(resultsSheet.getByText('Accuracy')).toBeInTheDocument()
+    // Terminal stats come from getGameStats (7 answered, 6 correct, 86%).
+    expect(screen.getByText('7')).toBeInTheDocument()
+    expect(screen.getByText('6')).toBeInTheDocument()
+    expect(screen.getByText('86%')).toBeInTheDocument()
+    // The End run tool is gone once the run is over.
+    expect(
+      screen.queryByRole('button', { name: 'End run' })
+    ).not.toBeInTheDocument()
   })
 
-  it('replays from the overlay play-again button back to idle', async () => {
-    render(<QuickMathScreen />)
+  it('Play again returns to the Start sheet without auto-starting', async () => {
+    await renderStarted()
+
+    fireEvent.click(screen.getByRole('button', { name: 'End run' }))
     await waitFor(() => {
-      expect(initQuickMathFrameworkMock).toHaveBeenCalledTimes(1)
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
 
-    const startBtn = screen.getByRole('button', { name: 'Start Game' })
+    fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
     await waitFor(() => {
-      expect(startBtn).toBeEnabled()
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+      expect(sheetDialog().open).toBe(true)
     })
-    fireEvent.click(startBtn)
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-    })
-    stubGame.addScore(20, 'correct_answer')
-    fireEvent.click(screen.getByRole('button', { name: 'End Game' }))
-    await waitFor(() => {
-      expect(stubGame.getState().isGameOver).toBe(true)
-    })
-
-    // Legacy play-again reset to idle; it never auto-restarted.
-    fireEvent.click(
-      document.querySelector('#play-again-btn') as HTMLButtonElement
-    )
-
+    expect(stubGame.getState().isActive).toBe(false)
     expect(stubGame.getState().score).toBe(0)
-    await waitFor(() => {
-      expect(document.querySelector('#game-over-overlay')).toHaveClass('hidden')
-    })
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(false)
-      expect(stubGame.getState().gameStarted).toBe(false)
-    })
   })
 
   it('cleans up listeners, debug handle and initializer on unmount', async () => {
-    const { unmount } = render(<QuickMathScreen />)
+    const { unmount } = render(<QuickMathScreen signedIn={false} />)
     await waitFor(() => {
       expect(initQuickMathFrameworkMock).toHaveBeenCalledTimes(1)
     })

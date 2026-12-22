@@ -1,10 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { QuickMathRenderer, type QuickMathRendererConfig } from './renderer'
-import type {
-    MathQuestion,
-    QuickMathState,
-    QuickMathStats,
-} from '@cetus/games/quick-math/game'
+import type { MathQuestion, QuickMathState } from '@cetus/games/quick-math/game'
 
 function makeQuestion(overrides: Partial<MathQuestion> = {}): MathQuestion {
     return {
@@ -79,19 +75,6 @@ describe('QuickMathRenderer', () => {
                 el.parentNode.removeChild(el)
             }
         })
-        // Remove stats elements if created
-        ;[
-            'current-questions',
-            'current-correct',
-            'current-score',
-            'total-questions',
-            'accuracy',
-        ].forEach(id => {
-            const el = document.getElementById(id)
-            if (el) {
-                el.parentNode?.removeChild(el)
-            }
-        })
         vi.restoreAllMocks()
     })
 
@@ -163,47 +146,22 @@ describe('QuickMathRenderer', () => {
     })
 
     describe('renderGameState', () => {
-        it('should update the board-embedded session counters', async () => {
-            // Stats elements must exist BEFORE initialize() so the renderer captures them.
-            // The shared #score / #time-remaining badges are React-owned (HPA-393)
-            // and are no longer renderer-written; their coverage moved to the
-            // QuickMathScreen island test.
-            const statsIds = [
-                'current-questions',
-                'current-correct',
-                'current-score',
-            ]
-            const statsEls = statsIds.map(id => {
-                const el = document.createElement('div')
-                el.id = id
-                document.body.appendChild(el)
-                return el
-            })
-
-            // Create a fresh renderer so it captures the stats elements during initialize
-            const freshRenderer = new QuickMathRenderer(config)
-            await freshRenderer.initialize()
-
+        it('should not touch retired in-board counter nodes', () => {
+            // HPA-1292: the counter strip is gone — renderGameState only
+            // flips the input state; no #current-* DOM is queried.
             const state = makeState({
                 questionsAnswered: 5,
                 correctAnswers: 4,
                 score: 80,
                 timeRemaining: 30,
             })
-            freshRenderer.renderGameState(state)
-            expect(
-                document.getElementById('current-questions')?.textContent
-            ).toBe('5')
-            expect(
-                document.getElementById('current-correct')?.textContent
-            ).toBe('4')
-            expect(document.getElementById('current-score')?.textContent).toBe(
-                '80'
-            )
-
-            freshRenderer.cleanup()
-            for (const el of statsEls) {
-                el.parentNode?.removeChild(el)
+            expect(() => renderer.renderGameState(state)).not.toThrow()
+            for (const id of [
+                'current-questions',
+                'current-correct',
+                'current-score',
+            ]) {
+                expect(document.getElementById(id)).toBeNull()
             }
         })
 
@@ -264,45 +222,6 @@ describe('QuickMathRenderer', () => {
     describe('getSubmitButton', () => {
         it('should return the submit button element', () => {
             expect(renderer.getSubmitButton()).toBe(submitBtn)
-        })
-    })
-
-    describe('renderStats', () => {
-        it('should update total-questions and accuracy elements', () => {
-            const totalEl = document.createElement('div')
-            totalEl.id = 'total-questions'
-            const accuracyEl = document.createElement('div')
-            accuracyEl.id = 'accuracy'
-            document.body.appendChild(totalEl)
-            document.body.appendChild(accuracyEl)
-
-            const stats: QuickMathStats = {
-                finalScore: 100,
-                timeElapsed: 30,
-                gameCompleted: true,
-                totalQuestions: 10,
-                correctAnswers: 8,
-                incorrectAnswers: 2,
-                accuracy: 80,
-                averageTimePerQuestion: 3,
-            }
-            renderer.renderStats(stats)
-            expect(totalEl.textContent).toBe('10')
-            expect(accuracyEl.textContent).toBe('80%')
-        })
-
-        it('should not throw when stats elements are absent', () => {
-            const stats: QuickMathStats = {
-                finalScore: 0,
-                timeElapsed: 0,
-                gameCompleted: false,
-                totalQuestions: 0,
-                correctAnswers: 0,
-                incorrectAnswers: 0,
-                accuracy: 0,
-                averageTimePerQuestion: 0,
-            }
-            expect(() => renderer.renderStats(stats)).not.toThrow()
         })
     })
 
