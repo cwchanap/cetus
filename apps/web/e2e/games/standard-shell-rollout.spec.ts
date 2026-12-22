@@ -3065,6 +3065,99 @@ test.describe('Standard shell rollout — Ice Slide Expedition board fit (C2)', 
         await reachLiveSixthStage(page)
         await expectLiveStageFits(page, false)
     })
+
+    /** The short-viewport contract (C2): when the 240px usable-board floor
+     * plus the live panels beats the viewport cap, the PAGE scrolls — the
+     * Expedition panel never covers the board and nothing clips behind the
+     * host's overflow:hidden. */
+    async function expectLiveStageScrollsUnclipped(page: Page): Promise<void> {
+        const geo = await page.evaluate(() => {
+            const host = document.querySelector('.std-board-host')
+            const canvas = document.querySelector(
+                '#game-canvas-container canvas'
+            )
+            const meta = document.getElementById('expedition-meta')
+            const undo = document.getElementById('expedition-undo-btn')
+            const reset = document.getElementById('reset-btn')
+            const hud = document.querySelector('.std-hud')
+            const rect = (el: Element | null) =>
+                el ? el.getBoundingClientRect() : null
+            return {
+                host: rect(host),
+                canvas: rect(canvas),
+                meta: rect(meta),
+                undo: rect(undo),
+                reset: rect(reset),
+                hud: rect(hud),
+                innerWidth: window.innerWidth,
+                overflow:
+                    document.documentElement.scrollHeight - window.innerHeight,
+                horizontalOverflow:
+                    document.documentElement.scrollWidth - window.innerWidth,
+            }
+        })
+        const { host, canvas, meta, undo, reset, hud } = geo
+        if (!host || !canvas || !meta || !undo || !reset || !hud) {
+            throw new Error('live-run geometry elements missing')
+        }
+        // The host never floats back over the HUD/timer bar.
+        expect(host.top).toBeGreaterThanOrEqual(hud.bottom - 1)
+        // The usable-board floor holds: no compression below 240px.
+        expect(canvas.height).toBeGreaterThanOrEqual(239)
+        expect(Math.abs(canvas.width - canvas.height)).toBeLessThan(4)
+        // The review defect: the info panel must start BELOW the board,
+        // never cover it.
+        expect(meta.top).toBeGreaterThanOrEqual(canvas.bottom - 1)
+        // Every live-run control inside the host box (clip check) — the
+        // viewport is NOT required to contain them: the page scrolls.
+        const controls = [
+            ['canvas', canvas],
+            ['expedition panel', meta],
+            ['undo', undo],
+            ['reset', reset],
+        ] as const
+        for (const [name, box] of controls) {
+            expect(box.bottom, name).toBeLessThanOrEqual(host.bottom + 1)
+            expect(box.right, name).toBeLessThanOrEqual(host.right + 1)
+            expect(box.top, name).toBeGreaterThanOrEqual(host.top - 1)
+            expect(box.left, name).toBeGreaterThanOrEqual(host.left - 1)
+        }
+        // The page scrolls vertically, never horizontally.
+        expect(geo.overflow).toBeGreaterThan(0)
+        expect(geo.horizontalOverflow).toBeLessThanOrEqual(0)
+    }
+
+    test('live sixth stage scrolls instead of overlapping on short viewports (C2)', async ({
+        page,
+    }) => {
+        test.setTimeout(200_000)
+        await page.setViewportSize({ width: 390, height: 844 })
+        await page.goto('/ice-slide')
+        await reachLiveSixthStage(page)
+        // The reported overlap viewports: iPhone SE-class, the 390×664
+        // variant and the short desktop window. Resizing one live run
+        // exercises the measurement observers on the responsive path.
+        for (const viewport of [
+            { width: 375, height: 667 },
+            { width: 390, height: 664 },
+            { width: 1366, height: 650 },
+        ]) {
+            await page.setViewportSize(viewport)
+            // The ResizeObserver-driven remeasure settles asynchronously.
+            await expect
+                .poll(
+                    async () =>
+                        await page.evaluate(
+                            () =>
+                                document.documentElement.scrollHeight -
+                                window.innerHeight
+                        ),
+                    { timeout: 5000 }
+                )
+                .toBeGreaterThan(0)
+            await expectLiveStageScrollsUnclipped(page)
+        }
+    })
 })
 
 test.describe('Standard shell rollout — Potion Sorter board fit (N1)', () => {
@@ -3096,6 +3189,7 @@ test.describe('Standard shell rollout — Potion Sorter board fit (N1)', () => {
                 el ? el.getBoundingClientRect() : null
             return {
                 host: rect(host),
+                hud: rect(document.querySelector('.std-hud')),
                 tubeTops: tubes.map(t => rect(t)?.top ?? -1),
                 tubeBottoms: tubes.map(t => rect(t)?.bottom ?? -1),
                 horizontalOverflow:
@@ -3105,6 +3199,13 @@ test.describe('Standard shell rollout — Potion Sorter board fit (N1)', () => {
         if (!geo.host) {
             throw new Error('board host missing')
         }
+        if (!geo.hud) {
+            throw new Error('HUD missing')
+        }
+        // A centered fixed-height stage must not let a taller auto-fit
+        // board overflow upward over the HUD/timer bar; the stage grows
+        // and the page scrolls instead.
+        expect(geo.host.top).toBeGreaterThanOrEqual(geo.hud.bottom - 1)
         // The full Hard idle board (9 wrapped tubes) rendered.
         expect(geo.tubeBottoms.length).toBe(9)
         // No clipping (N1): every tube inside the host box — the host is
@@ -3147,5 +3248,59 @@ test.describe('Standard shell rollout — Potion Sorter board fit (N1)', () => {
             page.locator('#potion-sorter-board [data-tube-index]:not([hidden])')
         ).toHaveCount(9)
         await expectHardBoardUnclipped(page)
+    })
+})
+
+test.describe('Standard shell rollout — Word Scramble long-word fit (HPA-1292 review)', () => {
+    /** The longest word in the bank (13 letters) rendered as a live
+     * challenge: the word must stay inside the board host horizontally —
+     * window-width vw sizing clipped it behind the host's overflow:hidden
+     * on short wide viewports. */
+    async function expectLongWordUnclipped(page: Page): Promise<void> {
+        const geo = await page.evaluate(() => {
+            const host = document.querySelector('.std-board-host')
+            const word = document.getElementById('scrambled-word')
+            const rect = (el: Element | null) =>
+                el ? el.getBoundingClientRect() : null
+            return {
+                host: rect(host),
+                word: rect(word),
+                wordScroll: word ? word.scrollWidth : 0,
+                wordClient: word ? word.clientWidth : 0,
+                horizontalOverflow:
+                    document.documentElement.scrollWidth - window.innerWidth,
+            }
+        })
+        if (!geo.host || !geo.word) {
+            throw new Error('word scramble geometry missing')
+        }
+        // No letter pixels lost outside the host's clip box; the word
+        // itself has no internal overflow either (it fits or wraps).
+        expect(geo.word.left).toBeGreaterThanOrEqual(geo.host.left - 1)
+        expect(geo.word.right).toBeLessThanOrEqual(geo.host.right + 1)
+        expect(geo.wordScroll).toBeLessThanOrEqual(geo.wordClient + 1)
+        expect(geo.horizontalOverflow).toBeLessThanOrEqual(0)
+    }
+
+    test('the longest word never clips inside the board host', async ({
+        page,
+    }) => {
+        for (const viewport of [
+            { width: 1280, height: 600 },
+            { width: 390, height: 844 },
+        ]) {
+            await page.setViewportSize(viewport)
+            await page.goto('/word-scramble')
+            // The worst case the initializer can write: the bank's longest
+            // word (13 letters), uppercased like a live challenge.
+            await page.evaluate(() => {
+                const word = document.getElementById('scrambled-word')
+                if (!word) {
+                    throw new Error('scrambled word missing')
+                }
+                word.textContent = 'EXTRAORDINARY'
+            })
+            await expectLongWordUnclipped(page)
+        }
     })
 })

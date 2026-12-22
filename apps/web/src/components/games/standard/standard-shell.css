@@ -242,6 +242,18 @@
     container-type: size;
   }
 
+  /* Content-sized hosts are height-driven by their content (auto-fit
+     boards directly, the Ice Slide host through its measured explicit
+     height — below). Size containment would ignore that content and keep
+     the stage fixed, letting the centered board overflow upward over the
+     HUD; inline containment keeps cqw widths while the stage grows and
+     the page scrolls. */
+  .std-stage:has(> .std-board-host[data-board-fit='auto']),
+  .std-stage:has(> .std-board-host[data-board-fit='ice-slide']) {
+    flex: 1 0 auto;
+    container-type: inline-size;
+  }
+
   .std-board-host {
     width: min(
       100cqw,
@@ -259,16 +271,26 @@
     width: min(100cqw, var(--std-board-max, 560px));
   }
 
-  /* C2 (Ice Slide) scoped by N1 to Ice Slide ONLY: the host still owns
-     the stage's remaining height — cap it so the canvas (a replaced
-     element, maxHeight 100% set by the renderer) scales down inside the
-     island's flex column while the bespoke mode panels below keep their
-     content height. Generic 'auto' boards are NOT capped (see above). */
+  /* C2 (Ice Slide) scoped by N1 to Ice Slide ONLY: the host's height is
+     EXPLICIT (the island measures the canvas's width-scaled natural size
+     plus the bespoke mode panels into --ice-slide-natural / the panel
+     reserve into --ice-slide-fixed). A percentage max-height only
+     resolves against a definite height chain — with an auto-height host
+     the canvas never scaled down and the flex column compressed the
+     board under the panels. The viewport cap (same budget as the S4
+     fallback, measured --std-chrome) shrinks the board when everything
+     fits; the floor reserves the 240px usable board plus the panels, so
+     on a short viewport the floor beats the cap, the stage above grows
+     and the PAGE scrolls instead of overlapping the panels. Generic
+     'auto' boards are NOT capped (see above). */
   .std-board-host[data-board-fit='ice-slide'] {
     width: min(100cqw, var(--std-board-max, 560px));
     display: flex;
     flex-direction: column;
-    max-height: calc(100cqh - var(--std-below, 0px));
+    height: var(--ice-slide-natural, auto);
+    min-height: calc(242px + var(--ice-slide-fixed, 0px));
+    max-height: calc(100vh - 56px - var(--std-chrome, 0px));
+    max-height: calc(100dvh - 56px - var(--std-chrome, 0px));
   }
 }
 

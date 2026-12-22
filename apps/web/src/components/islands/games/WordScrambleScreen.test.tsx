@@ -197,11 +197,18 @@ describe('WordScrambleScreen', () => {
     ]) {
       expect(container.querySelector(`#${id}`)).not.toBeNull()
     }
-    // Responsive sizing for the 390px viewport (Ruling R1): clamp font +
-    // break-words — asserted by class, never a pixel width.
+    // Responsive sizing: break-words + min-w-0 wrap the rare long word
+    // instead of clipping it; the font-size itself lives in the co-located
+    // stylesheet (board-width cqw with a vw fallback — window-width vw
+    // clipped long words on short wide viewports, HPA-1292 review).
     const word = container.querySelector('#scrambled-word')
-    expect(word?.className).toContain('text-[clamp(1.5rem,7vw,3.25rem)]')
     expect(word?.className).toContain('break-words')
+    expect(word?.className).toContain('min-w-0')
+    expect(word?.className).not.toContain('clamp')
+    // The board content column is the query container the cqw font
+    // resolves against.
+    const column = container.querySelector('.std-board-host > div')
+    expect(column?.className).toContain('@container')
     // The legacy in-board counter strip and the dead difficulty badge are
     // retired — the HUD shows Words/Correct now.
     for (const id of [

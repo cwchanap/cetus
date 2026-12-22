@@ -320,6 +320,30 @@ describe('PathNavigatorScreen', () => {
     }
   })
 
+  it('clears the hold interval when the level changes mid-hold', async () => {
+    const { container } = await renderStarted()
+
+    vi.useFakeTimers()
+    try {
+      const right = within(
+        container.querySelector('.std-dock') as HTMLElement
+      ).getByRole('button', { name: 'Right' })
+      fireEvent.pointerDown(right)
+      expect(movePlayerMock).toHaveBeenCalledTimes(1)
+
+      act(() => {
+        mutateState(stubGame, 2)
+      })
+      const callsAtLevelChange = movePlayerMock.mock.calls.length
+      act(() => {
+        vi.advanceTimersByTime(REPEAT_MS * 5)
+      })
+      expect(movePlayerMock).toHaveBeenCalledTimes(callsAtLevelChange)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('clears the hold interval on unmount mid-hold', async () => {
     const { container, unmount } = await renderStarted()
 

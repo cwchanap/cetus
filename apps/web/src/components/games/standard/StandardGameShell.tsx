@@ -66,9 +66,13 @@ export interface StandardGameShellProps {
    * the host height follow the board's content — for DOM-card boards
    * taller than the shell's ~260px degenerate board floor (Ruling R7),
    * which the square's overflow:hidden would clip. 'ice-slide' is 'auto'
-   * PLUS the stage's remaining-height cap (N1: the Ice Slide canvas is a
-   * replaced element that scales to it; the generic 'auto' contract must
-   * stay uncapped so content-driven DOM boards never clip). */
+   * PLUS an explicit measured height bounded by the viewport chrome
+   * budget above and by the 240px usable-board-plus-panels floor below
+   * (N1/C2: the Ice Slide canvas is a replaced element whose
+   * max-height:100% only scales against that definite chain; the floor
+   * beats the cap on short viewports so the page scrolls instead of
+   * overlapping the mode panels. The generic 'auto' contract stays
+   * uncapped so content-driven DOM boards never clip). */
   boardFit?: 'aspect' | 'auto' | 'ice-slide'
   /** Render the desktop hint row after the dock row (routes whose dock is
    * visually attached under the board). */
@@ -170,14 +174,17 @@ export function StandardGameShell({
   // calc(100dvh - 56px - var(--std-chrome)) on BOTH axes. This is a chrome
   // measurement only — the game itself is never resized from JS. The CQ
   // path (1cqw supported) keeps its cqh-based sizing and never runs this
-  // measurement. jsdom's CSS.supports claims 1cqw support and has no
-  // ResizeObserver, so unit tests mock both.
+  // measurement — EXCEPT Ice Slide (C2): its stage drops size containment
+  // so the page can scroll, and the host cap therefore uses the same
+  // viewport budget as the fallback instead of cqh. jsdom's CSS.supports
+  // claims 1cqw support and has no ResizeObserver, so unit tests mock both.
   const [chromeReserve, setChromeReserve] = useState(0)
   useIsomorphicLayoutEffect(() => {
     if (
       typeof CSS !== 'undefined' &&
       typeof CSS.supports === 'function' &&
-      CSS.supports('width', '1cqw')
+      CSS.supports('width', '1cqw') &&
+      boardFit !== 'ice-slide'
     ) {
       return
     }
@@ -226,7 +233,7 @@ export function StandardGameShell({
     return () => {
       observer.disconnect()
     }
-  }, [hasHint, hasDock])
+  }, [hasHint, hasDock, boardFit])
 
   // Stable identity: a fresh callback ref would make React detach and
   // reattach (null → element) on every HUD update.

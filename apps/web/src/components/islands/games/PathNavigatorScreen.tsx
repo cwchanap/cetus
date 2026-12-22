@@ -217,6 +217,11 @@ export default function PathNavigatorScreen({
       stopHold()
     }
   }, [dockDisabled, stopHold])
+  // A level transition moves the runner back to the new start; a held pad
+  // must not keep stepping from there as if the old path still applied.
+  useEffect(() => {
+    stopHold()
+  }, [snapshot.projected.level, stopHold])
   useEffect(() => stopHold, [stopHold])
 
   const resultStats = snapshot.result?.stats as PathNavigatorStats | undefined

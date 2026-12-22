@@ -23,6 +23,7 @@ import {
 import { ShellTools } from '@/components/games/standard/ShellTools'
 import { StandardGameShell } from '@/components/games/standard/StandardGameShell'
 import { useBaseGameScreen } from '@/components/games/standard/useBaseGameScreen'
+import './WordScrambleScreen.css'
 
 /** HUD counters projected from the game state (Score/Time ride the snapshot). */
 interface WordScrambleProjected {
@@ -366,21 +367,22 @@ export default function WordScrambleScreen({
       timerFraction={snapshot.timeRemaining / INITIAL_TIME}
       board={
         /* The frozen e2e ids stay initializer-driven. `#scrambled-word`
-           sizes responsively (clamp caps at 2.5rem, break-words wraps the
-           rare longer word) so nothing overflows the square board host at
-           390px (Ruling R1: ~256px column, fits the 288px floor). The
-           in-board counter strip is gone — the HUD shows Words and
+           sizes from the BOARD width in cqw (WordScrambleScreen.css —
+           vw only as the non-CQ fallback) and break-words wraps the rare
+           longer word, so nothing clips behind the board host's
+           overflow:hidden on short wide viewports (HPA-1292 review).
+           The in-board counter strip is gone — the HUD shows Words and
            Correct now. */
-        <div className="flex h-full w-full flex-col items-center justify-center gap-3 p-4">
+        <div className="@container flex h-full w-full flex-col items-center justify-center gap-3 p-4">
           {/* Scrambled Word Display */}
-          <div className="text-center">
+          <div className="w-full text-center">
             <div className="mb-2 text-lg text-cetus-ink-muted">
               Unscramble this word:
             </div>
-            <div className="flex min-h-16 items-center justify-center px-2">
+            <div className="flex min-h-16 w-full items-center justify-center px-2">
               <span
                 id="scrambled-word"
-                className="block text-center font-bold break-words text-white cetus-wordmark cetus-wordmark--glow text-[clamp(1.5rem,7vw,3.25rem)]"
+                className="block min-w-0 text-center font-bold break-words text-white cetus-wordmark cetus-wordmark--glow"
                 style={{ fontFamily: 'var(--cetus-display-font)' }}
               >
                 READY?
