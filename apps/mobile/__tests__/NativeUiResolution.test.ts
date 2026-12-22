@@ -102,8 +102,6 @@ const PORTED_COMPONENT_SUBPATHS = [
 const UNPORTED_COMPONENT_SUBPATHS = [
     './components/ui/avatar',
     './components/ui/slider',
-    './components/game-title',
-    './components/game-overlay',
     './components/specimen-card',
     './components/user-dropdown',
 ]

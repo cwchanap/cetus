@@ -135,13 +135,16 @@ export class GameShellPage {
     async expectGeometry({
         barHeight,
         requireDock = true,
-        boardAspect = 1,
+        boardAspect,
         hintLast = false,
     }: {
         barHeight: number
         requireDock?: boolean
-        /** Natural width / height; default 1 keeps the strict square gate. */
-        boardAspect?: number
+        /** Natural width / height; DEFAULT 1 keeps the strict square gate
+         * for callers that omit it (pilot/field-plate routes). Only an
+         * EXPLICIT `null` opts out (boardFit="auto" DOM boards whose host
+         * height follows content). */
+        boardAspect?: number | null
         /** Routes whose dock sits attached under the board and hint last. */
         hintLast?: boolean
     }) {
@@ -160,16 +163,21 @@ export class GameShellPage {
             requireBox(dock, 'dock is rendered')
         }
         expect(bar.height, 'GameBar height').toBe(barHeight)
-        if (boardAspect === 1) {
-            expect(
-                Math.abs(board.width - board.height),
-                'board is square'
-            ).toBeLessThanOrEqual(1)
-        } else {
-            expect(
-                board.width / board.height,
-                'board aspect ratio'
-            ).toBeCloseTo(boardAspect, 2)
+        // Omitted → default square gate (previous behaviour); explicit
+        // null → the only opt-out (boardFit="auto" DOM boards).
+        const boardAspectGate = boardAspect === undefined ? 1 : boardAspect
+        if (boardAspectGate !== null) {
+            if (boardAspectGate === 1) {
+                expect(
+                    Math.abs(board.width - board.height),
+                    'board is square'
+                ).toBeLessThanOrEqual(1)
+            } else {
+                expect(
+                    board.width / board.height,
+                    'board aspect ratio'
+                ).toBeCloseTo(boardAspectGate, 2)
+            }
         }
         expect(board.x).toBeGreaterThanOrEqual(0)
         expect(board.y).toBeGreaterThanOrEqual(bar.height)
@@ -476,10 +484,15 @@ export class GameShellPage {
             // the same card still exiting.
             const before = await this.rewardDisplaySeq()
             // Both modal card kinds carry a visible Continue button and
-            // both run the same dismissal path.
+            // both run the same dismissal path. Under REAL timers the
+            // card's own 5s auto-dismiss can win the race against this
+            // click — a vanished card IS a dismissal, so a failed click
+            // is tolerated and the poll below decides between closed
+            // and a queued re-open.
             await reward
                 .getByRole('button', { name: 'Continue', exact: true })
-                .click()
+                .click({ timeout: 4000 })
+                .catch(() => undefined)
             // Drive the FULL dismissal under the paused fake clock: a
             // dismissal during the entrance waits out the remaining ramp
             // (~1.2s incl. the frame and the 500ms exit), so advance past
@@ -618,8 +631,9 @@ export class GameShellPage {
         await expect(this.sheet).not.toHaveJSProperty('open', true)
     }
 
-    /** The Start sheet carries the game title as its heading. */
+    /** The Start sheet: data-sheet="start", headed by the game title. */
     async expectStartSheet() {
+        await expect(this.sheet).toHaveAttribute('data-sheet', 'start')
         const title = await this.title.textContent()
         await this.expectSheet(title ?? '')
     }
@@ -676,4 +690,281 @@ export class GameShellPage {
             logout: this.page.locator('#dropdown-logout-btn'),
         }
     }
+}
+
+/** Route descriptor for the shared shell layout helpers below. Any
+ * StandardGameShell route; the canvas members stay optional so DOM-board
+ * routes (Quick Math, Sudoku, …) skip the canvas checks instead of
+ * failing on a missing selector. */
+export interface ShellRoute {
+    id: string
+    gameId: string
+    path: string
+    title: string
+    kicker: string
+    boardId: string
+    hud: string[]
+    requireDock: boolean
+    /** Natural width / height; undefined defaults to the square gate (1).
+     * Only an EXPLICIT null skips the aspect gate (boardFit="auto" DOM
+     * boards have no fixed aspect). */
+    boardAspect?: number | null
+    /** Rendered canvas selector; absent for DOM boards. */
+    canvasSelector?: string
+    canvasAspect?: number
+    /** The canvas is created inside start() (Satellite Sync, Ice Slide):
+     * shell-ready skips the pre-start canvas check; expectPlayingLayout
+     * still gates the live canvas after Start. */
+    canvasAfterStart?: boolean
+    /** Desktop hint renders after the dock row (field-plate order);
+     * defaults to true — pilot routes (hint above the dock) set false. */
+    hintLast?: boolean
+    /** Touch-only dock (.std-dock-touch-only): hidden behind a fine
+     * pointer, so the desktop layout gate must not require it and
+     * shell-ready must not assert its absence (it exists in the DOM,
+     * hidden). */
+    touchOnlyDock?: boolean
+    /** Extra px allowed between the canvas box and its host — bordered
+     * canvases (2px ring + radius) overflow the host box by their
+     * border. Field-plate canvases are borderless and stay exact. */
+    canvasSlackPx?: number
+}
+
+/** The four controller-owned field-plate routes: canvas always present,
+ * aspect always gated. */
+export interface FieldPlateRoute extends ShellRoute {
+    id: 'bejeweled' | 'tetris' | 'bubble' | '2048'
+    boardAspect: number
+    canvasAspect: number
+    canvasSelector: string
+}
+
+const BAR_HEIGHT = 56
+
+async function waitForLayout(page: Page) {
+    await page.evaluate(
+        () =>
+            new Promise<void>(resolve => {
+                requestAnimationFrame(() =>
+                    requestAnimationFrame(() => resolve())
+                )
+            })
+    )
+}
+
+async function expectSiteFontFacesLoaded(page: Page) {
+    await page.evaluate(async () => {
+        await document.fonts.ready
+    })
+    const report = await page.evaluate(() => {
+        const normalizeFamily = (value: string) =>
+            value.replace(/["']/g, '').split(',')[0].trim()
+        const numericWeight = (value: string) =>
+            value === 'normal' ? '400' : value === 'bold' ? '700' : value
+        const sample = (selector: string) => {
+            const element =
+                selector === 'body'
+                    ? document.body
+                    : document.querySelector(selector)
+            if (!element) {
+                throw new Error(`font sample missing: ${selector}`)
+            }
+            const style = getComputedStyle(element)
+            return {
+                selector,
+                family: normalizeFamily(style.fontFamily),
+                weight: numericWeight(style.fontWeight),
+                style: style.fontStyle,
+            }
+        }
+        const samples = [
+            sample('.std-title'),
+            sample('body'),
+            sample('.std-trow .std-kicker'),
+            sample('.std-hud .std-stat-label'),
+            sample('.std-hud .std-stat-value:not(.std-stat-big)'),
+        ]
+        const faces = [...document.fonts].map(face => ({
+            family: normalizeFamily(face.family),
+            weight: face.weight,
+            style: face.style,
+            status: face.status,
+        }))
+        const missing: string[] = []
+        const checks: Record<string, boolean> = {}
+        for (const role of samples) {
+            const key = `${role.selector}:${role.family}:${role.weight}:${role.style}`
+            const loaded = faces.some(
+                face =>
+                    face.family === role.family &&
+                    face.weight === role.weight &&
+                    face.style === role.style &&
+                    face.status === 'loaded'
+            )
+            if (!loaded) {
+                const candidates = faces
+                    .filter(face => face.family === role.family)
+                    .map(face => `${face.weight}/${face.style}:${face.status}`)
+                missing.push(
+                    `${key} (faces: ${candidates.join(', ') || 'none'})`
+                )
+            }
+            checks[key] = document.fonts.check(
+                `${role.style} ${role.weight} 16px "${role.family}"`
+            )
+        }
+        const errors = faces
+            .filter(face => face.status === 'error')
+            .map(face => `${face.family} ${face.weight} ${face.style}`)
+        return {
+            status: document.fonts.status,
+            samples,
+            missing,
+            checks,
+            errors,
+        }
+    })
+    expect(report.samples.map(sample => sample.family)).toEqual([
+        'Fraunces',
+        'Inter',
+        'JetBrains Mono',
+        'JetBrains Mono',
+        'JetBrains Mono',
+    ])
+    expect(
+        report.missing,
+        'required font faces are present and loaded'
+    ).toEqual([])
+    expect(report.errors, 'no font faces failed to load').toEqual([])
+    expect(report.status).toBe('loaded')
+    expect(
+        Object.values(report.checks).filter(ok => !ok),
+        'document.fonts.check reports the required loaded faces'
+    ).toEqual([])
+}
+
+async function seedBubbleRandom(page: Page) {
+    await page.evaluate(() => {
+        // Deterministic seed 2 (mulberry32): the shot at relative canvas
+        // (0.25, 0.05) resolves to 3 released orbs, chain 3, score 30.
+        let a = 2
+        Math.random = () => {
+            a |= 0
+            a = (a + 0x6d2b79f5) | 0
+            let t = Math.imul(a ^ (a >>> 15), 1 | a)
+            t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+            return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+        }
+    })
+}
+
+/** Full shell-ready gate for a field-plate route (fonts, chrome, sheets,
+ * HUD, Start in view, canvas rendered, font roles). Shared by the
+ * field-plate spec's desktop/touch/signed-in/guest journeys. */
+export async function expectShellReady(
+    page: Page,
+    shell: GameShellPage,
+    route: ShellRoute,
+    options: { strictFonts?: boolean } = {}
+) {
+    if (options.strictFonts !== false) {
+        await expectSiteFontFacesLoaded(page)
+    }
+    await expect(page.locator('.std-trow .std-kicker')).toHaveCount(1)
+    await expect(page.locator('h1.std-title')).toHaveCount(1)
+    await shell.expectShell({ kicker: route.kicker, title: route.title })
+    await shell.expectSheet(route.title, { timeout: 30_000 })
+    await shell.expectHudLabels(route.hud)
+    // Touch-only docks exist in the DOM (hidden behind a fine pointer),
+    // so only dock-less routes can assert their absence.
+    if (!route.touchOnlyDock) {
+        await shell.expectNoTouchControls()
+    }
+    await shell.expectNoHorizontalOverflow()
+    await expect(shell.startButton).toBeEnabled({ timeout: 15_000 })
+    await shell.expectFullyInView(shell.startButton, 'Start button')
+
+    if (route.canvasSelector && route.canvasAfterStart !== true) {
+        const canvas = page.locator(route.canvasSelector)
+        await expect(canvas).toBeVisible({ timeout: 15_000 })
+        const box = await canvas.boundingBox()
+        requireBox(box, `${route.title} canvas is rendered`)
+        expect(box.width).toBeGreaterThan(100)
+        expect(box.height).toBeGreaterThan(100)
+    }
+
+    const fonts = await shell.computedFonts()
+    expect(fonts.title).toContain('Fraunces')
+    expect(fonts.body).toContain('Inter')
+    expect(fonts.hudValue).toContain('JetBrains Mono')
+}
+
+/** Start a field-plate run from the Start sheet and land on a focused
+ * board (optionally via touch tap; bubble seeds its RNG first). */
+export async function startRun(
+    page: Page,
+    shell: GameShellPage,
+    route: ShellRoute,
+    touch = false
+) {
+    if (route.id === 'bubble') {
+        await seedBubbleRandom(page)
+    }
+    await expect(shell.startButton).toBeEnabled({ timeout: 15_000 })
+    await shell.expectFullyInView(shell.startButton, 'Start button')
+    if (touch) {
+        await shell.startButton.tap()
+    } else {
+        await shell.startButton.click()
+    }
+    await shell.expectNoSheet()
+    await shell.expectBoardFocused()
+}
+
+/** Playing-state layout gate: double-rAF settle, geometry (bar/board/dock/
+ * hint), no overflow, board/dock/hint fully in view and the canvas inside
+ * its host at the route's aspect. */
+export async function expectPlayingLayout(
+    page: Page,
+    shell: GameShellPage,
+    route: ShellRoute
+) {
+    await waitForLayout(page)
+    await shell.expectGeometry({
+        barHeight: BAR_HEIGHT,
+        requireDock: route.requireDock,
+        boardAspect: route.boardAspect,
+        hintLast: route.hintLast ?? true,
+    })
+    await shell.expectNoHorizontalOverflow()
+    await shell.expectFullyInView(shell.boardHost, `${route.title} board`)
+    if (route.requireDock) {
+        await shell.expectFullyInView(shell.dock, `${route.title} dock`)
+    }
+    if (await shell.hint.isVisible()) {
+        await shell.expectFullyInView(shell.hint, `${route.title} hint`)
+    }
+
+    const hostBox = await shell.boardHost.boundingBox()
+    requireBox(hostBox, `${route.title} board host`)
+    if (route.canvasSelector === undefined) {
+        return
+    }
+    const canvasBox = await page.locator(route.canvasSelector).boundingBox()
+    requireBox(canvasBox, `${route.title} canvas`)
+    if (route.canvasAspect !== undefined) {
+        expect(canvasBox.width / canvasBox.height).toBeCloseTo(
+            route.canvasAspect,
+            2
+        )
+    }
+    const slack = route.canvasSlackPx ?? 0
+    expect(canvasBox.x).toBeGreaterThanOrEqual(hostBox.x - 1 - slack)
+    expect(canvasBox.y).toBeGreaterThanOrEqual(hostBox.y - 1 - slack)
+    expect(canvasBox.x + canvasBox.width).toBeLessThanOrEqual(
+        hostBox.x + hostBox.width + 1 + slack
+    )
+    expect(canvasBox.y + canvasBox.height).toBeLessThanOrEqual(
+        hostBox.y + hostBox.height + 1 + slack
+    )
 }

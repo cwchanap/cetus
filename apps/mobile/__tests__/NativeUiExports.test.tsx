@@ -227,10 +227,7 @@ test('deep imports resolve the same native implementations as the root', () => {
 })
 
 test('unported deep imports fail rather than fall through to web', () => {
-  for (const specifier of [
-    '@cetus/ui/components/ui/avatar',
-    '@cetus/ui/components/game-title',
-  ]) {
+  for (const specifier of ['@cetus/ui/components/ui/avatar']) {
     expect(() => jest.requireActual(specifier)).toThrow()
   }
 })
@@ -635,11 +632,6 @@ test('root export exposes only implemented native components', () => {
     'Container',
     'Section',
     'Pagination',
-    'GameOverlay',
-    'GameTitle',
-    'GameBreadcrumb',
-    'GameStats',
-    'GameControls',
     'UserDropdown',
     'displayFontStyle',
   ]) {
