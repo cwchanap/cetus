@@ -107,6 +107,22 @@ export function GameSheet({
   // C5: detach for the deferred RE-ENTRY armed by the native close below
   // (a browser-initiated close while a reward owns the top layer).
   const detachReentryRef = useRef<(() => void) | null>(null)
+  // R26, round 4: a per-close COUNT. Each prop-driven close below reports
+  // the confirmed close SYNCHRONOUSLY and counts one pending native close;
+  // each late native close consumes one count and RETURNS — the event
+  // belongs to an already-reported close, so no branch (C5 included) runs
+  // for it. Only a native close with no outstanding synchronous report
+  // falls through to slipped-Escape / F11 / C5, which may report (R27) —
+  // exactly one report per close in every interleaving.
+  // Chromium removes `open` and restores focus to the opener inside
+  // dialog.close(), but fires the native `close` event as a LATER task —
+  // reporting only there leaves focus on the opener tool for ~2 frames,
+  // and an Enter in that window re-activates the tool (its own Enter opens
+  // the sheet again, and the reopened dialog swallows the late close). A
+  // single flag was consumed by the first late close, so a sheet that
+  // closed, reopened and closed again before either queued native close
+  // was delivered made the second one report a THIRD close.
+  const pendingNativeClosesRef = useRef(0)
   // Registered dialog-wide keydown handler (sheetKeyDownRegistry), attached
   // at the .std-sheet wrapper below.
   const [sheetKeyDown, setSheetKeyDown] = useState<SheetKeyDownHandler | null>(
@@ -154,7 +170,19 @@ export function GameSheet({
       detachReentryRef.current?.()
       detachReentryRef.current = null
       if (dialog.open) {
+        // Prop-driven close: report synchronously (R26 — see
+        // pendingNativeClosesRef) instead of waiting for Chromium's late
+        // native close task, so the shell's focus return wins before any
+        // queued task or user keypress. The pending count dedupes the late
+        // native close per close. In jsdom the stubbed close() dispatches
+        // `close` synchronously; its handler consumes the count and skips,
+        // so the report below stays the single one in both engines.
+        pendingNativeClosesRef.current += 1
         dialog.close()
+        onClosedRef.current?.()
+        dialog.dispatchEvent(
+          new CustomEvent(SHEET_CONFIRMED_CLOSE_EVENT, { bubbles: true })
+        )
       }
       return
     }
@@ -284,6 +312,17 @@ export function GameSheet({
       }
     }
     const onClose = () => {
+      if (pendingNativeClosesRef.current > 0) {
+        // The prop-driven close already reported synchronously (Chromium
+        // fires this native close as a later task, after it restored
+        // focus): consume one count per close and return — no report and
+        // no focus-affecting side effect, whatever branches would
+        // otherwise apply (C5 included). A sheet reopened in the meantime
+        // stays out of the way: the NEWER native close is a later queue
+        // entry and finds the count empty (the > 0 guard keeps it >= 0).
+        pendingNativeClosesRef.current -= 1
+        return
+      }
       if (openRef.current) {
         // Escape slipped past cancel's preventDefault (Chrome ignores it
         // without transient activation, e.g. right after page load) — the
@@ -338,6 +377,7 @@ export function GameSheet({
     return () => {
       detachReentryRef.current?.()
       detachReentryRef.current = null
+      pendingNativeClosesRef.current = 0
       dialog.removeEventListener('cancel', onCancel)
       dialog.removeEventListener('close', onClose)
     }

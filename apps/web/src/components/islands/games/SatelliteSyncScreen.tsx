@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   createHandleSession,
   useGameSession,
@@ -6,15 +6,40 @@ import {
   type GameSessionSnapshot,
   type HandleSessionHandlers,
 } from '@cetus/app-core'
-import { Button, Card } from '@cetus/ui'
-import type { BaseGameStats } from '@cetus/games'
+import { GameID } from '@cetus/shared/games'
+import { GameEventEmitter, type BaseGameStats } from '@cetus/games'
 import { SATELLITE_SYNC_LEVELS } from '@cetus/games/satellite-sync/levels'
-import { GameScreen } from '@/components/games/GameScreen'
-import type { SatelliteSyncHandle } from '@/lib/games/satellite-sync/init'
-import { cn } from '@/lib/utils'
+import type {
+  SatelliteSyncHandle,
+  SatelliteSyncResultStats,
+} from '@/lib/games/satellite-sync/init'
+import { GameSheet } from '@/components/games/standard/GameSheet'
+import {
+  HELP_SHEET_DEFAULT_TITLE,
+  HelpSheet,
+  RecordLine,
+  RecordsSheet,
+  ResultsSheet,
+  SaveStatusLine,
+  StartEyebrow,
+  StartSheet,
+  type HelpSection,
+} from '@/components/games/standard/GameSheets'
+import { ShellTools } from '@/components/games/standard/ShellTools'
+import { StandardGameShell } from '@/components/games/standard/StandardGameShell'
+import { useGameSheets } from '@/components/games/standard/useGameSheets'
+import { useRunRecords } from '@/components/games/standard/useRunRecords'
 
 type WindowWithSatelliteSyncGame = Window & {
   satelliteSyncGame?: SatelliteSyncHandle
+}
+
+/** Minimal BaseGame-shaped bridge for the shared records lifecycle: the
+ * initializer's runGuard token plays the runId role, and settled outcomes
+ * are re-emitted as structured end events so superseded saves still refresh
+ * Records after the UI has correctly dropped them from the session. */
+type RunRecordsBridge = GameEventEmitter & {
+  getRunId: () => number
 }
 
 interface SatelliteSyncProjected {
@@ -22,13 +47,15 @@ interface SatelliteSyncProjected {
   multiplier: number
 }
 
-const INITIAL_TIME = 60
+// Idle timer projection rides the FIRST level's budget — never a hardcoded
+// constant (the timer bar divides by the ACTIVE level's timeBudget).
+const INITIAL_TIME = SATELLITE_SYNC_LEVELS[0].timeBudget
 
 /** Overlay headlines byte-equal to the legacy initializer branches. */
 const WIN_TITLE = 'MISSION COMPLETE!'
 const FAIL_TITLE = "TIME'S UP!"
 
-/** Stable null-session default so SSR markup matches the legacy route. */
+/** Stable null-session default so SSR markup matches the route. */
 const IDLE_SATELLITE_SNAPSHOT: GameSessionSnapshot<SatelliteSyncProjected> = {
   status: 'idle',
   score: 0,
@@ -37,21 +64,100 @@ const IDLE_SATELLITE_SNAPSHOT: GameSessionSnapshot<SatelliteSyncProjected> = {
   result: null,
 }
 
+const SATELLITE_RULES = [
+  'Drag a satellite to aim its beam',
+  'Release near a matching-color target to lock on',
+  'Clear every target before the timer hits zero',
+]
+
+const SATELLITE_HELP_SECTIONS: HelpSection[] = [
+  {
+    title: 'Rules',
+    content: (
+      <ul className="std-rules">
+        <li>
+          <span className="std-rule-no">01</span>
+          <span>Drag a satellite to aim its beam</span>
+        </li>
+        <li>
+          <span className="std-rule-no">02</span>
+          <span>Release near a matching-color target to lock on</span>
+        </li>
+        <li>
+          <span className="std-rule-no">03</span>
+          <span>Asteroids block the beam — find a clear path</span>
+        </li>
+        <li>
+          <span className="std-rule-no">04</span>
+          <span>Lock targets quickly to build a combo multiplier</span>
+        </li>
+        <li>
+          <span className="std-rule-no">05</span>
+          <span>Clear every target before the timer hits zero</span>
+        </li>
+      </ul>
+    ),
+  },
+  {
+    title: 'Scoring',
+    content: (
+      <div className="std-rows">
+        <div>
+          <dt>Lock</dt>
+          <dd>100 × combo</dd>
+        </div>
+        <div>
+          <dt>Combo</dt>
+          <dd>+0.5 per chain (max ×3)</dd>
+        </div>
+        <div>
+          <dt>Level clear</dt>
+          <dd>250 × level</dd>
+        </div>
+        <div>
+          <dt>Time bonus</dt>
+          <dd>×10 / sec left</dd>
+        </div>
+      </div>
+    ),
+  },
+  {
+    title: 'Controls',
+    content: (
+      <p>
+        Drag a satellite with pointer or touch · Keyboard: Q cycles satellites,
+        ←/→ fine-aim, Enter/Space commits the lock.
+      </p>
+    ),
+  },
+]
+
 /**
- * Satellite Sync route island (HPA-393 Stage 3.2, HANDLE-game pattern).
- * React owns the HUD (score/time/level/combo), start/end pair, error
- * surface and overlay; the effect imports the browser initializer,
- * mounts it on the board ref with callbacks that drive the
- * `createHandleSession` handlers, and publishes `window.satelliteSyncGame`.
- * The Pixi board, pointer/keyboard aiming and level progression stay
- * imperative and `saveGameScore` inside the initializer keeps owning
- * persistence plus achievement/challenge toasts — the session's end
- * result is display-only. The legacy end button fires no game callback,
- * so the island drives the idle transition via the seam's `onIdle`.
- * Teardown disposes the session, runs the handle cleanup once and clears
- * the debug handle only if it still points at this instance.
+ * Satellite Sync route island on the standard game shell (HPA-1292, HANDLE
+ * pattern — the nonpausable level-timer game, following Circuit Hacker and
+ * Ice Slide). React owns the HUD, sheets and the title-row tools via
+ * `useGameSession` + `createHandleSession`; the effect imports the browser
+ * initializer, mounts it on the shell board host (`#game-canvas-container`)
+ * and publishes `window.satelliteSyncGame`. The game is nonpausable — Help/
+ * Records never pause, the level timer keeps running — and the manual stop
+ * survives as the "End run" title-row tool: it returns straight to the
+ * Start sheet with NO end outcome and zero POSTs. Finish ≠ submit: a
+ * zero-point finish emits a local outcome with no save status (no save
+ * line, zero POSTs), an eligible finish publishes run-token
+ * pending → saved / unconfirmed, and a settlement arriving after the player
+ * started a new run refreshes Records WITHOUT replacing the new run (the
+ * island's uiRun gates; save failures stay inline in Results). Persistence
+ * and achievement/challenge toasts stay owned by `saveGameScore` inside the
+ * initializer — the session's end result is display-only. Teardown disposes
+ * the session, runs the handle cleanup (renderer, pointer/keyboard
+ * listeners) once and clears the debug handle only if it still points at
+ * this instance.
  */
-export default function SatelliteSyncScreen() {
+export default function SatelliteSyncScreen({
+  signedIn,
+}: {
+  signedIn: boolean
+}) {
   const boardRef = useRef<HTMLDivElement>(null)
   const initRef = useRef<SatelliteSyncHandle | null>(null)
   const handlersRef =
@@ -65,17 +171,76 @@ export default function SatelliteSyncScreen() {
   })
   const [session, setSession] =
     useState<GameSession<SatelliteSyncProjected> | null>(null)
-  const [pending, setPending] = useState(false)
-  const [overlay, setOverlay] = useState<{ title: string } | null>(null)
-  // Legacy error surface shows the message only (the "Score Not Saved"
-  // title is dropped) as an inline banner beneath the board.
-  const [error, setError] = useState<{ message: string } | null>(null)
-  const { snapshot } = useGameSession(session, IDLE_SATELLITE_SNAPSHOT)
+  // Start click guard while the async start() is in flight (a double click
+  // cannot start twice).
+  const [startPending, setStartPending] = useState(false)
+  // Synchronous twin of startPending: a second activation in the same
+  // tick (before React commits the disabled prop) must not reach the
+  // handle — its rejection would clear the pending guard mid-start.
+  const startPendingRef = useRef(false)
+  // Start-sheet error for a thrown start() (retryable in place).
+  const [startError, setStartError] = useState(false)
+  const [initError, setInitError] = useState(false)
+  // Re-running the mount effect re-runs initialization (Retry).
+  const [initAttempt, setInitAttempt] = useState(0)
+  // Results stats of the accepted run (captured from the outcome — the
+  // game state may move on before the save settles).
+  const [resultStats, setResultStats] =
+    useState<SatelliteSyncResultStats | null>(null)
+  // Results heading of the accepted run (byte-equal legacy overlay titles).
+  const [outcomeTitle, setOutcomeTitle] = useState<string | null>(null)
+  // Independent island UI run token (distinct from the initializer's
+  // persistence runGuard): the run whose result the UI currently displays.
+  // Invalidated on start click, play-again/idle and unmount; the
+  // initializer tags each outcome with its originating runGuard token, so
+  // a late save callback of a superseded run never replaces the displayed
+  // result or reopens Results.
+  const uiRunRef = useRef<number | null>(null)
+  // True between a run's start and its accepted end outcome: the next
+  // end outcome to arrive belongs to the live run.
+  const awaitingEndRef = useRef(false)
+  // Highest run token accepted so far; rejects a superseded run's late
+  // callback from being mistaken for the live run's first result.
+  const lastAcceptedRunRef = useRef(0)
+  const recordsGameRef = useRef<RunRecordsBridge | null>(null)
+  const { snapshot, actions, capabilities } = useGameSession(
+    session,
+    IDLE_SATELLITE_SNAPSHOT
+  )
+  const { state: sheetState, send } = useGameSheets({
+    status: snapshot.status,
+    // Satellite Sync never pauses implicitly (nonpausable); Help/Records
+    // stay open over live play.
+    pausable: capabilities.pausable,
+    pause: () => actions.pause(),
+    resume: () => actions.resume(),
+  })
+
+  const {
+    best,
+    leaderboard,
+    startBest,
+    captureBaseline,
+    recordDisplay,
+    trackPendingSave,
+  } = useRunRecords({
+    gameId: GameID.SATELLITE_SYNC,
+    signedIn,
+    recordsOpen: sheetState.sheet === 'records',
+    result: snapshot.result,
+    game: recordsGameRef.current,
+  })
+
+  // The baseline captures at ACTUAL start (initializer onGameStart
+  // callback), which lives inside the mount effect — read the latest
+  // closure through a ref, never the mount-time snapshot.
+  const captureBaselineRef = useRef(captureBaseline)
+  useEffect(() => {
+    captureBaselineRef.current = captureBaseline
+  })
 
   // Legacy combo resets to ×1 on onComboReset, run end (win/fail) and the
-  // manual stop. (Game start and level clears reset it inline below, where
-  // they also touch the level value.) Level advances to min(level + 1,
-  // level count) on a clear — byte-equal to the deleted init DOM write.
+  // manual stop. Level advances to min(level + 1, level count) on a clear.
   const resetMultiplier = () => {
     if (projectedRef.current.multiplier !== 1) {
       projectedRef.current = { ...projectedRef.current, multiplier: 1 }
@@ -90,23 +255,41 @@ export default function SatelliteSyncScreen() {
       capabilities: { pausable: false, resettable: false },
       snapshot: IDLE_SATELLITE_SNAPSHOT,
     })
+    const recordsGame: RunRecordsBridge = Object.assign(
+      new GameEventEmitter(),
+      { getRunId: () => uiRunRef.current ?? 0 }
+    )
 
     const mount = async () => {
       const container = boardRef.current
       if (!container) {
         return
       }
-      const { initializeSatelliteSync } =
-        await import('@/lib/games/satellite-sync/init')
-      if (disposed) {
-        return
-      }
       try {
+        // INSIDE the try: a rejected chunk load must surface the retryable
+        // init error, never leave Start permanently disabled.
+        const { initializeSatelliteSync } =
+          await import('@/lib/games/satellite-sync/init')
+        if (disposed) {
+          return
+        }
         handle = await initializeSatelliteSync(container, {
+          // The outcome (onRunEnded) is the single display path; the
+          // legacy per-event callbacks stay wired for the initializer's
+          // contract but no longer drive UI of their own.
           onGameStart: () => {
+            // The run ACTUALLY started (the level timer is live): capture
+            // the pre-run best, arm the end gate for this run and close
+            // the Start sheet. A pending or failed start never sends
+            // `started`.
+            captureBaselineRef.current()
             bundle.handlers.onStart()
-            setOverlay(null)
-            setError(null)
+            awaitingEndRef.current = true
+            uiRunRef.current = null
+            setOutcomeTitle(null)
+            setResultStats(null)
+            setStartError(false)
+            send({ type: 'started' })
           },
           onTimeUpdate: t => {
             bundle.handlers.onTime?.(t)
@@ -136,49 +319,64 @@ export default function SatelliteSyncScreen() {
             }
             bundle.handlers.setProjected(projectedRef.current)
           },
-          onFail: (_level, finalScore) => {
-            resetMultiplier()
+          onFail: () => {},
+          onWin: () => {},
+          onRunEnded: outcome => {
+            const resultStatsShape = {
+              finalScore: outcome.score,
+              timeElapsed: 0,
+              gameCompleted: outcome.completed,
+            } satisfies BaseGameStats
+            const emitSettledEnd = () => {
+              if (
+                outcome.saveStatus !== 'saved' &&
+                outcome.saveStatus !== 'unconfirmed'
+              ) {
+                return
+              }
+              recordsGame.emit('end', {
+                score: outcome.score,
+                stats: resultStatsShape,
+                runId: outcome.runToken,
+                save: { success: outcome.saveStatus === 'saved' },
+              })
+            }
+            if (awaitingEndRef.current) {
+              // First outcome of the live run: accept only a newer run
+              // token, so a superseded run's late callback can never come
+              // back as a new result.
+              if (outcome.runToken <= lastAcceptedRunRef.current) {
+                emitSettledEnd()
+                return
+              }
+              awaitingEndRef.current = false
+              uiRunRef.current = outcome.runToken
+              lastAcceptedRunRef.current = outcome.runToken
+              setOutcomeTitle(outcome.completed ? WIN_TITLE : FAIL_TITLE)
+              setResultStats(outcome.resultStats)
+            } else if (uiRunRef.current !== outcome.runToken) {
+              // Status replacement for a run the UI no longer displays
+              // (e.g. the save landed after Play again): ignore — must not
+              // reopen Results or flip the session back to finished. The
+              // records bridge still observes the settlement.
+              emitSettledEnd()
+              return
+            }
+            emitSettledEnd()
             bundle.handlers.onEnd({
-              score: finalScore,
+              score: outcome.score,
               // Display-only projection into the session result shape;
-              // never re-submitted, never a toast source. The legacy
-              // overlay showed only the score, so timeElapsed is unknown.
-              stats: {
-                finalScore,
-                timeElapsed: 0,
-                gameCompleted: false,
-              } satisfies BaseGameStats,
+              // never re-submitted, never a toast source.
+              stats: resultStatsShape,
+              saveStatus: outcome.saveStatus,
+              saveCode: outcome.saveCode,
             })
-            setOverlay({ title: FAIL_TITLE })
-          },
-          onWin: finalScore => {
-            resetMultiplier()
-            bundle.handlers.onEnd({
-              score: finalScore,
-              stats: {
-                finalScore,
-                timeElapsed: 0,
-                gameCompleted: true,
-              } satisfies BaseGameStats,
-            })
-            setOverlay({ title: WIN_TITLE })
-          },
-          onError: (_title, message) => {
-            // Legacy semantics: show the message banner; the overlay (if
-            // open from a just-finished run) stays up underneath.
-            setError({ message })
           },
         })
-      } catch (error) {
+      } catch {
         if (!disposed) {
-          // Legacy init-failure message, byte-equal including the
-          // non-Error fallback.
-          setError({
-            message:
-              error instanceof Error
-                ? error.message
-                : 'Failed to initialize the game. Please refresh the page.',
-          })
+          // Fatal renderer failure — surfaced through the Start sheet.
+          setInitError(true)
         }
         return
       }
@@ -188,6 +386,7 @@ export default function SatelliteSyncScreen() {
       }
       initRef.current = handle
       handlersRef.current = bundle.handlers
+      recordsGameRef.current = recordsGame
       ;(window as WindowWithSatelliteSyncGame).satelliteSyncGame = handle
       setSession(bundle.session)
     }
@@ -195,207 +394,332 @@ export default function SatelliteSyncScreen() {
 
     return () => {
       disposed = true
+      // Dispose the UI run gate: a late initializer callback (a save
+      // settlement, thrown-save path included) must not pass the result
+      // gate after disposal.
+      uiRunRef.current = null
+      awaitingEndRef.current = false
+      lastAcceptedRunRef.current = 0
       bundle.session.dispose()
       initRef.current?.cleanup()
       initRef.current = null
       handlersRef.current = null
+      if (recordsGameRef.current === recordsGame) {
+        recordsGameRef.current = null
+      }
       const debugHandle = (window as WindowWithSatelliteSyncGame)
         .satelliteSyncGame
       if (debugHandle === handle) {
         delete (window as WindowWithSatelliteSyncGame).satelliteSyncGame
       }
     }
-  }, [])
+    // Mount-once effect (StrictMode-tolerant): the init callback closures
+    // read refs, never stale render state.
+  }, [initAttempt, send])
 
-  const running = snapshot.status === 'running'
-
-  // Legacy start click: hide the start button synchronously (double-click
-  // guard while Pixi setup is pending) and reset level + combo — the
-  // initializer used to write those values at the end of start().
-  const startGame = async () => {
+  // Start click → actual start are two steps: the click invalidates the UI
+  // run token, resets the projection and parks the sheet in its pending
+  // guard; `started` is sent only from the initializer's onGameStart
+  // callback (level timer live). A rejected start is recoverable in place
+  // (Retry re-runs the same sequence).
+  const handleStart = () => {
     const handle = initRef.current
-    if (!handle) {
+    if (!handle || session === null || startPendingRef.current) {
       return
     }
+    // A run that already started (the sheet has not unmounted yet) must
+    // not be started again: between start() resolving and the dialog
+    // unmounting, the Start button flips enabled-again for one commit.
+    if (session.getCachedSnapshot().status !== 'idle') {
+      return
+    }
+    startPendingRef.current = true
+    // Outcomes from any earlier run are stale from this instant.
+    uiRunRef.current = null
+    awaitingEndRef.current = false
     projectedRef.current = { level: 1, multiplier: 1 }
     handlersRef.current?.setProjected(projectedRef.current)
-    setPending(true)
-    try {
-      await handle.start()
-    } catch (error) {
-      setError({
-        message:
-          error instanceof Error
-            ? error.message
-            : 'Failed to start the game. Please try again.',
+    setStartError(false)
+    setStartPending(true)
+    void handle
+      .start()
+      .catch(() => {
+        setStartError(true)
       })
-    } finally {
-      setPending(false)
+      .finally(() => {
+        startPendingRef.current = false
+        setStartPending(false)
+      })
+  }
+
+  // The one intentional shell exception: the existing manual stop, kept
+  // as a title-row tool while a run is live — never a pause. Satellite
+  // Sync's stop fires NO end outcome and never submits: return straight
+  // to the Start sheet (idle), combo reset, level kept (legacy semantics).
+  const stopGame = () => {
+    initRef.current?.stop()
+    if (awaitingEndRef.current) {
+      resetMultiplier()
+      handlersRef.current?.onIdle?.()
+      uiRunRef.current = null
+      awaitingEndRef.current = false
     }
   }
 
-  // Legacy end click: stop the run and return to the pre-start prompt.
-  // The game fires no callback on a manual stop, so drive the idle
-  // transition here; level keeps its value (only the combo resets).
-  const stopGame = () => {
-    initRef.current?.stop()
-    resetMultiplier()
+  // Results' uniform "Play again": explicit idle — no lingering finished
+  // status, no silent auto-start. Score/time/level/combo return to the
+  // level-1 opening values while the run token invalidates, so a save
+  // settling for the finished run cannot reopen Results.
+  const handlePlayAgain = () => {
+    // Track a still-pending save before invalidating the run token; its
+    // late settlement is dropped from the session but must still refresh
+    // the records lifecycle through the bridge.
+    trackPendingSave()
     handlersRef.current?.onIdle?.()
+    handlersRef.current?.onTime?.(INITIAL_TIME)
+    projectedRef.current = { level: 1, multiplier: 1 }
+    handlersRef.current?.setProjected(projectedRef.current)
+    uiRunRef.current = null
+    awaitingEndRef.current = false
+    setOutcomeTitle(null)
+    setResultStats(null)
+    send({ type: 'playAgain' })
   }
 
-  // Legacy play-again click: close overlay + error, prompt returns via
-  // the not-running state. Final stats keep their last values until the
-  // next end (legacy behavior).
-  const playAgain = () => {
-    setOverlay(null)
-    setError(null)
+  const openRecords = () => {
+    send({ type: 'openRecords' })
+  }
+
+  const retryInit = () => {
+    setInitError(false)
+    setInitAttempt(attempt => attempt + 1)
+  }
+
+  const running = snapshot.status === 'running'
+  const sheet = sheetState.sheet
+  const result = snapshot.result
+
+  // With no active sheet the dialog stays mounted (open={false}) for close
+  // and focus handling, but renders no sheet content and no title.
+  let sheetTitle: ReactNode = null
+  let sheetContent: ReactNode = null
+  if (sheet !== null) {
+    switch (sheet) {
+      case 'start':
+        sheetTitle = 'Satellite Sync'
+        sheetContent = (
+          <StartSheet
+            gameTitle="Satellite Sync"
+            rules={SATELLITE_RULES}
+            onStart={handleStart}
+            startDisabled={session === null}
+            startPending={startPending}
+            onHelp={() => send({ type: 'openHelp' })}
+            onRecords={openRecords}
+            error={
+              initError ? (
+                <>
+                  Could not load the game.{' '}
+                  <button type="button" onClick={retryInit}>
+                    Retry
+                  </button>
+                </>
+              ) : startError ? (
+                <>
+                  Could not start the run.{' '}
+                  <button type="button" onClick={handleStart}>
+                    Retry
+                  </button>
+                </>
+              ) : undefined
+            }
+          />
+        )
+        break
+      case 'help':
+        sheetTitle = HELP_SHEET_DEFAULT_TITLE
+        sheetContent = (
+          <HelpSheet
+            // Nonpausable: warn only while a run is actually live (Help
+            // also opens from the idle Start sheet — same gate as Records).
+            note={
+              running
+                ? 'Time keeps running while this sheet is open.'
+                : undefined
+            }
+            sections={SATELLITE_HELP_SECTIONS}
+            onBack={() => send({ type: 'back' })}
+          />
+        )
+        break
+      case 'records':
+        sheetTitle = 'Records'
+        sheetContent = (
+          <RecordsSheet
+            signedIn={signedIn}
+            best={signedIn ? best : null}
+            leaderboard={leaderboard}
+            // Nonpausable: the clock keeps going behind the sheet — warn
+            // only while a run is actually live (Records also opens from
+            // Start/Results where it is not).
+            note={
+              running
+                ? 'Time keeps running while this sheet is open.'
+                : undefined
+            }
+            onBack={() => send({ type: 'back' })}
+          />
+        )
+        break
+      case 'results':
+        sheetTitle = outcomeTitle ?? WIN_TITLE
+        sheetContent = (
+          <ResultsSheet
+            outcome={outcomeTitle ?? 'Run complete'}
+            score={result?.score ?? snapshot.score}
+            stats={[
+              {
+                label: 'Targets locked',
+                value: resultStats?.targetsLocked ?? 0,
+              },
+              { label: 'Best combo', value: resultStats?.bestCombo ?? 0 },
+              { label: 'Level reached', value: resultStats?.levelReached ?? 1 },
+            ]}
+            // The pre-run baseline only — a post-submit best refresh or a
+            // stale-mark error never changes this line.
+            record={
+              <RecordLine
+                display={recordDisplay(result)}
+                score={result?.score ?? snapshot.score}
+              />
+            }
+            // Undefined for non-posting completions (zero-point finish):
+            // the save-status line renders nothing at all.
+            saveStatus={
+              result?.saveStatus === undefined ? undefined : (
+                <SaveStatusLine
+                  status={result.saveStatus}
+                  code={result?.saveCode}
+                  signedIn={signedIn}
+                />
+              )
+            }
+            onPlayAgain={handlePlayAgain}
+            onRecords={openRecords}
+          />
+        )
+        break
+      case 'pause':
+        // Unreachable for a nonpausable game; a typed no-op keeps the
+        // switch exhaustive without rendering a Pause tool.
+        sheetContent = null
+        break
+    }
   }
 
   return (
-    <GameScreen
-      gameId="satellite-sync"
+    <StandardGameShell
+      gameId={GameID.SATELLITE_SYNC}
       title="Satellite Sync"
-      description="Drag each satellite beam onto its matching target to lock on before the timer expires!"
-      icon="🛰️"
-      board={
-        <div className="relative w-full">
-          <div
-            ref={boardRef}
-            id="game-canvas-container"
-            className="bg-black/30 rounded-lg min-w-[240px] min-h-[240px] w-full"
-          />
-
-          {/* Pre-start prompt: hidden while a run is live, an overlay is
-              open, or an error surfaces — exactly the legacy class toggles. */}
-          <div
-            id="game-status"
-            className={cn(
-              'absolute inset-0 flex items-center justify-center bg-black/70 rounded-lg',
-              (running || overlay !== null || error !== null) && 'hidden'
-            )}
-          >
-            <div className="text-center">
-              <div className="text-6xl mb-4">🛰️</div>
-              <div
-                className="text-xl font-mono font-bold mb-2 cetus-wordmark cetus-wordmark--glow"
-                style={{ fontFamily: 'var(--cetus-display-font)' }}
-              >
-                SATELLITE SYNC
-              </div>
-              <div className="text-cetus-ink-muted">
-                Press Start to begin the mission!
-              </div>
-            </div>
-          </div>
-
-          {/* Legacy inline error banner: message only, no title element. */}
-          <div
-            id="game-error"
-            className={cn(
-              'text-sm text-amber-400 bg-amber-950/40 border border-amber-700/50 rounded-md px-3 py-2 text-center',
-              error === null && 'hidden'
-            )}
-          >
-            {error?.message}
-          </div>
-        </div>
-      }
-      statsProps={{
-        score: snapshot.score,
-        time: snapshot.timeRemaining,
-        initialTime: INITIAL_TIME,
-        children: (
-          <>
-            <div className="font-mono text-cetus-accent border border-cetus-hairline rounded-lg px-4 py-2">
-              Level: <span id="level">{snapshot.projected.level}</span>
-            </div>
-            <div className="font-mono text-cetus-accent border border-cetus-hairline rounded-lg px-4 py-2">
-              Combo: <span id="combo">×{snapshot.projected.multiplier}</span>
-            </div>
-          </>
-        ),
-      }}
-      controls={
-        <Card variant="glass" className="p-6">
-          <div className="flex flex-col items-center space-y-4">
-            <div className="flex space-x-2">
-              {/* The legacy start click hid the button synchronously while
-                  setup was pending — both buttons hidden during that
-                  window, so the shared GameControls tri-state can't express
-                  it and the pair is styled directly. */}
-              <Button
-                id="start-btn"
-                variant="primary"
-                size="sm"
-                style={running || pending ? { display: 'none' } : undefined}
-                onClick={startGame}
-              >
-                Start Game
-              </Button>
-              <Button
-                id="end-btn"
-                variant="outline"
-                size="sm"
-                style={
-                  running ? { display: 'inline-flex' } : { display: 'none' }
-                }
-                onClick={stopGame}
-              >
-                End Game
-              </Button>
-            </div>
-          </div>
-        </Card>
-      }
-      sidebarExtras={
+      phase={snapshot.status}
+      tools={
         <>
-          {/* How to Play */}
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ HOW TO PLAY
-            </h3>
-            <ul className="space-y-2 text-sm text-cetus-ink-muted">
-              <li>• Drag a satellite to aim its beam</li>
-              <li>• Release near a matching-color target to lock on</li>
-              <li>• Asteroids block the beam — find a clear path</li>
-              <li>• Lock targets quickly to build a combo multiplier</li>
-              <li>• Clear every target before the timer hits zero</li>
-            </ul>
-          </Card>
-
-          {/* Scoring */}
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ SCORING
-            </h3>
-            <div className="space-y-2 text-sm text-cetus-ink">
-              <div className="flex justify-between">
-                <span className="text-cetus-ink-muted">Lock:</span>
-                <span>100 × combo</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-cetus-ink-muted">Combo:</span>
-                <span>+0.5 per chain (max ×3)</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-cetus-ink-muted">Level clear:</span>
-                <span>250 × level</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-cetus-ink-muted">Time bonus:</span>
-                <span>×10 / sec left</span>
-              </div>
-            </div>
-          </Card>
+          {/* Rendered in every phase; the modal makes it inert while a
+              sheet is open, so no phase guard is needed. */}
+          <ShellTools
+            onHelp={() => send({ type: 'openHelp' })}
+            onRecords={openRecords}
+            running={running}
+            pausable={capabilities.pausable}
+          />
+          {/* End run ONLY while a run is live (the mockup's one intentional
+              exception): preserves the existing manual stop. No Pause tool
+              and no dock — the game is nonpausable and drag-driven. */}
+          {running && (
+            <button type="button" aria-label="End run" onClick={stopGame}>
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                aria-hidden="true"
+              >
+                <rect
+                  x="7"
+                  y="7"
+                  width="10"
+                  height="10"
+                  rx="1.5"
+                  fill="currentColor"
+                  stroke="none"
+                />
+              </svg>
+            </button>
+          )}
         </>
       }
-      overlayProps={{
-        open: overlay !== null,
-        score: snapshot.result?.score ?? 0,
-        defaultTitle: overlay?.title ?? WIN_TITLE,
-        buttonText: 'Play Again',
-        onButtonClick: playAgain,
-      }}
-    />
+      hud={[
+        {
+          label: 'Score',
+          // 0 until earned; the terminal score comes from the result.
+          value: snapshot.result?.score ?? snapshot.score,
+          id: 'satellite-sync-score',
+        },
+        {
+          label: 'Time',
+          // The level timer reads seconds with a unit (e.g. 55s).
+          value: `${Math.ceil(snapshot.timeRemaining)}s`,
+          id: 'satellite-sync-time',
+        },
+        {
+          label: 'Level',
+          value: snapshot.projected.level,
+          id: 'satellite-sync-level',
+        },
+        {
+          label: 'Combo',
+          value: `×${snapshot.projected.multiplier}`,
+          id: 'satellite-sync-combo',
+        },
+      ]}
+      // Active level's budget is the denominator — imported from the levels
+      // array, never hardcoded (level 1 → 60, level 2 → 55, …).
+      timerFraction={
+        snapshot.timeRemaining /
+        SATELLITE_SYNC_LEVELS[snapshot.projected.level - 1].timeBudget
+      }
+      board={
+        // The frozen e2e host id the initializer resolves; the shell's
+        // square host sizes it and the canvas fills it via CSS
+        // (logical 520px scene untouched).
+        <div ref={boardRef} id="game-canvas-container" />
+      }
+      hint="Drag a satellite to aim its beam · asteroids block the path"
+      boardAspect={1}
+      // The legacy board wrapper's cap: the 520px logical scene is never
+      // upscaled past its natural size.
+      boardMaxPx={520}
+    >
+      {/* One persistent sheet dialog: content/title swap in place, the
+          board is never unmounted. Start/Results are mandatory. */}
+      <GameSheet
+        open={sheet !== null}
+        sheet={sheet ?? 'start'}
+        title={sheetTitle}
+        eyebrow={
+          sheet === 'start' ? (
+            <StartEyebrow best={startBest === null ? '—' : String(startBest)} />
+          ) : undefined
+        }
+        mandatory={sheet === 'start' || sheet === 'results'}
+        onDismiss={
+          sheet === 'help' || sheet === 'records'
+            ? () => send({ type: 'back' })
+            : undefined
+        }
+      >
+        {sheetContent}
+      </GameSheet>
+    </StandardGameShell>
   )
 }
