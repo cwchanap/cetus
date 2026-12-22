@@ -3,25 +3,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { initSudokuGameFramework } from './initFramework'
 
 function setupDOM(): void {
+    // The shell board host is the only DOM the initializer touches now:
+    // HUD, sheets and difficulty live in the React island (HPA-1292).
     document.body.innerHTML = `
-        <div id="sudoku-container" style="width: 450px; height: 450px;"></div>
-        <span id="game-time">00:00</span>
-        <span id="difficulty">Medium</span>
-        <span id="score">0</span>
-        <div id="game-over-overlay" class="hidden">
-            <h3 id="game-over-title">GAME OVER</h3>
-        </div>
-        <span id="final-time">00:00</span>
-        <span id="final-score">0</span>
-        <span id="final-difficulty">Medium</span>
-        <button id="start-btn" style="display:inline-flex">Start Game</button>
-        <button id="end-btn" style="display:none">End Game</button>
-        <button id="pause-btn">Pause</button>
-        <button id="reset-btn">Reset</button>
-        <button id="restart-btn">Play Again</button>
-        <button id="easy-btn">Easy</button>
-        <button id="medium-btn">Medium</button>
-        <button id="hard-btn">Hard</button>
+        <div id="sudoku-container"></div>
     `
 }
 
@@ -106,16 +91,6 @@ describe('initSudokuGameFramework', () => {
             result!.game.start()
 
             expect(result!.game.getState().gameStarted).toBe(true)
-        })
-
-        it('disables difficulty buttons on start', async () => {
-            result = await initFramework()
-            result!.game.start()
-
-            expect(
-                (document.getElementById('easy-btn') as HTMLButtonElement)
-                    .disabled
-            ).toBe(true)
         })
     })
 
@@ -286,44 +261,6 @@ describe('initSudokuGameFramework', () => {
             const state = result!.game.getState()
             expect(state.gameStarted).toBe(false)
         })
-
-        it('re-enables the difficulty buttons after a mid-run reset', async () => {
-            // The screen's Reset goes through game.reset(); the difficulty
-            // lock must follow live state rather than only onStart/onEnd.
-            result = await initFramework()
-            result!.game.start()
-
-            const buttons = () =>
-                ['easy-btn', 'medium-btn', 'hard-btn'].map(
-                    id => document.getElementById(id) as HTMLButtonElement
-                )
-            expect(buttons().every(btn => btn.disabled)).toBe(true)
-
-            result!.game.reset()
-
-            expect(result!.game.getState().gameStarted).toBe(false)
-            expect(buttons().every(btn => btn.disabled)).toBe(false)
-        })
-    })
-
-    describe('difficulty buttons', () => {
-        it('changes difficulty when easy button is clicked', async () => {
-            result = await initFramework()
-            document
-                .getElementById('easy-btn')!
-                .dispatchEvent(new MouseEvent('click', { bubbles: true }))
-
-            expect(result!.game.getState().difficulty).toBe('easy')
-        })
-
-        it('changes difficulty when hard button is clicked', async () => {
-            result = await initFramework()
-            document
-                .getElementById('hard-btn')!
-                .dispatchEvent(new MouseEvent('click', { bubbles: true }))
-
-            expect(result!.game.getState().difficulty).toBe('hard')
-        })
     })
 
     describe('pause', () => {
@@ -338,6 +275,162 @@ describe('initSudokuGameFramework', () => {
 
             result!.game.resume()
             expect(result!.game.getState().isPaused).toBe(false)
+        })
+    })
+
+    describe('modal key guard', () => {
+        // The sheet/reward dialogs are native <dialog open> elements: any
+        // open dialog must own the keyboard — number placement, arrow
+        // navigation and erase must never act beneath it (P is covered in
+        // its own paused-game pair below). The gameplay cases run against a
+        // RUNNING game with a live selection: the paused-state guard stays
+        // out of the way, so these assert the dialog guard alone.
+        function openDialog(): void {
+            const dialog = document.createElement('dialog')
+            dialog.setAttribute('open', '')
+            document.body.appendChild(dialog)
+        }
+
+        function pressKey(key: string): void {
+            document.dispatchEvent(new KeyboardEvent('keydown', { key }))
+        }
+
+        const DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9']
+
+        // Running game, centre cell selected — every arrow stays in-bounds.
+        // Returns the narrowed handle so the assertions below carry no
+        // non-null-assertion diagnostics on these lines.
+        async function startRunningWithSelection() {
+            const handle = await initFramework()
+            if (!handle) {
+                throw new Error('initializer returned undefined')
+            }
+            result = handle
+            handle.game.start()
+            handle.game.selectCell(4, 4)
+            expect(handle.game.getState().isPaused).toBe(false)
+            expect(handle.game.getState().grid.selectedCell).toEqual({
+                row: 4,
+                col: 4,
+            })
+            return handle
+        }
+
+        it('no dialog: every digit 1-9 places its number, arrows move the selection, Backspace/Delete clear', async () => {
+            const handle = await startRunningWithSelection()
+            const placeSpy = vi.spyOn(handle.game, 'placeNumber')
+            const clearSpy = vi.spyOn(handle.game, 'clearSelectedCell')
+
+            // Arrows first: each placement releases the selection, so the
+            // arrow leg runs while the selection is still live.
+            pressKey('ArrowUp')
+            expect(handle.game.getState().grid.selectedCell).toEqual({
+                row: 3,
+                col: 4,
+            })
+            pressKey('ArrowDown')
+            expect(handle.game.getState().grid.selectedCell).toEqual({
+                row: 4,
+                col: 4,
+            })
+            pressKey('ArrowLeft')
+            expect(handle.game.getState().grid.selectedCell).toEqual({
+                row: 4,
+                col: 3,
+            })
+            pressKey('ArrowRight')
+            expect(handle.game.getState().grid.selectedCell).toEqual({
+                row: 4,
+                col: 4,
+            })
+
+            for (const digit of DIGITS) {
+                pressKey(digit)
+            }
+            for (const [index, digit] of DIGITS.entries()) {
+                expect(placeSpy).toHaveBeenNthCalledWith(
+                    index + 1,
+                    Number(digit)
+                )
+            }
+
+            pressKey('Backspace')
+            pressKey('Delete')
+            expect(clearSpy).toHaveBeenCalledTimes(2)
+        })
+
+        it('a dialog[open] present: the same keys do nothing', async () => {
+            const handle = await startRunningWithSelection()
+            const placeSpy = vi.spyOn(handle.game, 'placeNumber')
+            const clearSpy = vi.spyOn(handle.game, 'clearSelectedCell')
+            // The arrow handler's only mutation path is selectCell: spying
+            // on it proves no arrow acted even though an unblocked
+            // Up/Down/Left/Right round trip would land the selection back
+            // on its starting cell.
+            const selectSpy = vi.spyOn(handle.game, 'selectCell')
+
+            openDialog()
+            // Arrows first, asserted one at a time — only a per-arrow
+            // check can prove none of them moved anything.
+            for (const key of [
+                'ArrowUp',
+                'ArrowDown',
+                'ArrowLeft',
+                'ArrowRight',
+            ]) {
+                pressKey(key)
+                expect(selectSpy).not.toHaveBeenCalled()
+                expect(handle.game.getState().grid.selectedCell).toEqual({
+                    row: 4,
+                    col: 4,
+                })
+            }
+
+            for (const key of [...DIGITS, 'Backspace', 'Delete']) {
+                pressKey(key)
+            }
+
+            expect(selectSpy).not.toHaveBeenCalled()
+            expect(placeSpy).not.toHaveBeenCalled()
+            expect(clearSpy).not.toHaveBeenCalled()
+            // The selection never moved and the run never paused.
+            expect(handle.game.getState().grid.selectedCell).toEqual({
+                row: 4,
+                col: 4,
+            })
+            expect(handle.game.getState().isPaused).toBe(false)
+        })
+
+        it('paused game without a dialog: P resumes', async () => {
+            const handle = await initFramework()
+            if (!handle) {
+                throw new Error('initializer returned undefined')
+            }
+            result = handle
+            handle.game.start()
+            handle.game.pause()
+
+            pressKey('p')
+
+            expect(handle.game.getState().isPaused).toBe(false)
+        })
+
+        it('paused game behind a dialog: P does nothing', async () => {
+            const handle = await initFramework()
+            if (!handle) {
+                throw new Error('initializer returned undefined')
+            }
+            result = handle
+            handle.game.start()
+            handle.game.pause()
+            const resumeSpy = vi.spyOn(handle.game, 'resume')
+
+            openDialog()
+            pressKey('p')
+            pressKey('P')
+
+            expect(resumeSpy).not.toHaveBeenCalled()
+            expect(handle.game.getState().isPaused).toBe(true)
         })
     })
 })

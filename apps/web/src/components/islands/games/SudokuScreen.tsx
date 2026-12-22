@@ -1,52 +1,104 @@
-import { useEffect, useRef, useState } from 'react'
 import {
-  createBaseGameSession,
-  useGameSession,
-  type GameSession,
-  type GameSessionSnapshot,
-} from '@cetus/app-core'
-import { Badge, Button, Card } from '@cetus/ui'
+  useCallback,
+  useEffect,
+  useRef,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from 'react'
+import type { GameSessionSnapshot } from '@cetus/app-core'
+import { GameID } from '@cetus/shared/games'
 import type { BaseGameState } from '@cetus/games'
 import { DEFAULT_SUDOKU_CONFIG } from '@cetus/games/sudoku/SudokuGame'
 import type {
   SudokuState,
   SudokuStats,
 } from '@cetus/games/sudoku/frameworkTypes'
-import { GameScreen } from '@/components/games/GameScreen'
-import type { SudokuInitResult } from '@/lib/games/sudoku/initFramework'
+import { cn } from '@/lib/utils'
+import { ShellTools } from '@/components/games/standard/ShellTools'
+import { GameSheet } from '@/components/games/standard/GameSheet'
+import {
+  HELP_SHEET_DEFAULT_TITLE,
+  HelpSheet,
+  PauseSheet,
+  RecordLine,
+  RecordsSheet,
+  ResultsSheet,
+  SaveStatusLine,
+  SegmentedOption,
+  StartEyebrow,
+  StartSheet,
+  type HelpSection,
+} from '@/components/games/standard/GameSheets'
+import { StandardGameShell } from '@/components/games/standard/StandardGameShell'
+import { useBaseGameScreen } from '@/components/games/standard/useBaseGameScreen'
 
 interface SudokuProjected {
   difficulty: 'easy' | 'medium' | 'hard'
+  /** Whole seconds elapsed — the game's own paused-aware clock. */
+  elapsedSeconds: number
+  filledCells: number
 }
 
-type WindowWithSudokuGame = Window & {
-  sudokuGame?: SudokuInitResult
-}
+/** The one game accessor the projector consumes (SudokuGame exposes it). */
+type ElapsedSource = { getElapsedTime(): number }
 
-// Sudoku has no countdown — its shared Time badge is hidden (showTime false)
-// and the bespoke #game-time span counts elapsed time in MM:SS.
+// Sudoku has no countdown: the timer counts up toward an effectively
+// infinite duration, so the elapsed clock reads the game's own
+// getElapsedTime() accessor (see the projector below).
 const INITIAL_TIME = DEFAULT_SUDOKU_CONFIG.duration
+
+/** Start-sheet option labels carry the clue count (HPA-1292 spec table). */
+const CLUE_COUNTS = { easy: 40, medium: 30, hard: 20 } as const
+
+const DIFFICULTY_OPTIONS: {
+  value: SudokuProjected['difficulty']
+  label: string
+}[] = (['easy', 'medium', 'hard'] as const).map(difficulty => ({
+  value: difficulty,
+  label: `${capitalize(difficulty)} · ${CLUE_COUNTS[difficulty]}`,
+}))
 
 /** Stable null-session default so SSR markup matches the legacy route. */
 const IDLE_SUDOKU_SNAPSHOT: GameSessionSnapshot<SudokuProjected> = {
   status: 'idle',
   score: 0,
   timeRemaining: INITIAL_TIME,
-  projected: { difficulty: 'medium' },
+  projected: { difficulty: 'medium', elapsedSeconds: 0, filledCells: 0 },
   result: null,
 }
 
 /**
  * Project the Sudoku HUD fields with a stable reference for unchanged
  * values — the session adapter requires it to keep `useSyncExternalStore`
- * from notifying on every fresh `getState()`.
+ * from notifying on every fresh `getState()`. The elapsed clock reads the
+ * game's own paused-aware `getElapsedTime()` (the timer floors against its
+ * frozen `pausedTime` while paused and against the final snapshot after
+ * end) — never the screen's `Date.now()` — so a pause between ticks shows
+ * the true whole seconds. The session refreshes on the timer's
+ * `time-update` plus the pause/resume/end events, so each of those moments
+ * re-projects. Before the mount effect links the game, the state-derived
+ * whole seconds serve (0 while idle).
  */
-function createSudokuProjector() {
+function createSudokuProjector(getGame: () => ElapsedSource | null) {
   let cached: SudokuProjected = IDLE_SUDOKU_SNAPSHOT.projected
   return (state: BaseGameState): SudokuProjected => {
     const sudokuState = state as SudokuState
-    if (cached.difficulty !== sudokuState.difficulty) {
-      cached = { difficulty: sudokuState.difficulty }
+    const elapsedSeconds =
+      getGame()?.getElapsedTime() ??
+      Math.max(0, INITIAL_TIME - sudokuState.timeRemaining)
+    const filledCells = sudokuState.grid.cells
+      .flat()
+      .filter(cell => cell.value !== null).length
+    if (
+      cached.difficulty !== sudokuState.difficulty ||
+      cached.elapsedSeconds !== elapsedSeconds ||
+      cached.filledCells !== filledCells
+    ) {
+      cached = {
+        difficulty: sudokuState.difficulty,
+        elapsedSeconds,
+        filledCells,
+      }
     }
     return cached
   }
@@ -62,253 +114,405 @@ function formatTime(seconds: number): string {
     .padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}`
 }
 
-/**
- * Sudoku route island (HPA-393 Stage 2). React owns the HUD, shared buttons
- * and overlay via `useGameSession`; the effect imports the browser
- * initializer, mounts it on the board ref and publishes `window.sudokuGame`.
- * The difficulty buttons stay initializer-wired bespoke controls (Mine Grid
- * precedent): the island renders their exact legacy markup and the
- * initializer keeps managing the disabled lock during a run and the
- * selected-button classes; the bespoke #game-time elapsed span is also
- * initializer-written. Teardown disposes the session, runs the initializer
- * cleanup (cell/keyboard/unload listeners, renderer) once and clears the
- * debug handle only if it still points at this instance.
- */
-export default function SudokuScreen() {
-  const boardRef = useRef<HTMLDivElement>(null)
-  const initRef = useRef<SudokuInitResult | null>(null)
-  const [session, setSession] = useState<GameSession<SudokuProjected> | null>(
-    null
+// Real scoring rule (computeAbsoluteScore): each fully completed row counts
+// squared, plus the difficulty bonus that lands with the first placement.
+const SUDOKU_RULES = [
+  'Fill the grid so each row, column, and 3×3 box contains digits 1-9',
+  'Click an empty cell to select it, then place a digit 1-9',
+  'Use Backspace/Delete to clear a cell and P to pause',
+]
+
+const SUDOKU_HELP_SECTIONS: HelpSection[] = [
+  {
+    title: 'Rules',
+    content: (
+      <ul className="std-rules">
+        <li>
+          <span className="std-rule-no">01</span>
+          <span>
+            Click on any empty cell to select it, then type or tap a digit 1-9
+            to fill it
+          </span>
+        </li>
+        <li>
+          <span className="std-rule-no">02</span>
+          <span>Each row, column, and 3×3 box must contain all digits 1-9</span>
+        </li>
+        <li>
+          <span className="std-rule-no">03</span>
+          <span>Use Delete/Backspace to clear cells</span>
+        </li>
+      </ul>
+    ),
+  },
+  {
+    title: 'Scoring',
+    content: (
+      <p>
+        Your score updates live from the board: every fully completed row counts
+        squared — rows completed × rows completed × 10 — plus the difficulty
+        bonus, Easy 150, Medium 250, Hard 500. Rows with conflicting digits
+        count as incomplete.
+      </p>
+    ),
+  },
+  {
+    title: 'Controls',
+    content: (
+      <p>
+        Click a cell to select it · Arrow keys move the selection · 1-9 place a
+        digit · Backspace or Delete clears · P pauses · on touch, use the 1-9
+        and Clear pad under the board.
+      </p>
+    ),
+  },
+]
+
+// Mockup dock styling (Mine Grid precedent): compact squares that fit 390px.
+const padButtonClasses = () =>
+  cn(
+    'h-12 min-w-0 select-none rounded-lg border font-bold transition-colors',
+    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cetus-accent/60',
+    'disabled:pointer-events-none disabled:opacity-50',
+    'border-cetus-hairline bg-cetus-surface text-cetus-ink'
   )
-  const { snapshot, actions } = useGameSession(session, IDLE_SUDOKU_SNAPSHOT)
 
+interface PadButtonProps {
+  label: string
+  disabled: boolean
+  onPress: () => void
+  children: ReactNode
+}
+
+/**
+ * One number-pad dock button (DirectionPad key contract): Space/Enter
+ * activate exactly once on keydown (never on repeat), the keyup default is
+ * always prevented (Firefox synthesizes a click otherwise), and the
+ * passthrough marker keeps a clicked/focused pad button from swallowing
+ * the game's own keys.
+ */
+function PadButton({ label, disabled, onPress, children }: PadButtonProps) {
+  return (
+    <button
+      type="button"
+      data-game-key-passthrough=""
+      aria-label={label}
+      disabled={disabled}
+      className={padButtonClasses()}
+      onClick={onPress}
+      onKeyDown={event => {
+        if (event.key !== 'Enter' && event.key !== ' ') {
+          return
+        }
+        event.preventDefault()
+        if (disabled || event.repeat) {
+          return
+        }
+        onPress()
+      }}
+      onKeyUp={(event: ReactKeyboardEvent<HTMLButtonElement>) => {
+        if (event.key !== 'Enter' && event.key !== ' ') {
+          return
+        }
+        event.preventDefault()
+      }}
+    >
+      {children}
+    </button>
+  )
+}
+
+/**
+ * Sudoku route island on the standard game shell (HPA-1292). React owns
+ * the HUD, sheets and the touch-only 1-9 + Clear dock; the shared
+ * `useBaseGameScreen` lifecycle imports the browser initializer, mounts it
+ * on the shell's square board host and publishes `window.sudokuGame`
+ * (pausable true — P and the Pause tool reconcile through the sheet
+ * reducer). Difficulty is the Start sheet's segmented option (idle
+ * `game.newGame(difficulty)`); the dock calls `game.placeNumber` /
+ * `game.clearSelectedCell` directly. Teardown disposes the session, runs
+ * the initializer cleanup (cell/keyboard/unload listeners, renderer) once
+ * and clears the debug handle only if it still points at this instance.
+ */
+export default function SudokuScreen({ signedIn }: { signedIn: boolean }) {
+  // Live-clock source for the projector — kept pointed at the mounted game
+  // below (null until the mount effect resolves; the fallback path serves
+  // those first projections).
+  const gameRef = useRef<ElapsedSource | null>(null)
+  const {
+    boardRef,
+    game,
+    init,
+    snapshot,
+    actions,
+    capabilities,
+    sheetState,
+    send,
+    records,
+    initError,
+    startError,
+    retryInit,
+    handleStart,
+    handleRestart,
+    handleEndGame,
+  } = useBaseGameScreen({
+    gameId: GameID.SUDOKU,
+    signedIn,
+    idleSnapshot: IDLE_SUDOKU_SNAPSHOT,
+    createProjector: useCallback(
+      () => createSudokuProjector(() => gameRef.current),
+      []
+    ),
+    importInit: async () =>
+      (await import('@/lib/games/sudoku/initFramework'))
+        .initSudokuGameFramework,
+    windowKey: 'sudokuGame',
+  })
+  const { best, leaderboard, startBest, recordDisplay } = records
+  const openRecords = () => {
+    send({ type: 'openRecords' })
+  }
+  // After every render (the hook sets its init ref before committing the
+  // session), re-point the projector's clock at the mounted game.
   useEffect(() => {
-    let disposed = false
-    let createdSession: GameSession<SudokuProjected> | null = null
-    let init: SudokuInitResult | null = null
-
-    const mount = async () => {
-      const container = boardRef.current
-      if (!container) {
-        return
-      }
-      const { initSudokuGameFramework } =
-        await import('@/lib/games/sudoku/initFramework')
-      if (disposed) {
-        return
-      }
-      const result = await initSudokuGameFramework(container)
-      if (disposed) {
-        result?.cleanup()
-        return
-      }
-      if (!result) {
-        return
-      }
-      init = result
-      initRef.current = result
-      createdSession = createBaseGameSession(
-        result.game,
-        createSudokuProjector()
-      )
-      ;(window as WindowWithSudokuGame).sudokuGame = result
-      setSession(createdSession)
-    }
-    void mount()
-
-    return () => {
-      disposed = true
-      createdSession?.dispose()
-      init?.cleanup()
-      initRef.current = null
-      const debugHandle = (window as WindowWithSudokuGame).sudokuGame
-      if (debugHandle === init) {
-        delete (window as WindowWithSudokuGame).sudokuGame
-      }
-    }
-  }, [])
-
-  const running = snapshot.status === 'running' || snapshot.status === 'paused'
-  const paused = snapshot.status === 'paused'
-  // BaseGame.start() clears a completed run itself (fresh puzzle via
-  // createInitialState), so a single start covers both first run and
-  // post-game-over restart — the legacy handler's extra newGame() call was
-  // redundant with it.
-  const startRun = () => {
-    actions.start()
-  }
+    gameRef.current = init.current?.game ?? null
+  })
   const handlePause = () => {
-    if (paused) {
-      actions.resume()
-    } else {
-      actions.pause()
+    // The reducer never pauses on its own; the Pause tool pairs the sheet
+    // event with its own pause call. Keyboard P reconciles instead.
+    actions.pause()
+    send({ type: 'pause' })
+  }
+  const handleResume = () => {
+    send({ type: 'resume' })
+  }
+  // Idle-only preset swap through the portable handle: newGame() resets
+  // through reset() → onGameReset → emitStateChange, so the projector
+  // re-derives the difficulty (the checked segment follows) and the
+  // initializer re-renders the fresh idle board. The game rejects live
+  // runs; the idle guard keeps an eager fireEvent-style call a no-op too.
+  const selectDifficulty = (difficulty: SudokuProjected['difficulty']) => {
+    if (snapshot.status !== 'idle') {
+      return
     }
-  }
-  const handleEnd = () => {
-    void initRef.current?.endGame()
-  }
-  // One reset only: onGameReset emits state-change, so the initializer's
-  // callback re-renders the fresh puzzle (and releases the difficulty lock)
-  // while the session adapter refreshes to idle off the same final state.
-  const resetRun = () => {
-    actions.reset()
+    init.current?.game.newGame(difficulty)
   }
 
+  const running = snapshot.status === 'running'
+  const sheet = sheetState.sheet
   const resultStats = snapshot.result?.stats as SudokuStats | undefined
-  const overlayTitle = resultStats
-    ? resultStats.isComplete
-      ? 'PUZZLE SOLVED!'
-      : 'GAME OVER'
-    : 'Game Over'
+  const outcomeLabel = resultStats?.isComplete ? 'Puzzle solved!' : 'Game Over'
+  const dockDisabled = !(running && sheet === null)
+
+  // With no active sheet the dialog stays mounted (open={false}) for close
+  // and focus handling, but renders no sheet content and no title.
+  let sheetTitle: ReactNode = null
+  let sheetContent: ReactNode = null
+  if (sheet !== null) {
+    switch (sheet) {
+      case 'start':
+        sheetTitle = 'Sudoku'
+        sheetContent = (
+          <StartSheet
+            gameTitle="Sudoku"
+            rules={SUDOKU_RULES}
+            option={
+              <SegmentedOption
+                label="Difficulty"
+                name="sudoku-difficulty"
+                options={DIFFICULTY_OPTIONS}
+                value={snapshot.projected.difficulty}
+                onChange={selectDifficulty}
+                disabled={game === null || snapshot.status !== 'idle'}
+              />
+            }
+            onStart={handleStart}
+            startDisabled={game === null}
+            onHelp={() => send({ type: 'openHelp' })}
+            onRecords={openRecords}
+            error={
+              initError ? (
+                <>
+                  Could not load the game.{' '}
+                  <button type="button" onClick={retryInit}>
+                    Retry
+                  </button>
+                </>
+              ) : startError ? (
+                <>
+                  Could not start the run.{' '}
+                  <button type="button" onClick={handleStart}>
+                    Retry
+                  </button>
+                </>
+              ) : undefined
+            }
+          />
+        )
+        break
+      case 'pause':
+        sheetTitle = 'Paused'
+        sheetContent = (
+          <PauseSheet
+            onResume={handleResume}
+            onRestart={handleRestart}
+            onEndGame={handleEndGame}
+            onHelp={() => send({ type: 'openHelp' })}
+            resumeOnKeyP
+          />
+        )
+        break
+      case 'results':
+        sheetTitle = outcomeLabel
+        sheetContent = (
+          <ResultsSheet
+            outcome={outcomeLabel}
+            score={snapshot.result?.score ?? snapshot.score}
+            stats={[
+              {
+                // Solved runs show the elapsed clock at completion; an
+                // unfinished run never claims a solve time.
+                label: 'Solved in',
+                value: resultStats
+                  ? resultStats.isComplete
+                    ? formatTime(resultStats.timeElapsed)
+                    : 'Unsolved'
+                  : '—',
+              },
+              {
+                label: 'Difficulty',
+                value: capitalize(
+                  resultStats?.difficulty ?? snapshot.projected.difficulty
+                ),
+              },
+              {
+                label: 'Score',
+                value: snapshot.result?.score ?? snapshot.score,
+              },
+            ]}
+            // The pre-run baseline only — a post-submit best refresh or a
+            // stale-mark error never changes this line.
+            record={
+              <RecordLine
+                display={recordDisplay(snapshot.result)}
+                score={snapshot.result?.score ?? snapshot.score}
+              />
+            }
+            saveStatus={
+              <SaveStatusLine
+                status={snapshot.result?.saveStatus}
+                code={snapshot.result?.saveCode}
+                signedIn={signedIn}
+              />
+            }
+            onPlayAgain={handleRestart}
+            onRecords={openRecords}
+          />
+        )
+        break
+      case 'help':
+        sheetTitle = HELP_SHEET_DEFAULT_TITLE
+        sheetContent = (
+          <HelpSheet
+            sections={SUDOKU_HELP_SECTIONS}
+            onBack={() => send({ type: 'back' })}
+          />
+        )
+        break
+      case 'records':
+        sheetTitle = 'Records'
+        sheetContent = (
+          <RecordsSheet
+            signedIn={signedIn}
+            best={signedIn ? best : null}
+            leaderboard={leaderboard}
+            onBack={() => send({ type: 'back' })}
+          />
+        )
+        break
+    }
+  }
 
   return (
-    <GameScreen
-      gameId="sudoku"
-      title="Sudoku Challenge"
-      description="Fill the grid so each row, column, and 3x3 box contains digits 1-9"
-      icon="🔢"
-      board={
-        <div>
-          <div
-            ref={boardRef}
-            id="sudoku-container"
-            className="border-2 border-cetus-hairline bg-black/50 rounded-lg"
-            style={{ width: 450, height: 450 }}
-          />
+    <StandardGameShell
+      gameId={GameID.SUDOKU}
+      title="Sudoku"
+      phase={snapshot.status}
+      tools={
+        <ShellTools
+          onHelp={() => send({ type: 'openHelp' })}
+          onRecords={openRecords}
+          running={running}
+          pausable={capabilities.pausable}
+          onPause={handlePause}
+        />
+      }
+      hud={[
+        { label: 'Score', value: snapshot.score, id: 'sudoku-score' },
+        {
+          label: 'Time',
+          value: formatTime(snapshot.projected.elapsedSeconds),
+          id: 'sudoku-time',
+        },
+        {
+          label: 'Filled',
+          value: `${snapshot.projected.filledCells}/81`,
+          id: 'sudoku-filled',
+        },
+      ]}
+      board={null}
+      boardHostRef={boardRef}
+      // The frozen e2e id the renderer resolves and the coverage spec
+      // relies on; the shell's square host sizes it.
+      boardId="sudoku-container"
+      hint="Click a cell · 1-9 places · Backspace clears · P pauses"
+      dock={
+        /* Touch-only 1-9 + Clear pad (the ticket's phone entry path):
+           keyboard play stays on the physical keys. */
+        <div className="grid w-full max-w-[24rem] grid-cols-5 gap-1.5">
+          {[1, 2, 3, 4, 5, 6, 7, 8, 9].map(digit => (
+            <PadButton
+              key={digit}
+              label={`Enter ${digit}`}
+              disabled={dockDisabled}
+              onPress={() => init.current?.game.placeNumber(digit)}
+            >
+              {digit}
+            </PadButton>
+          ))}
+          <PadButton
+            label="Clear cell"
+            disabled={dockDisabled}
+            onPress={() => init.current?.game.clearSelectedCell()}
+          >
+            Clear
+          </PadButton>
         </div>
       }
-      statsProps={{
-        showTime: false,
-        score: snapshot.score,
-        initialTime: INITIAL_TIME,
-        children: (
-          <>
-            <Badge variant="outline" className="px-4 py-2">
-              <span className="font-mono">
-                Time: <span id="game-time">00:00</span>
-              </span>
-            </Badge>
-            <Badge variant="outline" className="px-4 py-2">
-              <span className="font-mono">
-                Difficulty:{' '}
-                <span id="difficulty">
-                  {capitalize(snapshot.projected.difficulty)}
-                </span>
-              </span>
-            </Badge>
-          </>
-        ),
-      }}
-      controlsProps={{
-        running,
-        paused,
-        onStart: startRun,
-        onPause: handlePause,
-        onEnd: handleEnd,
-        onReset: resetRun,
-      }}
-      sidebarExtras={
-        <>
-          {/* Difficulty Settings */}
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ DIFFICULTY
-            </h3>
-            {/* Wired by the initializer (bespoke custom control): clicking
-                generates a fresh puzzle at that difficulty; disabled while a
-                run is active; selection swaps the button variant classes. */}
-            <div className="space-y-3">
-              <Button id="easy-btn" className="w-full justify-start">
-                <span className="mr-2">🟢</span>
-                Easy (40 clues)
-              </Button>
-              <Button id="medium-btn" className="w-full justify-start">
-                <span className="mr-2">🟡</span>
-                Medium (30 clues)
-              </Button>
-              <Button id="hard-btn" className="w-full justify-start">
-                <span className="mr-2">🔴</span>
-                Hard (20 clues)
-              </Button>
-            </div>
-          </Card>
-
-          {/* Controls Guide */}
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ CONTROLS
-            </h3>
-            <div className="space-y-2 text-sm">
-              <div className="flex justify-between">
-                <span className="text-cetus-ink-muted">Select Cell:</span>
-                <Badge variant="outline" className="px-2 py-1 text-xs">
-                  Click
-                </Badge>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-cetus-ink-muted">Enter Number:</span>
-                <Badge variant="outline" className="px-2 py-1 text-xs">
-                  1-9
-                </Badge>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-cetus-ink-muted">Clear Cell:</span>
-                <Badge variant="outline" className="px-2 py-1 text-xs">
-                  Delete
-                </Badge>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-cetus-ink-muted">Navigate:</span>
-                <Badge variant="outline" className="px-2 py-1 text-xs">
-                  Arrow Keys
-                </Badge>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-cetus-ink-muted">Pause:</span>
-                <Badge variant="outline" className="px-2 py-1 text-xs">
-                  P
-                </Badge>
-              </div>
-            </div>
-          </Card>
-
-          {/* How to Play */}
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ HOW TO PLAY
-            </h3>
-            <div className="space-y-2 text-sm text-cetus-ink">
-              <p>• Click on any empty cell to select it</p>
-              <p>• Type numbers 1-9 to fill cells</p>
-              <p>• Each row, column, and 3×3 box must contain all digits 1-9</p>
-              <p>• Use Delete/Backspace to clear cells</p>
-            </div>
-          </Card>
-        </>
-      }
-      overlayProps={{
-        open: snapshot.status === 'finished',
-        score: snapshot.result?.score ?? 0,
-        buttonId: 'restart-btn',
-        defaultTitle: overlayTitle,
-        onButtonClick: resetRun,
-      }}
-      finalStats={
-        <>
-          <div className="text-lg text-cetus-ink">
-            Time Played:{' '}
-            <span id="final-time" className="text-cetus-accent">
-              {resultStats ? formatTime(resultStats.timeElapsed) : '00:00'}
-            </span>
-          </div>
-          <div className="text-lg text-cetus-ink">
-            Difficulty:{' '}
-            <span id="final-difficulty" className="text-cetus-accent-3">
-              {resultStats ? capitalize(resultStats.difficulty) : 'Medium'}
-            </span>
-          </div>
-        </>
-      }
-    />
+      dockClassName="std-dock-touch-only"
+      boardAspect={1}
+      boardMaxPx={450}
+    >
+      {/* One persistent sheet dialog: content/title swap in place, the
+          board is never unmounted. Start/Results are mandatory. */}
+      <GameSheet
+        open={sheet !== null}
+        sheet={sheet ?? 'start'}
+        title={sheetTitle}
+        eyebrow={
+          sheet === 'start' ? (
+            <StartEyebrow best={startBest === null ? '—' : String(startBest)} />
+          ) : undefined
+        }
+        mandatory={sheet === 'start' || sheet === 'results'}
+        onDismiss={
+          sheet === 'pause' || sheet === 'help' || sheet === 'records'
+            ? () => send({ type: 'back' })
+            : undefined
+        }
+      >
+        {sheetContent}
+      </GameSheet>
+    </StandardGameShell>
   )
 }

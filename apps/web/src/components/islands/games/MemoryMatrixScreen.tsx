@@ -1,19 +1,27 @@
-import { useEffect, useRef, useState } from 'react'
-import {
-  createBaseGameSession,
-  useGameSession,
-  type GameSession,
-  type GameSessionSnapshot,
-} from '@cetus/app-core'
-import { Badge, Card } from '@cetus/ui'
+import type { ReactNode } from 'react'
+import type { GameSessionSnapshot } from '@cetus/app-core'
+import { GameID } from '@cetus/shared/games'
 import type { BaseGameState } from '@cetus/games'
 import { formatTime } from '@cetus/games/memory-matrix/utils'
 import type {
   MemoryMatrixState,
   MemoryMatrixStats,
 } from '@cetus/games/memory-matrix/frameworkTypes'
-import { GameScreen } from '@/components/games/GameScreen'
-import type { MemoryMatrixInitResult } from '@/lib/games/memory-matrix/initFramework'
+import { ShellTools } from '@/components/games/standard/ShellTools'
+import { GameSheet } from '@/components/games/standard/GameSheet'
+import {
+  HELP_SHEET_DEFAULT_TITLE,
+  HelpSheet,
+  RecordLine,
+  RecordsSheet,
+  ResultsSheet,
+  SaveStatusLine,
+  StartEyebrow,
+  StartSheet,
+  type HelpSection,
+} from '@/components/games/standard/GameSheets'
+import { StandardGameShell } from '@/components/games/standard/StandardGameShell'
+import { useBaseGameScreen } from '@/components/games/standard/useBaseGameScreen'
 
 interface MemoryMatrixProjected {
   matchedPairs: number
@@ -21,10 +29,6 @@ interface MemoryMatrixProjected {
   accuracy: number
   matchesFound: number
   totalAttempts: number
-}
-
-type WindowWithMemoryMatrixGame = Window & {
-  memoryMatrixGame?: MemoryMatrixInitResult
 }
 
 const INITIAL_TIME = 60
@@ -73,312 +77,317 @@ function createMemoryMatrixProjector() {
   }
 }
 
-// Same color tiers the renderer used to apply to the game-time span.
-function gameTimeClass(timeRemaining: number): string {
-  if (timeRemaining <= 10) {
-    return 'text-red-400 font-bold'
-  }
-  if (timeRemaining <= 30) {
-    return 'text-yellow-400'
-  }
-  return 'text-white'
-}
+const MEMORY_MATRIX_RULES_TEXT = [
+  'Click cards to flip them and find matching shape pairs',
+  'Match all 24 pairs before the 60-second timer runs out',
+  'Faster matches score more — every second left counts',
+]
+
+const MEMORY_MATRIX_HELP_SECTIONS: HelpSection[] = [
+  {
+    title: 'Rules',
+    content: (
+      <ul className="std-rules">
+        <li>
+          <span className="std-rule-no">01</span>
+          <span>Click on cards to flip them over</span>
+        </li>
+        <li>
+          <span className="std-rule-no">02</span>
+          <span>
+            Find matching pairs of shapes — matched pairs stay revealed
+          </span>
+        </li>
+        <li>
+          <span className="std-rule-no">03</span>
+          <span>Match all pairs before time runs out</span>
+        </li>
+      </ul>
+    ),
+  },
+  {
+    title: 'Scoring',
+    content: (
+      <p>
+        Per match: +100 points. Time bonus: +5 per second left. The grid holds
+        24 pairs — the maximum score is 2,700 points.
+      </p>
+    ),
+  },
+  {
+    title: 'Controls',
+    content: (
+      <p>
+        Click or tap a card to flip it · Tab to a card and press Enter or Space
+        to flip it · the matrix is nonpausable — the 60-second timer keeps
+        running.
+      </p>
+    ),
+  },
+]
 
 /**
- * Memory Matrix route island (HPA-393 Stage 2). React owns the HUD,
- * buttons and overlay via `useGameSession`; the effect imports the browser
- * initializer, mounts it on the board ref and publishes
- * `window.memoryMatrixGame`. Teardown disposes the session, runs the
- * initializer cleanup (card listeners, unload warning, renderer) once and
- * clears the debug handle only if it still points at this instance.
+ * Memory Matrix route island on the standard game shell (HPA-1292). React
+ * owns the HUD, sheets and tools; the shared `useBaseGameScreen` lifecycle
+ * imports the browser initializer, mounts it on the shell's 4/3 board host
+ * and publishes `window.memoryMatrixGame`. The card grid sizes fluidly
+ * inside the host (the legacy fixed 640×480 style is gone), and its card
+ * elements own focus while a sheet is open (modal focus containment), so no
+ * extra key guard is needed. The game is nonpausable — Help/Records never
+ * pause, time keeps running — and the legacy End Game control survives as
+ * the "End run" title-row tool (Quick Math precedent). Teardown disposes
+ * the session, runs the initializer cleanup (card listeners, unload
+ * warning, renderer) once and clears the debug handle only if it still
+ * points at this instance.
  */
-export default function MemoryMatrixScreen() {
-  const boardRef = useRef<HTMLDivElement>(null)
-  const initRef = useRef<MemoryMatrixInitResult | null>(null)
-  const [session, setSession] =
-    useState<GameSession<MemoryMatrixProjected> | null>(null)
-  const { snapshot, actions } = useGameSession(
-    session,
-    IDLE_MEMORY_MATRIX_SNAPSHOT
-  )
+export default function MemoryMatrixScreen({
+  signedIn,
+}: {
+  signedIn: boolean
+}) {
+  const {
+    boardRef,
+    game,
+    snapshot,
+    sheetState,
+    send,
+    records,
+    initError,
+    startError,
+    retryInit,
+    handleStart,
+    handleRestart,
+    handleEndGame,
+  } = useBaseGameScreen({
+    gameId: GameID.MEMORY_MATRIX,
+    signedIn,
+    idleSnapshot: IDLE_MEMORY_MATRIX_SNAPSHOT,
+    createProjector: createMemoryMatrixProjector,
+    importInit: async () =>
+      (await import('@/lib/games/memory-matrix/initFramework'))
+        .initMemoryMatrixGameFramework,
+    windowKey: 'memoryMatrixGame',
+  })
 
-  useEffect(() => {
-    let disposed = false
-    let createdSession: GameSession<MemoryMatrixProjected> | null = null
-    let init: MemoryMatrixInitResult | null = null
-
-    const mount = async () => {
-      const container = boardRef.current
-      if (!container) {
-        return
-      }
-      const { initMemoryMatrixGameFramework } =
-        await import('@/lib/games/memory-matrix/initFramework')
-      if (disposed) {
-        return
-      }
-      const result = await initMemoryMatrixGameFramework(container)
-      if (disposed) {
-        result?.cleanup()
-        return
-      }
-      if (!result) {
-        return
-      }
-      init = result
-      initRef.current = result
-      createdSession = createBaseGameSession(
-        result.game,
-        createMemoryMatrixProjector()
-      )
-      ;(window as WindowWithMemoryMatrixGame).memoryMatrixGame = result
-      setSession(createdSession)
-    }
-    void mount()
-
-    return () => {
-      disposed = true
-      createdSession?.dispose()
-      init?.cleanup()
-      initRef.current = null
-      const debugHandle = (window as WindowWithMemoryMatrixGame)
-        .memoryMatrixGame
-      if (debugHandle === init) {
-        delete (window as WindowWithMemoryMatrixGame).memoryMatrixGame
-      }
-    }
-  }, [])
-
-  const running = snapshot.status === 'running' || snapshot.status === 'paused'
-  // BaseGame.start() clears a completed run itself, so a single start
-  // covers both first run and post-game-over restart (legacy behavior).
-  const startRun = () => {
-    actions.start()
-  }
-  const handleEnd = () => {
-    void initRef.current?.endGame()
-  }
-  // One reset only: onGameReset emits state-change, so the initializer's
-  // callback re-renders the fresh board while the session adapter refreshes
-  // to idle off the same final state.
-  const resetRun = () => {
-    actions.reset()
+  const { best, leaderboard, startBest, recordDisplay } = records
+  const openRecords = () => {
+    send({ type: 'openRecords' })
   }
 
+  const running = snapshot.status === 'running'
+  const sheet = sheetState.sheet
   const resultStats = snapshot.result?.stats as MemoryMatrixStats | undefined
-  const overlayTitle = resultStats
-    ? resultStats.gameWon
-      ? 'VICTORY!'
-      : "TIME'S UP!"
-    : 'Game Over'
+  const resultsStats = {
+    pairsFound: `${resultStats?.matchesFound ?? snapshot.projected.matchedPairs}/${snapshot.projected.totalPairs}`,
+    accuracy: `${Math.round(resultStats?.accuracy ?? snapshot.projected.accuracy)}%`,
+    attempts: resultStats?.totalAttempts ?? snapshot.projected.totalAttempts,
+  }
+
+  // With no active sheet the dialog stays mounted (open={false}) for close
+  // and focus handling, but renders no sheet content and no title.
+  let sheetTitle: ReactNode = null
+  let sheetContent: ReactNode = null
+  if (sheet !== null) {
+    switch (sheet) {
+      case 'start':
+        sheetTitle = 'Memory Matrix'
+        sheetContent = (
+          <StartSheet
+            gameTitle="Memory Matrix"
+            rules={MEMORY_MATRIX_RULES_TEXT}
+            onStart={handleStart}
+            startDisabled={game === null}
+            onHelp={() => send({ type: 'openHelp' })}
+            onRecords={openRecords}
+            error={
+              initError ? (
+                <>
+                  Could not load the game.{' '}
+                  <button type="button" onClick={retryInit}>
+                    Retry
+                  </button>
+                </>
+              ) : startError ? (
+                <>
+                  Could not start the run.{' '}
+                  <button type="button" onClick={handleStart}>
+                    Retry
+                  </button>
+                </>
+              ) : undefined
+            }
+          />
+        )
+        break
+      case 'help':
+        sheetTitle = HELP_SHEET_DEFAULT_TITLE
+        sheetContent = (
+          <HelpSheet
+            // Nonpausable: warn only while a run is live (Help also opens
+            // from Start where no timer runs), matching RecordsSheet.
+            note={
+              running
+                ? 'Time keeps running while this sheet is open.'
+                : undefined
+            }
+            sections={MEMORY_MATRIX_HELP_SECTIONS}
+            onBack={() => send({ type: 'back' })}
+          />
+        )
+        break
+      case 'records':
+        sheetTitle = 'Records'
+        sheetContent = (
+          <RecordsSheet
+            signedIn={signedIn}
+            best={signedIn ? best : null}
+            leaderboard={leaderboard}
+            note={
+              running
+                ? 'Time keeps running while this sheet is open.'
+                : undefined
+            }
+            onBack={() => send({ type: 'back' })}
+          />
+        )
+        break
+      case 'results':
+        sheetTitle = resultStats
+          ? resultStats.gameWon
+            ? 'Victory'
+            : "Time's up"
+          : 'Run complete'
+        sheetContent = (
+          <ResultsSheet
+            outcome={resultStats?.gameWon ? 'Victory' : 'Time up'}
+            score={snapshot.result?.score ?? snapshot.score}
+            stats={[
+              { label: 'Pairs found', value: resultsStats.pairsFound },
+              { label: 'Accuracy', value: resultsStats.accuracy },
+              { label: 'Attempts', value: resultsStats.attempts },
+            ]}
+            // The pre-run baseline only — a post-submit best refresh or a
+            // stale-mark error never changes this line.
+            record={
+              <RecordLine
+                display={recordDisplay(snapshot.result)}
+                score={snapshot.result?.score ?? snapshot.score}
+              />
+            }
+            saveStatus={
+              <SaveStatusLine
+                status={snapshot.result?.saveStatus}
+                code={snapshot.result?.saveCode}
+                signedIn={signedIn}
+              />
+            }
+            onPlayAgain={handleRestart}
+            onRecords={openRecords}
+          />
+        )
+        break
+      case 'pause':
+        // Unreachable for a nonpausable game; a typed no-op keeps the
+        // switch exhaustive without rendering a Pause tool.
+        sheetContent = null
+        break
+    }
+  }
 
   return (
-    <GameScreen
-      gameId="memory-matrix"
+    <StandardGameShell
+      gameId={GameID.MEMORY_MATRIX}
       title="Memory Matrix"
-      description="Test your memory by matching pairs of shapes in this grid-based puzzle game"
-      icon="🧠"
-      board={
-        <div
-          ref={boardRef}
-          id="memory-matrix-container"
-          className="border-2 border-cetus-hairline bg-black/50 rounded-lg"
-          style={{ width: 640, height: 480 }}
-        >
-          <div
-            id="memory-board"
-            className="w-full h-full grid grid-cols-8 grid-rows-6 gap-2 p-2"
+      phase={snapshot.status}
+      tools={
+        <>
+          <ShellTools
+            onHelp={() => send({ type: 'openHelp' })}
+            onRecords={openRecords}
+            running={running}
+            pausable={false}
           />
-        </div>
-      }
-      statsProps={{
-        showScore: false,
-        showTime: false,
-        initialTime: INITIAL_TIME,
-        children: (
-          <>
-            <Badge variant="outline" className="px-4 py-2">
-              <span className="font-mono">
-                Score: <span id="game-score">{snapshot.score}</span>
-              </span>
-            </Badge>
-            <Badge variant="outline" className="px-4 py-2">
-              <span className="font-mono">
-                Time:{' '}
-                <span
-                  id="game-time"
-                  className={gameTimeClass(snapshot.timeRemaining)}
-                >
-                  {formatTime(snapshot.timeRemaining)}
-                </span>
-              </span>
-            </Badge>
-            <Badge variant="outline" className="px-4 py-2">
-              <span className="font-mono">
-                Pairs:{' '}
-                <span id="game-pairs">
-                  {snapshot.projected.matchedPairs}/
-                  {snapshot.projected.totalPairs}
-                </span>
-              </span>
-            </Badge>
-          </>
-        ),
-      }}
-      controlsProps={{
-        showPause: false,
-        running,
-        onStart: startRun,
-        onEnd: handleEnd,
-        onReset: resetRun,
-      }}
-      sidebarExtras={
-        <>
-          {/* Game Rules */}
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ HOW TO PLAY
-            </h3>
-            <div className="space-y-2 text-sm text-cetus-ink-muted">
-              <p>• Click on cards to flip them over</p>
-              <p>• Find matching pairs of shapes</p>
-              <p>• Match all pairs before time runs out</p>
-              <p>• Faster matches = higher score</p>
-              <p>• You have 60 seconds to complete the grid</p>
-            </div>
-          </Card>
-
-          {/* Game Statistics */}
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ STATISTICS
-            </h3>
-            <div className="space-y-2 text-sm">
-              <div className="flex justify-between">
-                <span className="text-cetus-ink-muted">Accuracy:</span>
-                <span id="game-accuracy" className="text-white">
-                  {snapshot.projected.accuracy}%
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-cetus-ink-muted">Pairs Found:</span>
-                <span id="pairs-found" className="text-green-400">
-                  {snapshot.projected.matchesFound}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-cetus-ink-muted">Total Attempts:</span>
-                <span id="total-attempts" className="text-white">
-                  {snapshot.projected.totalAttempts}
-                </span>
-              </div>
-            </div>
-          </Card>
-
-          {/* Scoring System */}
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ SCORING
-            </h3>
-            <div className="space-y-2 text-sm">
-              <div className="flex justify-between">
-                <span className="text-cetus-ink-muted">Per Match:</span>
-                <span className="text-green-400">+100 points</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-cetus-ink-muted">Time Bonus:</span>
-                <span className="text-yellow-400">+5 per second left</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-cetus-ink-muted">Total Pairs:</span>
-                <span className="text-white">24 pairs</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-cetus-ink-muted">Maximum Score:</span>
-                <span className="text-cetus-accent">2,700 points</span>
-              </div>
-            </div>
-          </Card>
-
-          {/* Game Shapes Preview */}
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ SHAPES
-            </h3>
-            <div className="grid grid-cols-4 gap-2">
-              <div className="text-2xl text-center p-2 bg-black/30 rounded">
-                🔵
-              </div>
-              <div className="text-2xl text-center p-2 bg-black/30 rounded">
-                🔺
-              </div>
-              <div className="text-2xl text-center p-2 bg-black/30 rounded">
-                🔶
-              </div>
-              <div className="text-2xl text-center p-2 bg-black/30 rounded">
-                ⭐
-              </div>
-              <div className="text-2xl text-center p-2 bg-black/30 rounded">
-                ❤️
-              </div>
-              <div className="text-2xl text-center p-2 bg-black/30 rounded">
-                🟢
-              </div>
-              <div className="text-2xl text-center p-2 bg-black/30 rounded">
-                🔴
-              </div>
-              <div className="text-2xl text-center p-2 bg-black/30 rounded">
-                🟡
-              </div>
-            </div>
-            <p className="text-xs text-cetus-ink-muted mt-2 text-center">
-              Each shape appears 6 times (3 pairs each)
-            </p>
-          </Card>
+          {/* End run ONLY while a run is live: preserves the legacy End
+              Game manual stop (the shell's one intentional exception). No
+              Pause tool and no dock — the game is nonpausable. */}
+          {running && (
+            <button type="button" aria-label="End run" onClick={handleEndGame}>
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                aria-hidden="true"
+              >
+                <rect
+                  x="7"
+                  y="7"
+                  width="10"
+                  height="10"
+                  rx="1.5"
+                  fill="currentColor"
+                  stroke="none"
+                />
+              </svg>
+            </button>
+          )}
         </>
       }
-      overlayProps={{
-        open: snapshot.status === 'finished',
-        showScore: false,
-        defaultTitle: overlayTitle,
-        onButtonClick: resetRun,
-      }}
-      finalStats={
-        <>
-          <div className="text-lg text-cetus-ink">
-            Final Score:{' '}
-            <span id="final-score" className="text-cetus-accent">
-              {snapshot.result?.score ?? 0}
-            </span>
-          </div>
-          <div className="text-lg text-cetus-ink">
-            Pairs Found:{' '}
-            <span id="final-pairs" className="text-cetus-accent">
-              {resultStats?.matchesFound ?? 0}/{snapshot.projected.totalPairs}
-            </span>
-          </div>
-          <div className="text-lg text-cetus-ink">
-            Accuracy:{' '}
-            <span id="final-accuracy" className="text-cetus-accent">
-              {resultStats ? `${Math.round(resultStats.accuracy)}%` : '0%'}
-            </span>
-          </div>
-          <div className="text-lg text-cetus-ink">
-            Time Remaining:{' '}
-            <span id="final-time" className="text-cetus-accent-3">
-              {snapshot.status === 'finished'
-                ? `${snapshot.timeRemaining}s`
-                : '0s'}
-            </span>
-          </div>
-          <div className="text-lg text-cetus-ink">
-            Total Attempts:{' '}
-            <span id="final-attempts" className="text-cetus-accent-2">
-              {resultStats?.totalAttempts ?? 0}
-            </span>
-          </div>
-        </>
+      hud={[
+        { label: 'Score', value: snapshot.score, id: 'memory-matrix-score' },
+        {
+          label: 'Time',
+          value: formatTime(Math.ceil(snapshot.timeRemaining)),
+          id: 'memory-matrix-time',
+        },
+        {
+          label: 'Pairs',
+          value: `${snapshot.projected.matchedPairs}/${snapshot.projected.totalPairs}`,
+          id: 'memory-matrix-pairs',
+        },
+        {
+          label: 'Accuracy',
+          value: `${snapshot.projected.accuracy}%`,
+          id: 'memory-matrix-accuracy',
+        },
+      ]}
+      // Authored 60s run — never a fixed constant.
+      timerFraction={snapshot.timeRemaining / INITIAL_TIME}
+      board={
+        /* The frozen e2e id stays initializer-driven: the renderer mounts
+           the 6×8 card grid into #memory-board. Fluid h-full/w-full sizing
+           replaces the fixed 640×480 style so the grid scales inside the
+           4/3 host instead of overflowing 390px phones. */
+        <div
+          id="memory-board"
+          className="grid h-full w-full grid-cols-8 grid-rows-6 gap-2 rounded-lg border-2 border-cetus-hairline bg-black/50 p-2"
+        />
       }
-    />
+      boardHostRef={boardRef}
+      boardId="memory-matrix-container"
+      boardAspect={4 / 3}
+      boardMaxPx={640}
+    >
+      {/* One persistent sheet dialog: content/title swap in place, the
+          board is never unmounted. Start/Results are mandatory. */}
+      <GameSheet
+        open={sheet !== null}
+        sheet={sheet ?? 'start'}
+        title={sheetTitle}
+        eyebrow={
+          sheet === 'start' ? (
+            <StartEyebrow best={startBest === null ? '—' : String(startBest)} />
+          ) : undefined
+        }
+        mandatory={sheet === 'start' || sheet === 'results'}
+        onDismiss={
+          sheet === 'help' || sheet === 'records'
+            ? () => send({ type: 'back' })
+            : undefined
+        }
+      >
+        {sheetContent}
+      </GameSheet>
+    </StandardGameShell>
   )
 }

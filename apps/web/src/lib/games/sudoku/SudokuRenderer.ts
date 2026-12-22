@@ -47,11 +47,12 @@ export class SudokuRenderer extends DOMRenderer {
         wrapper.className =
             'sudoku-game relative w-full h-full flex items-center justify-center p-4'
 
+        // Fluid: the grid fills the shell's square board host (HPA-1292),
+        // so the 9×9 board scales down to phone widths — no fixed px size.
         const board = document.createElement('div')
         board.className =
             'grid grid-cols-9 gap-1 p-3 bg-black/30 rounded-lg border border-cyan-400/30'
-        board.style.width = '416px'
-        board.style.height = '416px'
+        board.style.width = '100%'
 
         for (let row = 0; row < 9; row++) {
             for (let col = 0; col < 9; col++) {
@@ -65,12 +66,19 @@ export class SudokuRenderer extends DOMRenderer {
             const pauseOverlay = document.createElement('div')
             pauseOverlay.className =
                 'absolute inset-0 bg-black/80 rounded-lg flex items-center justify-center'
-            pauseOverlay.innerHTML = `
-                <div class="text-center">
-                    <h3 class="text-3xl font-bold text-cyan-400 mb-4" style="font-family: ${displayFontStyle.fontFamily};">PAUSED</h3>
-                    <p class="text-gray-400">Press P to resume or click the Resume button</p>
-                </div>
-            `
+            const pauseBox = document.createElement('div')
+            pauseBox.className = 'text-center'
+            const pauseTitle = document.createElement('h3')
+            pauseTitle.className = 'text-3xl font-bold text-cyan-400 mb-4'
+            pauseTitle.style.fontFamily = String(displayFontStyle.fontFamily)
+            pauseTitle.textContent = 'PAUSED'
+            const pauseHint = document.createElement('p')
+            pauseHint.className = 'text-gray-400'
+            pauseHint.textContent =
+                'Press P to resume or click the Resume button'
+            pauseBox.appendChild(pauseTitle)
+            pauseBox.appendChild(pauseHint)
+            pauseOverlay.appendChild(pauseBox)
             wrapper.appendChild(pauseOverlay)
         }
 
@@ -93,7 +101,9 @@ export class SudokuRenderer extends DOMRenderer {
             'cursor-pointer',
             'relative',
             'transition-all duration-200',
-            'w-10 h-10',
+            // Fluid cell: the row height tracks the grid fraction instead
+            // of a fixed 40px square.
+            'aspect-square',
         ]
 
         if (cell.isGiven) {
