@@ -231,7 +231,7 @@ Each game follows: `types.ts` → `game.ts` → `renderer.ts` → `utils.ts`
 - **Chromatic Tide**: BaseGame + DOMRenderer flood-fill strategy game; exposes a `window.chromaticTideGame` debug handle
 
 **Critical Astro-TypeScript Integration Pattern**:
-Since HPA-393, every game route is a thin Astro page hosting one named React island (`apps/web/src/components/islands/games/*Screen.tsx`, hydrated `client:load`) — `GamePage.astro` is REMOVED. Of the 23 islands, the 16 `GameScreen` routes render shared chrome (`GameTitle`, `GameStats`, `GameControls`, `GameOverlay`, `GameBreadcrumb`) through `GameScreen` and keep the legacy stable `id`s (`start-btn`, `game-over-overlay`, `final-score`, …), while the 7 `StandardGameShell` routes (Snake, Mine Grid, Circuit Hacker, Tetris, 2048, Bejeweled, Bubble Shooter — see the hosting split below) render the standard shell. Standard-shell Results do not use `#game-over-overlay`; select `dialog[data-game-sheet][data-sheet="results"]`. The rule that still stands: the *dynamic* game-board DOM is owned by exactly one controller per screen and TypeScript never builds structure with innerHTML:
+Since HPA-393, every game route is a thin Astro page hosting one named React island (`apps/web/src/components/islands/games/*Screen.tsx`, hydrated `client:load`) — `GamePage.astro` is REMOVED. Since HPA-1292, all 23 routes render the shared `StandardGameShell` chrome: the legacy `GameScreen` wrapper and the `@cetus/ui` game chrome components (`GameTitle`, `GameStats`, `GameControls`, `GameOverlay`, `GameBreadcrumb`) are retired and deleted. The shell's own stable ids are intentional: `start-btn` (Start sheet) and `final-score` (Results sheet) are rendered by the shared `StartSheet`/`ResultsSheet` in `apps/web/src/components/games/standard/GameSheets.tsx` on all 23 routes and are what E2E drives — Start, Help, Records, Pause and Results live in sheets selected via `dialog[data-game-sheet][data-sheet="start|results|help|records|pause"]`. The RETIRED ids are the legacy per-game overlay/sidebar ones (`game-over-overlay`, `#stop-btn`, `#current-*`, `#easy-btn`, …). The rule that still stands: the *dynamic* game-board DOM is owned by exactly one controller per screen and TypeScript never builds structure with innerHTML:
 ```typescript
 // ✅ CORRECT - Query for existing Astro elements
 private setupDOM(): void {
@@ -253,26 +253,17 @@ private renderBoard(): void {
 this.container.innerHTML = '<div>content</div>' // Breaks styling
 ```
 
-**Game Hosting Architecture (HPA-393)** — one controller + one toast owner per screen. Session ownership (20 BaseGame + 3 handle) is independent of shell choice (7 StandardGameShell + 16 GameScreen):
+**Game Hosting Architecture (HPA-393; HPA-1292 unified the shell)** — one controller + one toast owner per screen. All 23 routes are `StandardGameShell` routes; `GameScreen` and the legacy `@cetus/ui` game chrome are retired. Session ownership (20 BaseGame + 3 handle) is independent of the (now single) shell:
 - **20 BaseGame session consumers**: the island wires `@cetus/app-core` `useGameSession` over a `createBaseGameSession` adapter; its initializer mounts BaseGame + renderer and attaches exactly one `forwardBaseGameResults` 'end' listener for achievement/challenge toasts:
-  - **14 `GameScreen` routes** (Asteroid Drift, Chromatic Tide, Evader, Gravity Flip, Memory Matrix, Path Navigator, Pattern Pulse, Potion Sorter, Quick Math, Reflex, Rhythm Reactor, Signal Switch, Sudoku, Word Scramble)
-  - **2 BaseGame `StandardGameShell` pilots** (Snake, Mine Grid)
-  - **4 controller-owned BaseGame `StandardGameShell` routes** (Tetris, 2048, Bejeweled, Bubble Shooter): `lib/games/<game>/controller.ts` (`mount(host, signal)`) owns only the board subtree lifetime and returns the existing init handle; the island owns HUD, sheets, tools and Records
-- **3 handle-based session consumers**: the island wires `createHandleSession`; the legacy initializer keeps persistence (`saveGameScore`) and stays the one toast owner:
-  - **1 handle `StandardGameShell` pilot**: Circuit Hacker
-  - **2 `GameScreen` routes**: Satellite Sync, Ice Slide
-- **Shell totals**: **7 `StandardGameShell` routes** (Snake, Mine Grid, Circuit Hacker, Tetris, 2048, Bejeweled, Bubble Shooter) and **16 `GameScreen` routes** (the 14 BaseGame routes above + Satellite Sync + Ice Slide), matching the 23 game routes
+  - **16 screens on `useBaseGameScreen`** (Asteroid Drift, Chromatic Tide, Evader, Gravity Flip, Memory Matrix, Mine Grid, Path Navigator, Pattern Pulse, Potion Sorter, Quick Math, Reflex, Rhythm Reactor, Signal Switch, Snake, Sudoku, Word Scramble) — the 14 screens migrated off the retired `GameScreen` plus the Snake + Mine Grid pilots
+  - **4 controller-owned BaseGame routes** (Tetris, 2048, Bejeweled, Bubble Shooter): `lib/games/<game>/controller.ts` (`mount(host, signal)`) owns only the board subtree lifetime and returns the existing init handle; the island owns HUD, sheets, tools and Records
+- **3 handle-based session consumers**: the island wires `createHandleSession`; the legacy initializer keeps persistence (`saveGameScore`) and stays the one toast owner: Circuit Hacker, Ice Slide, Satellite Sync
+- **Shell totals**: all **23 routes** are `StandardGameShell` routes (the 16 `useBaseGameScreen` screens above + the 4 controller-owned routes + the 3 handle routes)
 - **Notification ownership**: the `AppNotifications` island in `AppLayout.astro` is the sole `window.showAchievementAward`/`window.showChallengeComplete` registrant; screens forward results to it and never register their own toast paths
 - Astro responsibility per route: static page shell, chrome markup and the single `<XScreen client:load>` island — no root `<script>` game code
 
 **Button State Management Pattern**:
-```javascript
-// Show "End Game" when started, reset to "Start Game" when finished
-startBtn.addEventListener('click', () => {
-  startBtn.style.display = 'none'
-  endBtn.style.display = 'inline-flex'
-})
-```
+Start/End controls no longer live in page DOM. `StandardGameShell` owns the transitions: screens call `handleStart` / `handleEndGame` (from `useBaseGameScreen` or their session adapter) and the shell's Start sheet, `ShellTools` and Results sheet reflect running/ended state — no manual `style.display` toggling.
 
 ### Services Architecture
 - **Achievement Service**: Checks score thresholds and awards achievements automatically
@@ -365,7 +356,7 @@ Sci-fi design system (Tailwind v4, CSS-first — there is no `tailwind.config.js
 - **DOM vs Canvas**: Understand renderer types - DOM-based (Memory Matrix, Mine Grid, Pattern Pulse, Potion Sorter, Chromatic Tide) vs PixiJS Canvas (most games)
 - **Debug Access**: Games expose debugging via `window.gameNameGame` for development inspection
 - **Framework Patterns**: 20 of 23 games use `BaseGame` (framework-native). Circuit Hacker, Satellite Sync, and Ice Slide intentionally use a handle-based pattern (`createRunGuard` + manual `saveGameScore`) suited to their multi-phase/custom-state-machine game loops — this is a blessed pattern, not a migration debt.
-- **Island Architecture**: since HPA-393 all 23 games are island-hosted (`<XScreen client:load>`) — session ownership: 20 BaseGame consumers via `@cetus/app-core` (`useGameSession` + `createBaseGameSession`) and 3 handle games (`createHandleSession`); shell choice: 7 `StandardGameShell` routes (4 controller-owned BaseGame: Tetris, 2048, Bejeweled, Bubble Shooter; 2 BaseGame pilots: Snake, Mine Grid; 1 handle pilot: Circuit Hacker) and 16 `GameScreen` routes (14 BaseGame + Satellite Sync and Ice Slide); game routes carry no root `<script>` game code and exactly one toast owner per screen.
+- **Island Architecture**: since HPA-393 all 23 games are island-hosted (`<XScreen client:load>`) and since HPA-1292 all 23 routes are `StandardGameShell` routes (`GameScreen` retired; legacy `@cetus/ui` game chrome deleted; Start/Help/Records/Pause/Results = `dialog[data-game-sheet][data-sheet="…"]`) — session ownership: 16 BaseGame screens via `useBaseGameScreen` (incl. Snake + Mine Grid), 4 controller-owned BaseGame routes (Tetris, 2048, Bejeweled, Bubble Shooter) and 3 handle games (`createHandleSession`: Circuit Hacker, Ice Slide, Satellite Sync), with the 20 BaseGame consumers wired through `@cetus/app-core` (`useGameSession` + `createBaseGameSession`); game routes carry no root `<script>` game code and exactly one toast owner per screen.
 - **Core Framework**: `src/lib/games/core/` provides BaseGame/BaseRenderer/RendererFactory consumers plus the web-only `notificationForwarder` (`forwardBaseGameResults`); the unused `GameInitializer` was deleted (HPA-393 Stage 5).
 
 # important-instruction-reminders

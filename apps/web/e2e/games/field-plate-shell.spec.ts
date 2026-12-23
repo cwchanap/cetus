@@ -3,7 +3,14 @@ import type { Game2048InitResult } from '@/lib/games/2048/initFramework'
 import type { Game2048State } from '@cetus/games/2048/frameworkTypes'
 import type { TetrisInitResult } from '@/lib/games/tetris/initFramework'
 import { signInTestUser } from '../helpers/test-auth'
-import { GameShellPage, requireBox } from '../pages/GameShellPage'
+import {
+    expectPlayingLayout,
+    expectShellReady,
+    GameShellPage,
+    requireBox,
+    startRun,
+    type FieldPlateRoute,
+} from '../pages/GameShellPage'
 
 /**
  * §3 review evidence for the four controller-owned boards (HPA-1291) on the
@@ -14,20 +21,6 @@ import { GameShellPage, requireBox } from '../pages/GameShellPage'
  * signed-in single score + top-layer reward/focus return, and guest local
  * history. Pilot behavior remains covered by standard-game-shell.spec.ts.
  */
-
-interface FieldPlateRoute {
-    id: 'bejeweled' | 'tetris' | 'bubble' | '2048'
-    gameId: string
-    path: string
-    title: string
-    kicker: string
-    boardId: string
-    boardAspect: number
-    canvasAspect: number
-    canvasSelector: string
-    hud: string[]
-    requireDock: boolean
-}
 
 const ROUTES: FieldPlateRoute[] = [
     {
@@ -83,8 +76,6 @@ const ROUTES: FieldPlateRoute[] = [
         requireDock: true,
     },
 ]
-
-const BAR_HEIGHT = 56
 
 const read2048State = (page: Page) =>
     page.evaluate(() =>
@@ -151,21 +142,6 @@ const setTetrisTPiece = (page: Page) =>
         })
     })
 
-async function seedBubbleRandom(page: Page) {
-    await page.evaluate(() => {
-        // Deterministic seed 2 (mulberry32): the shot at relative canvas
-        // (0.25, 0.05) resolves to 3 released orbs, chain 3, score 30.
-        let a = 2
-        Math.random = () => {
-            a |= 0
-            a = (a + 0x6d2b79f5) | 0
-            let t = Math.imul(a ^ (a >>> 15), 1 | a)
-            t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-            return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-        }
-    })
-}
-
 function trackPrivateFontRequests(page: Page): string[] {
     const requests: string[] = []
     page.on('request', request => {
@@ -178,199 +154,6 @@ function trackPrivateFontRequests(page: Page): string[] {
         }
     })
     return requests
-}
-
-async function waitForLayout(page: Page) {
-    await page.evaluate(
-        () =>
-            new Promise<void>(resolve => {
-                requestAnimationFrame(() =>
-                    requestAnimationFrame(() => resolve())
-                )
-            })
-    )
-}
-
-async function expectSiteFontFacesLoaded(page: Page) {
-    await page.evaluate(async () => {
-        await document.fonts.ready
-    })
-    const report = await page.evaluate(() => {
-        const normalizeFamily = (value: string) =>
-            value.replace(/["']/g, '').split(',')[0].trim()
-        const numericWeight = (value: string) =>
-            value === 'normal' ? '400' : value === 'bold' ? '700' : value
-        const sample = (selector: string) => {
-            const element =
-                selector === 'body'
-                    ? document.body
-                    : document.querySelector(selector)
-            if (!element) {
-                throw new Error(`font sample missing: ${selector}`)
-            }
-            const style = getComputedStyle(element)
-            return {
-                selector,
-                family: normalizeFamily(style.fontFamily),
-                weight: numericWeight(style.fontWeight),
-                style: style.fontStyle,
-            }
-        }
-        const samples = [
-            sample('.std-title'),
-            sample('body'),
-            sample('.std-trow .std-kicker'),
-            sample('.std-hud .std-stat-label'),
-            sample('.std-hud .std-stat-value:not(.std-stat-big)'),
-        ]
-        const faces = [...document.fonts].map(face => ({
-            family: normalizeFamily(face.family),
-            weight: face.weight,
-            style: face.style,
-            status: face.status,
-        }))
-        const missing: string[] = []
-        const checks: Record<string, boolean> = {}
-        for (const role of samples) {
-            const key = `${role.selector}:${role.family}:${role.weight}:${role.style}`
-            const loaded = faces.some(
-                face =>
-                    face.family === role.family &&
-                    face.weight === role.weight &&
-                    face.style === role.style &&
-                    face.status === 'loaded'
-            )
-            if (!loaded) {
-                const candidates = faces
-                    .filter(face => face.family === role.family)
-                    .map(face => `${face.weight}/${face.style}:${face.status}`)
-                missing.push(
-                    `${key} (faces: ${candidates.join(', ') || 'none'})`
-                )
-            }
-            checks[key] = document.fonts.check(
-                `${role.style} ${role.weight} 16px "${role.family}"`
-            )
-        }
-        const errors = faces
-            .filter(face => face.status === 'error')
-            .map(face => `${face.family} ${face.weight} ${face.style}`)
-        return {
-            status: document.fonts.status,
-            samples,
-            missing,
-            checks,
-            errors,
-        }
-    })
-    expect(report.samples.map(sample => sample.family)).toEqual([
-        'Fraunces',
-        'Inter',
-        'JetBrains Mono',
-        'JetBrains Mono',
-        'JetBrains Mono',
-    ])
-    expect(
-        report.missing,
-        'required font faces are present and loaded'
-    ).toEqual([])
-    expect(report.errors, 'no font faces failed to load').toEqual([])
-    expect(report.status).toBe('loaded')
-    expect(
-        Object.values(report.checks).filter(ok => !ok),
-        'document.fonts.check reports the required loaded faces'
-    ).toEqual([])
-}
-
-async function expectShellReady(
-    page: Page,
-    shell: GameShellPage,
-    route: FieldPlateRoute,
-    options: { strictFonts?: boolean } = {}
-) {
-    if (options.strictFonts !== false) {
-        await expectSiteFontFacesLoaded(page)
-    }
-    await expect(page.locator('.std-trow .std-kicker')).toHaveCount(1)
-    await expect(page.locator('h1.std-title')).toHaveCount(1)
-    await shell.expectShell({ kicker: route.kicker, title: route.title })
-    await shell.expectSheet(route.title, { timeout: 30_000 })
-    await shell.expectHudLabels(route.hud)
-    await shell.expectNoTouchControls()
-    await shell.expectNoHorizontalOverflow()
-    await expect(shell.startButton).toBeEnabled({ timeout: 15_000 })
-    await shell.expectFullyInView(shell.startButton, 'Start button')
-
-    const canvas = page.locator(route.canvasSelector)
-    await expect(canvas).toBeVisible({ timeout: 15_000 })
-    const box = await canvas.boundingBox()
-    requireBox(box, `${route.title} canvas is rendered`)
-    expect(box.width).toBeGreaterThan(100)
-    expect(box.height).toBeGreaterThan(100)
-
-    const fonts = await shell.computedFonts()
-    expect(fonts.title).toContain('Fraunces')
-    expect(fonts.body).toContain('Inter')
-    expect(fonts.hudValue).toContain('JetBrains Mono')
-}
-
-async function startRun(
-    page: Page,
-    shell: GameShellPage,
-    route: FieldPlateRoute,
-    touch = false
-) {
-    if (route.id === 'bubble') {
-        await seedBubbleRandom(page)
-    }
-    await expect(shell.startButton).toBeEnabled({ timeout: 15_000 })
-    await shell.expectFullyInView(shell.startButton, 'Start button')
-    if (touch) {
-        await shell.startButton.tap()
-    } else {
-        await shell.startButton.click()
-    }
-    await shell.expectNoSheet()
-    await shell.expectBoardFocused()
-}
-
-async function expectPlayingLayout(
-    page: Page,
-    shell: GameShellPage,
-    route: FieldPlateRoute
-) {
-    await waitForLayout(page)
-    await shell.expectGeometry({
-        barHeight: BAR_HEIGHT,
-        requireDock: route.requireDock,
-        boardAspect: route.boardAspect,
-        hintLast: true,
-    })
-    await shell.expectNoHorizontalOverflow()
-    await shell.expectFullyInView(shell.boardHost, `${route.title} board`)
-    if (route.requireDock) {
-        await shell.expectFullyInView(shell.dock, `${route.title} dock`)
-    }
-    if (await shell.hint.isVisible()) {
-        await shell.expectFullyInView(shell.hint, `${route.title} hint`)
-    }
-
-    const hostBox = await shell.boardHost.boundingBox()
-    const canvasBox = await page.locator(route.canvasSelector).boundingBox()
-    requireBox(hostBox, `${route.title} board host`)
-    requireBox(canvasBox, `${route.title} canvas`)
-    expect(canvasBox.width / canvasBox.height).toBeCloseTo(
-        route.canvasAspect,
-        2
-    )
-    expect(canvasBox.x).toBeGreaterThanOrEqual(hostBox.x - 1)
-    expect(canvasBox.y).toBeGreaterThanOrEqual(hostBox.y - 1)
-    expect(canvasBox.x + canvasBox.width).toBeLessThanOrEqual(
-        hostBox.x + hostBox.width + 1
-    )
-    expect(canvasBox.y + canvasBox.height).toBeLessThanOrEqual(
-        hostBox.y + hostBox.height + 1
-    )
 }
 
 async function touchDrag(
