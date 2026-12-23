@@ -184,8 +184,8 @@ export default function WordScrambleScreen({
   // phase instead: it fires after GameSheet's own element listener (which
   // drives the shell's focus return), and the queueMicrotask defers the
   // focus until the whole close dispatch has finished — this move is
-  // always last. If GameSheet reopened a slipped Escape — or a reward
-  // dialog owns the top layer — focus stays with that dialog.
+  // always last. If GameSheet reopened a slipped Escape, the dialog is
+  // open again by then and focus stays with the sheet.
   const phaseRef = useRef(snapshot.status)
   useInsertionEffect(() => {
     phaseRef.current = snapshot.status
@@ -202,7 +202,7 @@ export default function WordScrambleScreen({
         return
       }
       queueMicrotask(() => {
-        if (!dialog.open && !document.querySelector('dialog[open]')) {
+        if (!dialog.open) {
           document.getElementById('answer-input')?.focus()
         }
       })

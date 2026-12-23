@@ -3063,7 +3063,7 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         ).toHaveText('00:00')
     })
 
-    test('help under a reward: a timeout swaps the sheet beneath it; the reward close restores focus (F5)', async ({
+    test('help during a live run queues the reward until timeout; the reward close restores focus', async ({
         page,
     }) => {
         test.setTimeout(60_000)
@@ -3083,12 +3083,23 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         await shell.sheet.getByRole('button', { name: 'Got it' }).focus()
 
         // Burn the preset down to its final seconds BEFORE the reward
-        // opens: the reward must still be within its 5 s auto-dismiss
-        // window when the timeout lands beneath it.
+        // arrives. Mine Grid is nonpausable even behind Help, so the
+        // reward must park in its queue instead of taking input while the
+        // clock is still running.
         await page.clock.runFor(177_000)
 
         await bridgeWindow(page).showAchievement(REWARD_ACHIEVEMENT)
         const reward = shell.rewardDialog()
+        await page.clock.runFor(800)
+        await expect(reward).not.toBeVisible()
+        await expect(shell.sheet).toHaveAttribute('data-sheet', 'help')
+
+        // The final tick stops the run: Results REPLACES Help first, then
+        // the parked reward presents above Results without any of its
+        // auto-dismiss time having burned behind the live run.
+        await page.clock.runFor(2400)
+        await shell.expectSheet('Timeout')
+        await expect(shell.sheet).toHaveAttribute('data-sheet', 'results')
         await expect(reward).toBeVisible()
         await page.clock.runFor(800)
         await expect(
@@ -3096,15 +3107,8 @@ test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {
         ).toBeVisible()
         await shell.expectRewardTopLayer()
 
-        // The final tick fires beneath the reward: Results REPLACES Help
-        // in the open game-sheet dialog — the focused Back button is gone.
-        await page.clock.runFor(2400)
-        await shell.expectSheet('Timeout')
-        await expect(shell.sheet).toHaveAttribute('data-sheet', 'results')
-        await expect(reward).toBeVisible()
-
-        // Continue dismisses the reward; native restoration cannot find
-        // the removed Back button, so the Results heading takes focus.
+        // Continue dismisses the reward; Results stays open and its
+        // heading takes focus again.
         await reward
             .getByRole('button', { name: 'Continue', exact: true })
             .click()
