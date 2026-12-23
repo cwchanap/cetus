@@ -23,6 +23,10 @@ const SHELL_GAMES = new Set([
     'word_scramble',
     'reflex',
     'evader',
+    'pattern_pulse',
+    'signal_switch',
+    'rhythm_reactor',
+    'asteroid_drift',
 ])
 
 // Games whose live run actually registers a beforeunload guard (verified
@@ -40,6 +44,10 @@ const LEAVE_PROMPT_GAMES = new Set([
     'word_scramble',
     'reflex',
     'evader',
+    'pattern_pulse',
+    'signal_switch',
+    'rhythm_reactor',
+    'asteroid_drift',
 ])
 
 test.describe('Game catalog navigation', () => {
