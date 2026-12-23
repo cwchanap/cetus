@@ -19,20 +19,27 @@ const SHELL_GAMES = new Set([
     'bejeweled',
     'tetris',
     '2048',
+    'quick_math',
+    'word_scramble',
+    'reflex',
+    'evader',
 ])
 
 // Games whose live run actually registers a beforeunload guard (verified
 // against each initializer): only these may prompt during the loop's own
-// leave click. Deliberately NOT the same set as SHELL_GAMES — Circuit Hacker
-// and Bejeweled take the shell leave FLOW but register no guard, so a prompt
-// from them must be recorded as unexpected and fail their leg instead of
-// being silently accepted.
+// leave click. Deliberately NOT the same set as SHELL_GAMES — Circuit Hacker,
+// Bejeweled and Quick Math take the shell leave FLOW but register no guard,
+// so a prompt from them must be recorded as unexpected and fail their leg
+// instead of being silently accepted.
 const LEAVE_PROMPT_GAMES = new Set([
     'snake',
     'mine_grid',
     'tetris',
     'bubble_shooter',
     '2048',
+    'word_scramble',
+    'reflex',
+    'evader',
 ])
 
 test.describe('Game catalog navigation', () => {
@@ -126,8 +133,9 @@ test.describe('Game catalog navigation', () => {
                     page.locator('dialog[data-game-sheet]')
                 ).toBeHidden()
                 // Arm the narrow window: the live run's beforeunload guard
-                // (snake and Mine Grid register one) may be confirmed ONLY
-                // during this wordmark step (a real user confirms it). The
+                // (LEAVE_PROMPT_GAMES members register one) may be
+                // confirmed ONLY during this wordmark step (a real user
+                // confirms it). The
                 // URL only settles after the dialog is accepted, so the
                 // flag cannot reset too early.
                 expectingBeforeUnload = true

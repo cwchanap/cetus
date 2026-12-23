@@ -44,7 +44,9 @@ export class ReflexGame extends BaseGame<
     ReflexConfig,
     ReflexStats
 > {
-    private spawnTimerId: ReturnType<typeof setInterval> | null = null
+    private spawnTimerId: ReturnType<typeof setTimeout> | null = null
+    private nextSpawnAt: number | null = null
+    private remainingSpawnMs: number | null = null
     private pausedAtWallClock: number | null = null
 
     constructor(
@@ -96,7 +98,7 @@ export class ReflexGame extends BaseGame<
     }
 
     protected onGamePause(): void {
-        this.stopSpawnTimer()
+        this.pauseSpawnTimer()
         this.pausedAtWallClock = Date.now()
     }
 
@@ -112,7 +114,10 @@ export class ReflexGame extends BaseGame<
                 obj.expirationTime += pausedFor
             })
         }
-        this.startSpawnTimer()
+        const spawnDelay =
+            this.remainingSpawnMs ?? this.config.spawnInterval * 1000
+        this.remainingSpawnMs = null
+        this.startSpawnTimer(spawnDelay)
     }
 
     protected onGameEnd(_finalScore: number, _finalStats: ReflexStats): void {
@@ -364,12 +369,15 @@ export class ReflexGame extends BaseGame<
         return grid
     }
 
-    private startSpawnTimer(): void {
+    private startSpawnTimer(delayMs = this.config.spawnInterval * 1000): void {
         if (this.spawnTimerId !== null) {
             return
         }
 
-        this.spawnTimerId = globalThis.setInterval(() => {
+        this.nextSpawnAt = Date.now() + delayMs
+        this.spawnTimerId = globalThis.setTimeout(() => {
+            this.spawnTimerId = null
+            this.nextSpawnAt = null
             if (
                 !this.state.isActive ||
                 this.state.isPaused ||
@@ -378,14 +386,28 @@ export class ReflexGame extends BaseGame<
                 return
             }
             this.spawnRandomObject()
-        }, this.config.spawnInterval * 1000)
+            this.startSpawnTimer()
+        }, delayMs)
+    }
+
+    private pauseSpawnTimer(): void {
+        if (this.spawnTimerId !== null && this.nextSpawnAt !== null) {
+            this.remainingSpawnMs = Math.max(0, this.nextSpawnAt - Date.now())
+        }
+        this.clearSpawnTimer()
     }
 
     private stopSpawnTimer(): void {
+        this.clearSpawnTimer()
+        this.remainingSpawnMs = null
+    }
+
+    private clearSpawnTimer(): void {
         if (this.spawnTimerId !== null) {
-            clearInterval(this.spawnTimerId)
+            clearTimeout(this.spawnTimerId)
             this.spawnTimerId = null
         }
+        this.nextSpawnAt = null
     }
 
     private emitStateChange(): void {
