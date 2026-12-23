@@ -313,6 +313,11 @@ describe('initRhythmReactorGameFramework', () => {
         expect(
             document.getElementById('rhythm-reactor-score')
         ).toHaveTextContent('100')
+
+        vi.advanceTimersByTime(1000)
+        expect(
+            document.getElementById('rhythm-reactor-time')
+        ).toHaveTextContent('59s')
     })
 
     it('announces judgments and completion through the live region', async () => {
