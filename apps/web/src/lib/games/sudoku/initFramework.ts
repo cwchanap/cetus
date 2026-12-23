@@ -13,6 +13,7 @@ import { handleGameError } from '@cetus/games/core/errors'
 
 import { forwardBaseGameResults } from '@/lib/games/core/notificationForwarder'
 import { submitScore } from '@/lib/services/scoreService'
+import { isGameKeyBlocked } from '@/lib/keyboard'
 
 export interface SudokuInitResult {
     game: SudokuGame
@@ -45,43 +46,16 @@ export async function initSudokuGameFramework(
         return undefined
     }
 
-    // Difficulty lock and selection derive from live state so every
-    // transition — start, game over, or a mid-run reset that emits
-    // state-change via onGameReset rather than onEnd — lands the same
-    // presentation.
-    const syncDifficultyControls = (state: SudokuState): void => {
-        setDifficultyButtonsDisabled(state.isActive && !state.isGameOver)
-        setDifficultySelection(state.difficulty)
-    }
-
-    // React owns the HUD/buttons/overlay (HPA-393): the callbacks only keep
-    // the bespoke #game-time elapsed span and the difficulty controls.
-    const enhancedCallbacks: BaseGameCallbacks = {
+    // React owns the HUD/sheets (HPA-1292): the only callback left re-renders
+    // the board — the elapsed clock and difficulty ride the projected state.
+    const callbacks: BaseGameCallbacks = {
         onStateChange: (state: BaseGameState) => {
-            const sudokuState = state as SudokuState
-            renderer.render(sudokuState)
-            syncDifficultyControls(sudokuState)
-        },
-        onTimeUpdate: () => {
-            const elapsed = game.getElapsedTime()
-            const el = document.getElementById('game-time')
-            if (el) {
-                const minutes = Math.floor(elapsed / 60)
-                    .toString()
-                    .padStart(2, '0')
-                const seconds = (elapsed % 60).toString().padStart(2, '0')
-                el.textContent = `${minutes}:${seconds}`
-            }
-        },
-        // end() flips isActive without emitting state-change, so re-sync
-        // here or the difficulty buttons stay locked after game over.
-        onEnd: () => {
-            syncDifficultyControls(game.getState())
+            renderer.render(state as SudokuState)
         },
     }
 
     // Create game instance
-    const game = new SudokuGame(config, enhancedCallbacks)
+    const game = new SudokuGame(config, callbacks)
 
     // Wire cell clicks into game logic
     renderer.setCellClickCallback((row, col) => {
@@ -93,19 +67,16 @@ export async function initSudokuGameFramework(
     const removeForwarder = forwardBaseGameResults(game)
 
     // Set up controls
-    const cleanupButtonHandlers = setupButtonHandlers(game)
     const cleanupKeyboardControls = setupKeyboardControls(game)
     const cleanupUnloadWarning = setupUnloadWarning(game)
 
-    // Initial render + difficulty display
+    // Initial render
     renderer.render(game.getState())
-    setDifficultySelection(game.getState().difficulty)
 
     return {
         game,
         renderer,
         cleanup: () => {
-            cleanupButtonHandlers()
             cleanupKeyboardControls()
             cleanupUnloadWarning()
             removeForwarder()
@@ -120,55 +91,6 @@ export async function initSudokuGameFramework(
 
 // --- UI helper functions ---
 
-function setDifficultyButtonsDisabled(disabled: boolean): void {
-    const ids = ['easy-btn', 'medium-btn', 'hard-btn']
-    ids.forEach(id => {
-        const btn = document.getElementById(id) as HTMLButtonElement | null
-        if (btn) {
-            btn.disabled = disabled
-        }
-    })
-}
-
-const DIFFICULTY_VARIANT_CLASSES = {
-    primary: [
-        'bg-gradient-to-r',
-        'from-cyan-500',
-        'to-purple-600',
-        'text-white',
-        'shadow-lg',
-        'shadow-purple-500/25',
-        'hover:from-cyan-400',
-        'hover:to-purple-500',
-        'hover-glow-cyan',
-    ],
-    outline: [
-        'border-2',
-        'border-cyan-400',
-        'text-white',
-        'bg-transparent',
-        'hover:bg-cyan-400',
-        'hover:text-slate-900',
-    ],
-}
-
-function setDifficultySelection(difficulty: 'easy' | 'medium' | 'hard'): void {
-    const buttons = document.querySelectorAll(
-        '#easy-btn, #medium-btn, #hard-btn'
-    )
-    buttons.forEach(btn => {
-        btn.classList.remove(
-            ...DIFFICULTY_VARIANT_CLASSES.primary,
-            ...DIFFICULTY_VARIANT_CLASSES.outline
-        )
-        if (btn.id === `${difficulty}-btn`) {
-            btn.classList.add(...DIFFICULTY_VARIANT_CLASSES.primary)
-        } else {
-            btn.classList.add(...DIFFICULTY_VARIANT_CLASSES.outline)
-        }
-    })
-}
-
 function togglePause(game: SudokuGame): void {
     const state = game.getState()
     if (state.isPaused) {
@@ -180,34 +102,15 @@ function togglePause(game: SudokuGame): void {
 
 // --- Setup functions ---
 
-function setupButtonHandlers(game: SudokuGame): () => void {
-    // Handler references are stored so cleanup removes the SAME closures —
-    // addEventListener/removeEventListener match on identity. newGame()
-    // resets through reset() → onGameReset → emitStateChange, which
-    // re-renders and re-derives the difficulty controls — no manual
-    // render/emit per click.
-    const difficultyHandlers = (['easy', 'medium', 'hard'] as const).map(
-        difficulty => ({
-            difficulty,
-            handler: () => game.newGame(difficulty),
-        })
-    )
-
-    const buttons = difficultyHandlers.map(({ difficulty, handler }) => {
-        const button = document.getElementById(`${difficulty}-btn`)
-        button?.addEventListener('click', handler)
-        return button
-    })
-
-    return () => {
-        difficultyHandlers.forEach(({ handler }, index) => {
-            buttons[index]?.removeEventListener('click', handler)
-        })
-    }
-}
-
 function setupKeyboardControls(game: SudokuGame): () => void {
     const keydownHandler = (e: KeyboardEvent) => {
+        // Any open dialog (sheet or reward) owns the keyboard: number
+        // placement, arrow navigation, erase and P-resume must never act
+        // beneath it. This listener holds no keys, so no release cleanup
+        // needs to survive the guard.
+        if (isGameKeyBlocked(e)) {
+            return
+        }
         const state = game.getState()
         if (!state.gameStarted || state.isGameOver) {
             return

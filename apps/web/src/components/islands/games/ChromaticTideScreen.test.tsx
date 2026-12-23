@@ -8,7 +8,13 @@ import {
   afterEach,
 } from 'vitest'
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import {
   BaseGame,
   type BaseGameConfig,
@@ -16,18 +22,35 @@ import {
   type BaseGameStats,
 } from '@cetus/games'
 import { GameID } from '@cetus/shared/games'
-import type {
-  ChromaticTideState,
-  ChromaticTideStats,
+import {
+  CHROMATIC_TIDE_PALETTE,
+  type ChromaticTideColor,
+  type ChromaticTideState,
 } from '@cetus/games/chromatic-tide/types'
+import { installDialogStubs } from '@/test/dialog-stubs'
 
-const { initChromaticTideGameFrameworkMock } = vi.hoisted(() => ({
-  initChromaticTideGameFrameworkMock: vi.fn(),
-}))
+const { initChromaticTideGameFrameworkMock, recordsClient } = vi.hoisted(
+  () => ({
+    initChromaticTideGameFrameworkMock: vi.fn(),
+    recordsClient: {
+      getBestScore: vi.fn(),
+      getLeaderboard: vi.fn(),
+    },
+  })
+)
 
 vi.mock('@/lib/games/chromatic-tide/initFramework', () => ({
   initChromaticTideGameFramework: initChromaticTideGameFrameworkMock,
 }))
+
+// The island's records hook builds its default client from this factory;
+// tests observe fetches through the shared fake and keep every real
+// fetch/HTTP behavior out of jsdom.
+vi.mock('@cetus/api-client/api-client', async importOriginal => {
+  const actual =
+    await importOriginal<typeof import('@cetus/api-client/api-client')>()
+  return { ...actual, createApiClient: () => recordsClient }
+})
 
 import ChromaticTideScreen from './ChromaticTideScreen'
 
@@ -46,7 +69,7 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
       // Chromatic-Tide-projected fields the island's projector reads.
       outcome: 'playing',
       movesUsed: 0,
-      capturedCells: 143,
+      capturedCells: 0,
       initialCapturedCells: 143,
       territoryColor: 'teal',
     } as BaseGameState
@@ -55,6 +78,14 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
   update(): void {}
 
   render(): void {}
+
+  // The dock calls this directly; record the exact color sequence.
+  chooseCalls: ChromaticTideColor[] = []
+
+  chooseColor(color: ChromaticTideColor): boolean {
+    this.chooseCalls.push(color)
+    return true
+  }
 
   getGameStats(): BaseGameStats {
     return {
@@ -78,7 +109,9 @@ type WindowWithChromaticTideGame = Window & {
 
 function mutateState(
   game: StubGame,
-  patch: Partial<Pick<ChromaticTideState, 'movesUsed' | 'capturedCells'>>
+  patch: Partial<
+    Pick<ChromaticTideState, 'movesUsed' | 'capturedCells' | 'territoryColor'>
+  >
 ): void {
   const state = (
     game as unknown as {
@@ -95,12 +128,60 @@ function mutateState(
   ).emit('state-change', { state: game.getState() })
 }
 
+function sheetDialog(): HTMLDialogElement {
+  const dialog = document.querySelector('dialog[data-game-sheet]')
+  if (!dialog) {
+    throw new Error('sheet dialog missing')
+  }
+  return dialog as HTMLDialogElement
+}
+
+function boardHost(): HTMLElement {
+  const host = document.querySelector('.std-board-host')
+  if (!host) {
+    throw new Error('board host missing')
+  }
+  return host as HTMLElement
+}
+
+function dockButtons(container: HTMLElement): HTMLButtonElement[] {
+  return Array.from(
+    container.querySelectorAll<HTMLButtonElement>('[data-tide-color]')
+  )
+}
+
+async function renderReady(signedIn = false) {
+  const view = render(<ChromaticTideScreen signedIn={signedIn} />)
+  await waitFor(() => {
+    expect(initChromaticTideGameFrameworkMock).toHaveBeenCalledTimes(1)
+  })
+  // The session commits a tick after init resolves — wait, never assume.
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+  })
+  return view
+}
+
+async function renderStarted(signedIn = false) {
+  const view = await renderReady(signedIn)
+  fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+  await waitFor(() => {
+    expect(sheetDialog().open).toBe(false)
+    expect(boardHost()).toHaveFocus()
+  })
+  return view
+}
+
 describe('ChromaticTideScreen', () => {
   let stubGame: StubGame
   let cleanupMock: Mock
+  let restoreDialogStubs: () => void
 
   beforeEach(() => {
     vi.clearAllMocks()
+    recordsClient.getBestScore.mockReset()
+    recordsClient.getLeaderboard.mockReset()
+    restoreDialogStubs = installDialogStubs()
     stubGame = new StubGame(GameID.CHROMATIC_TIDE, {
       duration: 90,
       pausable: false,
@@ -120,26 +201,20 @@ describe('ChromaticTideScreen', () => {
   afterEach(() => {
     // Stops any timer interval a test started.
     stubGame?.destroy()
+    restoreDialogStubs()
+    document.body.innerHTML = ''
   })
 
-  it('mounts the initializer on the ref host element and publishes the debug handle', async () => {
-    const { container } = render(<ChromaticTideScreen />)
+  it('mounts the initializer on the shell board host and publishes the debug handle', async () => {
+    const { container } = render(<ChromaticTideScreen signedIn={false} />)
 
-    // SSR/host markup keeps the frozen e2e selectors.
-    const host = container.querySelector('#chromatic-tide-container')
-    expect(host).not.toBeNull()
+    // The shell host keeps the ref and the frozen e2e board ids.
+    const host = container.querySelector('.std-board-host')
+    expect(host).toHaveAttribute('id', 'chromatic-tide-container')
     expect(container.querySelector('#chromatic-tide-board')).not.toBeNull()
     const status = container.querySelector('#chromatic-tide-status')
     expect(status).not.toBeNull()
     expect(status).toHaveAttribute('aria-live', 'polite')
-    expect(container.querySelector('#chromatic-tide-colors')).not.toBeNull()
-    // Five color controls, disabled until a run starts (legacy static state;
-    // the initializer keeps managing disabled/aria-pressed).
-    const colorButtons = container.querySelectorAll('[data-tide-color]')
-    expect(colorButtons).toHaveLength(5)
-    for (const button of colorButtons) {
-      expect(button).toBeDisabled()
-    }
 
     await waitFor(() => {
       expect(initChromaticTideGameFrameworkMock).toHaveBeenCalledTimes(1)
@@ -150,139 +225,258 @@ describe('ChromaticTideScreen', () => {
     ).toBeDefined()
   })
 
-  it('renders the idle HUD projection byte-equal to the legacy spans', async () => {
-    const { container } = render(<ChromaticTideScreen />)
+  it('sizes the square board with boardAspect 1 and a 560px cap', () => {
+    const { container } = render(<ChromaticTideScreen signedIn={false} />)
 
-    expect(container.querySelector('#score')?.textContent).toBe('0')
-    expect(container.querySelector('#time-remaining')?.textContent).toBe('90')
-    expect(container.querySelector('#moves')?.textContent).toBe('0')
-    // Idle SSR matches the legacy static '0 / 144' literal.
-    expect(container.querySelector('#captured')?.textContent).toBe('0 / 144')
+    const host = container.querySelector('.std-board-host') as HTMLElement
+    expect(host.style.getPropertyValue('--std-board-aspect')).toBe('1')
+    expect(host.style.getPropertyValue('--std-board-max')).toBe('560px')
   })
 
-  it('starts the run through session actions; no end/pause buttons exist', async () => {
-    const { container } = render(<ChromaticTideScreen />)
-    await waitFor(() => {
-      expect(initChromaticTideGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
+  it('renders the 4-stat HUD in order (Score, Time, Moves, Captured) with the 90s timer bar', async () => {
+    const { container } = await renderStarted()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
+    const labels = Array.from(
+      container.querySelectorAll('.std-stat-label')
+    ).map(el => el.textContent)
+    expect(labels).toEqual(['Score', 'Time', 'Moves', 'Captured'])
+    expect(container.querySelector('#chromatic-tide-score')?.textContent).toBe(
+      '0'
+    )
+    expect(container.querySelector('#chromatic-tide-time')?.textContent).toBe(
+      '90s'
+    )
+    expect(container.querySelector('#chromatic-tide-moves')?.textContent).toBe(
+      '0'
+    )
+    expect(
+      container.querySelector('#chromatic-tide-captured')?.textContent
+    ).toBe('0 / 144')
 
+    // 90s timer bar at full; a mid-run state halves it.
+    expect(container.querySelector('.std-tbar')).toHaveAttribute(
+      'aria-valuenow',
+      '100'
+    )
+    mutateState(stubGame, { movesUsed: 2, capturedCells: 150 })
+    ;(
+      stubGame as unknown as { state: { timeRemaining: number } }
+    ).state.timeRemaining = 45
+    ;(
+      stubGame as unknown as { emit: (type: string, data?: unknown) => void }
+    ).emit('state-change', { state: stubGame.getState() })
     await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-      expect(container.querySelector('#start-btn')).toHaveStyle({
-        display: 'none',
-      })
+      expect(container.querySelector('.std-tbar')).toHaveAttribute(
+        'aria-valuenow',
+        '50'
+      )
+      expect(
+        container.querySelector('#chromatic-tide-moves')?.textContent
+      ).toBe('2')
+      expect(
+        container.querySelector('#chromatic-tide-captured')?.textContent
+      ).toBe('150 / 144')
     })
-    expect(screen.getByRole('button', { name: 'Reset' })).toBeVisible()
-    expect(screen.queryByRole('button', { name: 'End Game' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull()
   })
 
-  it('projects move/capture mutations into the stats spans', async () => {
-    const { container } = render(<ChromaticTideScreen />)
+  it('renders the always-visible 5-color dock with exact labels, swatches, and hintLast order', async () => {
+    const { container } = await renderStarted()
+
+    const dock = container.querySelector('.std-dock')
+    expect(dock).not.toBeNull()
+    // Always visible: no touch-only modifier.
+    expect(dock).not.toHaveClass('std-dock-touch-only')
+
+    const buttons = dockButtons(container)
+    expect(buttons.map(button => button.textContent)).toEqual([
+      'Teal',
+      'Amber',
+      'Magenta',
+      'Ice',
+      'Green',
+    ])
+    // Each button keeps its color identity as a swatch — the exact hex the
+    // route CSS paints cells with, per ChromaticTideColor (jsdom serializes
+    // the inline hex to rgb()).
+    const expectedSwatches: Record<string, string> = {
+      teal: 'rgb(31, 227, 192)', // #1fe3c0
+      amber: 'rgb(242, 179, 61)', // #f2b33d
+      magenta: 'rgb(255, 61, 138)', // #ff3d8a
+      ice: 'rgb(111, 227, 255)', // #6fe3ff
+      green: 'rgb(93, 255, 159)', // #5dff9f
+    }
+    expect(buttons.map(button => button.dataset.tideColor)).toEqual([
+      ...CHROMATIC_TIDE_PALETTE,
+    ])
+    for (const button of buttons) {
+      const swatch = button.querySelector<HTMLElement>('[data-tide-swatch]')
+      expect(swatch).not.toBeNull()
+      expect(swatch?.style.backgroundColor).toBe(
+        expectedSwatches[button.dataset.tideColor ?? '']
+      )
+      expect(button).toHaveAttribute('data-game-key-passthrough', '')
+      expect(button).toBeEnabled()
+    }
+
+    // Narrow-phone wrap rule: the dock row wraps and buttons keep their
+    // full label width (min-w-max) — no shrink/truncate classes that clip
+    // "Magenta" + swatch at 360–390px. Final 390px acceptance screenshots
+    // this; jsdom can only assert the layout classes.
+    const group = dock?.querySelector('[role="group"]')
+    expect(group).not.toBeNull()
+    expect(group).toHaveClass('flex-wrap')
+    const classTokens = (el: Element) => el.className.split(/\s+/)
+    for (const button of buttons) {
+      expect(classTokens(button)).toContain('min-w-max')
+      expect(classTokens(button)).not.toContain('min-w-0')
+      expect(classTokens(button)).not.toContain('truncate')
+      expect(classTokens(button)).not.toContain('overflow-hidden')
+    }
+
+    // The accessible name carries the current territory state.
+    expect(buttons[0]).toHaveAttribute('aria-label', 'Teal — current territory')
+    // ...and the same projected state drives a VISIBLE selected treatment
+    // (aria-pressed + ring/border classes) on the current territory.
+    expect(buttons[0]).toHaveAttribute('aria-pressed', 'true')
+    expect(classTokens(buttons[0])).toContain('ring-2')
+    expect(
+      buttons
+        .slice(1)
+        .every(button => button.getAttribute('aria-pressed') === 'false')
+    ).toBe(true)
+    expect(
+      buttons.slice(1).every(button => !classTokens(button).includes('ring-2'))
+    ).toBe(true)
+    mutateState(stubGame, { territoryColor: 'green' })
     await waitFor(() => {
-      expect(initChromaticTideGameFrameworkMock).toHaveBeenCalledTimes(1)
+      expect(buttons[0]).toHaveAttribute('aria-label', 'Teal')
+      expect(buttons[4]).toHaveAttribute(
+        'aria-label',
+        'Green — current territory'
+      )
+      expect(buttons[0]).toHaveAttribute('aria-pressed', 'false')
+      expect(classTokens(buttons[0])).not.toContain('ring-2')
+      expect(buttons[4]).toHaveAttribute('aria-pressed', 'true')
+      expect(classTokens(buttons[4])).toContain('ring-2')
     })
 
-    mutateState(stubGame, { movesUsed: 1, capturedCells: 144 })
-
-    await waitFor(() => {
-      expect(container.querySelector('#moves')?.textContent).toBe('1')
-    })
-    expect(container.querySelector('#captured')?.textContent).toBe('144 / 144')
+    // hintLast: the desktop hint row renders AFTER the dock row.
+    const rows = Array.from(
+      container.querySelector('.std-stage')?.children ?? []
+    ).map(el => el.className)
+    expect(rows.indexOf('std-dock')).toBeGreaterThan(
+      rows.indexOf('std-board-host')
+    )
+    expect(rows.indexOf('std-hint')).toBeGreaterThan(rows.indexOf('std-dock'))
   })
 
-  it('opens the overlay with the structured result stats after ending', async () => {
-    render(<ChromaticTideScreen />)
-    await waitFor(() => {
-      expect(initChromaticTideGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
+  it('dock color clicks call chooseColor with the exact mapping and lock while idle or under a sheet', async () => {
+    const chooseColor = vi.spyOn(stubGame, 'chooseColor')
+    const { container } = await renderReady()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
+    // Idle: disabled.
+    for (const button of dockButtons(container)) {
+      expect(button).toBeDisabled()
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
     await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
+      expect(sheetDialog().open).toBe(false)
     })
+    expect(dockButtons(container).every(button => !button.disabled)).toBe(true)
+
+    // Click EVERY button; the exact index sequence maps to the palette.
+    for (const button of dockButtons(container)) {
+      fireEvent.click(button)
+    }
+    expect(chooseColor.mock.calls.map(([color]) => color)).toEqual([
+      ...CHROMATIC_TIDE_PALETTE,
+    ])
+
+    // A sheet over the live run locks the dock again.
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    expect(dockButtons(container).every(button => button.disabled)).toBe(true)
+  })
+
+  it('Space and Enter each activate a focused dock color exactly once — repeat and keyup cannot re-fire', async () => {
+    const chooseColor = vi.spyOn(stubGame, 'chooseColor')
+    const { container } = await renderStarted()
+    const button = dockButtons(container)[0]
+
+    button.focus()
+    for (const key of [' ', 'Enter']) {
+      fireEvent.keyDown(button, { key })
+      expect(chooseColor).toHaveBeenCalledTimes(1)
+
+      fireEvent.keyDown(button, { key, repeat: true })
+      expect(chooseColor).toHaveBeenCalledTimes(1)
+
+      const up = fireEvent.keyUp(button, { key, cancelable: true })
+      expect(up).toBe(false)
+      expect(chooseColor).toHaveBeenCalledTimes(1)
+
+      chooseColor.mockClear()
+    }
+  })
+
+  it('keeps no color buttons inside the board host', async () => {
+    const { container } = await renderStarted()
+
+    // The legacy in-board control strip is gone; the dock owns the buttons.
+    expect(
+      container.querySelectorAll('.std-board-host [data-tide-color]')
+    ).toHaveLength(0)
+    expect(dockButtons(container)).toHaveLength(5)
+  })
+
+  it('opens the Results sheet with Moves, Cells captured, and Time left', async () => {
+    await renderStarted()
+
     stubGame.addScore(2645, 'clear')
-
     stubGame.end()
 
-    const overlay = document.querySelector('#game-over-overlay')
     await waitFor(() => {
-      expect(overlay).not.toHaveClass('hidden')
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
-    expect(document.querySelector('#game-over-title')?.textContent).toBe(
-      'TIDE COMPLETE!'
-    )
-    expect(document.querySelector('#final-score')?.textContent).toBe('2645')
-    expect(document.querySelector('#final-outcome')?.textContent).toBe(
-      'Cleared'
-    )
-    expect(document.querySelector('#final-moves')?.textContent).toBe('1')
-    expect(document.querySelector('#final-captured')?.textContent).toBe(
-      '144 / 144'
-    )
-    expect(document.querySelector('#final-time')?.textContent).toBe('00:12')
+    // The outcome is the dialog heading (GameSheet owns it).
+    expect(
+      within(sheetDialog()).getByRole('heading', { name: 'Tide complete' })
+    ).toBeInTheDocument()
+    const results = within(sheetDialog())
+    expect(results.getByText('Moves')).toBeInTheDocument()
+    expect(results.getByText('1')).toBeInTheDocument()
+    expect(results.getByText('Cells captured')).toBeInTheDocument()
+    expect(results.getByText('144 / 144')).toBeInTheDocument()
+    expect(results.getByText('Time left')).toBeInTheDocument()
+    expect(results.getByText('78s')).toBeInTheDocument()
   })
 
-  it('replays from the overlay play-again button through a single session reset', async () => {
-    render(<ChromaticTideScreen />)
-    await waitFor(() => {
-      expect(initChromaticTideGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
+  it('keeps the Help sheet to the three legacy sections', async () => {
+    await renderReady()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-    })
-    stubGame.end()
-    await waitFor(() => {
-      expect(stubGame.getState().isGameOver).toBe(true)
-    })
-
-    const resetSpy = vi.spyOn(stubGame, 'reset')
     fireEvent.click(
-      document.querySelector('#play-again-btn') as HTMLButtonElement
+      within(sheetDialog()).getByRole('button', { name: 'How to play' })
     )
-
-    // A single reset: the game's onGameReset state-change re-renders the
-    // fresh board; a second reset would deal a hidden replacement board.
-    expect(resetSpy).toHaveBeenCalledTimes(1)
     await waitFor(() => {
-      expect(stubGame.getState().isGameOver).toBe(false)
-      expect(stubGame.getState().isActive).toBe(false)
-    })
-    await waitFor(() => {
-      expect(document.querySelector('#game-over-overlay')).toHaveClass('hidden')
-    })
-  })
-
-  it('resets through the Reset button', async () => {
-    render(<ChromaticTideScreen />)
-    await waitFor(() => {
-      expect(initChromaticTideGameFrameworkMock).toHaveBeenCalledTimes(1)
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
     })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-    })
-
-    const resetSpy = vi.spyOn(stubGame, 'reset')
-    fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
-
-    expect(resetSpy).toHaveBeenCalledTimes(1)
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(false)
-      expect(stubGame.getState().gameStarted).toBe(false)
-    })
+    const headings = Array.from(
+      sheetDialog().querySelectorAll('h3, h4, summary')
+    ).map(el => el.textContent)
+    expect(headings).toEqual(['Rules', 'Scoring', 'Controls'])
+    // Controls must list the number keys AND the dock buttons.
+    expect(sheetDialog().textContent).toContain('1–5')
+    expect(sheetDialog().textContent).toContain(
+      'Teal, Amber, Magenta, Ice, Green'
+    )
   })
 
   it('cleans up listeners, debug handle and initializer on unmount', async () => {
-    const { unmount } = render(<ChromaticTideScreen />)
-    await waitFor(() => {
-      expect(initChromaticTideGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
+    const { unmount } = await renderReady()
 
     unmount()
 

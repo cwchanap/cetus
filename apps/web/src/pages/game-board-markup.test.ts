@@ -99,6 +99,22 @@ const chromaticTideRouteMarkup = readFileSync(
     resolve(appRoot, 'src/pages/chromatic-tide/index.astro'),
     'utf-8'
 )
+const memoryMatrixIslandMarkup = readFileSync(
+    resolve(appRoot, 'src/components/islands/games/MemoryMatrixScreen.tsx'),
+    'utf-8'
+)
+const memoryMatrixRouteMarkup = readFileSync(
+    resolve(appRoot, 'src/pages/memory-matrix/index.astro'),
+    'utf-8'
+)
+const sudokuIslandMarkup = readFileSync(
+    resolve(appRoot, 'src/components/islands/games/SudokuScreen.tsx'),
+    'utf-8'
+)
+const sudokuRouteMarkup = readFileSync(
+    resolve(appRoot, 'src/pages/sudoku/index.astro'),
+    'utf-8'
+)
 
 describe('Game board page markup', () => {
     it('moves Reflex and Evader onto the standard shell with no legacy chrome', () => {
@@ -756,12 +772,21 @@ describe('Asteroid Drift island markup', () => {
 })
 
 describe('Chromatic Tide island markup', () => {
-    it('keeps the flood-fill board, color controls, and live status in the island and the route thin', () => {
+    it('keeps the flood-fill board and live status in the island, the dock color buttons, and the route thin', () => {
         expect(chromaticTideRouteMarkup).toContain(
             "import ChromaticTideScreen from '@/components/islands/games/ChromaticTideScreen'"
         )
         expect(chromaticTideRouteMarkup).toContain('client:load')
+        expect(chromaticTideRouteMarkup).toContain('signedIn={Boolean(user)}')
+        expect(chromaticTideRouteMarkup).toContain('<GameBar />')
+        expect(chromaticTideRouteMarkup).toContain('rewardModal')
         expect(chromaticTideRouteMarkup).not.toMatch(/<script[^>]*>/)
+        // The color-button CSS is gone with the in-board control strip; the
+        // board-cell identity styles stay (renderer-created elements).
+        expect(chromaticTideRouteMarkup).toContain('.chromatic-tide-cell')
+        expect(chromaticTideRouteMarkup).not.toContain('.chromatic-tide-color')
+
+        expect(chromaticTideIslandMarkup).toContain('StandardGameShell')
         expect(chromaticTideIslandMarkup).toContain('id="chromatic-tide-board"')
         expect(chromaticTideIslandMarkup).toContain(
             'id="chromatic-tide-status"'
@@ -772,7 +797,17 @@ describe('Chromatic Tide island markup', () => {
                 /color: '(teal|amber|magenta|ice|green)'/g
             )
         ).toHaveLength(5)
+        // The five dock color buttons replace the in-board control strip.
         expect(chromaticTideIslandMarkup).toContain('data-tide-color={color}')
+        expect(chromaticTideIslandMarkup).toContain('data-game-key-passthrough')
+        expect(chromaticTideIslandMarkup).toContain('game?.chooseColor(color)')
+        expect(chromaticTideIslandMarkup).toContain('boardAspect={1}')
+        expect(chromaticTideIslandMarkup).toContain('boardMaxPx={560}')
+        expect(chromaticTideIslandMarkup).not.toContain(
+            'id="chromatic-tide-colors"'
+        )
+        expect(chromaticTideIslandMarkup).not.toContain('chromatic-tide-color"')
+        expect(chromaticTideIslandMarkup).not.toContain('game-over-overlay')
 
         const boardTag = chromaticTideIslandMarkup.match(
             /<div[^>]*id="chromatic-tide-board"[^>]*>/
@@ -780,13 +815,32 @@ describe('Chromatic Tide island markup', () => {
         expect(boardTag).toBeDefined()
         expect(boardTag).not.toContain('role="grid"')
         expect(boardTag).toContain('aria-hidden="true"')
+    })
+})
 
-        const colorsTag = chromaticTideIslandMarkup.match(
-            /<div[^>]*id="chromatic-tide-colors"[^>]*>/
-        )?.[0]
-        expect(colorsTag).toBeDefined()
-        expect(colorsTag).toContain('role="group"')
-        expect(colorsTag).toContain('aria-label="Choose territory color"')
+describe('Memory Matrix island markup', () => {
+    it('keeps the shell route thin and the card grid fluid (no fixed 640×480)', () => {
+        expect(memoryMatrixRouteMarkup).toContain(
+            "import MemoryMatrixScreen from '@/components/islands/games/MemoryMatrixScreen'"
+        )
+        expect(memoryMatrixRouteMarkup).toContain('client:load')
+        expect(memoryMatrixRouteMarkup).toContain('signedIn={Boolean(user)}')
+        expect(memoryMatrixRouteMarkup).toContain('<GameBar />')
+        expect(memoryMatrixRouteMarkup).toContain('rewardModal')
+        expect(memoryMatrixRouteMarkup).not.toMatch(/<script[^>]*>/)
+
+        expect(memoryMatrixIslandMarkup).toContain('StandardGameShell')
+        expect(memoryMatrixIslandMarkup).toContain(
+            'boardId="memory-matrix-container"'
+        )
+        expect(memoryMatrixIslandMarkup).toContain('id="memory-board"')
+        expect(memoryMatrixIslandMarkup).toContain('boardAspect={4 / 3}')
+        expect(memoryMatrixIslandMarkup).toContain('boardMaxPx={640}')
+        // The fixed inline style that overflowed 390px phones is gone; the
+        // grid sizes fluidly inside the 4/3 host.
+        expect(memoryMatrixIslandMarkup).not.toContain('width: 640')
+        expect(memoryMatrixIslandMarkup).not.toContain('height: 480')
+        expect(memoryMatrixIslandMarkup).not.toContain('game-over-overlay')
     })
 })
 
@@ -964,5 +1018,50 @@ describe('Potion Sorter island markup', () => {
         }
         expect(potionSorterIslandMarkup).not.toContain('id="end-btn"')
         expect(potionSorterIslandMarkup).toContain('boardFit="auto"')
+    })
+})
+
+describe('Sudoku island markup', () => {
+    it('keeps the thin shell route with GameBar, rewardModal and signedIn', () => {
+        expect(sudokuRouteMarkup).toContain(
+            "import SudokuScreen from '@/components/islands/games/SudokuScreen'"
+        )
+        expect(sudokuRouteMarkup).toContain('client:load')
+        expect(sudokuRouteMarkup).toContain('signedIn={Boolean(user)}')
+        expect(sudokuRouteMarkup).toContain('<GameBar />')
+        expect(sudokuRouteMarkup).toContain('rewardModal')
+        // The legacy breadcrumb navigation and page-scoped board styles
+        // are gone with the chrome.
+        expect(sudokuRouteMarkup).not.toContain('navigation=')
+        expect(sudokuRouteMarkup).not.toMatch(/<style[^>]*>/)
+        expect(sudokuRouteMarkup).not.toMatch(/<script[^>]*>/)
+    })
+
+    it('keeps the fluid square board, the difficulty segments and the touch-only pad, no fixed 450px or legacy chrome', () => {
+        expect(sudokuIslandMarkup).toContain('boardId="sudoku-container"')
+        // The square host owns the size: natural aspect 1 capped at the
+        // legacy 450px — no hardcoded island container remains.
+        expect(sudokuIslandMarkup).toContain('boardAspect={1}')
+        expect(sudokuIslandMarkup).toContain('boardMaxPx={450}')
+        expect(sudokuIslandMarkup).not.toContain('width: 450')
+        expect(sudokuIslandMarkup).not.toContain('height: 450')
+        expect(sudokuIslandMarkup).toContain('std-dock-touch-only')
+        expect(sudokuIslandMarkup).toContain('placeNumber')
+        expect(sudokuIslandMarkup).toContain('clearSelectedCell')
+        expect(sudokuIslandMarkup).toContain('game.newGame(difficulty)')
+        // Elapsed clock only — no countdown timer fraction.
+        expect(sudokuIslandMarkup).not.toContain('timerFraction')
+        for (const id of [
+            'easy-btn',
+            'medium-btn',
+            'hard-btn',
+            'difficulty',
+            'game-time',
+            'game-over-overlay',
+            'end-btn',
+            'reset-btn',
+        ]) {
+            expect(sudokuIslandMarkup).not.toContain(`id="${id}"`)
+        }
     })
 })

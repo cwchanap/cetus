@@ -706,16 +706,29 @@ test.describe('Memory Matrix', () => {
         await page.goto('/memory-matrix')
         await expect(page.locator('#memory-board')).toBeVisible()
 
-        await startGameWhenReady(page)
-        await expect(page.locator('#end-btn')).toBeVisible()
+        // Standard shell (HPA-1292): the Start sheet gates the run; the
+        // legacy End Game control survives as the End run title-row tool.
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
+        )
+        await expect(async () => {
+            const start = startSheet.getByRole('button', { name: 'Start' })
+            await expect(start).toBeEnabled({ timeout: 500 })
+            await start.click()
+            await expect(startSheet).not.toBeVisible({ timeout: 500 })
+        }).toPass({ timeout: 10000 })
 
         // The renderer creates 48 .memory-card elements (6×8 grid) during init.
         await expect(page.locator('#memory-board .memory-card')).toHaveCount(48)
 
-        await page.locator('#end-btn').click()
-        await expect(page.locator('#game-over-overlay')).not.toHaveClass(
-            /hidden/
+        await page.getByRole('button', { name: 'End run' }).click()
+        const results = page.locator(
+            'dialog[data-game-sheet][data-sheet="results"]'
         )
+        await expect(results).toBeVisible()
+        await expect(
+            results.getByRole('heading', { name: "Time's up" })
+        ).toBeVisible()
     })
 })
 
@@ -812,30 +825,48 @@ test.describe('Reflex Coin Collection', () => {
 })
 
 test.describe('Sudoku', () => {
-    test('starts at chosen difficulty and ends with an overlay', async ({
+    test('starts at chosen difficulty and ends with a Results sheet', async ({
         page,
     }) => {
         await page.goto('/sudoku')
 
-        // Pick a difficulty first; its listener also attaches asynchronously,
-        // so retry until the displayed difficulty reflects the selection.
+        // Standard shell (HPA-1292): the Start sheet gates the run and
+        // carries the Difficulty segments (idle-only newGame); the Pause
+        // sheet holds End Game. The radio rides visually hidden inside its
+        // segment label, so the click goes through the label.
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
+        )
+        await expect(startSheet).toBeVisible()
+        const easy = page.getByRole('radio', { name: 'Easy · 40', exact: true })
+        await expect(easy).toBeEnabled({ timeout: 15000 })
+        await startSheet.getByText('Easy · 40', { exact: true }).click()
+        await expect(easy).toBeChecked()
+
         await expect(async () => {
-            await page.locator('#easy-btn').click()
-            await expect(page.locator('#difficulty')).toHaveText(/Easy/i, {
-                timeout: 500,
-            })
+            const start = startSheet.getByRole('button', { name: 'Start' })
+            await expect(start).toBeEnabled({ timeout: 500 })
+            await start.click()
+            await expect(startSheet).not.toBeVisible({ timeout: 500 })
         }).toPass({ timeout: 10000 })
 
-        await startGameWhenReady(page)
-        await expect(page.locator('#end-btn')).toBeVisible()
         await expect(
             page.locator('#sudoku-container .sudoku-cell')
         ).toHaveCount(81)
 
-        await page.locator('#end-btn').click()
-        await expect(page.locator('#game-over-overlay')).not.toHaveClass(
-            /hidden/
+        await page.getByRole('button', { name: 'Pause', exact: true }).click()
+        const pauseSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="pause"]'
         )
+        await expect(pauseSheet).toBeVisible()
+        await pauseSheet.getByRole('button', { name: 'End Game' }).click()
+        const results = page.locator(
+            'dialog[data-game-sheet][data-sheet="results"]'
+        )
+        await expect(results).toBeVisible()
+        await expect(
+            results.getByRole('heading', { name: 'Game Over' })
+        ).toBeVisible()
     })
 })
 
@@ -3664,7 +3695,21 @@ async function readChromaticTide(page: Page): Promise<ChromaticTideState> {
 }
 
 test.describe('Chromatic Tide', () => {
-    test('greedy clicks clear the board, Play Again resets, and a number key moves', async ({
+    // Shell route: the run starts through the mandatory Start sheet; the
+    // sheet dialog closes once the run is live.
+    const startWhenReady = async (page: Page) => {
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
+        )
+        await expect(async () => {
+            const start = startSheet.getByRole('button', { name: 'Start' })
+            await expect(start).toBeEnabled({ timeout: 500 })
+            await start.click()
+            await expect(startSheet).not.toBeVisible({ timeout: 500 })
+        }).toPass({ timeout: 10000 })
+    }
+
+    test('greedy dock clicks clear the board, Play Again resets, and a number key moves', async ({
         page,
     }) => {
         await page.route('**/api/scores', async route => {
@@ -3676,7 +3721,7 @@ test.describe('Chromatic Tide', () => {
         })
         await page.goto('/chromatic-tide')
         await expectVisibleGameSurface(page, '#chromatic-tide-board')
-        await startGameWhenReady(page)
+        await startWhenReady(page)
 
         const started = await readChromaticTide(page)
         const initialCapturedCells = started.initialCapturedCells
@@ -3691,8 +3736,8 @@ test.describe('Chromatic Tide', () => {
                 state.board,
                 state.territoryColor
             )
-            // Astro's development toolbar intercepts the fifth button's center
-            // at this viewport; this offset still clicks the real color control.
+            // The dock is the color control now; this offset still clicks
+            // the real button center at this viewport.
             await page
                 .locator(`[data-tide-color="${color}"]`)
                 .click({ position: { x: 8, y: 20 } })
@@ -3701,32 +3746,43 @@ test.describe('Chromatic Tide', () => {
         await expect
             .poll(async () => (await readChromaticTide(page)).outcome)
             .toBe('cleared')
-        await expect(page.locator('#game-over-overlay')).toBeVisible()
-        await expect(page.locator('#final-outcome')).toHaveText('Cleared')
-        await expect(page.locator('#final-captured')).toHaveText('144 / 144')
-        await expect(page.locator('#captured')).toHaveText('144 / 144')
+        const results = page.locator(
+            'dialog[data-game-sheet][data-sheet="results"]'
+        )
+        await expect(results).toBeVisible()
+        await expect(
+            results.getByRole('heading', { name: 'Tide complete' })
+        ).toBeVisible()
+        await expect(results.locator('#final-score')).not.toHaveText('0')
+        const statValue = (label: string) =>
+            results
+                .locator('.std-rows > div')
+                .filter({ hasText: label })
+                .locator('dd')
+        await expect(statValue('Cells captured')).toHaveText('144 / 144')
+        await expect(page.locator('#chromatic-tide-captured')).toHaveText(
+            '144 / 144'
+        )
 
-        await page.locator('#play-again-btn').click()
-        await expect(page.locator('#game-over-overlay')).toHaveClass(/hidden/)
-        await expect(page.locator('#start-btn')).toBeVisible()
+        await results.getByRole('button', { name: 'Play again' }).click()
+        await expect(
+            page.locator('dialog[data-game-sheet][data-sheet="start"]')
+        ).toBeVisible()
         const replay = await readChromaticTide(page)
         expect(replay.isActive).toBe(false)
         expect(replay.outcome).toBe('playing')
         expect(replay.movesUsed).toBe(0)
         expect(replay.capturedCells).toBe(replay.initialCapturedCells)
         expect(replay.capturedCells).toBeLessThan(144)
-        await expect(page.locator('#captured')).toHaveText(
-            `${replay.capturedCells} / 144`
-        )
 
-        await startGameWhenReady(page)
+        await startWhenReady(page)
         const restarted = await readChromaticTide(page)
         const keyboardColorIndex = CHROMATIC_TIDE_PALETTE.findIndex(
             color => color !== restarted.territoryColor
         )
         expect(keyboardColorIndex).toBeGreaterThanOrEqual(0)
         await page.keyboard.press(String(keyboardColorIndex + 1))
-        await expect(page.locator('#moves')).toHaveText('1')
+        await expect(page.locator('#chromatic-tide-moves')).toHaveText('1')
     })
 })
 
@@ -3741,7 +3797,15 @@ test.describe('Chromatic Tide (mobile)', () => {
         page,
     }) => {
         await page.goto('/chromatic-tide')
-        await startGameWhenReady(page)
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
+        )
+        await expect(async () => {
+            const start = startSheet.getByRole('button', { name: 'Start' })
+            await expect(start).toBeEnabled({ timeout: 500 })
+            await start.click()
+            await expect(startSheet).not.toBeVisible({ timeout: 500 })
+        }).toPass({ timeout: 10000 })
         await expectVisibleGameSurface(page, '#chromatic-tide-board')
 
         const status = page.locator('#chromatic-tide-status')
@@ -3753,7 +3817,10 @@ test.describe('Chromatic Tide (mobile)', () => {
             `[data-tide-color="${started.territoryColor}"]`
         )
         await expect(currentButton).toBeEnabled()
-        await expect(currentButton).toHaveAttribute('aria-pressed', 'true')
+        await expect(currentButton).toHaveAttribute(
+            'aria-label',
+            /current territory/
+        )
 
         const nextColor = CHROMATIC_TIDE_PALETTE.find(
             color => color !== started.territoryColor
@@ -3762,27 +3829,25 @@ test.describe('Chromatic Tide (mobile)', () => {
         const nextButton = page.locator(`[data-tide-color="${nextColor}"]`)
         await nextButton.tap()
 
-        await expect(page.locator('#moves')).toHaveText('1')
+        await expect(page.locator('#chromatic-tide-moves')).toHaveText('1')
         await expect(nextButton).toBeEnabled()
-        await expect(nextButton).toHaveAttribute('aria-pressed', 'true')
+        await expect(nextButton).toHaveAttribute(
+            'aria-label',
+            /current territory/
+        )
         await expect(status).toContainText(`Territory ${nextColor}`)
         await expect(status).toContainText(/, \d+ of 144 captured, 1 move\./)
 
         const overflow = await page.evaluate(() => ({
             documentWidth: document.documentElement.scrollWidth,
             viewportWidth: document.documentElement.clientWidth,
-            controlsWidth:
-                document.getElementById('chromatic-tide-colors')?.scrollWidth ??
-                0,
-            controlsClientWidth:
-                document.getElementById('chromatic-tide-colors')?.clientWidth ??
-                0,
+            dockWidth: document.querySelector('.std-dock')?.scrollWidth ?? 0,
+            dockClientWidth:
+                document.querySelector('.std-dock')?.clientWidth ?? 0,
         }))
         expect(overflow.documentWidth).toBeLessThanOrEqual(
             overflow.viewportWidth
         )
-        expect(overflow.controlsWidth).toBeLessThanOrEqual(
-            overflow.controlsClientWidth
-        )
+        expect(overflow.dockWidth).toBeLessThanOrEqual(overflow.dockClientWidth)
     })
 })
