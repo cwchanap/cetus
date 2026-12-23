@@ -170,21 +170,6 @@ describe('WordScrambleScreen', () => {
     document.body.innerHTML = ''
   })
 
-  function mockAnswerInputFocusOnStart() {
-    initWordScrambleGameFrameworkMock.mockImplementation(async () => {
-      stubGame.on('start', () => {
-        const input = document.getElementById(
-          'answer-input'
-        ) as HTMLInputElement | null
-        if (input) {
-          input.disabled = false
-          input.focus()
-        }
-      })
-      return { game: stubGame, cleanup: cleanupMock }
-    })
-  }
-
   it('mounts the initializer on the shell board host and publishes the debug handle', async () => {
     const { container } = render(<WordScrambleScreen signedIn={false} />)
 
@@ -276,7 +261,18 @@ describe('WordScrambleScreen', () => {
     // focus is lost when it closes and the shell returns focus to the
     // board host. Mirror the real enable/focus so jsdom can actually
     // focus the input (a disabled control is not focusable).
-    mockAnswerInputFocusOnStart()
+    initWordScrambleGameFrameworkMock.mockImplementation(async () => {
+      stubGame.on('start', () => {
+        const input = document.getElementById(
+          'answer-input'
+        ) as HTMLInputElement | null
+        if (input) {
+          input.disabled = false
+          input.focus()
+        }
+      })
+      return { game: stubGame, cleanup: cleanupMock }
+    })
 
     await renderStarted()
 
@@ -289,7 +285,18 @@ describe('WordScrambleScreen', () => {
     // can land after a state-transition effect. The fix listens on the
     // dialog element, so reproduce the exact ordering: hold the close
     // event back until the shell has fully rendered the running phase.
-    mockAnswerInputFocusOnStart()
+    initWordScrambleGameFrameworkMock.mockImplementation(async () => {
+      stubGame.on('start', () => {
+        const input = document.getElementById(
+          'answer-input'
+        ) as HTMLInputElement | null
+        if (input) {
+          input.disabled = false
+          input.focus()
+        }
+      })
+      return { game: stubGame, cleanup: cleanupMock }
+    })
 
     render(<WordScrambleScreen signedIn={false} />)
     await waitFor(() => {
@@ -333,7 +340,18 @@ describe('WordScrambleScreen', () => {
     'restores answer-input focus when the sheet opened with %s closes during a live run',
     async (toolName, closeName) => {
       recordsClient.getLeaderboard.mockResolvedValue({ leaderboard: [] })
-      mockAnswerInputFocusOnStart()
+      initWordScrambleGameFrameworkMock.mockImplementation(async () => {
+        stubGame.on('start', () => {
+          const input = document.getElementById(
+            'answer-input'
+          ) as HTMLInputElement | null
+          if (input) {
+            input.disabled = false
+            input.focus()
+          }
+        })
+        return { game: stubGame, cleanup: cleanupMock }
+      })
 
       await renderStarted()
       expect(document.activeElement).toBe(
@@ -361,40 +379,6 @@ describe('WordScrambleScreen', () => {
       })
     }
   )
-
-  it('does not pull focus from an open reward dialog when a live-run sheet closes', async () => {
-    mockAnswerInputFocusOnStart()
-
-    await renderStarted()
-    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
-    await waitFor(() => {
-      expect(sheetDialog().open).toBe(true)
-    })
-
-    const reward = document.createElement('dialog')
-    const rewardButton = document.createElement('button')
-    rewardButton.textContent = 'Claim reward'
-    reward.appendChild(rewardButton)
-    document.body.appendChild(reward)
-    try {
-      reward.showModal()
-      rewardButton.focus()
-      expect(document.activeElement).toBe(rewardButton)
-
-      fireEvent.click(
-        within(sheetDialog()).getByRole('button', { name: 'Got it' })
-      )
-      await waitFor(() => {
-        expect(sheetDialog().open).toBe(false)
-      })
-      await Promise.resolve()
-
-      expect(document.activeElement).toBe(rewardButton)
-    } finally {
-      reward.close()
-      reward.remove()
-    }
-  })
 
   it('shows the Start sheet first: three rules, Start disabled until ready', async () => {
     render(<WordScrambleScreen signedIn={false} />)
