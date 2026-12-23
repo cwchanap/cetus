@@ -727,12 +727,16 @@ describe('SignalSwitchScreen', () => {
       expect(sheetDialog().open).toBe(false)
     })
 
+    stubGame.stubStats.outcome = 'playing'
     fireEvent.click(screen.getByRole('button', { name: 'End run' }))
 
     await waitFor(() => {
       expect(stubGame.getState().isGameOver).toBe(true)
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
+    expect(
+      within(sheetDialog()).getByRole('heading', { name: 'SHIFT ENDED' })
+    ).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'End run' })).toBeNull()
   })
 

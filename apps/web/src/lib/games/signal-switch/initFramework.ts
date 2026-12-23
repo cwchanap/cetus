@@ -33,6 +33,16 @@ const KEY_TO_LANE: Record<string, number> = {
     '4': 3,
 }
 
+function outcomeAnnouncement(outcome: SignalSwitchStats['outcome']): string {
+    if (outcome === 'survived') {
+        return 'Shift complete. You survived the full run.'
+    }
+    if (outcome === 'playing') {
+        return 'Shift ended.'
+    }
+    return 'Signal lost. Systems failed.'
+}
+
 export async function initSignalSwitchGameFramework(
     container: HTMLElement
 ): Promise<SignalSwitchInitResult | undefined> {
@@ -125,11 +135,7 @@ export async function initSignalSwitchGameFramework(
         },
         onEnd: (_finalScore: number, stats: BaseGameStats) => {
             const signalSwitchStats = stats as SignalSwitchStats
-            announce(
-                signalSwitchStats.outcome === 'survived'
-                    ? 'Shift complete. You survived the full run.'
-                    : 'Signal lost. Systems failed.'
-            )
+            announce(outcomeAnnouncement(signalSwitchStats.outcome))
         },
     }
 
@@ -152,6 +158,8 @@ export async function initSignalSwitchGameFramework(
     if (canvas) {
         canvas.style.width = '100%'
         canvas.style.height = 'auto'
+        canvas.style.display = 'block'
+        canvas.style.touchAction = 'manipulation'
     }
 
     const keyboardHandler: EventListener = event => {

@@ -181,6 +181,16 @@ describe('initRhythmReactorGameFramework', () => {
         )
     })
 
+    it('uses block layout and manipulation touch behavior on the canvas', async () => {
+        handle = await initRhythmReactorGameFramework(getContainer())
+        const el = document.querySelector<HTMLCanvasElement>(
+            '#rhythm-reactor-canvas canvas'
+        )!
+
+        expect(el.style.display).toBe('block')
+        expect(el.style.touchAction).toBe('manipulation')
+    })
+
     it('maps case-insensitive DFJK keyboard input through hitLane', async () => {
         handle = await initRhythmReactorGameFramework(getContainer())
         const hitLane = vi.spyOn(handle!.game, 'hitLane')

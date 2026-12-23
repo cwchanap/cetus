@@ -169,6 +169,10 @@ export class PatternPulseGame extends BaseGame<
         }
     }
 
+    protected onGameEnd(): void {
+        this.clearScheduled()
+    }
+
     protected onGameReset(): void {
         this.clearScheduled()
         this.playbackIndex = 0

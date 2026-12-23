@@ -261,6 +261,15 @@ describe('initAsteroidDriftGameFramework', () => {
         )
     })
 
+    it('manual end announces the ended drift', async () => {
+        handle = await initAsteroidDriftGameFramework(getContainer())
+        handle!.game.start()
+
+        await handle!.game.end()
+
+        expect(statusText()).toBe('Drift ended.')
+    })
+
     it('full simulation announces the completed drift', async () => {
         handle = await initAsteroidDriftGameFramework(getContainer())
         handle!.game.start()

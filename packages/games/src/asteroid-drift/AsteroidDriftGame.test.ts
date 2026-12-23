@@ -294,7 +294,7 @@ describe('AsteroidDriftGame', () => {
             }
 
             expect(game.getGameStats().maxSpeed).toBeGreaterThan(0)
-            expect(game.getGameStats().maxSpeed).toBeCloseTo(observedPeak, 6)
+            expect(game.getGameStats().maxSpeed).toBe(Math.round(observedPeak))
             game.destroy()
         })
 

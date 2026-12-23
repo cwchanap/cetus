@@ -50,6 +50,9 @@ function outcomeAnnouncement(outcome: AsteroidDriftOutcome): string {
     if (outcome === 'expired') {
         return 'Drift ended. The run expired before full simulation.'
     }
+    if (outcome === 'playing') {
+        return 'Drift ended.'
+    }
     return 'Collision. Ship lost.'
 }
 
