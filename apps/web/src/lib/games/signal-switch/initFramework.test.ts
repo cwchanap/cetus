@@ -340,6 +340,8 @@ describe('initSignalSwitchGameFramework', () => {
 
         expect(el.style.width).toBe('100%')
         expect(el.style.height).toBe('auto')
+        expect(el.style.display).toBe('block')
+        expect(el.style.touchAction).toBe('manipulation')
     })
 
     it('announces lane unlocks but not ordinary gate changes', async () => {
@@ -428,6 +430,16 @@ describe('initSignalSwitchGameFramework', () => {
         await vi.waitFor(() =>
             expect(statusText()).toBe('Signal lost. Systems failed.')
         )
+    })
+
+    it('manual end announces the ended shift', async () => {
+        handle = await initSignalSwitchGameFramework(getContainer())
+        stubFinalSave(handle!)
+        handle!.game.start()
+
+        await handle!.game.end()
+
+        expect(statusText()).toBe('Shift ended.')
     })
 
     it('timeout announces the completed shift and disables the gates', async () => {

@@ -37,7 +37,7 @@ function outcomeTitle(outcome: AsteroidDriftOutcome): string {
   if (outcome === 'survived') {
     return 'DRIFT COMPLETE'
   }
-  if (outcome === 'expired') {
+  if (outcome === 'expired' || outcome === 'playing') {
     return 'DRIFT ENDED'
   }
   return 'SHIP LOST'

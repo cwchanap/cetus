@@ -398,6 +398,24 @@ describe('PatternPulseGame', () => {
         )
     })
 
+    it('cancels a pending feedback timeout when manually ended', async () => {
+        const game = new PatternPulseGame({
+            ...createPatternPulseConfig({ rng: () => 0 }),
+            submitScore,
+        })
+        game.start()
+        advanceToInput(game)
+        enterSequence(game, [0, 0, 0])
+        expect(game.getState().phase).toBe('feedback')
+        const sequenceBeforeEnd = game.getState().sequence
+
+        await game.end()
+        vi.advanceTimersByTime(PATTERN_PULSE_TIMING.feedbackMs)
+
+        expect(game.getState().sequence).toEqual(sequenceBeforeEnd)
+        expect(game.getState().phase).toBe('feedback')
+    })
+
     it('cleanup clears scheduled timeouts without error', () => {
         const game = new PatternPulseGame({
             ...createPatternPulseConfig({ rng: () => 0 }),

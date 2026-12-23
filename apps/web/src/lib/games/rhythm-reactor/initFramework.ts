@@ -175,6 +175,8 @@ export async function initRhythmReactorGameFramework(
     if (canvas) {
         canvas.style.width = '100%'
         canvas.style.height = 'auto'
+        canvas.style.display = 'block'
+        canvas.style.touchAction = 'manipulation'
     }
 
     const keyboardHandler: EventListener = event => {

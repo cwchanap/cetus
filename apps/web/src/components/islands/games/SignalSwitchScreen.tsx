@@ -95,7 +95,13 @@ function createSignalSwitchProjector() {
 
 /** Outcome headline inside the Results sheet (legacy overlay title). */
 function outcomeTitle(outcome: SignalSwitchStats['outcome']): string {
-  return outcome === 'survived' ? 'SHIFT COMPLETE' : 'SIGNAL LOST'
+  if (outcome === 'survived') {
+    return 'SHIFT COMPLETE'
+  }
+  if (outcome === 'playing') {
+    return 'SHIFT ENDED'
+  }
+  return 'SIGNAL LOST'
 }
 
 const SIGNAL_SWITCH_RULES_LIST = [
