@@ -38,7 +38,7 @@ export interface StandardGameShellProps {
   gameId: GameID
   /** Sentence-case game title. */
   title: string
-  /** Decides focus return after the sheet dialog closes. */
+  /** Exposed for reward gating; decides focus return after sheet close. */
   phase: GamePhase
   /** Title-row icon buttons the island supplies (Help, Records, Pause, End run). */
   tools?: ReactNode
@@ -354,7 +354,7 @@ export function StandardGameShell({
       : Math.round(Math.min(1, Math.max(0, timerFraction)) * 100)
 
   return (
-    <div ref={rootRef} className="std-shell">
+    <div ref={rootRef} className="std-shell" data-game-phase={phase}>
       <div ref={trowRef} className="std-trow">
         <div className="std-trow-text">
           <p className="std-kicker">{gameKicker(gameId)}</p>
@@ -400,6 +400,7 @@ export function StandardGameShell({
       </div>
       <div
         className="std-stage"
+        data-board-fit={boardFit === 'auto' ? 'auto' : undefined}
         style={
           {
             '--std-below': `${belowReserve}px`,

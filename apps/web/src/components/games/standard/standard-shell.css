@@ -240,6 +240,16 @@
     container-type: size;
   }
 
+  /* Content-fit boards have no usable intrinsic height under size
+     containment: on a short viewport the zero-basis stage would center
+     the taller host upward into the HUD instead of growing the page.
+     Inline-size containment keeps cqw valid while the content-sized
+     stage scrolls normally. */
+  .std-stage[data-board-fit='auto'] {
+    flex: 1 0 auto;
+    container-type: inline-size;
+  }
+
   .std-board-host {
     width: min(
       100cqw,

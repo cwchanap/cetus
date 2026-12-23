@@ -99,16 +99,18 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
   }, [])
 
   // A reward is presentable unless a standard-shell game is ACTIVELY
-  // RUNNING: on shell routes the persistent game-sheet dialog is open
-  // in every non-running phase (Start / Pause / Help / Records /
-  // Results) and closed only during live play, so a closed sheet means
-  // gameplay owns the keyboard and the board. Opening the modal reward
-  // then would block steering (any open dialog owns game keys) while
-  // the run keeps moving — the previous run's late reward could kill
-  // the current one. Queue until the sheet opens (run stopped: death,
-  // pause, …) or the route has no game sheet at all. Observed via
-  // MutationObserver so no timer drives the wait.
+  // RUNNING. The shell publishes the real session phase because Help and
+  // Records can stay open over nonpausable runs: sheet visibility alone
+  // would let a late reward block the board while its clock keeps moving.
+  // Routes without a shell fall back to the sheet state (closed = live
+  // play). Observed via MutationObserver so no timer drives the wait.
   const rewardPresentable = (): boolean => {
+    const shell = document.querySelector<HTMLElement>(
+      '.std-shell[data-game-phase]'
+    )
+    if (shell) {
+      return shell.dataset.gamePhase !== 'running'
+    }
     const sheet = document.querySelector<HTMLDialogElement>(
       'dialog[data-game-sheet]'
     )
@@ -143,7 +145,7 @@ export function AppNotifications({ modal = false }: AppNotificationsProps) {
           childList: true,
           subtree: true,
           attributes: true,
-          attributeFilter: ['open'],
+          attributeFilter: ['open', 'data-game-phase'],
         })
       }),
     []

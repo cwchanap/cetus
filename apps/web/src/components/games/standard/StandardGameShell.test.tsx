@@ -133,6 +133,10 @@ describe('StandardGameShell', () => {
     const host = document.getElementById('game-board')
     expect(host).not.toBeNull()
     expect(host).toHaveAttribute('tabindex', '-1')
+    expect(document.querySelector('.std-shell')).toHaveAttribute(
+      'data-game-phase',
+      'idle'
+    )
   })
 
   it('renders only the first four HUD items', () => {
@@ -312,9 +316,16 @@ describe('StandardGameShell', () => {
     expect(document.getElementById('game-board')).not.toHaveAttribute(
       'data-board-fit'
     )
+    expect(document.querySelector('.std-stage')).not.toHaveAttribute(
+      'data-board-fit'
+    )
 
     rerender(<StandardGameShell {...props({ boardFit: 'auto' })} />)
     expect(document.getElementById('game-board')).toHaveAttribute(
+      'data-board-fit',
+      'auto'
+    )
+    expect(document.querySelector('.std-stage')).toHaveAttribute(
       'data-board-fit',
       'auto'
     )
@@ -329,6 +340,12 @@ describe('StandardGameShell', () => {
     expect(containerQuery).toContain("[data-board-fit='auto']")
     expect(containerQuery).toContain(
       'width: min(100cqw, var(--std-board-max, 560px));'
+    )
+    // The auto-fit CQ stage must keep cqw containment but drop BLOCK-size
+    // containment and the zero basis — otherwise a content-taller board
+    // centers upward into the HUD instead of growing the scrolling page.
+    expect(containerQuery).toContain(
+      ".std-stage[data-board-fit='auto'] {\n    flex: 1 0 auto;\n    container-type: inline-size;\n  }"
     )
     // The non-CQ fallback drops its 288px-floored height cap for the
     // marker too — otherwise enlarged-text content taller than the floor

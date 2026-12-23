@@ -399,8 +399,8 @@ export default function WordScrambleScreen({
       board={
         /* The frozen e2e ids stay initializer-driven. `#scrambled-word`
            sizes responsively (clamp caps at 2.5rem, break-words wraps the
-           rare longer word) so nothing overflows the square board host at
-           390px (Ruling R1: ~256px column, fits the 288px floor). The
+           rare longer word) so it never forces horizontal overflow at
+           390px; boardFit below owns the content-height vertical fit. The
            in-board counter strip is gone — the HUD shows Words and
            Correct now. */
         <div className="flex h-full w-full flex-col items-center justify-center gap-3 p-4">
@@ -444,6 +444,10 @@ export default function WordScrambleScreen({
         </div>
       }
       boardHostRef={boardRef}
+      // Ruling R7: on short landscape viewports the square floor narrows
+      // enough to wrap Submit/Skip, making the column taller than that
+      // floor — let the host height follow the board content.
+      boardFit="auto"
       hint="Type the answer · Enter submits · Skip if stuck"
     >
       {/* One persistent sheet dialog: content/title swap in place, the
