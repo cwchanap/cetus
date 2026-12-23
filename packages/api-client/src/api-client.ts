@@ -85,7 +85,30 @@ export interface ApiRequestOptions {
     signal?: AbortSignal
 }
 
-const FETCH_KEEPALIVE_BODY_LIMIT_BYTES = 64 * 1024
+// Browsers cap keepalive bodies at 64 KiB across ALL in-flight requests,
+// not per request. Keep one score save to half that shared quota.
+const KEEPALIVE_BODY_BUDGET_BYTES = 32 * 1024
+
+// Exact UTF-8 length without depending on TextEncoder, which is not part of
+// every JS runtime bundled with the mobile app. String iteration yields code
+// points; a lone surrogate is one element and correctly costs three bytes,
+// matching TextEncoder's U+FFFD replacement.
+function utf8ByteLength(text: string): number {
+    let bytes = 0
+    for (const char of text) {
+        const codePoint = char.codePointAt(0) ?? 0
+        if (codePoint < 0x80) {
+            bytes += 1
+        } else if (codePoint < 0x800) {
+            bytes += 2
+        } else if (codePoint < 0x10000) {
+            bytes += 3
+        } else {
+            bytes += 4
+        }
+    }
+    return bytes
+}
 
 export interface ApiClient {
     submitScore(data: ScoreData): Promise<ScoreSubmissionResult>
@@ -283,8 +306,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
                 // through unload; oversized legacy gameData keeps the old
                 // transport behavior rather than throwing before send.
                 const keepalive =
-                    new TextEncoder().encode(body).byteLength <=
-                    FETCH_KEEPALIVE_BODY_LIMIT_BYTES
+                    utf8ByteLength(body) <= KEEPALIVE_BODY_BUDGET_BYTES
                 const response = await fetchImpl(url('/api/scores'), {
                     method: 'POST',
                     headers: requestHeaders,

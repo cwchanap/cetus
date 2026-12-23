@@ -202,7 +202,7 @@ export default function WordScrambleScreen({
         return
       }
       queueMicrotask(() => {
-        if (!dialog.open) {
+        if (!dialog.open && phaseRef.current === 'running') {
           document.getElementById('answer-input')?.focus()
         }
       })

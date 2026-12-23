@@ -402,6 +402,7 @@ export class ReflexGame extends BaseGame<
     private stopSpawnTimer(): void {
         this.clearSpawnTimer()
         this.remainingSpawnMs = null
+        this.pausedAtWallClock = null
     }
 
     private clearSpawnTimer(): void {

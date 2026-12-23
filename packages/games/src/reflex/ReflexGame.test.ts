@@ -552,6 +552,24 @@ describe('ReflexGame', () => {
             // ScoreManager clamps at >= 0: only the missed-coin penalty applied.
             expect(game.getState().score).toBe(0)
         })
+
+        it('clears pause bookkeeping when a paused run ends or resets', async () => {
+            const pausedAtWallClock = () =>
+                (game as unknown as { pausedAtWallClock: number | null })
+                    .pausedAtWallClock
+
+            game.start()
+            game.pause()
+            expect(pausedAtWallClock()).not.toBeNull()
+            await game.end()
+            expect(pausedAtWallClock()).toBeNull()
+
+            game.start()
+            game.pause()
+            expect(pausedAtWallClock()).not.toBeNull()
+            game.reset()
+            expect(pausedAtWallClock()).toBeNull()
+        })
     })
 
     describe('config override', () => {
