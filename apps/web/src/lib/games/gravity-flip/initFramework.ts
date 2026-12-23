@@ -14,7 +14,7 @@ import type {
     BaseGameStats,
 } from '@cetus/games/core/types'
 import { handleGameError } from '@cetus/games/core/errors'
-import { isEditableTarget } from '@/lib/keyboard'
+import { isGameKeyBlocked } from '@/lib/keyboard'
 import { forwardBaseGameResults } from '@/lib/games/core/notificationForwarder'
 import { submitScore } from '@/lib/services/scoreService'
 
@@ -119,9 +119,8 @@ export async function initGravityFlipGameFramework(
     // toasts (HPA-393); replaces the former per-game toast bridge.
     const removeForwarder = forwardBaseGameResults(game)
 
-    // React owns the start/reset/play-again buttons (HPA-393); the bespoke
-    // flip button stays initializer-wired.
-    const flipButton = document.getElementById('flip-btn')
+    // React owns the start/reset/play-again actions and the dock Flip
+    // button (HPA-1292); the canvas tap stays initializer-wired.
     const canvas = renderer.getApp()?.canvas ?? null
 
     // PixiJSRenderer uses autoDensity: true, which writes inline
@@ -145,8 +144,11 @@ export async function initGravityFlipGameFramework(
             keyboardEvent.ctrlKey ||
             keyboardEvent.metaKey ||
             keyboardEvent.altKey ||
-            isEditableTarget(keyboardEvent.target) ||
-            keyboardEvent.target instanceof HTMLButtonElement
+            // Any open dialog (sheets, reward) owns the keyboard, editable
+            // targets and button/anchor descendants act on their own keys —
+            // dock buttons marked data-game-key-passthrough keep game keys
+            // alive while focused.
+            isGameKeyBlocked(keyboardEvent)
         ) {
             return
         }
@@ -170,7 +172,6 @@ export async function initGravityFlipGameFramework(
             'You have a game in progress. Are you sure you want to leave?'
     }
 
-    listen(flipButton, 'click', flipHandler)
     listen(canvas, 'pointerdown', flipHandler)
     listen(document, 'keydown', keyboardHandler)
     listen(window, 'beforeunload', beforeUnloadHandler)

@@ -463,21 +463,47 @@ const pathNavigatorRouteMarkup = readFileSync(
 )
 
 describe('Path Navigator island markup', () => {
-    it('keeps the board, level badge, and final-stat ids in the island and the route thin', () => {
+    it('keeps the thin shell route with GameBar and signedIn', () => {
         expect(pathNavigatorRouteMarkup).toContain(
             "import PathNavigatorScreen from '@/components/islands/games/PathNavigatorScreen'"
         )
         expect(pathNavigatorRouteMarkup).toContain('client:load')
+        expect(pathNavigatorRouteMarkup).toContain('GameBar')
+        expect(pathNavigatorRouteMarkup).toContain('rewardModal')
+        expect(pathNavigatorRouteMarkup).toContain('signedIn={Boolean(user)}')
         expect(pathNavigatorRouteMarkup).not.toMatch(/<script[^>]*>/)
+        expect(pathNavigatorRouteMarkup).not.toContain('navigation={[')
+    })
+
+    it('renders the standard shell with no fixed 800×600 board and no legacy chrome', () => {
+        expect(pathNavigatorIslandMarkup).toContain('StandardGameShell')
         expect(pathNavigatorIslandMarkup).toContain(
-            'id="path-navigator-container"'
+            'boardId="path-navigator-container"'
         )
-        for (const id of ['level', 'levels-completed', 'total-time']) {
-            expect(pathNavigatorIslandMarkup).toContain(`id="${id}"`)
+        expect(pathNavigatorIslandMarkup).toContain('boardAspect={4 / 3}')
+        expect(pathNavigatorIslandMarkup).toContain('boardMaxPx={800}')
+        expect(pathNavigatorIslandMarkup).toContain('<DirectionPad')
+        expect(pathNavigatorIslandMarkup).toContain('std-dock-touch-only')
+        expect(pathNavigatorIslandMarkup).toContain('REPEAT_MS')
+        for (const id of [
+            "id: 'path-navigator-score'",
+            "id: 'path-navigator-time'",
+            "id: 'path-navigator-level'",
+        ]) {
+            expect(pathNavigatorIslandMarkup).toContain(id)
         }
-        // Legacy GamePage props: pause/reset hidden, start/end pair only.
-        expect(pathNavigatorIslandMarkup).toContain('showPause: false')
-        expect(pathNavigatorIslandMarkup).toContain('showReset: false')
+        // The fixed 800×600 container box is gone (the canvas now fits
+        // .std-board-host via the initializer's 100%/auto styling).
+        expect(pathNavigatorIslandMarkup).not.toContain('width: 800')
+        expect(pathNavigatorIslandMarkup).not.toContain('height: 600')
+        // Retired chrome ids and the stale mouse help text have no shell
+        // replacement (the shell keeps its own #start-btn / #final-score).
+        expect(pathNavigatorIslandMarkup).not.toContain('id="level"')
+        expect(pathNavigatorIslandMarkup).not.toContain('levels-completed')
+        expect(pathNavigatorIslandMarkup).not.toContain('total-time')
+        expect(pathNavigatorIslandMarkup).not.toContain('game-over-overlay')
+        expect(pathNavigatorIslandMarkup).not.toContain('id="end-btn"')
+        expect(pathNavigatorIslandMarkup).not.toContain('mouse')
     })
 })
 
@@ -632,41 +658,47 @@ describe('Pattern Pulse island markup', () => {
 })
 
 describe('Gravity Flip island markup', () => {
-    it('keeps the thin route with the island import and no root script', () => {
+    it('keeps the shell route thin with the canvas CSS and no root script', () => {
         expect(gravityFlipMarkup).toContain(
             "import GravityFlipScreen from '@/components/islands/games/GravityFlipScreen'"
         )
         expect(gravityFlipMarkup).toContain('client:load')
+        expect(gravityFlipMarkup).toContain('signedIn={Boolean(user)}')
+        expect(gravityFlipMarkup).toContain('<GameBar />')
         expect(gravityFlipMarkup).not.toMatch(/<script[^>]*>/)
+        // Board CSS stays on the route (island-rendered canvas).
+        expect(gravityFlipMarkup).toContain('#gravity-flip-canvas canvas')
     })
 
-    it('keeps stable board, control, HUD, and final-stat ids in the island', () => {
-        // Board, HUD badges, bespoke flip button and final-stat ids moved
-        // into the island (HPA-393) with the class attribute spelled
-        // className in TSX.
-        for (const id of [
-            'gravity-flip-container',
-            'gravity-flip-canvas',
-            'gravity-flip-status',
-            'flip-btn',
-            'gravity-direction',
-            'distance-traveled',
-            'stars-collected',
-            'flip-count',
-            'world-speed',
-            'final-outcome',
-            'final-distance',
-            'final-stars',
-            'final-flips',
-            'start-btn',
-            'reset-btn',
-        ]) {
+    it('keeps the shell HUD, board, and status ids and drops the legacy ids', () => {
+        // Board ids moved into the island (HPA-393) with the class
+        // attribute spelled className in TSX; the host id rides the shell's
+        // boardId prop.
+        expect(gravityFlipIslandMarkup).toContain(
+            'boardId="gravity-flip-container"'
+        )
+        for (const id of ['gravity-flip-canvas', 'gravity-flip-status']) {
             expect(gravityFlipIslandMarkup).toContain(`id="${id}"`)
         }
+        for (const id of [
+            'gravity-flip-score',
+            'gravity-flip-time',
+            'gravity-flip-stars',
+            'gravity-flip-distance',
+        ]) {
+            expect(gravityFlipIslandMarkup).toContain(`'${id}'`)
+        }
+        // The dock Flip button replaces the bespoke initializer-wired
+        // #flip-btn; the wide Pixi board keeps its 5/2 aspect + 800px cap.
+        expect(gravityFlipIslandMarkup).toContain('data-game-key-passthrough')
+        expect(gravityFlipIslandMarkup).toContain('game?.flipGravity()')
+        expect(gravityFlipIslandMarkup).toContain('boardAspect={5 / 2}')
+        expect(gravityFlipIslandMarkup).toContain('boardMaxPx={800}')
+        expect(gravityFlipIslandMarkup).not.toContain('id="flip-btn"')
         expect(gravityFlipIslandMarkup).not.toContain('id="end-btn"')
-        // Pre-hydration world speed keeps the legacy em-dash placeholder
-        // (idle snapshot projection default).
-        expect(gravityFlipIslandMarkup).toContain("speed: '—'")
+        expect(gravityFlipIslandMarkup).not.toContain('id="reset-btn"')
+        expect(gravityFlipIslandMarkup).not.toContain('id="gravity-direction"')
+        expect(gravityFlipIslandMarkup).not.toContain('id="world-speed"')
     })
 })
 
@@ -888,29 +920,49 @@ describe('Rhythm Reactor standard-shell route and island', () => {
 })
 
 describe('Potion Sorter island markup', () => {
-    it('keeps the tube board, dead-end undo, and HUD ids in the island and the route thin', () => {
+    it('keeps the shell route thin with the tube board CSS and no root script', () => {
         expect(potionSorterRouteMarkup).toContain(
             "import PotionSorterScreen from '@/components/islands/games/PotionSorterScreen'"
         )
         expect(potionSorterRouteMarkup).toContain('client:load')
+        expect(potionSorterRouteMarkup).toContain('signedIn={Boolean(user)}')
+        expect(potionSorterRouteMarkup).toContain('<GameBar />')
         expect(potionSorterRouteMarkup).not.toMatch(/<script[^>]*>/)
+        // Board CSS stays on the route (island-rendered DOM); the retired
+        // difficulty/undo chrome styles are gone with the chrome.
+        expect(potionSorterRouteMarkup).toContain('.potion-tube')
+        expect(potionSorterRouteMarkup).toContain('.potion-layer[data-liquid')
+        expect(potionSorterRouteMarkup).not.toContain(
+            '.potion-sorter-difficulty'
+        )
+        expect(potionSorterRouteMarkup).not.toContain('#undo-btn')
+    })
+
+    it('keeps the shell HUD, board, and status ids and drops the legacy ids', () => {
         expect(potionSorterIslandMarkup).toContain(
-            'id="potion-sorter-container"'
+            'boardId="potion-sorter-container"'
         )
         expect(potionSorterIslandMarkup).toContain('id="potion-sorter-board"')
-        expect(potionSorterIslandMarkup).toContain('id="undo-btn"')
-        expect(potionSorterIslandMarkup).toContain('data-dead-end="false"')
         expect(potionSorterIslandMarkup).toContain('id="potion-sorter-status"')
-        expect(potionSorterIslandMarkup).not.toContain('id="end-btn"')
         for (const id of [
-            'easy-btn',
-            'medium-btn',
-            'hard-btn',
-            'difficulty',
-            'moves',
-            'undos',
+            'potion-sorter-score',
+            'potion-sorter-time',
+            'potion-sorter-moves',
+            'potion-sorter-undos',
         ]) {
-            expect(potionSorterIslandMarkup).toContain(`id="${id}"`)
+            expect(potionSorterIslandMarkup).toContain(`'${id}'`)
         }
+        // Dock Undo (always visible, passthrough, dead-end attribute) and
+        // the direct game calls replace the legacy chrome ids.
+        expect(potionSorterIslandMarkup).toContain('data-game-key-passthrough')
+        expect(potionSorterIslandMarkup).toContain('data-dead-end=')
+        expect(potionSorterIslandMarkup).toContain('game.undo()')
+        expect(potionSorterIslandMarkup).toContain('game.newGame(difficulty)')
+        expect(potionSorterIslandMarkup).not.toContain('id="undo-btn"')
+        for (const id of ['easy-btn', 'medium-btn', 'hard-btn']) {
+            expect(potionSorterIslandMarkup).not.toContain(`id="${id}"`)
+        }
+        expect(potionSorterIslandMarkup).not.toContain('id="end-btn"')
+        expect(potionSorterIslandMarkup).toContain('boardFit="auto"')
     })
 })

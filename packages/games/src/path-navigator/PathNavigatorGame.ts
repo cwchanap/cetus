@@ -203,6 +203,9 @@ export class PathNavigatorGame extends BaseGame<
     PathNavigatorConfig,
     PathNavigatorStats
 > {
+    /** Display-only accumulated time bonus (HPA-1292); never feeds scoring. */
+    private timeBonusTotal = 0
+
     constructor(
         config: Partial<PathNavigatorConfig> &
             Pick<BaseGameConfig, 'submitScore'>,
@@ -265,6 +268,7 @@ export class PathNavigatorGame extends BaseGame<
     protected onGameReset(): void {
         this.state.gameStartTime = null
         this.state.levelStartTime = null
+        this.timeBonusTotal = 0
     }
 
     update(_deltaTime: number): void {
@@ -297,6 +301,7 @@ export class PathNavigatorGame extends BaseGame<
             pathViolations:
                 this.state.isGameOver && !this.state.isGameWon ? 1 : 0,
             perfectLevels: this.getPerfectLevels(),
+            timeBonusTotal: this.timeBonusTotal,
         }
     }
 
@@ -404,6 +409,7 @@ export class PathNavigatorGame extends BaseGame<
 
         // Add score through the score manager so it integrates with the UI
         // and achievement system.
+        this.timeBonusTotal += timeBonus
         this.addScore(currentLevel.basePoints + timeBonus, 'level_complete')
 
         // Check if all levels completed

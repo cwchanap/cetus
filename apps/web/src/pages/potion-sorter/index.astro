@@ -1,33 +1,29 @@
 ---
 import AppLayout from '@/layouts/AppLayout.astro'
 import PotionSorterScreen from '@/components/islands/games/PotionSorterScreen'
+import GameBar from '@/components/ui/GameBar.astro'
+
+const user = Astro.locals.user
 ---
 
 <AppLayout
   title="Potion Sorter - Cetus Minigames"
   description="Sort layered lab potions into matching tubes before time runs out"
-  navigation={[
-    { href: '/', label: 'Home' },
-    { href: '#', label: 'Potion Sorter' },
-  ]}
   includeFooter={false}
+  rewardModal
 >
-  <PotionSorterScreen client:load />
+  <Fragment slot="header">
+    <GameBar />
+  </Fragment>
+  <PotionSorterScreen client:load signedIn={Boolean(user)} />
 </AppLayout>
 
 <style is:global>
-  /* Selected difficulty mirrors the React Button `primary` variant from
-     @cetus/ui (same contract as Mine Grid, carried over from Button.astro):
-     `aria-pressed` drives both a11y state and styling, so initFramework
-     only toggles the attribute. The difficulty buttons are rendered by the
-     PotionSorterScreen island, so these selectors must stay global. */
-  @reference "../../styles/global.css";
-  .potion-sorter-difficulty[aria-pressed='true'] {
-    @apply border-0 bg-gradient-to-r from-[var(--cetus-btn-from)] to-[var(--cetus-btn-to)] text-white shadow-lg shadow-cetus-accent-2/25 hover:from-cetus-accent hover:to-cetus-accent-2;
-  }
-
   /* Board: flex-wrap keeps DOM order (tube index) reading left→right,
-     top→bottom, and lets nine tubes wrap to two rows at 375px. */
+     top→bottom, and lets nine tubes wrap to two rows at 375px. The island
+     renders these elements (HPA-1292 shell route), so the selectors stay
+     global — Astro-scoped styles would never match island-rendered DOM. */
+  @reference "../../styles/global.css";
   .potion-sorter-board {
     display: flex;
     flex-wrap: wrap;
@@ -113,13 +109,6 @@ import PotionSorterScreen from '@/components/islands/games/PotionSorterScreen'
   }
   .potion-layer[data-liquid='azure'] {
     background: #60a5fa;
-  }
-
-  /* Dead-end emphasis: initFramework toggles data-dead-end. */
-  #undo-btn[data-dead-end='true'] {
-    border-width: 2px;
-    font-weight: 700;
-    text-decoration: underline;
   }
 
   @media (prefers-reduced-motion: reduce) {
