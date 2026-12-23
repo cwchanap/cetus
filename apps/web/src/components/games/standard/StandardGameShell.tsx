@@ -38,7 +38,7 @@ export interface StandardGameShellProps {
   gameId: GameID
   /** Sentence-case game title. */
   title: string
-  /** Decides focus return after the sheet dialog closes. */
+  /** Exposed for reward gating; decides focus return after sheet close. */
   phase: GamePhase
   /** Title-row icon buttons the island supplies (Help, Records, Pause, End run). */
   tools?: ReactNode
@@ -62,6 +62,11 @@ export interface StandardGameShellProps {
   boardMaxPx?: number
   /** Board width / height; finite positive, default 1 (square). */
   boardAspect?: number
+  /** 'aspect' (default) keeps the square aspect-ratio host. 'auto' lets
+   * the host height follow the board's content — for DOM-card boards
+   * taller than the shell's ~260px degenerate board floor (Ruling R7),
+   * which the square's overflow:hidden would clip. */
+  boardFit?: 'aspect' | 'auto'
   /** Render the desktop hint row after the dock row (routes whose dock is
    * visually attached under the board). */
   hintLast?: boolean
@@ -103,6 +108,7 @@ export function StandardGameShell({
   dockClassName,
   boardMaxPx: boardMaxPxProp,
   boardAspect: boardAspectProp,
+  boardFit = 'aspect',
   hintLast = false,
   children,
 }: StandardGameShellProps): JSX.Element {
@@ -348,7 +354,7 @@ export function StandardGameShell({
       : Math.round(Math.min(1, Math.max(0, timerFraction)) * 100)
 
   return (
-    <div ref={rootRef} className="std-shell">
+    <div ref={rootRef} className="std-shell" data-game-phase={phase}>
       <div ref={trowRef} className="std-trow">
         <div className="std-trow-text">
           <p className="std-kicker">{gameKicker(gameId)}</p>
@@ -394,6 +400,7 @@ export function StandardGameShell({
       </div>
       <div
         className="std-stage"
+        data-board-fit={boardFit === 'auto' ? 'auto' : undefined}
         style={
           {
             '--std-below': `${belowReserve}px`,
@@ -406,6 +413,7 @@ export function StandardGameShell({
           id={boardId}
           tabIndex={-1}
           className="std-board-host"
+          data-board-fit={boardFit === 'auto' ? 'auto' : undefined}
           style={
             {
               '--std-board-max': `${boardMaxPx}px`,

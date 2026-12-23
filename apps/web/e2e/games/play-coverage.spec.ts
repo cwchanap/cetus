@@ -726,50 +726,92 @@ test.describe('Memory Matrix', () => {
 test.describe('Word Scramble', () => {
     test('starts, accepts input, ends', async ({ page }) => {
         await page.goto('/word-scramble')
+        // Standard shell (HPA-1292): the Start sheet gates the run; the HUD
+        // keeps the score/time ids and the End run tool ends the run.
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
+        )
+        await expect(startSheet).toBeVisible()
         const answerInput = page.locator('#answer-input')
         await expect(answerInput).toBeDisabled()
-        await expect(page.locator('#score')).toHaveText('0')
+        await expect(page.locator('#word-scramble-score')).toHaveText('0')
 
-        await startGameWhenReady(page)
-        await expect(page.locator('#end-btn')).toBeVisible()
+        const start = startSheet.getByRole('button', { name: 'Start' })
+        await expect(start).toBeEnabled({ timeout: 15000 })
+        await start.click()
+        // The closed dialog stays mounted — wait for the actual close so
+        // the board (and its answer input) is interactive again.
+        await expect(page.locator('dialog[data-game-sheet]')).not.toBeVisible()
         await expect(answerInput).toBeEnabled()
+        await expect(
+            page.getByRole('button', { name: 'End run' })
+        ).toBeVisible()
+
+        // Focus preservation (HPA-1292 fix): typing right after Start
+        // lands in the focused answer input — no click needed.
+        await expect(answerInput).toBeFocused()
+        await page.keyboard.type('zap')
+        await expect(answerInput).toHaveValue('zap')
 
         // After start the timer should be ticking below the initial 60.
-        await expect(page.locator('#time-remaining')).not.toHaveText('60', {
-            timeout: 5000,
-        })
-
-        await page.locator('#end-btn').click()
-        await expect(page.locator('#game-over-overlay')).not.toHaveClass(
-            /hidden/
+        await expect(page.locator('#word-scramble-time')).not.toHaveText(
+            '60s',
+            { timeout: 5000 }
         )
+
+        await page.getByRole('button', { name: 'End run' }).click()
+        const results = page.locator(
+            'dialog[data-game-sheet][data-sheet="results"]'
+        )
+        await expect(results).toBeVisible()
+        await expect(
+            results.getByRole('heading', { name: "TIME'S UP!" })
+        ).toBeVisible()
+        await expect(answerInput).toBeDisabled()
     })
 })
 
 test.describe('Reflex Coin Collection', () => {
-    test('renders, starts, accepts canvas input, and can be stopped', async ({
+    test('renders, starts, accepts canvas input, and ends via the Pause sheet', async ({
         page,
     }) => {
         await page.goto('/reflex')
         await expectVisibleGameSurface(page, '#game-canvas-container canvas')
-        await expectStatusOverlayHidden(page)
-        await expect(page.locator('#score')).toHaveText('0')
 
-        // Reflex uses #stop-btn as its end button instead of #end-btn.
-        await startGameWhenReady(page)
-        await expect(page.locator('#stop-btn')).toBeVisible()
+        // Standard shell (HPA-1292): the Start sheet gates the run; the HUD
+        // keeps the score id and the End Game action lives in the Pause
+        // sheet (pausable game, Snake precedent).
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
+        )
+        await expect(startSheet).toBeVisible()
+        await expect(page.locator('#reflex-score')).toHaveText('0')
+
+        const start = startSheet.getByRole('button', { name: 'Start' })
+        await expect(start).toBeEnabled({ timeout: 15000 })
+        await start.click()
+        await expect(page.locator('dialog[data-game-sheet]')).not.toBeVisible()
 
         await clickGameSurface(page, '#game-canvas-container canvas')
 
         // Timer must move off its starting value after start.
-        await expect(page.locator('#time-remaining')).not.toHaveText('60', {
+        await expect(page.locator('#reflex-time')).not.toHaveText('60s', {
             timeout: 5000,
         })
 
-        await page.locator('#stop-btn').click()
-        await expect(page.locator('#game-over-overlay')).not.toHaveClass(
-            /hidden/
+        await page.getByRole('button', { name: 'Pause', exact: true }).click()
+        const pauseSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="pause"]'
         )
+        await expect(pauseSheet).toBeVisible()
+        await pauseSheet.getByRole('button', { name: 'End Game' }).click()
+        const results = page.locator(
+            'dialog[data-game-sheet][data-sheet="results"]'
+        )
+        await expect(results).toBeVisible()
+        await expect(
+            results.getByRole('heading', { name: "TIME'S UP!" })
+        ).toBeVisible()
     })
 })
 
@@ -1293,29 +1335,49 @@ test.describe('Path Navigator', () => {
 })
 
 test.describe('Evader', () => {
-    test('renders, starts, accepts WASD input, and can be stopped', async ({
+    test('renders, starts, accepts WASD input, and ends via the Pause sheet', async ({
         page,
     }) => {
         await page.goto('/evader')
         await expectVisibleGameSurface(page, '#game-canvas-container canvas')
-        await expectStatusOverlayHidden(page)
-        await expect(page.locator('#score')).toHaveText('0')
 
-        // Evader uses #stop-btn as its end button.
-        await startGameWhenReady(page)
-        await expect(page.locator('#stop-btn')).toBeVisible()
+        // Standard shell (HPA-1292): the Start sheet gates the run; the HUD
+        // keeps the score id and the End Game action lives in the Pause
+        // sheet (pausable game, Snake precedent). The touch D-pad is the
+        // shell DirectionPad dock — hidden on this fine-pointer viewport.
+        const startSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="start"]'
+        )
+        await expect(startSheet).toBeVisible()
+        await expect(page.locator('#evader-score')).toHaveText('0')
+
+        const start = startSheet.getByRole('button', { name: 'Start' })
+        await expect(start).toBeEnabled({ timeout: 15000 })
+        await start.click()
+        await expect(page.locator('dialog[data-game-sheet]')).not.toBeVisible()
+        await expect(page.locator('.std-dock')).toBeHidden()
 
         await page.keyboard.press('d')
         await page.keyboard.press('w')
 
-        await expect(page.locator('#time-remaining')).not.toHaveText('60', {
+        // Timer must move off its starting value after start.
+        await expect(page.locator('#evader-time')).not.toHaveText('60s', {
             timeout: 5000,
         })
 
-        await page.locator('#stop-btn').click()
-        await expect(page.locator('#game-over-overlay')).not.toHaveClass(
-            /hidden/
+        await page.getByRole('button', { name: 'Pause', exact: true }).click()
+        const pauseSheet = page.locator(
+            'dialog[data-game-sheet][data-sheet="pause"]'
         )
+        await expect(pauseSheet).toBeVisible()
+        await pauseSheet.getByRole('button', { name: 'End Game' }).click()
+        const results = page.locator(
+            'dialog[data-game-sheet][data-sheet="results"]'
+        )
+        await expect(results).toBeVisible()
+        await expect(
+            results.getByRole('heading', { name: "TIME'S UP!" })
+        ).toBeVisible()
     })
 })
 

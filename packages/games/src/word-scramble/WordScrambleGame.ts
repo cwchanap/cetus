@@ -35,6 +35,8 @@ export class WordScrambleGame extends BaseGame<
     WordScrambleStats
 > {
     private challengeStartTime: number = 0
+    /** Display-only count of <3s/<5s speed bonuses (Results stat, HPA-1292). */
+    private speedBonuses: number = 0
 
     constructor(
         config: Partial<WordScrambleConfig> &
@@ -85,6 +87,7 @@ export class WordScrambleGame extends BaseGame<
         this.state.incorrectAnswers = 0
         this.state.currentAnswer = ''
         this.state.wordHistory = []
+        this.speedBonuses = 0
     }
 
     update(_deltaTime: number): void {
@@ -135,6 +138,7 @@ export class WordScrambleGame extends BaseGame<
                           (totalTime / this.state.wordsUnscrambled) * 100
                       ) / 100
                     : 0,
+            speedBonuses: this.speedBonuses,
             longestWord,
             shortestWord,
             wordsUnscrambled: [...this.state.wordHistory],
@@ -178,8 +182,10 @@ export class WordScrambleGame extends BaseGame<
             let points = this.state.currentChallenge.points
             if (timeToAnswer < 3) {
                 points += 10
+                this.speedBonuses++
             } else if (timeToAnswer < 5) {
                 points += 5
+                this.speedBonuses++
             }
 
             this.addScore(points, 'correct_answer')

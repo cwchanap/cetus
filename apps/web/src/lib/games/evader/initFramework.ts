@@ -9,6 +9,7 @@ import type { BaseGameCallbacks } from '@cetus/games/core/types'
 import { handleGameError } from '@cetus/games/core/errors'
 
 import { forwardBaseGameResults } from '@/lib/games/core/notificationForwarder'
+import { isGameKeyBlocked } from '@/lib/keyboard'
 import { submitScore } from '@/lib/services/scoreService'
 
 const MOVEMENT_KEYS = new Set([
@@ -73,9 +74,14 @@ export async function initEvaderGameFramework(
         return undefined
     }
 
-    // Style the canvas only after successful initialization
+    // Style the canvas only after successful initialization: the shell's
+    // board host owns the frame and the 800×300 canvas scales to it — fixed
+    // CSS pixels overflowed the 390px viewport (HPA-1292).
     const app = renderer.getApp()
     if (app) {
+        app.canvas.style.display = 'block'
+        app.canvas.style.width = '100%'
+        app.canvas.style.height = 'auto'
         app.canvas.style.border = '2px solid rgba(6, 182, 212, 0.3)'
         app.canvas.style.borderRadius = '12px'
         app.canvas.style.boxShadow = '0 0 30px rgba(6, 182, 212, 0.3)'
@@ -91,9 +97,6 @@ export async function initEvaderGameFramework(
 
     // Set up keyboard controls
     const cleanupKeyboard = setupKeyboardControls(game)
-
-    // Set up touch / pointer D-pad controls
-    const cleanupTouchControls = setupTouchControls(game)
 
     // Set up page unload warning
     const cleanupUnloadWarning = setupUnloadWarning(game)
@@ -141,7 +144,6 @@ export async function initEvaderGameFramework(
         cleanup: () => {
             cleanupRenderLoop()
             cleanupKeyboard()
-            cleanupTouchControls()
             cleanupUnloadWarning()
             removeForwarder()
             renderer.cleanup()
@@ -155,6 +157,11 @@ export async function initEvaderGameFramework(
 
 function setupKeyboardControls(game: EvaderGame): () => void {
     const handleKeyDown = (event: KeyboardEvent) => {
+        // Open Help/Records/Pause/Results/reward dialogs own the keyboard:
+        // movement keys must never steer or press while a modal is up.
+        if (isGameKeyBlocked(event)) {
+            return
+        }
         if (event.ctrlKey || event.metaKey || event.altKey) {
             return
         }
@@ -165,6 +172,8 @@ function setupKeyboardControls(game: EvaderGame): () => void {
     }
 
     const handleKeyUp = (event: KeyboardEvent) => {
+        // Deliberately unguarded: releaseKey must always fire so a held
+        // key cannot stick when a dialog opens mid-press.
         if (MOVEMENT_KEYS.has(event.key)) {
             event.preventDefault()
             game.releaseKey(event.key, 'keyboard')
@@ -177,71 +186,6 @@ function setupKeyboardControls(game: EvaderGame): () => void {
     return () => {
         document.removeEventListener('keydown', handleKeyDown)
         document.removeEventListener('keyup', handleKeyUp)
-    }
-}
-
-function setupTouchControls(game: EvaderGame): () => void {
-    const dpad = document.getElementById('dpad')
-    if (!dpad) {
-        return () => {}
-    }
-
-    const buttons = Array.from(
-        dpad.querySelectorAll<HTMLButtonElement>('button[data-key]')
-    )
-
-    const cleanups: (() => void)[] = []
-
-    for (const button of buttons) {
-        const key = button.dataset.key
-        if (!key || !MOVEMENT_KEYS.has(key)) {
-            continue
-        }
-
-        const press = (e: PointerEvent) => {
-            e.preventDefault()
-            button.classList.add('active')
-            // Touch pointers receive implicit pointer capture on pointerdown,
-            // which suppresses pointerleave while the finger is down — so
-            // "slide off button to release" silently fails on real devices.
-            // Release the capture so pointerleave fires normally on touch.
-            try {
-                button.releasePointerCapture(e.pointerId)
-            } catch {
-                // No-op: pointer not captured (mouse) or pointerId unavailable.
-            }
-            // Match the keyboard handler's isActive gate so a press before
-            // the game starts doesn't leave a stuck key in rawHeldKeys.
-            if (game.getState().isActive) {
-                game.pressKey(key, 'touch')
-            }
-        }
-
-        const release = (e: PointerEvent) => {
-            e.preventDefault()
-            button.classList.remove('active')
-            game.releaseKey(key, 'touch')
-        }
-
-        // pointerdown starts movement; pointerup / pointerleave / pointercancel
-        // end it so the player stops if the finger slides off the button.
-        button.addEventListener('pointerdown', press)
-        button.addEventListener('pointerup', release)
-        button.addEventListener('pointerleave', release)
-        button.addEventListener('pointercancel', release)
-
-        cleanups.push(() => {
-            button.removeEventListener('pointerdown', press)
-            button.removeEventListener('pointerup', release)
-            button.removeEventListener('pointerleave', release)
-            button.removeEventListener('pointercancel', release)
-        })
-    }
-
-    return () => {
-        for (const cleanup of cleanups) {
-            cleanup()
-        }
     }
 }
 

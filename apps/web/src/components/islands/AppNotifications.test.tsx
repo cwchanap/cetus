@@ -775,6 +775,51 @@ describe('AppNotifications modal reward presentation', () => {
     }
   })
 
+  it('keeps a reward queued behind an open sheet while a nonpausable run is still running', async () => {
+    render(<AppNotifications modal />)
+    // Help/Records can be OPEN over Quick Math and Word Scramble while
+    // their clocks keep running. The sheet state alone would call the
+    // reward presentable; the shell's real phase must keep it queued.
+    const shell = document.createElement('div')
+    shell.className = 'std-shell'
+    shell.dataset.gamePhase = 'running'
+    const sheet = document.createElement('dialog')
+    sheet.setAttribute('data-game-sheet', '')
+    shell.appendChild(sheet)
+    document.body.appendChild(shell)
+    try {
+      sheet.showModal()
+      act(() => {
+        bridge()([achievement()])
+      })
+      expect(sheet.open).toBe(true)
+      expect(rewardDialog().open).toBe(false)
+      await advance(1000)
+      expect(rewardDialog().open).toBe(false)
+
+      // Once the run stops, the phase mutation wakes the parked queue even
+      // though the Help/Records sheet never changes its open attribute.
+      await act(async () => {
+        shell.dataset.gamePhase = 'finished'
+      })
+      expect(rewardDialog().open).toBe(true)
+      expect(
+        rewardDialog().querySelector('#achievement-award-container')
+      ).toHaveTextContent('First specimen')
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+      })
+      await advance(16)
+      await advance(700)
+      await advance(500)
+      expect(rewardDialog().open).toBe(false)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      shell.remove()
+    }
+  })
+
   it('unmounting while a reward is parked disconnects the presentable-wait observer', async () => {
     const { unmount } = render(<AppNotifications modal />)
     const sheet = document.createElement('dialog')

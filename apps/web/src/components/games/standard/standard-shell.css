@@ -169,6 +169,14 @@
   min-height: 0;
 }
 
+/* R7 (HPA-1292): DOM-card boards taller than the ~260px degenerate board
+   floor (the stage's 288px minimum minus its own 28px padding) opt out of
+   the square aspect — the host height follows the board content, so
+   overflow:hidden can never clip it. */
+.std-board-host[data-board-fit='auto'] {
+  aspect-ratio: auto;
+}
+
 /* V5: a focused board host shows the THEMED ring (accent) instead of the
    browser's bright default outline — keyboard focus keeps a clearly
    visible indicator. */
@@ -203,6 +211,15 @@
       )
     );
   }
+
+  /* R7 round 2: the auto-fit host grows to its content height, so the
+     fallback's 288px-floored max-height would still clip taller content
+     (e.g. enlarged text) through overflow:hidden — the marker drops the
+     cap. overflow:hidden stays harmless: the host is exactly as tall as
+     its content. */
+  .std-board-host[data-board-fit='auto'] {
+    max-height: none;
+  }
 }
 
 @supports (width: 1cqw) {
@@ -223,12 +240,29 @@
     container-type: size;
   }
 
+  /* Content-fit boards have no usable intrinsic height under size
+     containment: on a short viewport the zero-basis stage would center
+     the taller host upward into the HUD instead of growing the page.
+     Inline-size containment keeps cqw valid while the content-sized
+     stage scrolls normally. */
+  .std-stage[data-board-fit='auto'] {
+    flex: 1 0 auto;
+    container-type: inline-size;
+  }
+
   .std-board-host {
     width: min(
       100cqw,
       calc((100cqh - var(--std-below, 0px)) * var(--std-board-aspect, 1)),
       var(--std-board-max, 560px)
     );
+  }
+
+  /* Content-fit: with no aspect the cqh term would still cap the width
+     by the remaining height — drop it; the board takes the available
+     inline size (the height is content-driven). */
+  .std-board-host[data-board-fit='auto'] {
+    width: min(100cqw, var(--std-board-max, 560px));
   }
 }
 

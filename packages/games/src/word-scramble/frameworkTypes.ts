@@ -40,6 +40,8 @@ export interface WordScrambleStats extends BaseGameStats {
     incorrectAnswers: number
     accuracy: number
     averageTimePerWord: number
+    /** Display-only count of <3s/<5s speed bonuses (HPA-1292, Results). */
+    speedBonuses: number
     longestWord: string
     shortestWord: string
     wordsUnscrambled: WordHistoryEntry[]

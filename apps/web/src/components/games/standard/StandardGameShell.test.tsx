@@ -133,6 +133,10 @@ describe('StandardGameShell', () => {
     const host = document.getElementById('game-board')
     expect(host).not.toBeNull()
     expect(host).toHaveAttribute('tabindex', '-1')
+    expect(document.querySelector('.std-shell')).toHaveAttribute(
+      'data-game-phase',
+      'idle'
+    )
   })
 
   it('renders only the first four HUD items', () => {
@@ -303,6 +307,59 @@ describe('StandardGameShell', () => {
       rerender(<StandardGameShell {...props({ boardAspect: invalid })} />)
       expect(host?.style.getPropertyValue('--std-board-aspect')).toBe('1')
     }
+  })
+
+  it('lets the board height follow content with boardFit="auto" (R7)', () => {
+    // Default: no content-fit marker — the 7 aspect-ratio games are
+    // untouched.
+    const { rerender } = render(<StandardGameShell {...props()} />)
+    expect(document.getElementById('game-board')).not.toHaveAttribute(
+      'data-board-fit'
+    )
+    expect(document.querySelector('.std-stage')).not.toHaveAttribute(
+      'data-board-fit'
+    )
+
+    rerender(<StandardGameShell {...props({ boardFit: 'auto' })} />)
+    expect(document.getElementById('game-board')).toHaveAttribute(
+      'data-board-fit',
+      'auto'
+    )
+    expect(document.querySelector('.std-stage')).toHaveAttribute(
+      'data-board-fit',
+      'auto'
+    )
+    // Both sizing paths honor the marker: the square aspect is dropped
+    // (height follows content), and the CQ width loses its cqh term (no
+    // height-derived cap without an aspect).
+    expect(shellCss).toContain(".std-board-host[data-board-fit='auto'] {")
+    expect(shellCss).toContain('aspect-ratio: auto;')
+    const containerQuery = shellCss.match(
+      /@supports\s*\(width:\s*1cqw\)\s*\{[\s\S]*?\n\}/
+    )?.[0]
+    expect(containerQuery).toContain("[data-board-fit='auto']")
+    expect(containerQuery).toContain(
+      'width: min(100cqw, var(--std-board-max, 560px));'
+    )
+    // The auto-fit CQ stage must keep cqw containment but drop BLOCK-size
+    // containment and the zero basis — otherwise a content-taller board
+    // centers upward into the HUD instead of growing the scrolling page.
+    expect(containerQuery).toContain(
+      ".std-stage[data-board-fit='auto'] {\n    flex: 1 0 auto;\n    container-type: inline-size;\n  }"
+    )
+    // The non-CQ fallback drops its 288px-floored height cap for the
+    // marker too — otherwise enlarged-text content taller than the floor
+    // stays clipped behind overflow:hidden there. jsdom cannot compute the
+    // cascade, so this pins the rule itself (the DOM-level assertion is
+    // the attribute check above).
+    const fallback = shellCss.match(
+      /@supports\s+not\s*\(width:\s*1cqw\)\s*\{[\s\S]*?\n\}/
+    )
+    expect(fallback).toBeTruthy()
+    expect(fallback?.[0]).toContain('max-height: max(288px')
+    expect(fallback?.[0]).toContain(
+      ".std-board-host[data-board-fit='auto'] {\n    max-height: none;\n  }"
+    )
   })
 
   it('applies the portrait width cap in the container-unit path', () => {

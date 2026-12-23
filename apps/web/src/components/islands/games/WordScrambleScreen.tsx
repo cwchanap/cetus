@@ -1,35 +1,32 @@
-import { useEffect, useRef, useState } from 'react'
-import {
-  createBaseGameSession,
-  useGameSession,
-  type GameSession,
-  type GameSessionSnapshot,
-} from '@cetus/app-core'
-import { Badge, Button, Card } from '@cetus/ui'
+import { useEffect, useInsertionEffect, useRef, type ReactNode } from 'react'
+import type { GameSessionSnapshot } from '@cetus/app-core'
+import { GameID } from '@cetus/shared/games'
 import type { BaseGameState } from '@cetus/games'
-import type { WordScrambleStats } from '@cetus/games/word-scramble/frameworkTypes'
-import { GameScreen } from '@/components/games/GameScreen'
-import type { WordScrambleInitResult } from '@/lib/games/word-scramble/initFramework'
+import { Button } from '@cetus/ui'
+import type {
+  WordScrambleState,
+  WordScrambleStats,
+} from '@cetus/games/word-scramble/frameworkTypes'
+import { GameSheet } from '@/components/games/standard/GameSheet'
+import {
+  HELP_SHEET_DEFAULT_TITLE,
+  HelpSheet,
+  RecordLine,
+  RecordsSheet,
+  ResultsSheet,
+  SaveStatusLine,
+  StartEyebrow,
+  StartSheet,
+  type HelpSection,
+} from '@/components/games/standard/GameSheets'
+import { ShellTools } from '@/components/games/standard/ShellTools'
+import { StandardGameShell } from '@/components/games/standard/StandardGameShell'
+import { useBaseGameScreen } from '@/components/games/standard/useBaseGameScreen'
 
-/**
- * Word Scramble displays no per-state badge fields React projects: the
- * score / time badges and the overlay final stats come from the session
- * snapshot, while the scrambled word, the answer input/submit/skip state
- * and the board-embedded session counters stay initializer-driven
- * (Quick Math precedent). The projector keeps a stable empty reference.
- */
+/** HUD counters projected from the game state (Score/Time ride the snapshot). */
 interface WordScrambleProjected {
-  marker?: never
-}
-
-const EMPTY_PROJECTED: WordScrambleProjected = {}
-
-function createWordScrambleProjector() {
-  return (_state: BaseGameState): WordScrambleProjected => EMPTY_PROJECTED
-}
-
-type WindowWithWordScrambleGame = Window & {
-  wordScrambleGame?: WordScrambleInitResult
+  correct: number
+  words: number
 }
 
 const INITIAL_TIME = 60
@@ -40,315 +37,439 @@ const IDLE_WORD_SCRAMBLE_SNAPSHOT: GameSessionSnapshot<WordScrambleProjected> =
     status: 'idle',
     score: 0,
     timeRemaining: INITIAL_TIME,
-    projected: EMPTY_PROJECTED,
+    projected: { correct: 0, words: 0 },
     result: null,
   }
 
 /**
- * Word Scramble route island (HPA-393 Stage 2). React owns the shared
- * buttons and overlay via `useGameSession`; the effect imports the browser
- * initializer, mounts it on the board ref and publishes
- * `window.wordScrambleGame`. The word input, submit/skip buttons and the
- * scrambled-word display stay initializer-driven (enable/focus per
- * challenge, disable on end, Enter-to-submit and border feedback preserved
- * byte-for-byte). Teardown disposes the session, runs the initializer
- * cleanup (button/keyboard/unload listeners) once and clears the debug
- * handle only if it still points at this instance.
+ * Project the Word Scramble HUD fields with a stable reference for
+ * unchanged values — the session adapter requires it to keep
+ * `useSyncExternalStore` from notifying on every fresh `getState()`
+ * object.
  */
-export default function WordScrambleScreen() {
-  const boardRef = useRef<HTMLDivElement>(null)
-  const initRef = useRef<WordScrambleInitResult | null>(null)
-  const [session, setSession] =
-    useState<GameSession<WordScrambleProjected> | null>(null)
-  const { snapshot, actions } = useGameSession(
-    session,
-    IDLE_WORD_SCRAMBLE_SNAPSHOT
-  )
-
-  useEffect(() => {
-    let disposed = false
-    let createdSession: GameSession<WordScrambleProjected> | null = null
-    let init: WordScrambleInitResult | null = null
-
-    const mount = async () => {
-      const container = boardRef.current
-      if (!container) {
-        return
-      }
-      const { initWordScrambleGameFramework } =
-        await import('@/lib/games/word-scramble/initFramework')
-      if (disposed) {
-        return
-      }
-      try {
-        const result = await initWordScrambleGameFramework(container)
-        if (disposed) {
-          result?.cleanup()
-          return
-        }
-        if (!result) {
-          return
-        }
-        init = result
-        initRef.current = result
-        createdSession = createBaseGameSession(
-          result.game,
-          createWordScrambleProjector()
-        )
-        ;(window as WindowWithWordScrambleGame).wordScrambleGame = result
-        setSession(createdSession)
-      } catch (error) {
-        console.error('Failed to initialize Word Scramble game:', error)
+function createWordScrambleProjector() {
+  let cached: WordScrambleProjected = IDLE_WORD_SCRAMBLE_SNAPSHOT.projected
+  return (state: BaseGameState): WordScrambleProjected => {
+    const scrambleState = state as WordScrambleState
+    if (
+      cached.correct !== scrambleState.correctAnswers ||
+      cached.words !== scrambleState.wordsUnscrambled
+    ) {
+      cached = {
+        correct: scrambleState.correctAnswers,
+        words: scrambleState.wordsUnscrambled,
       }
     }
-    void mount()
-
-    return () => {
-      disposed = true
-      createdSession?.dispose()
-      init?.cleanup()
-      initRef.current = null
-      const debugHandle = (window as WindowWithWordScrambleGame)
-        .wordScrambleGame
-      if (debugHandle === init) {
-        delete (window as WindowWithWordScrambleGame).wordScrambleGame
-      }
-    }
-  }, [])
-
-  const running = snapshot.status === 'running' || snapshot.status === 'paused'
-  // BaseGame.start() clears a completed run itself, so a single start
-  // covers both first run and post-game-over restart (legacy start handler
-  // did reset()+start() — equivalent on a finished run).
-  const startRun = () => {
-    actions.start()
+    return cached
   }
-  const handleEnd = () => {
-    void initRef.current?.endGame()
-  }
-  // Legacy play-again restarted immediately (reset + start).
-  const restartRun = () => {
-    initRef.current?.restart()
+}
+
+const WORD_SCRAMBLE_RULES = [
+  'Unscramble words as fast as you can',
+  '60 seconds to achieve the highest score',
+  'Easy = 10, Medium = 20, Hard = 30 points',
+]
+
+// Help content lifted from the legacy sidebar cards (Rules / Scoring /
+// Controls); Word Scramble is nonpausable, so the note slot warns while a
+// run is live.
+const WORD_SCRAMBLE_HELP_SECTIONS: HelpSection[] = [
+  {
+    title: 'Rules',
+    content: (
+      <ul className="std-rules">
+        <li>
+          <span className="std-rule-no">01</span>
+          <span>Unscramble words as fast as you can</span>
+        </li>
+        <li>
+          <span className="std-rule-no">02</span>
+          <span>60 seconds to achieve the highest score</span>
+        </li>
+        <li>
+          <span className="std-rule-no">03</span>
+          <span>Easy words = 10 points, Medium = 20, Hard = 30</span>
+        </li>
+        <li>
+          <span className="std-rule-no">04</span>
+          <span>Quick answers earn bonus points</span>
+        </li>
+        <li>
+          <span className="std-rule-no">05</span>
+          <span>Skip words if you're stuck</span>
+        </li>
+      </ul>
+    ),
+  },
+  {
+    title: 'Scoring',
+    content: (
+      <p>
+        Easy words (3-4 letters) score 10 points, medium (5-6) 20 and hard (7+)
+        30. Speed bonuses: under 3 seconds adds 10 points, under 5 seconds adds
+        5 — the Results sheet counts how many bonuses you earned.
+      </p>
+    ),
+  },
+  {
+    title: 'Controls',
+    content: (
+      <p>
+        Type your answer and press Enter to submit (fastest gameplay) · Skip
+        Word button skips · Letters only (A-Z).
+      </p>
+    ),
+  },
+]
+
+/**
+ * Word Scramble route island on the standard game shell (HPA-1292).
+ * React owns the HUD, sheets and tools; the shared `useBaseGameScreen`
+ * lifecycle imports the browser initializer, mounts it on the shell's
+ * board host and publishes `window.wordScrambleGame`. The word input,
+ * submit/skip buttons and the scrambled-word display stay
+ * initializer-driven (enable/focus per challenge, disable on end,
+ * Enter-to-submit and border feedback preserved byte-for-byte). The game
+ * is nonpausable — Help/Records never pause, time keeps running — and
+ * the legacy End Game control survives as the "End run" title-row tool
+ * (the shell's one intentional exception, Circuit Hacker precedent).
+ * Teardown disposes the session, runs the initializer cleanup
+ * (button/keyboard/unload listeners) once and clears the debug handle
+ * only if it still points at this instance.
+ */
+export default function WordScrambleScreen({
+  signedIn,
+}: {
+  signedIn: boolean
+}) {
+  const {
+    boardRef,
+    game,
+    snapshot,
+    sheetState,
+    send,
+    records,
+    initError,
+    startError,
+    retryInit,
+    handleStart,
+    handleRestart,
+    handleEndGame,
+  } = useBaseGameScreen({
+    gameId: GameID.WORD_SCRAMBLE,
+    signedIn,
+    idleSnapshot: IDLE_WORD_SCRAMBLE_SNAPSHOT,
+    createProjector: createWordScrambleProjector,
+    importInit: async () =>
+      (await import('@/lib/games/word-scramble/initFramework'))
+        .initWordScrambleGameFramework,
+    windowKey: 'wordScrambleGame',
+  })
+  const { best, leaderboard, startBest, recordDisplay } = records
+  const openRecords = () => {
+    send({ type: 'openRecords' })
   }
 
+  const running = snapshot.status === 'running'
   const resultStats = snapshot.result?.stats as WordScrambleStats | undefined
+  const sheet = sheetState.sheet
+
+  // Focus preservation (HPA-1292 fix round 2): the initializer focuses the
+  // answer input as the run starts — while the mandatory Start sheet still
+  // owns the top layer — so the input loses focus and the shell's
+  // confirmed-close return puts it on the board host instead. That return
+  // runs inside the dialog's native `close` dispatch, which browsers queue
+  // as a task AFTER the React commit, so a React effect keyed on the sheet
+  // transition cannot be ordered after it. Listen on the dialog element in
+  // bubble phase instead: it fires after GameSheet's own element listener
+  // (which drives the shell's focus return), and the queueMicrotask defers
+  // the focus until the whole close dispatch has finished — this move is
+  // always last.
+  const phaseRef = useRef(snapshot.status)
+  const sheetRef = useRef(sheet)
+  // Last sheet identity seen open: once the close is committed the dialog's
+  // data-sheet is already gone, so this is what says "the START sheet
+  // closed" (a Help/Records close mid-run must not steal the focus move).
+  const openedSheetRef = useRef(sheet)
+  useInsertionEffect(() => {
+    phaseRef.current = snapshot.status
+    sheetRef.current = sheet
+    if (sheet !== null) {
+      openedSheetRef.current = sheet
+    }
+  })
+  useEffect(() => {
+    const dialog = document.querySelector('dialog[data-game-sheet]')
+    if (!dialog) {
+      return
+    }
+    const onSheetClose = () => {
+      const closingSheet = sheetRef.current ?? openedSheetRef.current
+      if (closingSheet !== 'start' || phaseRef.current !== 'running') {
+        return
+      }
+      queueMicrotask(() => {
+        document.getElementById('answer-input')?.focus()
+      })
+    }
+    dialog.addEventListener('close', onSheetClose)
+    return () => dialog.removeEventListener('close', onSheetClose)
+  }, [])
+  // With no active sheet the dialog stays mounted (open={false}) for close
+  // and focus handling, but renders no sheet content and no title.
+  let sheetTitle: ReactNode = null
+  let sheetContent: ReactNode = null
+  if (sheet !== null) {
+    switch (sheet) {
+      case 'start':
+        sheetTitle = 'Word Scramble'
+        sheetContent = (
+          <StartSheet
+            gameTitle="Word Scramble"
+            rules={WORD_SCRAMBLE_RULES}
+            onStart={handleStart}
+            startDisabled={game === null}
+            onHelp={() => send({ type: 'openHelp' })}
+            onRecords={openRecords}
+            error={
+              initError ? (
+                <>
+                  Could not load the game.{' '}
+                  <button type="button" onClick={retryInit}>
+                    Retry
+                  </button>
+                </>
+              ) : startError ? (
+                <>
+                  Could not start the run.{' '}
+                  <button type="button" onClick={handleStart}>
+                    Retry
+                  </button>
+                </>
+              ) : undefined
+            }
+          />
+        )
+        break
+      case 'results':
+        sheetTitle = "TIME'S UP!"
+        sheetContent = (
+          <ResultsSheet
+            outcome="TIME'S UP!"
+            score={snapshot.result?.score ?? snapshot.score}
+            stats={[
+              {
+                label: 'Words',
+                // Words ATTEMPTED (R9) — totalWords is correct answers +
+                // wrong answers + skips, matching the legacy #current-words
+                // HUD counter; Correct below is the solved count.
+                value: resultStats?.totalWords ?? snapshot.projected.words,
+              },
+              {
+                label: 'Correct',
+                value:
+                  resultStats?.correctAnswers ?? snapshot.projected.correct,
+              },
+              {
+                label: 'Speed bonuses',
+                value: resultStats?.speedBonuses ?? 0,
+              },
+            ]}
+            // The pre-run baseline only — a post-submit best refresh or a
+            // stale-mark error never changes this line.
+            record={
+              <RecordLine
+                display={recordDisplay(snapshot.result)}
+                score={snapshot.result?.score ?? snapshot.score}
+              />
+            }
+            saveStatus={
+              <SaveStatusLine
+                status={snapshot.result?.saveStatus}
+                code={snapshot.result?.saveCode}
+                signedIn={signedIn}
+              />
+            }
+            onPlayAgain={handleRestart}
+            onRecords={openRecords}
+          />
+        )
+        break
+      case 'pause':
+        // Unreachable for a nonpausable game; a typed no-op keeps the
+        // switch exhaustive without rendering a Pause tool.
+        sheetContent = null
+        break
+      case 'help':
+        sheetTitle = HELP_SHEET_DEFAULT_TITLE
+        sheetContent = (
+          <HelpSheet
+            // Nonpausable: warn only while a run is live (Help also opens
+            // from Start where no timer runs).
+            note={
+              running
+                ? 'Time keeps running while this sheet is open.'
+                : undefined
+            }
+            sections={WORD_SCRAMBLE_HELP_SECTIONS}
+            onBack={() => send({ type: 'back' })}
+          />
+        )
+        break
+      case 'records':
+        sheetTitle = 'Records'
+        sheetContent = (
+          <RecordsSheet
+            signedIn={signedIn}
+            best={signedIn ? best : null}
+            leaderboard={leaderboard}
+            // Nonpausable: the clock keeps going behind the sheet — warn
+            // only while a run is actually live (Records also opens from
+            // Start/Results where it is not).
+            note={
+              running
+                ? 'Time keeps running while this sheet is open.'
+                : undefined
+            }
+            onBack={() => send({ type: 'back' })}
+          />
+        )
+        break
+    }
+  }
 
   return (
-    <GameScreen
-      gameId="word-scramble"
+    <StandardGameShell
+      gameId={GameID.WORD_SCRAMBLE}
       title="Word Scramble"
-      description="Unscramble words as fast as you can in 60 seconds!"
-      icon="🔤"
+      phase={snapshot.status}
+      tools={
+        <>
+          <ShellTools
+            onHelp={() => send({ type: 'openHelp' })}
+            onRecords={openRecords}
+            running={running}
+            pausable={false}
+          />
+          {/* End run ONLY while a run is live: preserves the legacy End
+              Game manual stop (the shell's one intentional exception). No
+              Pause tool and no dock — the game is nonpausable. */}
+          {running && (
+            <button type="button" aria-label="End run" onClick={handleEndGame}>
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                aria-hidden="true"
+              >
+                <rect
+                  x="7"
+                  y="7"
+                  width="10"
+                  height="10"
+                  rx="1.5"
+                  fill="currentColor"
+                  stroke="none"
+                />
+              </svg>
+            </button>
+          )}
+        </>
+      }
+      hud={[
+        { label: 'Score', value: snapshot.score, id: 'word-scramble-score' },
+        {
+          label: 'Time',
+          value: `${Math.ceil(snapshot.timeRemaining)}s`,
+          id: 'word-scramble-time',
+        },
+        {
+          label: 'Correct',
+          value: snapshot.projected.correct,
+          id: 'word-scramble-correct',
+        },
+        {
+          label: 'Words',
+          value: snapshot.projected.words,
+          id: 'word-scramble-words',
+        },
+      ]}
+      timerFraction={snapshot.timeRemaining / INITIAL_TIME}
       board={
-        <div ref={boardRef} className="p-8 w-full max-w-lg">
-          <div className="flex flex-col items-center space-y-6">
-            {/* Scrambled Word Display */}
-            <div className="text-center mb-6">
-              <div className="text-lg text-cetus-ink-muted mb-2">
-                Unscramble this word:
-              </div>
-              <div
-                className="text-6xl font-bold text-white mb-4 min-h-20 flex items-center justify-center cetus-wordmark cetus-wordmark--glow"
+        /* The frozen e2e ids stay initializer-driven. `#scrambled-word`
+           sizes responsively (clamp caps at 2.5rem, break-words wraps the
+           rare longer word) so it never forces horizontal overflow at
+           390px; boardFit below owns the content-height vertical fit. The
+           in-board counter strip is gone — the HUD shows Words and
+           Correct now. */
+        <div className="flex h-full w-full flex-col items-center justify-center gap-3 p-4">
+          {/* Scrambled Word Display */}
+          <div className="text-center">
+            <div className="mb-2 text-lg text-cetus-ink-muted">
+              Unscramble this word:
+            </div>
+            <div className="flex min-h-16 items-center justify-center px-2">
+              <span
+                id="scrambled-word"
+                className="block text-center font-bold break-words text-white cetus-wordmark cetus-wordmark--glow text-[clamp(1.25rem,6vw,2.5rem)]"
                 style={{ fontFamily: 'var(--cetus-display-font)' }}
               >
-                <span id="scrambled-word">READY?</span>
-              </div>
-              <div className="text-sm text-cetus-ink-muted">
-                <span
-                  id="word-difficulty"
-                  className="px-2 py-1 rounded bg-slate-800"
-                ></span>
-              </div>
+                READY?
+              </span>
             </div>
+          </div>
 
-            {/* Answer Input (enabled/focused/disabled by the initializer) */}
-            <div className="w-full max-w-xs">
-              <input
-                id="answer-input"
-                type="text"
-                className="w-full px-4 py-3 text-2xl font-mono text-center bg-black/50 border-2 border-cetus-hairline rounded-lg focus:border-cetus-accent focus:outline-none text-white placeholder-cetus-ink-muted disabled:opacity-50 transition-colors"
-                placeholder="Your answer"
-                disabled
-                autoComplete="off"
-              />
-            </div>
+          {/* Answer Input (enabled/focused/disabled by the initializer) */}
+          <div className="w-full max-w-xs">
+            <input
+              id="answer-input"
+              type="text"
+              className="w-full px-4 py-3 text-2xl font-mono text-center bg-black/50 border-2 border-cetus-hairline rounded-lg focus:border-cetus-accent focus:outline-none text-white placeholder-cetus-ink-muted disabled:opacity-50 transition-colors"
+              placeholder="Your answer"
+              disabled
+              autoComplete="off"
+            />
+          </div>
 
-            {/* Submit / Skip Buttons (enabled/disabled by the initializer) */}
-            <div className="flex space-x-3">
-              <Button id="submit-answer" variant="primary" size="lg" disabled>
-                Submit Answer
-              </Button>
-              <Button id="skip-word" variant="outline" size="lg" disabled>
-                Skip Word
-              </Button>
-            </div>
-
-            {/* Current Session Stats (initializer-written) */}
-            <div className="flex space-x-6 text-sm mt-4">
-              <div className="text-center">
-                <div className="text-cetus-ink-muted">Words</div>
-                <div id="current-words" className="text-white font-bold">
-                  0
-                </div>
-              </div>
-              <div className="text-center">
-                <div className="text-cetus-ink-muted">Correct</div>
-                <div id="current-correct" className="text-green-400 font-bold">
-                  0
-                </div>
-              </div>
-              <div className="text-center">
-                <div className="text-cetus-ink-muted">Score</div>
-                <div id="current-score" className="text-cetus-accent font-bold">
-                  0
-                </div>
-              </div>
-            </div>
+          {/* Submit / Skip Buttons (enabled/disabled by the initializer) */}
+          <div className="flex flex-wrap justify-center gap-3">
+            <Button id="submit-answer" variant="primary" disabled>
+              Submit Answer
+            </Button>
+            <Button id="skip-word" variant="outline" disabled>
+              Skip Word
+            </Button>
           </div>
         </div>
       }
-      statsProps={{
-        score: snapshot.score,
-        time: snapshot.timeRemaining,
-        initialTime: INITIAL_TIME,
-      }}
-      controlsProps={{
-        showPause: false,
-        showReset: false,
-        running,
-        onStart: startRun,
-        onEnd: handleEnd,
-      }}
-      sidebarExtras={
-        <>
-          {/* Game Rules */}
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ GAME RULES
-            </h3>
-            <div className="space-y-3 text-sm text-cetus-ink">
-              <div className="flex items-center space-x-2">
-                <span className="text-green-400">✓</span>
-                <span>Unscramble words as fast as you can</span>
-              </div>
-              <div className="flex items-center space-x-2">
-                <span className="text-green-400">✓</span>
-                <span>60 seconds to achieve the highest score</span>
-              </div>
-              <div className="flex items-center space-x-2">
-                <span className="text-green-400">✓</span>
-                <span>Easy words = 10 points, Medium = 20, Hard = 30</span>
-              </div>
-              <div className="flex items-center space-x-2">
-                <span className="text-green-400">✓</span>
-                <span>Quick answers earn bonus points</span>
-              </div>
-              <div className="flex items-center space-x-2">
-                <span className="text-green-400">✓</span>
-                <span>Skip words if you're stuck</span>
-              </div>
-            </div>
-          </Card>
-
-          {/* Scoring System */}
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ SCORING
-            </h3>
-            <div className="space-y-3 text-sm text-cetus-ink">
-              <div className="flex justify-between items-center">
-                <span className="text-green-400">
-                  Easy Words (3-4 letters):
-                </span>
-                <span className="font-bold">10 pts</span>
-              </div>
-              <div className="flex justify-between items-center">
-                <span className="text-yellow-400">
-                  Medium Words (5-6 letters):
-                </span>
-                <span className="font-bold">20 pts</span>
-              </div>
-              <div className="flex justify-between items-center">
-                <span className="text-red-400">Hard Words (7+ letters):</span>
-                <span className="font-bold">30 pts</span>
-              </div>
-              <div className="border-t border-cetus-hairline pt-3 mt-3">
-                <div className="text-cetus-ink-muted text-xs mb-2">
-                  Speed Bonuses:
-                </div>
-                <div className="flex justify-between items-center">
-                  <span className="text-cetus-accent">Under 3 seconds:</span>
-                  <span className="font-bold">+10 pts</span>
-                </div>
-                <div className="flex justify-between items-center">
-                  <span className="text-cetus-accent">Under 5 seconds:</span>
-                  <span className="font-bold">+5 pts</span>
-                </div>
-              </div>
-            </div>
-          </Card>
-
-          {/* Controls */}
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ CONTROLS
-            </h3>
-            <div className="space-y-4 text-sm">
-              <div className="flex justify-between items-center">
-                <span className="text-cetus-ink-muted">Submit Answer:</span>
-                <Badge variant="outline" className="px-2 py-1 text-xs">
-                  Enter
-                </Badge>
-              </div>
-              <div className="flex justify-between items-center">
-                <span className="text-cetus-ink-muted">Skip Word:</span>
-                <Badge variant="outline" className="px-2 py-1 text-xs">
-                  Button
-                </Badge>
-              </div>
-              <div className="flex justify-between items-center">
-                <span className="text-cetus-ink-muted">Letters Only:</span>
-                <Badge variant="outline" className="px-2 py-1 text-xs">
-                  A-Z
-                </Badge>
-              </div>
-              <div className="pt-2 border-t border-cetus-hairline">
-                <div className="text-cetus-ink-muted text-xs">
-                  💡 Type your answer and press Enter for fastest gameplay
-                </div>
-              </div>
-            </div>
-          </Card>
-        </>
-      }
-      overlayProps={{
-        open: snapshot.status === 'finished',
-        score: snapshot.result?.score ?? 0,
-        defaultTitle: "TIME'S UP!",
-        onButtonClick: restartRun,
-      }}
-      finalStats={
-        <>
-          <div className="text-lg text-cetus-ink">
-            Words Attempted:{' '}
-            <span id="total-words" className="text-cetus-accent">
-              {resultStats?.totalWords ?? 0}
-            </span>
-          </div>
-          <div className="text-lg text-cetus-ink">
-            Accuracy:{' '}
-            <span id="accuracy" className="text-green-400">
-              {resultStats ? `${Math.round(resultStats.accuracy)}%` : '0%'}
-            </span>
-          </div>
-          <div className="text-lg text-cetus-ink">
-            Longest Word:{' '}
-            <span id="longest-word" className="text-purple-400">
-              {resultStats?.longestWord || 'None'}
-            </span>
-          </div>
-        </>
-      }
-    />
+      boardHostRef={boardRef}
+      // Ruling R7: on short landscape viewports the square floor narrows
+      // enough to wrap Submit/Skip, making the column taller than that
+      // floor — let the host height follow the board content.
+      boardFit="auto"
+      hint="Type the answer · Enter submits · Skip if stuck"
+    >
+      {/* One persistent sheet dialog: content/title swap in place, the
+          board is never unmounted. Start/Results are mandatory. */}
+      <GameSheet
+        open={sheet !== null}
+        sheet={sheet ?? 'start'}
+        title={sheetTitle}
+        eyebrow={
+          sheet === 'start' ? (
+            <StartEyebrow best={startBest === null ? '—' : String(startBest)} />
+          ) : undefined
+        }
+        mandatory={sheet === 'start' || sheet === 'results'}
+        onDismiss={
+          sheet === 'pause' || sheet === 'help' || sheet === 'records'
+            ? () => send({ type: 'back' })
+            : undefined
+        }
+      >
+        {sheetContent}
+      </GameSheet>
+    </StandardGameShell>
   )
 }

@@ -85,6 +85,8 @@ export interface ApiRequestOptions {
     signal?: AbortSignal
 }
 
+const FETCH_KEEPALIVE_BODY_LIMIT_BYTES = 64 * 1024
+
 export interface ApiClient {
     submitScore(data: ScoreData): Promise<ScoreSubmissionResult>
     getBestScore(gameId: GameID): Promise<BestScoreResponse>
@@ -275,10 +277,19 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
                 'Content-Type': 'application/json',
             })
             try {
+                const body = JSON.stringify(data)
+                // Results can navigate away while this POST is pending.
+                // keepalive lets the browser finish small score commits
+                // through unload; oversized legacy gameData keeps the old
+                // transport behavior rather than throwing before send.
+                const keepalive =
+                    new TextEncoder().encode(body).byteLength <=
+                    FETCH_KEEPALIVE_BODY_LIMIT_BYTES
                 const response = await fetchImpl(url('/api/scores'), {
                     method: 'POST',
                     headers: requestHeaders,
-                    body: JSON.stringify(data),
+                    body,
+                    ...(keepalive ? { keepalive: true } : {}),
                 })
 
                 if (!response.ok) {

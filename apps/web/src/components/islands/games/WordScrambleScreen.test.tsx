@@ -8,7 +8,13 @@ import {
   afterEach,
 } from 'vitest'
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import {
   BaseGame,
   type BaseGameConfig,
@@ -16,14 +22,28 @@ import {
   type BaseGameStats,
 } from '@cetus/games'
 import { GameID } from '@cetus/shared/games'
+import { installDialogStubs } from '@/test/dialog-stubs'
 
-const { initWordScrambleGameFrameworkMock } = vi.hoisted(() => ({
+const { initWordScrambleGameFrameworkMock, recordsClient } = vi.hoisted(() => ({
   initWordScrambleGameFrameworkMock: vi.fn(),
+  recordsClient: {
+    getBestScore: vi.fn(),
+    getLeaderboard: vi.fn(),
+  },
 }))
 
 vi.mock('@/lib/games/word-scramble/initFramework', () => ({
   initWordScrambleGameFramework: initWordScrambleGameFrameworkMock,
 }))
+
+// The island's records hook builds its default client from this factory;
+// tests observe fetches through the shared fake and keep every real
+// fetch/HTTP behavior out of jsdom.
+vi.mock('@cetus/api-client/api-client', async importOriginal => {
+  const actual =
+    await importOriginal<typeof import('@cetus/api-client/api-client')>()
+  return { ...actual, createApiClient: () => recordsClient }
+})
 
 import WordScrambleScreen from './WordScrambleScreen'
 
@@ -58,11 +78,13 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
       finalScore: this.state.score,
       timeElapsed: 42,
       gameCompleted: this.state.isGameOver,
+      // 4 solved of 5 attempts (R9: attempts = correct + wrong + skipped).
       totalWords: 5,
       correctAnswers: 4,
       incorrectAnswers: 1,
       accuracy: 80,
       averageTimePerWord: 5,
+      speedBonuses: 2,
       longestWord: 'keyboard',
       shortestWord: 'hi',
       wordsUnscrambled: [],
@@ -70,20 +92,58 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
   }
 
   cleanup(): void {}
+
+  // The island projects WordScrambleState fields; the test drives the same
+  // shape the real WordScrambleGame produces.
+  submitAnswer(_answer: string): boolean {
+    const scrambleState = this.state as unknown as {
+      wordsUnscrambled: number
+      correctAnswers: number
+    }
+    scrambleState.wordsUnscrambled++
+    scrambleState.correctAnswers++
+    this.addScore(20, 'word_solved')
+    return true
+  }
 }
 
 type WindowWithWordScrambleGame = Window & {
   wordScrambleGame?: { cleanup: () => void }
 }
 
+function sheetDialog(): HTMLDialogElement {
+  const dialog = document.querySelector('dialog[data-game-sheet]')
+  if (!dialog) {
+    throw new Error('sheet dialog missing')
+  }
+  return dialog as HTMLDialogElement
+}
+
+async function renderStarted(signedIn = false) {
+  const view = render(<WordScrambleScreen signedIn={signedIn} />)
+  await waitFor(() => {
+    expect(initWordScrambleGameFrameworkMock).toHaveBeenCalledTimes(1)
+  })
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+  await waitFor(() => {
+    expect(sheetDialog().open).toBe(false)
+  })
+  return view
+}
+
 describe('WordScrambleScreen', () => {
   let stubGame: StubGame
   let cleanupMock: Mock
-  let restartMock: Mock
-  let endGameMock: Mock
+  let restoreDialogStubs: () => void
 
   beforeEach(() => {
     vi.clearAllMocks()
+    recordsClient.getBestScore.mockReset()
+    recordsClient.getLeaderboard.mockReset()
+    restoreDialogStubs = installDialogStubs()
     stubGame = new StubGame(GameID.WORD_SCRAMBLE, {
       duration: 60,
       pausable: false,
@@ -91,43 +151,31 @@ describe('WordScrambleScreen', () => {
       submitScore: vi.fn(async () => ({ success: true })),
     })
     cleanupMock = vi.fn()
-    restartMock = vi.fn(() => {
-      stubGame.reset()
-      stubGame.start()
-    })
-    endGameMock = vi.fn(() => stubGame.end())
     initWordScrambleGameFrameworkMock.mockResolvedValue({
       game: stubGame,
       cleanup: cleanupMock,
-      restart: restartMock,
+      restart: () => {
+        stubGame.reset()
+        stubGame.start()
+      },
       getState: () => stubGame.getState(),
-      endGame: endGameMock,
+      endGame: () => stubGame.end(),
     })
   })
 
   afterEach(() => {
     // Stops any timer interval a test started.
     stubGame?.destroy()
+    restoreDialogStubs()
+    document.body.innerHTML = ''
   })
 
-  it('mounts the initializer on the ref host element and publishes the debug handle', async () => {
-    const { container } = render(<WordScrambleScreen />)
+  it('mounts the initializer on the shell board host and publishes the debug handle', async () => {
+    const { container } = render(<WordScrambleScreen signedIn={false} />)
 
-    // SSR/host markup keeps the frozen e2e selectors.
-    for (const id of [
-      'scrambled-word',
-      'word-difficulty',
-      'answer-input',
-      'submit-answer',
-      'skip-word',
-      'current-words',
-      'current-correct',
-      'current-score',
-    ]) {
-      expect(container.querySelector(`#${id}`)).not.toBeNull()
-    }
-    const host = container.querySelector('.p-8.w-full.max-w-lg')
+    const host = container.querySelector('.std-board-host')
     expect(host).not.toBeNull()
+    expect(host).toHaveAttribute('data-board-fit', 'auto')
 
     await waitFor(() => {
       expect(initWordScrambleGameFrameworkMock).toHaveBeenCalledTimes(1)
@@ -138,124 +186,384 @@ describe('WordScrambleScreen', () => {
     ).toBeDefined()
   })
 
-  it('renders the idle HUD byte-equal to the legacy route', () => {
-    const { container } = render(<WordScrambleScreen />)
+  it('keeps the frozen board ids, responsive #scrambled-word styling, and never renders in-board counters', () => {
+    const { container } = render(<WordScrambleScreen signedIn={false} />)
 
-    expect(container.querySelector('#scrambled-word')?.textContent).toBe(
-      'READY?'
-    )
-    expect(container.querySelector('#score')?.textContent).toBe('0')
-    expect(container.querySelector('#time-remaining')?.textContent).toBe('60')
-    expect(container.querySelector('#total-words')?.textContent).toBe('0')
-    expect(container.querySelector('#accuracy')?.textContent).toBe('0%')
-    expect(container.querySelector('#longest-word')?.textContent).toBe('None')
-    expect(
-      (container.querySelector('#answer-input') as HTMLInputElement).disabled
-    ).toBe(true)
-    expect(
-      (container.querySelector('#submit-answer') as HTMLButtonElement).disabled
-    ).toBe(true)
-    expect(
-      (container.querySelector('#skip-word') as HTMLButtonElement).disabled
-    ).toBe(true)
-    // Legacy GamePage props: no pause/reset buttons on Word Scramble.
-    expect(container.querySelector('#pause-btn')).toBeNull()
-    expect(container.querySelector('#reset-btn')).toBeNull()
+    for (const id of [
+      'scrambled-word',
+      'answer-input',
+      'submit-answer',
+      'skip-word',
+    ]) {
+      expect(container.querySelector(`#${id}`)).not.toBeNull()
+    }
+    // Responsive sizing for the 390px viewport (Ruling R1): clamp font +
+    // break-words — asserted by class, never a pixel width.
+    const word = container.querySelector('#scrambled-word')
+    expect(word?.className).toContain('text-[clamp(1.25rem,6vw,2.5rem)]')
+    expect(word?.className).toContain('break-words')
+    // The legacy in-board counter strip and the dead difficulty badge are
+    // retired — the HUD shows Words/Correct now.
+    for (const id of [
+      'current-words',
+      'current-correct',
+      'current-score',
+      'word-difficulty',
+      'time-remaining',
+    ]) {
+      expect(container.querySelector(`#${id}`)).toBeNull()
+    }
   })
 
-  it('starts the run through session actions and swaps start for end', async () => {
-    const { container } = render(<WordScrambleScreen />)
+  it('shows the HUD 4 items in order (Score first) plus the timer bar', () => {
+    const { container } = render(<WordScrambleScreen signedIn={false} />)
+
+    const hudLabels = Array.from(
+      container.querySelectorAll('.std-hud .std-stat-label')
+    ).map(el => el.textContent)
+    expect(hudLabels).toEqual(['Score', 'Time', 'Correct', 'Words'])
+    expect(container.querySelector('#word-scramble-score')?.textContent).toBe(
+      '0'
+    )
+    expect(container.querySelector('#word-scramble-time')?.textContent).toBe(
+      '60s'
+    )
+    // 60s of the 60s duration = a full timer bar.
+    expect(container.querySelector('.std-tbar')).toHaveAttribute(
+      'aria-valuenow',
+      '100'
+    )
+  })
+
+  it('projects answers into the HUD counters', async () => {
+    const { container } = await renderStarted()
+
+    // The stub's submitAnswer mirrors the real game's state shape
+    // (+1 word, +1 correct, +20 score).
+    stubGame.submitAnswer('word')
+
     await waitFor(() => {
-      expect(initWordScrambleGameFrameworkMock).toHaveBeenCalledTimes(1)
+      expect(container.querySelector('#word-scramble-words')?.textContent).toBe(
+        '1'
+      )
+      expect(
+        container.querySelector('#word-scramble-correct')?.textContent
+      ).toBe('1')
+      expect(container.querySelector('#word-scramble-score')?.textContent).toBe(
+        '20'
+      )
     })
+  })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
-
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-      expect(container.querySelector('#start-btn')).toHaveStyle({
-        display: 'none',
+  it('restores answer-input focus once the Start sheet closes with a run live', async () => {
+    // The real initializer enables and focuses the answer input as the run
+    // starts — while the Start sheet still owns the top layer, so the
+    // focus is lost when it closes and the shell returns focus to the
+    // board host. Mirror the real enable/focus so jsdom can actually
+    // focus the input (a disabled control is not focusable).
+    initWordScrambleGameFrameworkMock.mockImplementation(async () => {
+      stubGame.on('start', () => {
+        const input = document.getElementById(
+          'answer-input'
+        ) as HTMLInputElement | null
+        if (input) {
+          input.disabled = false
+          input.focus()
+        }
       })
+      return { game: stubGame, cleanup: cleanupMock }
     })
-    expect(screen.getByRole('button', { name: 'End Game' })).toBeVisible()
+
+    await renderStarted()
+
+    expect(document.activeElement).toBe(document.getElementById('answer-input'))
   })
 
-  it('projects score updates into the shared badge', async () => {
-    const { container } = render(<WordScrambleScreen />)
+  it('wins the focus race when the native close lands after the running-phase commit', async () => {
+    // The finding: browsers queue the dialog's native `close` as a task
+    // AFTER the React commit, so the shell's confirmed-close focus return
+    // can land after a state-transition effect. The fix listens on the
+    // dialog element, so reproduce the exact ordering: hold the close
+    // event back until the shell has fully rendered the running phase.
+    initWordScrambleGameFrameworkMock.mockImplementation(async () => {
+      stubGame.on('start', () => {
+        const input = document.getElementById(
+          'answer-input'
+        ) as HTMLInputElement | null
+        if (input) {
+          input.disabled = false
+          input.focus()
+        }
+      })
+      return { game: stubGame, cleanup: cleanupMock }
+    })
+
+    render(<WordScrambleScreen signedIn={false} />)
     await waitFor(() => {
       expect(initWordScrambleGameFrameworkMock).toHaveBeenCalledTimes(1)
     })
-
-    stubGame.addScore(20, 'word_solved')
     await waitFor(() => {
-      expect(container.querySelector('#score')?.textContent).toBe('20')
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+
+    // Drop the stub's synchronous close event; deliver it by hand below.
+    const dialog = sheetDialog()
+    dialog.close = function closeWithoutEvent(this: HTMLDialogElement) {
+      this.open = false
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: 'End run' })
+      ).toBeInTheDocument()
+    })
+    expect(dialog.open).toBe(false)
+    // No close delivered yet: the initializer's start-time focus holds.
+    expect(document.activeElement).toBe(document.getElementById('answer-input'))
+
+    // Deliver the queued close: GameSheet reports it, the shell's handler
+    // returns focus to the board host, then the screen's element-phase
+    // listener hands focus to the answer input LAST.
+    dialog.dispatchEvent(new Event('close'))
+    await waitFor(() => {
+      expect(document.activeElement).toBe(
+        document.getElementById('answer-input')
+      )
     })
   })
 
-  it('ends through the End Game button and opens the overlay with final stats', async () => {
-    render(<WordScrambleScreen />)
+  it('shows the Start sheet first: three rules, Start disabled until ready', async () => {
+    render(<WordScrambleScreen signedIn={false} />)
+
+    expect(sheetDialog().open).toBe(true)
+    expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Word Scramble' })
+    ).toBeInTheDocument()
+    expect(screen.getAllByRole('listitem')).toHaveLength(3)
+    expect(screen.getByRole('button', { name: 'Start' })).toBeDisabled()
+
     await waitFor(() => {
-      expect(initWordScrambleGameFrameworkMock).toHaveBeenCalledTimes(1)
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+  })
+
+  it('Help has exactly the Rules / Scoring / Controls sections', async () => {
+    await renderStarted()
+
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
     })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
+    const details = document.querySelectorAll('details')
+    expect(details).toHaveLength(3)
+    expect(details[0].querySelector('summary')).toHaveTextContent('Rules')
+    expect(details[1].querySelector('summary')).toHaveTextContent('Scoring')
+    expect(details[2].querySelector('summary')).toHaveTextContent('Controls')
+  })
+
+  it('Start-sheet Help and Records round-trip without a run', async () => {
+    recordsClient.getLeaderboard.mockResolvedValue({ leaderboard: [] })
+    render(<WordScrambleScreen signedIn={false} />)
     await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
     })
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'How to play' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    expect(
+      screen.queryByText('Time keeps running while this sheet is open.')
+    ).not.toBeInTheDocument()
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Got it' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Records' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    })
+    expect(
+      screen.queryByText('Time keeps running while this sheet is open.')
+    ).not.toBeInTheDocument()
+    fireEvent.click(within(sheetDialog()).getByRole('button', { name: 'Back' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+
+    // Non-mandatory sheets also honor GameSheet's backdrop dismissal.
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Records' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    })
+    fireEvent.click(sheetDialog())
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+  })
+
+  it('Records from a live run warns that time keeps running and dismisses back to the board', async () => {
+    recordsClient.getLeaderboard.mockResolvedValue({ leaderboard: [] })
+    await renderStarted()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Records' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    })
+    expect(
+      screen.getByText('Time keeps running while this sheet is open.')
+    ).toBeInTheDocument()
+    expect(stubGame.getState().isActive).toBe(true)
+
+    fireEvent.click(sheetDialog())
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(stubGame.getState().isActive).toBe(true)
+  })
+
+  it('the End run tool ends through the initializer and opens Results incl. Speed bonuses', async () => {
+    const { container } = await renderStarted()
+
     stubGame.addScore(30, 'word_solved')
+    fireEvent.click(screen.getByRole('button', { name: 'End run' }))
 
-    fireEvent.click(screen.getByRole('button', { name: 'End Game' }))
-
-    expect(endGameMock).toHaveBeenCalled()
-    const overlay = document.querySelector('#game-over-overlay')
-    await waitFor(() => {
-      expect(overlay).not.toHaveClass('hidden')
-    })
-    // Word Scramble's overlay title is the frozen GamePage overlayTitle prop.
-    expect(document.querySelector('#game-over-title')?.textContent).toBe(
-      "TIME'S UP!"
-    )
-    expect(document.querySelector('#final-score')?.textContent).toBe('30')
-    expect(document.querySelector('#total-words')?.textContent).toBe('5')
-    expect(document.querySelector('#accuracy')?.textContent).toBe('80%')
-    expect(document.querySelector('#longest-word')?.textContent).toBe(
-      'keyboard'
-    )
-  })
-
-  it('replays from the overlay play-again button through the initializer restart', async () => {
-    render(<WordScrambleScreen />)
-    await waitFor(() => {
-      expect(initWordScrambleGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
-
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'End Game' }))
     await waitFor(() => {
       expect(stubGame.getState().isGameOver).toBe(true)
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    expect(
+      screen.getByRole('heading', { level: 2, name: "TIME'S UP!" })
+    ).toBeInTheDocument()
+    expect(container.querySelector('#final-score')?.textContent).toBe('30')
+    const resultsSheet = within(sheetDialog())
+    expect(resultsSheet.getByText('Words')).toBeInTheDocument()
+    expect(resultsSheet.getByText('Correct')).toBeInTheDocument()
+    expect(resultsSheet.getByText('Speed bonuses')).toBeInTheDocument()
+    // Terminal stats come from getGameStats (4 solved of 5 attempts, 2
+    // bonuses) — row-scoped. Words counts attempts (R9: correct + wrong
+    // + skipped = 5); Correct counts only solved (4).
+    const rowValue = (label: string) =>
+      resultsSheet.getByText(label, { exact: true }).nextElementSibling
+        ?.textContent
+    expect(rowValue('Words')).toBe('5')
+    expect(rowValue('Correct')).toBe('4')
+    expect(rowValue('Speed bonuses')).toBe('2')
+    // The End run tool is gone once the run is over.
+    expect(
+      screen.queryByRole('button', { name: 'End run' })
+    ).not.toBeInTheDocument()
+  })
+
+  it('Results Words reports attempts, Correct solved (skip-only run)', async () => {
+    // One skipped word, no correct answers: Words counts the attempt (1)
+    // and Correct stays at the solved count (0).
+    vi.spyOn(stubGame, 'getGameStats').mockReturnValue({
+      finalScore: 0,
+      timeElapsed: 42,
+      gameCompleted: true,
+      totalWords: 1,
+      correctAnswers: 0,
+      incorrectAnswers: 1,
+      accuracy: 0,
+      averageTimePerWord: 42,
+      speedBonuses: 0,
+      wordsUnscrambled: [],
+    } as BaseGameStats)
+
+    await renderStarted()
+    fireEvent.click(screen.getByRole('button', { name: 'End run' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
 
-    // Legacy play-again restarted immediately (reset + start).
+    const resultsSheet = within(sheetDialog())
+    const rowValue = (label: string) =>
+      resultsSheet.getByText(label, { exact: true }).nextElementSibling
+        ?.textContent
+    expect(rowValue('Words')).toBe('1')
+    expect(rowValue('Correct')).toBe('0')
+  })
+
+  it('Play again returns to the Start sheet without auto-starting', async () => {
+    await renderStarted()
+
+    fireEvent.click(screen.getByRole('button', { name: 'End run' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+      expect(sheetDialog().open).toBe(true)
+    })
+    expect(stubGame.getState().isActive).toBe(false)
+    expect(stubGame.getState().score).toBe(0)
+  })
+
+  it('shows a retryable init error and recovers', async () => {
+    initWordScrambleGameFrameworkMock.mockRejectedValueOnce(
+      new Error('init failed')
+    )
+    render(<WordScrambleScreen signedIn={false} />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Could not load the game.'
+      )
+    })
     fireEvent.click(
-      document.querySelector('#play-again-btn') as HTMLButtonElement
+      within(screen.getByRole('alert')).getByRole('button', { name: 'Retry' })
     )
 
-    expect(restartMock).toHaveBeenCalled()
     await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-      expect(stubGame.getState().isGameOver).toBe(false)
-      expect(stubGame.getState().score).toBe(0)
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
     })
+    expect(initWordScrambleGameFrameworkMock).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('shows a retryable Start error when start throws and recovers', async () => {
+    render(<WordScrambleScreen signedIn={false} />)
     await waitFor(() => {
-      expect(document.querySelector('#game-over-overlay')).toHaveClass('hidden')
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    vi.spyOn(stubGame, 'start').mockImplementationOnce(() => {
+      throw new Error('start failed')
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Could not start the run.'
+      )
+    })
+    expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+
+    fireEvent.click(
+      within(screen.getByRole('alert')).getByRole('button', { name: 'Retry' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+      expect(stubGame.getState().isActive).toBe(true)
     })
   })
 
   it('cleans up listeners, debug handle and initializer on unmount', async () => {
-    const { unmount } = render(<WordScrambleScreen />)
+    const { unmount } = render(<WordScrambleScreen signedIn={false} />)
     await waitFor(() => {
       expect(initWordScrambleGameFrameworkMock).toHaveBeenCalledTimes(1)
     })

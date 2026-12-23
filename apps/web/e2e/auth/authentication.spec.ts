@@ -140,6 +140,7 @@ test.describe('Authentication System', () => {
             if (
                 gamePage === '/bubble-shooter' ||
                 gamePage === '/tetris' ||
+                gamePage === '/quick-math' ||
                 gamePage === '/bejeweled' ||
                 gamePage === '/2048'
             ) {
@@ -195,7 +196,7 @@ test.describe('Authentication System', () => {
             await page.goto(pagePath)
 
             // Login entry should be present (indicating user is not logged in)
-            if (pagePath === '/tetris') {
+            if (pagePath === '/tetris' || pagePath === '/quick-math') {
                 // Standard-shell GameBar carries the signed-out sign-in link
                 // behind the Start sheet (still visible in the layout while
                 // the modal sheet is open).
