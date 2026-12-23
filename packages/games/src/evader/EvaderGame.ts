@@ -41,7 +41,9 @@ export class EvaderGame extends BaseGame<
     EvaderConfig,
     EvaderStats
 > {
-    private spawnTimerId: ReturnType<typeof setInterval> | null = null
+    private spawnTimerId: ReturnType<typeof setTimeout> | null = null
+    private nextSpawnAt: number | null = null
+    private remainingSpawnMs: number | null = null
     // Track keyboard and touch inputs separately so releasing one source
     // (e.g. the D-pad) doesn't drop a key still physically held by the other
     // (e.g. the keyboard). Both feed getActiveDirections() via union.
@@ -98,12 +100,15 @@ export class EvaderGame extends BaseGame<
     }
 
     protected onGamePause(): void {
-        this.stopSpawnTimer()
+        this.pauseSpawnTimer()
         this.clearHeldKeys()
     }
 
     protected onGameResume(): void {
-        this.startSpawnTimer()
+        const spawnDelay =
+            this.remainingSpawnMs ?? this.config.spawnInterval * 1000
+        this.remainingSpawnMs = null
+        this.startSpawnTimer(spawnDelay)
     }
 
     protected onGameEnd(_finalScore: number, _finalStats: EvaderStats): void {
@@ -326,12 +331,15 @@ export class EvaderGame extends BaseGame<
         return this.getActiveDirections()
     }
 
-    private startSpawnTimer(): void {
+    private startSpawnTimer(delayMs = this.config.spawnInterval * 1000): void {
         if (this.spawnTimerId !== null) {
             return
         }
 
-        this.spawnTimerId = globalThis.setInterval(() => {
+        this.nextSpawnAt = Date.now() + delayMs
+        this.spawnTimerId = globalThis.setTimeout(() => {
+            this.spawnTimerId = null
+            this.nextSpawnAt = null
             if (
                 !this.state.isActive ||
                 this.state.isPaused ||
@@ -340,14 +348,28 @@ export class EvaderGame extends BaseGame<
                 return
             }
             this.spawnRandomObject()
-        }, this.config.spawnInterval * 1000)
+            this.startSpawnTimer()
+        }, delayMs)
+    }
+
+    private pauseSpawnTimer(): void {
+        if (this.spawnTimerId !== null && this.nextSpawnAt !== null) {
+            this.remainingSpawnMs = Math.max(0, this.nextSpawnAt - Date.now())
+        }
+        this.clearSpawnTimer()
     }
 
     private stopSpawnTimer(): void {
+        this.clearSpawnTimer()
+        this.remainingSpawnMs = null
+    }
+
+    private clearSpawnTimer(): void {
         if (this.spawnTimerId !== null) {
-            clearInterval(this.spawnTimerId)
+            clearTimeout(this.spawnTimerId)
             this.spawnTimerId = null
         }
+        this.nextSpawnAt = null
     }
 
     private emitStateChange(): void {

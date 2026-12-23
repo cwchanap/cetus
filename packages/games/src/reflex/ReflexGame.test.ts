@@ -435,6 +435,23 @@ describe('ReflexGame', () => {
             expect(resumedTimerId).not.toBeNull()
         })
 
+        it('preserves the remaining spawn delay across pause and resume', () => {
+            game.start()
+            vi.advanceTimersByTime(1400)
+            expect(game.getActiveObjects()).toHaveLength(1)
+
+            game.pause()
+            vi.advanceTimersByTime(10_000)
+            game.resume()
+
+            // 600ms remained until the next 1s spawn when the run paused;
+            // resume waits only that long instead of restarting a full interval.
+            vi.advanceTimersByTime(599)
+            expect(game.getActiveObjects()).toHaveLength(1)
+            vi.advanceTimersByTime(1)
+            expect(game.getActiveObjects()).toHaveLength(2)
+        })
+
         it('re-bases each object expiry by the paused duration so no unfair missed-coin penalty applies', () => {
             vi.spyOn(Math, 'random').mockReturnValue(0.5) // always coins
             game.start()

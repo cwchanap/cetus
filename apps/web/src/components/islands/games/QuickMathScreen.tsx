@@ -168,40 +168,35 @@ export default function QuickMathScreen({ signedIn }: { signedIn: boolean }) {
 
   // Focus preservation (HPA-1292 fix round 2): the initializer focuses the
   // answer input as the run starts — while the mandatory Start sheet still
-  // owns the top layer — so the input loses focus and the shell's
-  // confirmed-close return puts it on the board host instead. That return
-  // runs inside the dialog's native `close` dispatch, which browsers queue
-  // as a task AFTER the React commit, so a React effect keyed on the sheet
-  // transition cannot be ordered after it. Listen on the dialog element in
-  // bubble phase instead: it fires after GameSheet's own element listener
-  // (which drives the shell's focus return), and the queueMicrotask defers
-  // the focus until the whole close dispatch has finished — this move is
-  // always last.
+  // owns the top layer — and every live-run sheet close makes the shell
+  // return focus to the board host instead. That return runs inside the
+  // dialog's native `close` dispatch, which browsers queue as a task AFTER
+  // the React commit, so a React effect keyed on the sheet transition
+  // cannot be ordered after it. Listen on the dialog element in bubble
+  // phase instead: it fires after GameSheet's own element listener (which
+  // drives the shell's focus return), and the queueMicrotask defers the
+  // focus until the whole close dispatch has finished — this move is
+  // always last. If GameSheet reopened a slipped Escape — or a reward
+  // dialog owns the top layer — focus stays with that dialog.
   const phaseRef = useRef(snapshot.status)
-  const sheetRef = useRef(sheet)
-  // Last sheet identity seen open: once the close is committed the dialog's
-  // data-sheet is already gone, so this is what says "the START sheet
-  // closed" (a Help/Records close mid-run must not steal the focus move).
-  const openedSheetRef = useRef(sheet)
   useInsertionEffect(() => {
     phaseRef.current = snapshot.status
-    sheetRef.current = sheet
-    if (sheet !== null) {
-      openedSheetRef.current = sheet
-    }
   })
   useEffect(() => {
-    const dialog = document.querySelector('dialog[data-game-sheet]')
+    const dialog = document.querySelector<HTMLDialogElement>(
+      'dialog[data-game-sheet]'
+    )
     if (!dialog) {
       return
     }
     const onSheetClose = () => {
-      const closingSheet = sheetRef.current ?? openedSheetRef.current
-      if (closingSheet !== 'start' || phaseRef.current !== 'running') {
+      if (phaseRef.current !== 'running') {
         return
       }
       queueMicrotask(() => {
-        document.getElementById('answer-input')?.focus()
+        if (!dialog.open && !document.querySelector('dialog[open]')) {
+          document.getElementById('answer-input')?.focus()
+        }
       })
     }
     dialog.addEventListener('close', onSheetClose)
