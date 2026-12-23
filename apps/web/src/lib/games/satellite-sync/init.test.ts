@@ -1,6 +1,20 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { AchievementRarity } from '@cetus/shared/achievements'
-import { initializeSatelliteSync } from './init'
+import { initializeSatelliteSync, type SatelliteSyncHandle } from './init'
+
+/** Lock target 0 through the game instance so the run carries a positive
+ * score (eligibility gate for every submission assertion). */
+function lockFirstTarget(handle: SatelliteSyncHandle): void {
+    const game = handle.getGame()
+    if (!game) {
+        throw new Error('satellite-sync game missing')
+    }
+    game.update(0)
+    game.beginAim('sat-0')
+    game.aimAtTarget('sat-0', 'target-0')
+    game.endAim('sat-0')
+    expect(game.getState().targets[0].locked).toBe(true)
+}
 
 vi.mock('pixi.js', () => {
     const mockApp = {
@@ -100,10 +114,11 @@ describe('initializeSatelliteSync', () => {
         handle.cleanup()
     })
 
-    it('submits the score and reports the fail on timeout', async () => {
+    it('reports a zero-point timeout as a local outcome with no submission', async () => {
         const { saveGameScore } = await import('@/lib/services/scoreService')
         const container = setupDom()
         const onFail = vi.fn()
+        const onRunEnded = vi.fn()
         const handle = await initializeSatelliteSync(container, {
             onGameStart: vi.fn(),
             onTimeUpdate: vi.fn(),
@@ -113,12 +128,110 @@ describe('initializeSatelliteSync', () => {
             onLevelClear: vi.fn(),
             onFail,
             onWin: vi.fn(),
+            onRunEnded,
         })
         await handle.start()
         vi.advanceTimersByTime(61_000)
         await Promise.resolve()
-        expect(saveGameScore).toHaveBeenCalled()
         expect(onFail).toHaveBeenCalledTimes(1)
+        expect(onRunEnded).toHaveBeenCalledTimes(1)
+        const outcome = onRunEnded.mock.calls[0][0] as {
+            completed: boolean
+            score: number
+            runToken: number
+            saveStatus?: string
+            resultStats: {
+                targetsLocked: number
+                bestCombo: number
+                levelReached: number
+            }
+        }
+        expect(outcome.completed).toBe(false)
+        expect(outcome.score).toBe(0)
+        expect(outcome.saveStatus).toBeUndefined()
+        expect(outcome.resultStats).toEqual({
+            targetsLocked: 0,
+            bestCombo: 0,
+            levelReached: 1,
+        })
+        expect(saveGameScore).not.toHaveBeenCalled()
+        handle.cleanup()
+    })
+
+    it('an eligible finish submits once: pending outcome settles saved on the same run token', async () => {
+        const { saveGameScore } = await import('@/lib/services/scoreService')
+        const container = setupDom()
+        const onFail = vi.fn()
+        const onRunEnded = vi.fn()
+        const handle = await initializeSatelliteSync(container, {
+            onGameStart: vi.fn(),
+            onTimeUpdate: vi.fn(),
+            onScoreUpdate: vi.fn(),
+            onLock: vi.fn(),
+            onComboReset: vi.fn(),
+            onLevelClear: vi.fn(),
+            onFail,
+            onWin: vi.fn(),
+            onRunEnded,
+        })
+        await handle.start()
+        lockFirstTarget(handle)
+        expect(handle.getGame()?.getState().score).toBeGreaterThan(0)
+        vi.advanceTimersByTime(61_000)
+        await Promise.resolve()
+        expect(onFail).toHaveBeenCalledTimes(1)
+        // Pending first, then the settlement — same run token.
+        expect(onRunEnded).toHaveBeenCalledTimes(2)
+        const [first, second] = onRunEnded.mock.calls.map(
+            call =>
+                call[0] as {
+                    score: number
+                    runToken: number
+                    saveStatus?: string
+                    resultStats: {
+                        targetsLocked: number
+                        bestCombo: number
+                        levelReached: number
+                    }
+                }
+        )
+        expect(first.saveStatus).toBe('pending')
+        expect(first.resultStats).toEqual({
+            targetsLocked: 1,
+            bestCombo: 1,
+            levelReached: 1,
+        })
+        expect(second.saveStatus).toBe('saved')
+        expect(second.runToken).toBe(first.runToken)
+        expect(saveGameScore).toHaveBeenCalledTimes(1)
+        handle.cleanup()
+    })
+
+    it('stop() fires no end outcome and never submits (manual stop posts nothing)', async () => {
+        const { saveGameScore } = await import('@/lib/services/scoreService')
+        const container = setupDom()
+        const onRunEnded = vi.fn()
+        const handle = await initializeSatelliteSync(container, {
+            onGameStart: vi.fn(),
+            onTimeUpdate: vi.fn(),
+            onScoreUpdate: vi.fn(),
+            onLock: vi.fn(),
+            onComboReset: vi.fn(),
+            onLevelClear: vi.fn(),
+            onFail: vi.fn(),
+            onWin: vi.fn(),
+            onRunEnded,
+        })
+        await handle.start()
+        // Score the run first so a submit-on-stop bug cannot hide behind a
+        // zero score.
+        lockFirstTarget(handle)
+        expect(handle.getGame()?.getState().score).toBeGreaterThan(0)
+        handle.stop()
+        await Promise.resolve()
+        expect(onRunEnded).not.toHaveBeenCalled()
+        expect(saveGameScore).not.toHaveBeenCalled()
+        expect(handle.getGame()?.getState().status).toBe('idle')
         handle.cleanup()
     })
 
@@ -136,6 +249,7 @@ describe('initializeSatelliteSync', () => {
             onWin: vi.fn(),
         })
         await handle.start()
+        lockFirstTarget(handle)
         vi.advanceTimersByTime(61_000)
         await Promise.resolve()
 
@@ -150,10 +264,10 @@ describe('initializeSatelliteSync', () => {
         handle.cleanup()
     })
 
-    it('surfaces a score-save failure via onError without throwing', async () => {
+    it('settles a save failure inline as unconfirmed with the transport code', async () => {
         const { saveGameScore } = await import('@/lib/services/scoreService')
         const container = setupDom()
-        const onError = vi.fn()
+        const onRunEnded = vi.fn()
         const handle = await initializeSatelliteSync(container, {
             onGameStart: vi.fn(),
             onTimeUpdate: vi.fn(),
@@ -163,21 +277,91 @@ describe('initializeSatelliteSync', () => {
             onLevelClear: vi.fn(),
             onFail: vi.fn(),
             onWin: vi.fn(),
-            onError,
+            onRunEnded,
         })
         vi.mocked(saveGameScore).mockImplementationOnce(
             (_id, _score, _onSuccess, onErrorCb) => {
-                onErrorCb?.('Network down')
+                onErrorCb?.('Not signed in', {
+                    success: false,
+                    code: 'UNAUTHENTICATED',
+                } as never)
                 return Promise.resolve()
             }
         )
         await handle.start()
+        lockFirstTarget(handle)
         vi.advanceTimersByTime(61_000)
         await Promise.resolve()
-        expect(onError).toHaveBeenCalledWith(
-            'Score Not Saved',
-            expect.stringContaining('Network down')
+        const [first, second] = onRunEnded.mock.calls.map(
+            call =>
+                call[0] as {
+                    runToken: number
+                    saveStatus?: string
+                    saveCode?: string
+                }
         )
+        expect(first.saveStatus).toBe('pending')
+        expect(second.saveStatus).toBe('unconfirmed')
+        expect(second.saveCode).toBe('UNAUTHENTICATED')
+        expect(second.runToken).toBe(first.runToken)
+        handle.cleanup()
+    })
+
+    it('re-emits a superseded save settlement with the old run token', async () => {
+        const { saveGameScore } = await import('@/lib/services/scoreService')
+        const container = setupDom()
+        const onRunEnded = vi.fn()
+        const handle = await initializeSatelliteSync(container, {
+            onGameStart: vi.fn(),
+            onTimeUpdate: vi.fn(),
+            onScoreUpdate: vi.fn(),
+            onLock: vi.fn(),
+            onComboReset: vi.fn(),
+            onLevelClear: vi.fn(),
+            onFail: vi.fn(),
+            onWin: vi.fn(),
+            onRunEnded,
+        })
+        const captured: {
+            opts: {
+                onStaleSettled: (s: {
+                    success: boolean
+                    result?: unknown
+                }) => void
+            } | null
+        } = { opts: null }
+        vi.mocked(saveGameScore).mockImplementationOnce(
+            (_id, _score, _onSuccess, _onError, _data, options) => {
+                // Capture the stale hook — the save settles only later.
+                captured.opts = options as NonNullable<typeof captured.opts>
+                return Promise.resolve()
+            }
+        )
+        await handle.start()
+        lockFirstTarget(handle)
+        vi.advanceTimersByTime(61_000)
+        await Promise.resolve()
+        expect(onRunEnded).toHaveBeenCalledTimes(1)
+        const pendingToken = (
+            onRunEnded.mock.calls[0][0] as { runToken: number }
+        ).runToken
+
+        // A new run supersedes the pending save, then the late settlement
+        // lands: it must reach onRunEnded with the OLD run token so the
+        // page can gate it away from Results and refresh Records.
+        await handle.start()
+        const staleOpts = captured.opts
+        if (!staleOpts) {
+            throw new Error('save options were not captured')
+        }
+        staleOpts.onStaleSettled({ success: true })
+        expect(onRunEnded).toHaveBeenCalledTimes(2)
+        const settled = onRunEnded.mock.calls[1][0] as {
+            runToken: number
+            saveStatus?: string
+        }
+        expect(settled.runToken).toBe(pendingToken)
+        expect(settled.saveStatus).toBe('saved')
         handle.cleanup()
     })
 
@@ -587,6 +771,40 @@ describe('initializeSatelliteSync interaction wiring', () => {
         handle.cleanup()
     })
 
+    it('ignores target-lock keys while a dialog is open (modal keyboard guard)', async () => {
+        const container = setupDom()
+        const handle = await initializeSatelliteSync(container, baseCallbacks())
+        await handle.start()
+        prepCanvas(container)
+        const game = handle.getGame()
+        if (!game) {
+            throw new Error('satellite-sync game missing')
+        }
+        game.update(0)
+        // Pre-aim satellite 0 at target 0 so q selects it with a live snap
+        // candidate — a commit key would lock the target.
+        game.aimAtTarget('sat-0', 'target-0')
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'q' }))
+        expect(game.getState().satellites[0].snapCandidateId).toBe('target-0')
+
+        // Any open dialog (sheet, reward) owns the keyboard: the commit
+        // key must not lock a target beneath it.
+        const dialog = document.createElement('dialog')
+        dialog.setAttribute('open', '')
+        document.body.appendChild(dialog)
+        try {
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+            expect(game.getState().targets[0].locked).toBe(false)
+        } finally {
+            dialog.remove()
+        }
+
+        // Without the dialog the same key commits the lock.
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+        expect(game.getState().targets[0].locked).toBe(true)
+        handle.cleanup()
+    })
+
     it('dispatches achievementsEarned when the score save yields new achievements', async () => {
         const { saveGameScore } = await import('@/lib/services/scoreService')
         vi.mocked(saveGameScore).mockImplementationOnce(
@@ -603,7 +821,9 @@ describe('initializeSatelliteSync interaction wiring', () => {
         window.addEventListener('achievementsEarned', achievementsSpy)
         const handle = await initializeSatelliteSync(container, baseCallbacks())
         await handle.start()
-        // Let the level-1 timer expire -> onFail -> submitScore.
+        // Score first (the run must be eligible to submit), then let the
+        // level-1 timer expire -> onFail -> submitScore.
+        lockFirstTarget(handle)
         vi.advanceTimersByTime(61_000)
         await Promise.resolve()
         expect(achievementsSpy).toHaveBeenCalled()
@@ -613,50 +833,34 @@ describe('initializeSatelliteSync interaction wiring', () => {
         handle.cleanup()
     })
 
-    it('surfaces a non-string score-save error as "Unknown error"', async () => {
-        const { saveGameScore } = await import('@/lib/services/scoreService')
-        vi.mocked(saveGameScore).mockImplementationOnce(
-            (_id, _score, _onSuccess, onErrorCb) => {
-                // Non-string error exercises the typeof fallback branch.
-                onErrorCb?.({ status: 500 } as unknown as string)
-                return Promise.resolve()
-            }
-        )
-        const container = setupDom()
-        const onError = vi.fn()
-        const handle = await initializeSatelliteSync(container, {
-            ...baseCallbacks(),
-            onError,
-        })
-        await handle.start()
-        vi.advanceTimersByTime(61_000)
-        await Promise.resolve()
-        expect(onError).toHaveBeenCalledWith(
-            'Score Not Saved',
-            expect.stringContaining('Unknown error')
-        )
-        handle.cleanup()
-    })
-
-    it('surfaces a thrown score-save error via onError', async () => {
+    it('settles a thrown save as unconfirmed without a code', async () => {
         const { saveGameScore } = await import('@/lib/services/scoreService')
         vi.mocked(saveGameScore).mockImplementationOnce(() =>
             Promise.reject(new Error('server exploded'))
         )
         const container = setupDom()
-        const onError = vi.fn()
+        const onRunEnded = vi.fn()
         const handle = await initializeSatelliteSync(container, {
             ...baseCallbacks(),
-            onError,
+            onRunEnded,
         })
         await handle.start()
+        lockFirstTarget(handle)
         vi.advanceTimersByTime(61_000)
         await Promise.resolve()
         await Promise.resolve()
-        expect(onError).toHaveBeenCalledWith(
-            'Score Not Saved',
-            expect.stringContaining('server exploded')
+        const [first, second] = onRunEnded.mock.calls.map(
+            call =>
+                call[0] as {
+                    runToken: number
+                    saveStatus?: string
+                    saveCode?: string
+                }
         )
+        expect(first.saveStatus).toBe('pending')
+        expect(second.saveStatus).toBe('unconfirmed')
+        expect(second.saveCode).toBeUndefined()
+        expect(second.runToken).toBe(first.runToken)
         handle.cleanup()
     })
 
@@ -703,7 +907,9 @@ describe('initializeSatelliteSync interaction wiring', () => {
             onFail,
         })
         await handle.start()
-        // Let the level-1 timer expire -> onFail -> submitScore.
+        // Score first (the run must be eligible to submit), then let the
+        // level-1 timer expire -> onFail -> submitScore.
+        lockFirstTarget(handle)
         vi.advanceTimersByTime(61_000)
         await Promise.resolve()
 
@@ -722,9 +928,11 @@ describe('initializeSatelliteSync interaction wiring', () => {
         const { saveGameScore } = await import('@/lib/services/scoreService')
         const container = setupDom()
         const onWin = vi.fn()
+        const onRunEnded = vi.fn()
         const handle = await initializeSatelliteSync(container, {
             ...baseCallbacks(),
             onWin,
+            onRunEnded,
         })
         await handle.start()
         const game = handle.getGame()!
@@ -758,6 +966,13 @@ describe('initializeSatelliteSync interaction wiring', () => {
         expect(game.getState().status).toBe('won')
         expect(onWin).toHaveBeenCalledTimes(1)
         expect(saveGameScore).toHaveBeenCalled()
+        // The win published its outcome pending before the save settled.
+        const firstOutcome = onRunEnded.mock.calls[0][0] as {
+            completed: boolean
+            saveStatus?: string
+        }
+        expect(firstOutcome.completed).toBe(true)
+        expect(firstOutcome.saveStatus).toBe('pending')
         handle.cleanup()
     })
 })

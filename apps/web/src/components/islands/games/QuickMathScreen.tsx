@@ -7,7 +7,10 @@ import type {
   QuickMathStats,
 } from '@cetus/games/quick-math/game'
 import { Button } from '@cetus/ui'
-import { GameSheet } from '@/components/games/standard/GameSheet'
+import {
+  GameSheet,
+  SHEET_CONFIRMED_CLOSE_EVENT,
+} from '@/components/games/standard/GameSheet'
 import {
   HELP_SHEET_DEFAULT_TITLE,
   HelpSheet,
@@ -166,17 +169,19 @@ export default function QuickMathScreen({ signedIn }: { signedIn: boolean }) {
   const resultStats = snapshot.result?.stats as QuickMathStats | undefined
   const sheet = sheetState.sheet
 
-  // Focus preservation (HPA-1292 fix round 2): the initializer focuses the
-  // answer input as the run starts — while the mandatory Start sheet still
-  // owns the top layer — so the input loses focus and the shell's
-  // confirmed-close return puts it on the board host instead. That return
-  // runs inside the dialog's native `close` dispatch, which browsers queue
-  // as a task AFTER the React commit, so a React effect keyed on the sheet
-  // transition cannot be ordered after it. Listen on the dialog element in
-  // bubble phase instead: it fires after GameSheet's own element listener
-  // (which drives the shell's focus return), and the queueMicrotask defers
-  // the focus until the whole close dispatch has finished — this move is
-  // always last.
+  // Focus preservation (HPA-1292 fix round 2, rekeyed in round 3): the
+  // initializer focuses the answer input as the run starts — while the
+  // mandatory Start sheet still owns the top layer — so the input loses
+  // focus and the shell's confirmed-close return puts it on the board
+  // host. That return runs synchronously inside GameSheet's
+  // SHEET_CONFIRMED_CLOSE_EVENT dispatch; the native `close` this listener
+  // used to key on is a task Chromium queues ~2 frames later, so
+  // keystrokes in that window landed on the board. Listen for the SAME
+  // confirmed-close event on the dialog element in bubble phase (a
+  // dialog-level listener runs before root's bubble listener, where the
+  // shell focuses the host) and defer the focus with queueMicrotask: the
+  // microtask runs only after the whole dispatch completes, i.e. after
+  // the shell's synchronous host focus — this move is always last.
   const phaseRef = useRef(snapshot.status)
   const sheetRef = useRef(sheet)
   // Last sheet identity seen open: once the close is committed the dialog's
@@ -204,8 +209,9 @@ export default function QuickMathScreen({ signedIn }: { signedIn: boolean }) {
         document.getElementById('answer-input')?.focus()
       })
     }
-    dialog.addEventListener('close', onSheetClose)
-    return () => dialog.removeEventListener('close', onSheetClose)
+    dialog.addEventListener(SHEET_CONFIRMED_CLOSE_EVENT, onSheetClose)
+    return () =>
+      dialog.removeEventListener(SHEET_CONFIRMED_CLOSE_EVENT, onSheetClose)
   }, [])
   // With no active sheet the dialog stays mounted (open={false}) for close
   // and focus handling, but renders no sheet content and no title.

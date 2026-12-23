@@ -29,10 +29,9 @@ test.describe('Quick Math', () => {
         const problem = page.locator('#question')
         await expect(problem).toContainText(/\d+\s*[+-]\s*\d+/)
 
-        // Focus preservation (HPA-1292 fix): the answer input is focused
-        // as soon as the Start sheet closes — type the answer WITHOUT
-        // clicking the input; the keystrokes must land in it.
-        await expect(answerInput).toBeFocused()
+        // Focus preservation (HPA-1292 fix round 3): the input is focused
+        // on the synchronous confirmed-close report, so typing lands in it
+        // right after the close — no click, no focus wait.
 
         // Compute and submit the correct answer
         const problemText = (await problem.textContent()) ?? ''
