@@ -452,6 +452,30 @@ describe('ReflexGame', () => {
             expect(game.getActiveObjects()).toHaveLength(2)
         })
 
+        it('does not count paused time when a listener pauses during spawn', () => {
+            game.on('state-change', () => {
+                if (
+                    game.getState().objects.length > 0 &&
+                    !game.getState().isPaused
+                ) {
+                    game.pause()
+                }
+            })
+            game.start()
+
+            vi.advanceTimersByTime(1000)
+            expect(game.getActiveObjects()).toHaveLength(1)
+            expect(game.getState().isPaused).toBe(true)
+
+            vi.advanceTimersByTime(500)
+            game.resume()
+
+            vi.advanceTimersByTime(999)
+            expect(game.getActiveObjects()).toHaveLength(1)
+            vi.advanceTimersByTime(1)
+            expect(game.getActiveObjects()).toHaveLength(2)
+        })
+
         it('re-bases each object expiry by the paused duration so no unfair missed-coin penalty applies', () => {
             vi.spyOn(Math, 'random').mockReturnValue(0.5) // always coins
             game.start()

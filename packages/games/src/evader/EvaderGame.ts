@@ -347,8 +347,10 @@ export class EvaderGame extends BaseGame<
             ) {
                 return
             }
-            this.spawnRandomObject()
+            // Arm the next spawn before side effects so a listener that
+            // pauses or ends the run can preserve or clear it.
             this.startSpawnTimer()
+            this.spawnRandomObject()
         }, delayMs)
     }
 
