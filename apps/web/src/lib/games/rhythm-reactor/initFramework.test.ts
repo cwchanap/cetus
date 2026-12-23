@@ -1,4 +1,3 @@
-import { fireEvent } from '@testing-library/dom'
 import {
     type Mock,
     afterEach,
@@ -74,38 +73,24 @@ vi.mock('@cetus/games/core/errors', async importOriginal => {
     return { ...actual, handleGameError: vi.fn() }
 })
 
-// React owns the HUD badges/buttons/overlay (HPA-393); the initializer
-// needs the board host the island ref-passes plus the bespoke lane
-// controls card (looked up by its frozen id, outside the board host).
+// React owns the HUD/dock lane buttons (HPA-1292); the initializer needs
+// the board host the island ref-passes (canvas + live region) plus the
+// shell HUD spans the same-tick e2e writer targets.
 function setupDOM(): void {
     document.body.innerHTML = `
         <div id="rhythm-reactor-container">
             <div id="rhythm-reactor-canvas"></div>
             <p id="rhythm-reactor-status" aria-live="polite"></p>
         </div>
-        <span id="score">0</span>
-        <span id="time-remaining">60</span>
+        <span id="rhythm-reactor-score">0</span>
+        <span id="rhythm-reactor-time">60</span>
         <span id="rhythm-reactor-combo">0</span>
-        <span id="rhythm-reactor-hits">0</span>
-        <span id="rhythm-reactor-judgment">READY</span>
         <span id="rhythm-reactor-stability">60</span>
-        <div id="rhythm-reactor-controls" role="group">
-            <button type="button" data-rhythm-lane="0" disabled>Lane 1 · D</button>
-            <button type="button" data-rhythm-lane="1" disabled>Lane 2 · F</button>
-            <button type="button" data-rhythm-lane="2" disabled>Lane 3 · J</button>
-            <button type="button" data-rhythm-lane="3" disabled>Lane 4 · K</button>
-        </div>
     `
 }
 
 function getContainer(): HTMLElement {
     return document.getElementById('rhythm-reactor-container') as HTMLElement
-}
-
-function laneButtons(): HTMLButtonElement[] {
-    return Array.from(
-        document.querySelectorAll<HTMLButtonElement>('[data-rhythm-lane]')
-    )
 }
 
 function statusText(): string {
@@ -196,20 +181,6 @@ describe('initRhythmReactorGameFramework', () => {
         )
     })
 
-    it('maps four delegated lane buttons to hitLane', async () => {
-        handle = await initRhythmReactorGameFramework(getContainer())
-        const hitLane = vi.spyOn(handle!.game, 'hitLane')
-        handle!.game.start()
-
-        fireEvent.click(laneButtons()[0])
-        fireEvent.click(laneButtons()[1])
-        fireEvent.click(laneButtons()[2])
-        fireEvent.click(laneButtons()[3])
-        fireEvent.click(document.getElementById('rhythm-reactor-controls')!)
-
-        expect(hitLane.mock.calls.map(([lane]) => lane)).toEqual([0, 1, 2, 3])
-    })
-
     it('maps case-insensitive DFJK keyboard input through hitLane', async () => {
         handle = await initRhythmReactorGameFramework(getContainer())
         const hitLane = vi.spyOn(handle!.game, 'hitLane')
@@ -269,39 +240,64 @@ describe('initRhythmReactorGameFramework', () => {
         expect(hitLane).not.toHaveBeenCalled()
     })
 
-    it('routes lane keys past focused buttons but suppresses Enter/Space activation keys', async () => {
+    it('open-dialog and button-target keydowns never reach lane input (isGameKeyBlocked)', async () => {
         handle = await initRhythmReactorGameFramework(getContainer())
         const hitLane = vi.spyOn(handle!.game, 'hitLane')
-        hitLane.mockReturnValue({ accepted: true, judgment: 'miss', points: 0 })
         handle!.game.start()
+        const dialog = document.createElement('dialog')
+        dialog.setAttribute('open', '')
+        const button = document.createElement('button')
+        const passthroughButton = document.createElement('button')
+        passthroughButton.setAttribute('data-game-key-passthrough', '')
+        document.body.append(dialog, button, passthroughButton)
 
-        laneButtons()[0].focus()
-        laneButtons()[0].dispatchEvent(
+        document.dispatchEvent(
             new KeyboardEvent('keydown', { key: 'd', bubbles: true })
         )
-        laneButtons()[1].focus()
-        laneButtons()[1].dispatchEvent(
+        button.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'd', bubbles: true })
+        )
+        // Even the dock-passthrough marker cannot beat a modal: ANY open
+        // dialog blocks first.
+        passthroughButton.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'd', bubbles: true })
+        )
+        button.dispatchEvent(
             new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })
         )
-        laneButtons()[2].focus()
-        laneButtons()[2].dispatchEvent(
-            new KeyboardEvent('keydown', { key: ' ', bubbles: true })
+
+        expect(hitLane).not.toHaveBeenCalled()
+    })
+
+    it('dock-passthrough buttons (data-game-key-passthrough) pass DFJK through after click-focus', async () => {
+        handle = await initRhythmReactorGameFramework(getContainer())
+        if (!handle) {
+            throw new Error('framework init returned undefined')
+        }
+        const hitLane = vi.spyOn(handle.game, 'hitLane')
+        hitLane.mockReturnValue({ accepted: true, judgment: 'miss', points: 0 })
+        handle.game.start()
+        // The React dock's lane buttons carry this marker (DirectionPad
+        // precedent); click/Tab focus must not swallow D/F/J/K steering.
+        const button = document.createElement('button')
+        button.setAttribute('data-rhythm-lane', '0')
+        button.setAttribute('data-game-key-passthrough', '')
+        document.body.append(button)
+        button.focus()
+        expect(document.activeElement).toBe(button)
+
+        button.dispatchEvent(
+            new KeyboardEvent('keydown', {
+                key: 'd',
+                bubbles: true,
+                cancelable: true,
+            })
         )
 
-        expect(hitLane).toHaveBeenCalledTimes(1)
         expect(hitLane).toHaveBeenCalledWith(0)
     })
 
-    it('enables the lane buttons once a run starts', async () => {
-        handle = await initRhythmReactorGameFramework(getContainer())
-
-        expect(laneButtons().every(button => button.disabled)).toBe(true)
-        handle!.game.start()
-
-        expect(laneButtons().every(button => !button.disabled)).toBe(true)
-    })
-
-    it('syncs combo, hits, judgment, stability, score, and time same-tick', async () => {
+    it('syncs combo, stability, score, and time same-tick', async () => {
         handle = await initRhythmReactorGameFramework(getContainer())
         advanceToFirstNote(handle!)
         handle!.game.hitLane(0)
@@ -312,15 +308,11 @@ describe('initRhythmReactorGameFramework', () => {
             document.getElementById('rhythm-reactor-combo')
         ).toHaveTextContent('1')
         expect(
-            document.getElementById('rhythm-reactor-hits')
-        ).toHaveTextContent('1')
-        expect(
-            document.getElementById('rhythm-reactor-judgment')
-        ).toHaveTextContent('PERFECT')
-        expect(
             document.getElementById('rhythm-reactor-stability')
         ).toHaveTextContent('64')
-        expect(document.getElementById('score')).toHaveTextContent('100')
+        expect(
+            document.getElementById('rhythm-reactor-score')
+        ).toHaveTextContent('100')
     })
 
     it('announces judgments and completion through the live region', async () => {
@@ -349,11 +341,10 @@ describe('initRhythmReactorGameFramework', () => {
         expect(statusText()).toBe('Miss.')
     })
 
-    it('reset resets the run and re-syncs the bespoke lane controls', async () => {
+    it('reset resets the run and re-syncs the same-tick HUD', async () => {
         handle = await initRhythmReactorGameFramework(getContainer())
         advanceToFirstNote(handle!)
         handle!.game.hitLane(0)
-        expect(laneButtons().every(button => !button.disabled)).toBe(true)
         expect(statusText()).toContain('PERFECT')
 
         handle!.game.reset()
@@ -372,15 +363,14 @@ describe('initRhythmReactorGameFramework', () => {
             stability: RHYTHM_REACTOR_RULES.initialStability,
             lastJudgment: null,
         })
-        expect(laneButtons().every(button => button.disabled)).toBe(true)
-        // The legacy reset handler re-synced the HUD too.
+        // The same-tick writer re-syncs the HUD spans too.
         expect(
-            document.getElementById('rhythm-reactor-judgment')
-        ).toHaveTextContent('READY')
-        expect(document.getElementById('time-remaining')).toHaveTextContent(
-            String(RHYTHM_REACTOR_RULES.duration)
-        )
-        // The legacy reset handler announced the ready state.
+            document.getElementById('rhythm-reactor-combo')
+        ).toHaveTextContent('0')
+        expect(
+            document.getElementById('rhythm-reactor-time')
+        ).toHaveTextContent(`${RHYTHM_REACTOR_RULES.duration}s`)
+        // The reset announced the ready state.
         expect(statusText()).toBe('Ready.')
     })
 

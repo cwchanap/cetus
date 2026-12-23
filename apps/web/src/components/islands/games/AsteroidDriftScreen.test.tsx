@@ -8,7 +8,14 @@ import {
   afterEach,
 } from 'vitest'
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  createEvent,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import {
   BaseGame,
   type BaseGameConfig,
@@ -18,28 +25,50 @@ import {
 import { GameID } from '@cetus/shared/games'
 import {
   ASTEROID_DRIFT_RULES,
+  type AsteroidDriftDirection,
   type AsteroidDriftOutcome,
 } from '@cetus/games/asteroid-drift/types'
+import { installDialogStubs } from '@/test/dialog-stubs'
 
-const { initAsteroidDriftGameFrameworkMock } = vi.hoisted(() => ({
-  initAsteroidDriftGameFrameworkMock: vi.fn(),
-}))
+const { initAsteroidDriftGameFrameworkMock, recordsClient } = vi.hoisted(
+  () => ({
+    initAsteroidDriftGameFrameworkMock: vi.fn(),
+    recordsClient: {
+      getBestScore: vi.fn(),
+      getLeaderboard: vi.fn(),
+    },
+  })
+)
 
 vi.mock('@/lib/games/asteroid-drift/initFramework', () => ({
   initAsteroidDriftGameFramework: initAsteroidDriftGameFrameworkMock,
 }))
 
+// The island's records hook builds its default client from this factory;
+// tests observe fetches through the shared fake and keep every real
+// fetch/HTTP behavior out of jsdom.
+vi.mock('@cetus/api-client/api-client', async importOriginal => {
+  const actual =
+    await importOriginal<typeof import('@cetus/api-client/api-client')>()
+  return { ...actual, createApiClient: () => recordsClient }
+})
+
 import AsteroidDriftScreen from './AsteroidDriftScreen'
 
 // Minimal portable BaseGame stub (same shape as the app-core tests): real
 // lifecycle/event machinery, no DOM — the mocked initializer hands it to
-// the island and the session adapter drives it for real.
+// the island and the session adapter drives it for real. The dock input
+// methods are spies: the DirectionPad calls them directly.
 class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
   stubStats = {
     outcome: 'collision' as AsteroidDriftOutcome,
     survivalSeconds: 12,
     orbsCollected: 2,
+    maxSpeed: 291,
   }
+
+  pressDirection = vi.fn<(direction: AsteroidDriftDirection) => void>()
+  releaseDirection = vi.fn<(direction: AsteroidDriftDirection) => void>()
 
   createInitialState(): BaseGameState {
     return {
@@ -112,12 +141,28 @@ function mutateState(game: StubGame, patch: StubPatch): void {
   ).emit('state-change', { state: game.getState() })
 }
 
+function sheetDialog(): HTMLDialogElement {
+  const dialog = document.querySelector('dialog[data-game-sheet]')
+  if (!dialog) {
+    throw new Error('sheet dialog missing')
+  }
+  return dialog as HTMLDialogElement
+}
+
+function thrustButton(direction: string): HTMLButtonElement {
+  return screen.getByRole('button', { name: `Thrust ${direction}` })
+}
+
 describe('AsteroidDriftScreen', () => {
   let stubGame: StubGame
   let cleanupMock: Mock
+  let restoreDialogStubs: () => void
 
   beforeEach(() => {
     vi.clearAllMocks()
+    recordsClient.getBestScore.mockReset()
+    recordsClient.getLeaderboard.mockReset()
+    restoreDialogStubs = installDialogStubs()
     stubGame = new StubGame(GameID.ASTEROID_DRIFT, {
       duration: ASTEROID_DRIFT_RULES.duration,
       pausable: false,
@@ -137,21 +182,20 @@ describe('AsteroidDriftScreen', () => {
   afterEach(() => {
     // Stops any timer interval a test started.
     stubGame?.destroy()
+    restoreDialogStubs()
   })
 
-  it('mounts the initializer on the ref host element and publishes the debug handle', async () => {
-    const { container } = render(<AsteroidDriftScreen />)
+  it('mounts the initializer on the shell board host and publishes the debug handle', async () => {
+    const { container } = render(<AsteroidDriftScreen signedIn={false} />)
 
-    // SSR/host markup keeps the frozen e2e selectors.
-    const host = container.querySelector('#asteroid-drift-container')
-    expect(host).not.toBeNull()
-    for (const id of [
-      'asteroid-drift-canvas',
-      'asteroid-drift-status',
-      'asteroid-drift-dpad',
-    ]) {
-      expect(container.querySelector(`#${id}`)).not.toBeNull()
-    }
+    const host = container.querySelector('.std-board-host')
+    expect(host).toHaveAttribute('id', 'asteroid-drift-container')
+    // The frozen e2e selectors ride the board slot inside the host; the
+    // legacy #asteroid-drift-dpad markup is gone (the dock is the shell's
+    // shared DirectionPad now).
+    expect(container.querySelector('#asteroid-drift-canvas')).not.toBeNull()
+    expect(container.querySelector('#asteroid-drift-status')).not.toBeNull()
+    expect(container.querySelector('#asteroid-drift-dpad')).toBeNull()
 
     await waitFor(() => {
       expect(initAsteroidDriftGameFrameworkMock).toHaveBeenCalledTimes(1)
@@ -162,50 +206,44 @@ describe('AsteroidDriftScreen', () => {
     ).toBeDefined()
   })
 
-  it('renders the idle HUD byte-equal to the legacy route', () => {
-    const { container } = render(<AsteroidDriftScreen />)
+  it('sizes the board for the wide Pixi canvas (5/3 aspect, 800px max)', () => {
+    const { container } = render(<AsteroidDriftScreen signedIn={false} />)
 
-    expect(container.querySelector('#score')?.textContent).toBe('0')
-    expect(container.querySelector('#time-remaining')?.textContent).toBe(
-      String(ASTEROID_DRIFT_RULES.duration)
+    const host = container.querySelector('.std-board-host')
+    expect(host?.getAttribute('style')).toContain('--std-board-max: 800px')
+    expect(host?.getAttribute('style')).toContain(
+      '--std-board-aspect: 1.6666666666666667'
     )
-    expect(container.querySelector('#orbs-collected')?.textContent).toBe('0')
-    expect(container.querySelector('#ship-speed')?.textContent).toBe('0')
-    // Custom control card: start/reset pair, no end/pause buttons.
-    expect(container.querySelector('#end-btn')).toBeNull()
-    expect(container.querySelector('#pause-btn')).toBeNull()
-    expect(container.querySelector('#start-btn')).not.toHaveStyle({
-      display: 'none',
-    })
-    // The touch D-pad keeps its four data-direction buttons.
-    const dpadButtons = container.querySelectorAll(
-      '#asteroid-drift-dpad [data-direction]'
-    )
-    expect(dpadButtons).toHaveLength(4)
-    for (const button of dpadButtons) {
-      expect(button.getAttribute('aria-label')).toMatch(/^Thrust /)
-      expect(button.getAttribute('tabindex')).toBe('-1')
-    }
   })
 
-  it('starts the run through session actions and hides the start button', async () => {
-    const { container } = render(<AsteroidDriftScreen />)
-    await waitFor(() => {
-      expect(initAsteroidDriftGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
+  it('shows the HUD 4 items in order (Score first) plus the timer bar', () => {
+    const { container } = render(<AsteroidDriftScreen signedIn={false} />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
-
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-      expect(container.querySelector('#start-btn')).toHaveStyle({
-        display: 'none',
-      })
-    })
+    const hudLabels = Array.from(
+      container.querySelectorAll('.std-hud .std-stat-label')
+    ).map(el => el.textContent)
+    expect(hudLabels).toEqual(['Score', 'Time', 'Orbs', 'Speed'])
+    expect(container.querySelector('#asteroid-drift-score')?.textContent).toBe(
+      '0'
+    )
+    expect(container.querySelector('#asteroid-drift-time')?.textContent).toBe(
+      `${ASTEROID_DRIFT_RULES.duration}s`
+    )
+    expect(container.querySelector('#asteroid-drift-orbs')?.textContent).toBe(
+      '0'
+    )
+    expect(container.querySelector('#asteroid-drift-speed')?.textContent).toBe(
+      '0'
+    )
+    // 90s of the 90s duration = a full timer bar.
+    expect(container.querySelector('.std-tbar')).toHaveAttribute(
+      'aria-valuenow',
+      '100'
+    )
   })
 
-  it('projects orbs and ship speed into the HUD badge spans', async () => {
-    const { container } = render(<AsteroidDriftScreen />)
+  it('projects orbs and ship speed into the HUD', async () => {
+    const { container } = render(<AsteroidDriftScreen signedIn={false} />)
     await waitFor(() => {
       expect(initAsteroidDriftGameFrameworkMock).toHaveBeenCalledTimes(1)
     })
@@ -213,69 +251,188 @@ describe('AsteroidDriftScreen', () => {
     mutateState(stubGame, { orbsCollected: 3, velocityX: 90, velocityY: 60 })
 
     await waitFor(() => {
-      expect(container.querySelector('#orbs-collected')?.textContent).toBe('3')
+      expect(container.querySelector('#asteroid-drift-orbs')?.textContent).toBe(
+        '3'
+      )
       // Same hypot/round as the legacy syncHud: hypot(90, 60) = 108.16…
-      expect(container.querySelector('#ship-speed')?.textContent).toBe('108')
+      expect(
+        container.querySelector('#asteroid-drift-speed')?.textContent
+      ).toBe('108')
     })
   })
 
-  it('Reset resets the session back to idle', async () => {
-    const { container } = render(<AsteroidDriftScreen />)
+  it('renders the touch-only DirectionPad dock, disabled unless running and unobscured', async () => {
+    const { container } = render(<AsteroidDriftScreen signedIn={false} />)
+
+    const dock = container.querySelector('.std-dock')
+    expect(dock).not.toBeNull()
+    // Touch-only: hidden on fine-pointer viewports.
+    expect(dock).toHaveClass('std-dock-touch-only')
+    // Idle: everything disabled.
+    for (const direction of ['up', 'left', 'down', 'right']) {
+      expect(thrustButton(direction)).toBeDisabled()
+    }
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    for (const direction of ['up', 'left', 'down', 'right']) {
+      expect(thrustButton(direction)).toBeEnabled()
+    }
+
+    // Obscured by the Help sheet: disabled again.
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    expect(thrustButton('left')).toBeDisabled()
+  })
+
+  it('dock holds dispatch pressDirection/releaseDirection on the game', async () => {
+    render(<AsteroidDriftScreen signedIn={false} />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    const up = thrustButton('up')
+    fireEvent.pointerDown(up, { pointerId: 1 })
+    expect(stubGame.pressDirection).toHaveBeenCalledWith('up', 'touch')
+    expect(stubGame.releaseDirection).not.toHaveBeenCalled()
+    fireEvent.pointerUp(up, { pointerId: 1 })
+    expect(stubGame.releaseDirection).toHaveBeenCalledWith('up', 'touch')
+
+    // Every direction maps through the same layout the keyboard path uses:
+    // each dock button dispatches its own exact direction on press AND on
+    // release (strings identical to the keyboard map in initFramework).
+    let pointerId = 1
+    for (const direction of ['up', 'down', 'left', 'right'] as const) {
+      const button = thrustButton(direction)
+      fireEvent.pointerDown(button, { pointerId })
+      expect(stubGame.pressDirection).toHaveBeenLastCalledWith(
+        direction,
+        'touch'
+      )
+      fireEvent.pointerUp(button, { pointerId })
+      expect(stubGame.releaseDirection).toHaveBeenLastCalledWith(
+        direction,
+        'touch'
+      )
+      pointerId += 1
+    }
+    // One press + one release per dock button beyond the held 'up' probe.
+    expect(stubGame.pressDirection).toHaveBeenCalledTimes(5)
+    expect(stubGame.releaseDirection).toHaveBeenCalledTimes(5)
+  })
+
+  it('Space activates a focused dock button exactly once — keyup cannot re-fire', async () => {
+    render(<AsteroidDriftScreen signedIn={false} />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    const up = thrustButton('up')
+    up.focus()
+    // Firefox can synthesize a Space click on keyup even when the keydown
+    // default was prevented — the button's keyup guard must keep the
+    // activation at exactly one.
+    fireEvent.keyDown(up, { key: ' ' })
+    expect(stubGame.pressDirection).toHaveBeenCalledTimes(1)
+    expect(stubGame.pressDirection).toHaveBeenCalledWith('up', 'touch')
+    fireEvent.keyUp(up, { key: ' ' })
+    expect(stubGame.releaseDirection).toHaveBeenCalledTimes(1)
+    expect(stubGame.pressDirection).toHaveBeenCalledTimes(1)
+
+    // jsdom does not synthesize Firefox's keyup click, so the guard's
+    // preventDefault itself is pinned: a cancelable keyup for Space and
+    // Enter must arrive default-prevented on the dock buttons.
+    for (const key of [' ', 'Enter']) {
+      const up2 = createEvent.keyUp(up, { key, cancelable: true })
+      fireEvent(up, up2)
+      expect(up2.defaultPrevented).toBe(true)
+    }
+  })
+
+  it('shows the Start sheet first: three rules, Start disabled until ready', async () => {
+    render(<AsteroidDriftScreen signedIn={false} />)
+
+    expect(sheetDialog().open).toBe(true)
+    expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Asteroid Drift' })
+    ).toBeInTheDocument()
+    expect(screen.getAllByRole('listitem')).toHaveLength(3)
+    expect(screen.getByRole('button', { name: 'Start' })).toBeDisabled()
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+  })
+
+  it('Help has exactly the Rules / Scoring / Controls sections', async () => {
+    render(<AsteroidDriftScreen signedIn={false} />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'How to play' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+
+    const details = document.querySelectorAll('details')
+    expect(details).toHaveLength(3)
+    expect(details[0].querySelector('summary')).toHaveTextContent('Rules')
+    expect(details[1].querySelector('summary')).toHaveTextContent('Scoring')
+    expect(details[2].querySelector('summary')).toHaveTextContent('Controls')
+  })
+
+  it('opens Results with SHIP LOST and the three stats (incl. Top speed) on collision', async () => {
+    render(<AsteroidDriftScreen signedIn={false} />)
     await waitFor(() => {
       expect(initAsteroidDriftGameFrameworkMock).toHaveBeenCalledTimes(1)
     })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-    })
-
-    fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
-
-    expect(stubGame.getState().isActive).toBe(false)
-    expect(stubGame.getState().gameStarted).toBe(false)
-    await waitFor(() => {
-      expect(container.querySelector('#start-btn')).not.toHaveStyle({
-        display: 'none',
-      })
-    })
-  })
-
-  it('opens the overlay with SHIP LOST / Collision final stats on collision', async () => {
-    render(<AsteroidDriftScreen />)
-    await waitFor(() => {
-      expect(initAsteroidDriftGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
-
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
     await waitFor(() => {
       expect(stubGame.getState().isActive).toBe(true)
     })
     stubGame.addScore(150, 'survival')
     await stubGame.end()
 
-    const overlay = document.querySelector('#game-over-overlay')
     await waitFor(() => {
-      expect(overlay).not.toHaveClass('hidden')
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
-    expect(document.querySelector('#game-over-title')?.textContent).toBe(
-      'SHIP LOST'
-    )
-    expect(document.querySelector('#final-outcome')?.textContent).toBe(
-      'Collision'
-    )
+    expect(
+      within(sheetDialog()).getByRole('heading', { name: 'SHIP LOST' })
+    ).toBeInTheDocument()
     expect(document.querySelector('#final-score')?.textContent).toBe('150')
-    expect(document.querySelector('#final-survival')?.textContent).toBe('12')
-    expect(document.querySelector('#final-orbs')?.textContent).toBe('2')
+    const values = Array.from(
+      sheetDialog().querySelectorAll('.std-rows dd')
+    ).map(dd => dd.textContent)
+    expect(values).toEqual(['12s', '2', '291'])
   })
 
   it('renders DRIFT COMPLETE and DRIFT ENDED from survived/expired outcomes', async () => {
-    render(<AsteroidDriftScreen />)
+    render(<AsteroidDriftScreen signedIn={false} />)
     await waitFor(() => {
       expect(initAsteroidDriftGameFrameworkMock).toHaveBeenCalledTimes(1)
     })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
     await waitFor(() => {
       expect(stubGame.getState().isActive).toBe(true)
     })
@@ -283,75 +440,68 @@ describe('AsteroidDriftScreen', () => {
       outcome: 'survived',
       survivalSeconds: ASTEROID_DRIFT_RULES.duration,
       orbsCollected: 5,
+      maxSpeed: 300,
     }
     await stubGame.end()
 
     await waitFor(() => {
-      expect(document.querySelector('#game-over-title')?.textContent).toBe(
-        'DRIFT COMPLETE'
-      )
-      expect(document.querySelector('#final-outcome')?.textContent).toBe(
-        'Survived'
-      )
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+      expect(
+        within(sheetDialog()).getByRole('heading', {
+          name: 'DRIFT COMPLETE',
+        })
+      ).toBeInTheDocument()
     })
+    expect(
+      Array.from(sheetDialog().querySelectorAll('.std-rows dd')).map(
+        dd => dd.textContent
+      )
+    ).toEqual([`${ASTEROID_DRIFT_RULES.duration}s`, '5', '300'])
 
     stubGame.stubStats = {
       outcome: 'expired',
       survivalSeconds: 3,
       orbsCollected: 0,
+      maxSpeed: 40,
     }
-    mutateState(stubGame, { orbsCollected: 0 })
     await stubGame.start()
     await stubGame.end()
 
     await waitFor(() => {
-      expect(document.querySelector('#game-over-title')?.textContent).toBe(
-        'DRIFT ENDED'
-      )
-      expect(document.querySelector('#final-outcome')?.textContent).toBe(
-        'Expired'
-      )
-      expect(document.querySelector('#final-survival')?.textContent).toBe('3')
+      expect(
+        within(sheetDialog()).getByRole('heading', { name: 'DRIFT ENDED' })
+      ).toBeInTheDocument()
     })
   })
 
-  it('Play Again immediately starts a fresh run (legacy auto-start)', async () => {
-    render(<AsteroidDriftScreen />)
+  it('Play again returns to the Start sheet without auto-starting', async () => {
+    render(<AsteroidDriftScreen signedIn={false} />)
     await waitFor(() => {
       expect(initAsteroidDriftGameFrameworkMock).toHaveBeenCalledTimes(1)
     })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
     await waitFor(() => {
       expect(stubGame.getState().isActive).toBe(true)
     })
     await stubGame.end()
     await waitFor(() => {
-      expect(document.querySelector('#game-over-overlay')).not.toHaveClass(
-        'hidden'
-      )
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
 
     fireEvent.click(
-      document.querySelector('#play-again-btn') as HTMLButtonElement
+      within(sheetDialog()).getByRole('button', { name: 'Play again' })
     )
-
-    // BaseGame.start() clears the completed run and immediately starts it.
     await waitFor(() => {
-      expect(stubGame.getState()).toMatchObject({
-        isActive: true,
-        isGameOver: false,
-        gameStarted: true,
-        outcome: 'playing',
-        score: 0,
-        orbsCollected: 0,
-      })
-      expect(document.querySelector('#game-over-overlay')).toHaveClass('hidden')
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+      expect(sheetDialog().open).toBe(true)
     })
+    expect(stubGame.getState().isActive).toBe(false)
+    expect(stubGame.getState().score).toBe(0)
   })
 
   it('cleans up listeners, debug handle and initializer on unmount', async () => {
-    const { unmount } = render(<AsteroidDriftScreen />)
+    const { unmount } = render(<AsteroidDriftScreen signedIn={false} />)
     await waitFor(() => {
       expect(initAsteroidDriftGameFrameworkMock).toHaveBeenCalledTimes(1)
     })
@@ -362,7 +512,8 @@ describe('AsteroidDriftScreen', () => {
     expect(
       (window as WindowWithAsteroidDriftGame).asteroidDriftGame
     ).toBeUndefined()
-    // Session adapter (six events) and the initializer's end listener are gone.
+    // Session adapter (six events) and the shared forwarder's end listener
+    // are gone.
     expect(stubGame.listenerCount('start')).toBe(0)
     expect(stubGame.listenerCount('end')).toBe(0)
     expect(stubGame.listenerCount('state-change')).toBe(0)

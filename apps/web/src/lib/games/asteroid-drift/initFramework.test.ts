@@ -1,4 +1,3 @@
-import { fireEvent } from '@testing-library/dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AsteroidDriftRenderer } from './AsteroidDriftRenderer'
 import { initAsteroidDriftGameFramework } from './initFramework'
@@ -44,20 +43,14 @@ vi.mock('@cetus/games/core/errors', async importOriginal => {
     return { ...actual, handleGameError: vi.fn() }
 })
 
-// React owns the HUD badges/buttons/overlay (HPA-393); the initializer
-// needs the board host the island ref-passes plus the touch D-pad (looked
-// up by its frozen id in the React-owned controls card).
+// React owns the HUD badges/buttons/overlay and the DirectionPad dock
+// (HPA-1292); the initializer needs only the board host the island
+// ref-passes.
 function setupDOM(): void {
     document.body.innerHTML = `
         <div id="asteroid-drift-container">
             <div id="asteroid-drift-canvas"></div>
             <p id="asteroid-drift-status" aria-live="polite"></p>
-        </div>
-        <div id="asteroid-drift-dpad">
-            <button type="button" data-direction="up" aria-label="Thrust up" tabindex="-1">↑</button>
-            <button type="button" data-direction="left" aria-label="Thrust left" tabindex="-1">←</button>
-            <button type="button" data-direction="right" aria-label="Thrust right" tabindex="-1">→</button>
-            <button type="button" data-direction="down" aria-label="Thrust down" tabindex="-1">↓</button>
         </div>
     `
 }
@@ -69,12 +62,6 @@ function getContainer(): HTMLElement {
 function canvas(): HTMLCanvasElement {
     return document.querySelector<HTMLCanvasElement>(
         '#asteroid-drift-canvas canvas'
-    )!
-}
-
-function dpadButton(direction: string): HTMLButtonElement {
-    return document.querySelector<HTMLButtonElement>(
-        `#asteroid-drift-dpad button[data-direction="${direction}"]`
     )!
 }
 
@@ -442,11 +429,61 @@ describe('initAsteroidDriftGameFramework', () => {
             expect(handle!.game.pressedDirections).toEqual(new Set())
         })
 
-        it('window blur releases held keyboard and touch directions', async () => {
-            handle = await initAsteroidDriftGameFramework(getContainer())
-            handle!.game.start()
+        it('blocks movement keydown while a dialog is open but still releases on keyup (isGameKeyBlocked)', async () => {
+            const mounted = await initAsteroidDriftGameFramework(getContainer())
+            handle = mounted
+            if (!mounted) {
+                throw new Error('framework init returned undefined')
+            }
+            const game = mounted.game
+            game.start()
 
-            // Hold a keyboard direction and a touch direction. A keyup is
+            // Baseline: a movement keydown outside any dialog presses.
+            document.dispatchEvent(
+                new KeyboardEvent('keydown', {
+                    key: 'ArrowUp',
+                    bubbles: true,
+                })
+            )
+            expect(game.pressedDirections.has('up')).toBe(true)
+
+            // An open sheet dialog (Help/Records/Results/reward) owns the
+            // keyboard: the blocked keydown must not add a thrust hold...
+            const dialog = document.createElement('dialog')
+            dialog.setAttribute('open', '')
+            document.body.appendChild(dialog)
+            document.dispatchEvent(
+                new KeyboardEvent('keydown', {
+                    key: 'ArrowLeft',
+                    bubbles: true,
+                })
+            )
+            expect(game.pressedDirections.has('left')).toBe(false)
+
+            // ...while the unguarded keyup still releases the held key so
+            // inputs cannot stick under the modal.
+            document.dispatchEvent(
+                new KeyboardEvent('keyup', {
+                    key: 'ArrowUp',
+                    bubbles: true,
+                })
+            )
+            expect(game.pressedDirections.has('up')).toBe(false)
+
+            dialog.remove()
+        })
+
+        it('window blur releases held keyboard and touch directions', async () => {
+            const mounted = await initAsteroidDriftGameFramework(getContainer())
+            handle = mounted
+            if (!mounted) {
+                throw new Error('framework init returned undefined')
+            }
+            const game = mounted.game
+            game.start()
+
+            // Hold a keyboard direction and a touch direction (the touch
+            // hold is what the React dock's press produces). A keyup is
             // not guaranteed to reach the document if the player switches
             // tabs while holding a key, so blur must release both sources.
             document.dispatchEvent(
@@ -455,105 +492,12 @@ describe('initAsteroidDriftGameFramework', () => {
                     bubbles: true,
                 })
             )
-            fireEvent.pointerDown(dpadButton('left'))
-            expect(handle!.game.pressedDirections).toEqual(
-                new Set(['up', 'left'])
-            )
-            expect(dpadButton('left')).toHaveClass('active')
+            game.pressDirection('left', 'touch')
+            expect(game.pressedDirections).toEqual(new Set(['up', 'left']))
 
             window.dispatchEvent(new Event('blur'))
 
-            expect(handle!.game.pressedDirections).toEqual(new Set())
-            expect(dpadButton('left')).not.toHaveClass('active')
-        })
-    })
-
-    describe('D-pad pointer controls', () => {
-        it('simultaneous pointerdown creates touch diagonals', async () => {
-            handle = await initAsteroidDriftGameFramework(getContainer())
-            handle!.game.start()
-
-            fireEvent.pointerDown(dpadButton('up'))
-            fireEvent.pointerDown(dpadButton('left'))
-
-            expect(handle!.game.pressedDirections).toEqual(
-                new Set(['up', 'left'])
-            )
-
-            fireEvent.pointerUp(dpadButton('up'))
-            fireEvent.pointerUp(dpadButton('left'))
-            expect(handle!.game.pressedDirections).toEqual(new Set())
-        })
-
-        it('keeps keyboard ownership when the touch copy is released', async () => {
-            handle = await initAsteroidDriftGameFramework(getContainer())
-            handle!.game.start()
-
-            document.dispatchEvent(
-                new KeyboardEvent('keydown', {
-                    key: 'ArrowLeft',
-                    bubbles: true,
-                })
-            )
-            fireEvent.pointerDown(dpadButton('left'))
-            fireEvent.pointerUp(dpadButton('left'))
-
-            expect(handle!.game.pressedDirections).toEqual(new Set(['left']))
-
-            document.dispatchEvent(
-                new KeyboardEvent('keyup', { key: 'ArrowLeft', bubbles: true })
-            )
-            expect(handle!.game.pressedDirections).toEqual(new Set())
-        })
-
-        it('pointerleave and pointercancel release the touch direction', async () => {
-            handle = await initAsteroidDriftGameFramework(getContainer())
-            handle!.game.start()
-
-            fireEvent.pointerDown(dpadButton('right'))
-            fireEvent.pointerLeave(dpadButton('right'))
-            expect(handle!.game.pressedDirections).toEqual(new Set())
-
-            fireEvent.pointerDown(dpadButton('down'))
-            fireEvent.pointerCancel(dpadButton('down'))
-            expect(handle!.game.pressedDirections).toEqual(new Set())
-        })
-
-        it('does not leave latent input when pressed before start', async () => {
-            handle = await initAsteroidDriftGameFramework(getContainer())
-
-            fireEvent.pointerDown(dpadButton('left'))
-            expect(handle!.game.pressedDirections).toEqual(new Set())
-
-            handle!.game.start()
-            expect(handle!.game.pressedDirections).toEqual(new Set())
-        })
-
-        it('defensively releases implicit pointer capture with the pointer id', async () => {
-            handle = await initAsteroidDriftGameFramework(getContainer())
-            handle!.game.start()
-            const button = dpadButton('up')
-            const releaseSpy = vi.fn()
-            button.releasePointerCapture = releaseSpy
-
-            // Custom event needed so pointerId can be configured explicitly.
-            const event = new MouseEvent('pointerdown', { bubbles: true })
-            Object.defineProperty(event, 'pointerId', { value: 7 })
-            button.dispatchEvent(event)
-
-            expect(releaseSpy).toHaveBeenCalledWith(7)
-        })
-
-        it('survives a failing releasePointerCapture call', async () => {
-            handle = await initAsteroidDriftGameFramework(getContainer())
-            handle!.game.start()
-            const button = dpadButton('down')
-            button.releasePointerCapture = () => {
-                throw new Error('pointer not captured')
-            }
-
-            expect(() => fireEvent.pointerDown(button)).not.toThrow()
-            expect(handle!.game.pressedDirections).toEqual(new Set(['down']))
+            expect(game.pressedDirections).toEqual(new Set())
         })
     })
 
@@ -569,7 +513,6 @@ describe('initAsteroidDriftGameFramework', () => {
         document.dispatchEvent(
             new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })
         )
-        fireEvent.pointerDown(dpadButton('up'))
         const event = new Event('beforeunload', { cancelable: true })
         const preventDefaultSpy = vi.spyOn(event, 'preventDefault')
         window.dispatchEvent(event)

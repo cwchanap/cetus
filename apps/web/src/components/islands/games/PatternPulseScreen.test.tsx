@@ -8,7 +8,13 @@ import {
   afterEach,
 } from 'vitest'
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import {
   BaseGame,
   type BaseGameConfig,
@@ -16,14 +22,29 @@ import {
   type BaseGameStats,
 } from '@cetus/games'
 import { GameID } from '@cetus/shared/games'
+import type { PatternPulseOutcome } from '@cetus/games/pattern-pulse/types'
+import { installDialogStubs } from '@/test/dialog-stubs'
 
-const { initPatternPulseGameFrameworkMock } = vi.hoisted(() => ({
+const { initPatternPulseGameFrameworkMock, recordsClient } = vi.hoisted(() => ({
   initPatternPulseGameFrameworkMock: vi.fn(),
+  recordsClient: {
+    getBestScore: vi.fn(),
+    getLeaderboard: vi.fn(),
+  },
 }))
 
 vi.mock('@/lib/games/pattern-pulse/initFramework', () => ({
   initPatternPulseGameFramework: initPatternPulseGameFrameworkMock,
 }))
+
+// The island's records hook builds its default client from this factory;
+// tests observe fetches through the shared fake and keep every real
+// fetch/HTTP behavior out of jsdom.
+vi.mock('@cetus/api-client/api-client', async importOriginal => {
+  const actual =
+    await importOriginal<typeof import('@cetus/api-client/api-client')>()
+  return { ...actual, createApiClient: () => recordsClient }
+})
 
 import PatternPulseScreen from './PatternPulseScreen'
 
@@ -31,6 +52,14 @@ import PatternPulseScreen from './PatternPulseScreen'
 // lifecycle/event machinery, no DOM — the mocked initializer hands it to the
 // island and the session adapter drives it for real.
 class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
+  stubStats = {
+    outcome: 'mistakes' as PatternPulseOutcome,
+    completedRounds: 4,
+    longestSequence: 7,
+    mistakes: 3,
+    maxStreak: 2,
+  }
+
   createInitialState(): BaseGameState {
     return {
       score: 0,
@@ -61,11 +90,7 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
       finalScore: this.state.score,
       timeElapsed: 12,
       gameCompleted: this.state.isGameOver,
-      outcome: 'mistakes',
-      completedRounds: 0,
-      longestSequence: 5,
-      mistakes: 3,
-      maxStreak: 2,
+      ...this.stubStats,
     } as BaseGameStats
   }
 
@@ -76,18 +101,17 @@ type WindowWithPatternPulseGame = Window & {
   patternPulseGame?: { cleanup: () => void }
 }
 
-function mutateState(
-  game: StubGame,
-  patch: Partial<{
-    phase: string
-    outcome: string
-    feedback: string
-    sequence: number[]
-    completedRounds: number
-    streak: number
-    mistakes: number
-  }>
-): void {
+type StubPatch = {
+  phase?: string
+  outcome?: string
+  feedback?: string
+  sequence?: number[]
+  completedRounds?: number
+  streak?: number
+  mistakes?: number
+}
+
+function mutateState(game: StubGame, patch: StubPatch): void {
   const state = (
     game as unknown as {
       state: Record<string, unknown>
@@ -103,12 +127,24 @@ function mutateState(
   ).emit('state-change', { state: game.getState() })
 }
 
+function sheetDialog(): HTMLDialogElement {
+  const dialog = document.querySelector('dialog[data-game-sheet]')
+  if (!dialog) {
+    throw new Error('sheet dialog missing')
+  }
+  return dialog as HTMLDialogElement
+}
+
 describe('PatternPulseScreen', () => {
   let stubGame: StubGame
   let cleanupMock: Mock
+  let restoreDialogStubs: () => void
 
   beforeEach(() => {
     vi.clearAllMocks()
+    recordsClient.getBestScore.mockReset()
+    recordsClient.getLeaderboard.mockReset()
+    restoreDialogStubs = installDialogStubs()
     stubGame = new StubGame(GameID.PATTERN_PULSE, {
       duration: 60,
       pausable: false,
@@ -116,29 +152,37 @@ describe('PatternPulseScreen', () => {
       submitScore: vi.fn(async () => ({ success: true })),
     })
     cleanupMock = vi.fn()
-    initPatternPulseGameFrameworkMock.mockResolvedValue({
-      game: stubGame,
-      renderer: {},
-      getGame: () => stubGame,
-      cleanup: cleanupMock,
-      getState: () => stubGame.getState(),
+    initPatternPulseGameFrameworkMock.mockImplementation(async () => {
+      return {
+        game: stubGame,
+        renderer: {},
+        getGame: () => stubGame,
+        cleanup: cleanupMock,
+        getState: () => stubGame.getState(),
+      }
     })
   })
 
   afterEach(() => {
     // Stops any timer interval a test started.
     stubGame?.destroy()
+    restoreDialogStubs()
   })
 
-  it('mounts the initializer on the ref host element and publishes the debug handle', async () => {
-    const { container } = render(<PatternPulseScreen />)
+  it('mounts the initializer on the shell board host, keeps the 2×2 pads + status, and publishes the debug handle', async () => {
+    const { container } = render(<PatternPulseScreen signedIn={false} />)
 
-    // SSR/host markup keeps the frozen e2e selectors.
-    const host = container.querySelector('#pattern-pulse-container')
-    expect(host).not.toBeNull()
+    const host = container.querySelector('.std-board-host')
+    expect(host).toHaveAttribute('id', 'pattern-pulse-container')
+    // The board slot keeps the frozen e2e selectors: pad grid, 4 pads,
+    // live status — the DOM board inside the shell host.
     expect(container.querySelector('#pattern-pulse-board')).not.toBeNull()
     expect(container.querySelectorAll('[data-pattern-pad]')).toHaveLength(4)
     expect(container.querySelector('#pattern-status')).not.toBeNull()
+    // No retired legacy overlay chrome (the shell's Start sheet owns the
+    // shared #start-btn id).
+    expect(container.querySelector('#game-over-overlay')).toBeNull()
+    expect(container.querySelector('#final-outcome')).toBeNull()
 
     await waitFor(() => {
       expect(initPatternPulseGameFrameworkMock).toHaveBeenCalledTimes(1)
@@ -149,156 +193,212 @@ describe('PatternPulseScreen', () => {
     ).toBeDefined()
   })
 
-  it('renders the idle HUD projection byte-equal to the legacy spans', async () => {
-    const { container } = render(<PatternPulseScreen />)
+  it('sizes the board square with a 520px cap (boardAspect 1, boardMaxPx 520)', () => {
+    const { container } = render(<PatternPulseScreen signedIn={false} />)
 
-    expect(container.querySelector('#score')?.textContent).toBe('0')
-    expect(container.querySelector('#time-remaining')?.textContent).toBe('60')
-    expect(container.querySelector('#sequence-length')?.textContent).toBe('3')
-    expect(container.querySelector('#completed-rounds')?.textContent).toBe('0')
-    expect(container.querySelector('#streak')?.textContent).toBe('0')
-    expect(container.querySelector('#mistakes')?.textContent).toBe('0')
-    expect(container.querySelector('#pattern-status')?.textContent).toBe(
-      'READY'
+    const host = container.querySelector('.std-board-host')
+    expect(host?.getAttribute('style')).toContain('--std-board-max: 520px')
+    expect(host?.getAttribute('style')).toContain('--std-board-aspect: 1')
+  })
+
+  it('shows the HUD 4 items in order (Score first) plus the timer bar', () => {
+    const { container } = render(<PatternPulseScreen signedIn={false} />)
+
+    const hudLabels = Array.from(
+      container.querySelectorAll('.std-hud .std-stat-label')
+    ).map(el => el.textContent)
+    expect(hudLabels).toEqual(['Score', 'Time', 'Length', 'Mistakes'])
+    expect(container.querySelector('#pattern-pulse-score')?.textContent).toBe(
+      '0'
+    )
+    expect(container.querySelector('#pattern-pulse-time')?.textContent).toBe(
+      '60s'
+    )
+    expect(container.querySelector('#pattern-pulse-length')?.textContent).toBe(
+      '3'
+    )
+    expect(
+      container.querySelector('#pattern-pulse-mistakes')?.textContent
+    ).toBe('0')
+    // 60s of the 60s duration = a full timer bar.
+    expect(container.querySelector('.std-tbar')).toHaveAttribute(
+      'aria-valuenow',
+      '100'
     )
   })
 
-  it('starts the run through session actions; no end/pause buttons exist', async () => {
-    const { container } = render(<PatternPulseScreen />)
+  it('projects sequence length, mistakes, and phase status into the HUD and the status line', async () => {
+    const { container } = render(<PatternPulseScreen signedIn={false} />)
     await waitFor(() => {
       expect(initPatternPulseGameFrameworkMock).toHaveBeenCalledTimes(1)
     })
-
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
-
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-      expect(container.querySelector('#start-btn')).toHaveStyle({
-        display: 'none',
-      })
-    })
-    expect(screen.getByRole('button', { name: 'Reset' })).toBeVisible()
-    expect(screen.queryByRole('button', { name: 'End Game' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull()
-  })
-
-  it('projects sequence/round/streak/mistake mutations into the stats spans', async () => {
-    const { container } = render(<PatternPulseScreen />)
-    await waitFor(() => {
-      expect(initPatternPulseGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
+    expect(container.querySelector('#pattern-status')?.textContent).toBe(
+      'READY'
+    )
 
     mutateState(stubGame, {
       phase: 'input',
       sequence: [2, 0, 3, 3],
-      completedRounds: 2,
-      streak: 2,
       mistakes: 1,
     })
 
     await waitFor(() => {
-      expect(container.querySelector('#sequence-length')?.textContent).toBe('4')
+      expect(
+        container.querySelector('#pattern-pulse-length')?.textContent
+      ).toBe('4')
     })
-    expect(container.querySelector('#completed-rounds')?.textContent).toBe('2')
-    expect(container.querySelector('#streak')?.textContent).toBe('2')
-    expect(container.querySelector('#mistakes')?.textContent).toBe('1')
+    expect(
+      container.querySelector('#pattern-pulse-mistakes')?.textContent
+    ).toBe('1')
     expect(container.querySelector('#pattern-status')?.textContent).toBe(
       'REPEAT'
     )
   })
 
-  it('opens the overlay with the structured result stats after ending', async () => {
-    render(<PatternPulseScreen />)
-    await waitFor(() => {
-      expect(initPatternPulseGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
+  it('board pads carry the passthrough marker; numeric routing and dialog blocking are pinned on the real handler in initFramework.test', () => {
+    const { container } = render(<PatternPulseScreen signedIn={false} />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
-    await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(true)
-    })
-    stubGame.end()
-
-    const overlay = document.querySelector('#game-over-overlay')
-    await waitFor(() => {
-      expect(overlay).not.toHaveClass('hidden')
-    })
-    expect(document.querySelector('#game-over-title')?.textContent).toBe(
-      'SIGNAL LOST!'
+    // The board pads carry the dock passthrough marker (guide dock rule 1):
+    // a clicked/Tab-focused pad button must not swallow keys 1–4. The keys
+    // themselves are routed and dialog-blocked by the REAL document handler
+    // — that single source of truth is exercised against the real
+    // initializer (all four keys, focused pad → document, guard included)
+    // in src/lib/games/pattern-pulse/initFramework.test.ts; this island
+    // test only pins the marker-presence markup invariant. The pads also
+    // have no JS key path (no onKeyDown anywhere in the island source —
+    // pinned in game-board-markup.test.ts): their only activation is the
+    // browser's native click synthesis, exactly one click per Enter/Space.
+    const pads = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('[data-pattern-pad]')
     )
-    expect(document.querySelector('#final-score')?.textContent).toBe('0')
-    expect(document.querySelector('#final-outcome')?.textContent).toBe(
-      'Mistake Limit'
-    )
-    expect(document.querySelector('#final-rounds')?.textContent).toBe('0')
-    expect(document.querySelector('#final-longest-sequence')?.textContent).toBe(
-      '5'
-    )
-    expect(document.querySelector('#final-max-streak')?.textContent).toBe('2')
-    expect(document.querySelector('#final-mistakes')?.textContent).toBe('3')
+    expect(pads).toHaveLength(4)
+    for (const pad of pads) {
+      expect(pad).toHaveAttribute('data-game-key-passthrough', '')
+    }
   })
 
-  it('replays from the overlay play-again button through one session reset', async () => {
-    render(<PatternPulseScreen />)
-    await waitFor(() => {
-      expect(initPatternPulseGameFrameworkMock).toHaveBeenCalledTimes(1)
-    })
+  it('shows the Start sheet first and starts the run through session actions', async () => {
+    render(<PatternPulseScreen signedIn={false} />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
+    expect(sheetDialog().open).toBe(true)
+    expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Pattern Pulse' })
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Start' })).toBeDisabled()
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+
     await waitFor(() => {
       expect(stubGame.getState().isActive).toBe(true)
+      expect(sheetDialog().open).toBe(false)
     })
-    stubGame.end()
+  })
+
+  it('Help has exactly the Rules / Scoring / Controls sections', async () => {
+    render(<PatternPulseScreen signedIn={false} />)
     await waitFor(() => {
-      expect(stubGame.getState().isGameOver).toBe(true)
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
     })
 
-    const resetSpy = vi.spyOn(stubGame, 'reset')
     fireEvent.click(
-      document.querySelector('#play-again-btn') as HTMLButtonElement
+      within(sheetDialog()).getByRole('button', { name: 'How to play' })
     )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
 
-    // One reset per click: restart()+actions.reset() used to reset twice,
-    // drawing a second RNG sequence the renderer never showed.
-    expect(resetSpy).toHaveBeenCalledTimes(1)
-    await waitFor(() => {
-      expect(stubGame.getState().isGameOver).toBe(false)
-      expect(stubGame.getState().isActive).toBe(false)
-    })
-    await waitFor(() => {
-      expect(document.querySelector('#game-over-overlay')).toHaveClass('hidden')
-    })
-    expect(document.querySelector('#pattern-status')?.textContent).toBe('READY')
+    const details = document.querySelectorAll('details')
+    expect(details).toHaveLength(3)
+    expect(details[0].querySelector('summary')).toHaveTextContent('Rules')
+    expect(details[1].querySelector('summary')).toHaveTextContent('Scoring')
+    expect(details[2].querySelector('summary')).toHaveTextContent('Controls')
   })
 
-  it('resets through the Reset button back to the idle status', async () => {
-    const { container } = render(<PatternPulseScreen />)
+  it('opens Results with SIGNAL LOST! and the three stats', async () => {
+    render(<PatternPulseScreen signedIn={false} />)
     await waitFor(() => {
       expect(initPatternPulseGameFrameworkMock).toHaveBeenCalledTimes(1)
     })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
     await waitFor(() => {
       expect(stubGame.getState().isActive).toBe(true)
     })
+    stubGame.addScore(1200, 'pad')
+    await stubGame.end()
 
-    const resetSpy = vi.spyOn(stubGame, 'reset')
-    fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
-
-    // One reset per click: restart()+actions.reset() used to reset twice,
-    // drawing a second RNG sequence the renderer never showed.
-    expect(resetSpy).toHaveBeenCalledTimes(1)
     await waitFor(() => {
-      expect(stubGame.getState().isActive).toBe(false)
-      expect(stubGame.getState().gameStarted).toBe(false)
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
-    expect(container.querySelector('#pattern-status')?.textContent).toBe(
-      'READY'
+    expect(
+      within(sheetDialog()).getByRole('heading', { name: 'SIGNAL LOST!' })
+    ).toBeInTheDocument()
+    expect(document.querySelector('#final-score')?.textContent).toBe('1200')
+    const values = Array.from(
+      sheetDialog().querySelectorAll('.std-rows dd')
+    ).map(dd => dd.textContent)
+    expect(values).toEqual(['4', '2', '7'])
+  })
+
+  it('opens Results with TIME UP! from a timeout outcome', async () => {
+    render(<PatternPulseScreen signedIn={false} />)
+    await waitFor(() => {
+      expect(initPatternPulseGameFrameworkMock).toHaveBeenCalledTimes(1)
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(stubGame.getState().isActive).toBe(true)
+    })
+    stubGame.stubStats = {
+      outcome: 'timeout',
+      completedRounds: 2,
+      longestSequence: 5,
+      mistakes: 1,
+      maxStreak: 1,
+    }
+    await stubGame.end()
+
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    expect(
+      within(sheetDialog()).getByRole('heading', { name: 'TIME UP!' })
+    ).toBeInTheDocument()
+  })
+
+  it('Play again returns to the Start sheet without auto-starting', async () => {
+    render(<PatternPulseScreen signedIn={false} />)
+    await waitFor(() => {
+      expect(initPatternPulseGameFrameworkMock).toHaveBeenCalledTimes(1)
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(stubGame.getState().isActive).toBe(true)
+    })
+    await stubGame.end()
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Play again' })
     )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+      expect(sheetDialog().open).toBe(true)
+    })
+    expect(stubGame.getState().isActive).toBe(false)
+    expect(stubGame.getState().score).toBe(0)
   })
 
   it('cleans up listeners, debug handle and initializer on unmount', async () => {
-    const { unmount } = render(<PatternPulseScreen />)
+    const { unmount } = render(<PatternPulseScreen signedIn={false} />)
     await waitFor(() => {
       expect(initPatternPulseGameFrameworkMock).toHaveBeenCalledTimes(1)
     })
@@ -309,8 +409,8 @@ describe('PatternPulseScreen', () => {
     expect(
       (window as WindowWithPatternPulseGame).patternPulseGame
     ).toBeUndefined()
-    // Session adapter (six events + state-change) and the shared
-    // forwarder's end listener are gone.
+    // Session adapter (six events) and the shared forwarder's end listener
+    // are gone.
     expect(stubGame.listenerCount('start')).toBe(0)
     expect(stubGame.listenerCount('end')).toBe(0)
     expect(stubGame.listenerCount('state-change')).toBe(0)
