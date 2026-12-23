@@ -281,12 +281,17 @@ describe('EvaderScreen', () => {
     fireEvent.pointerUp(up)
     expect(releaseSpy).toHaveBeenCalledWith('ArrowUp', 'touch')
 
-    // Opening a sheet (Pause) disables the pad again and releases any hold.
+    // Opening Pause while a direction is still held disables the pad and
+    // releases that hold instead of leaving the input stuck.
+    fireEvent.pointerDown(up)
+    expect(pressSpy).toHaveBeenCalledTimes(2)
     fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')
     })
     expect(within(dock).getByRole('button', { name: 'Up' })).toBeDisabled()
+    expect(releaseSpy).toHaveBeenCalledTimes(2)
+    expect(releaseSpy).toHaveBeenLastCalledWith('ArrowUp', 'touch')
   })
 
   it('shows the Start sheet first: three rules, Start disabled until ready', async () => {

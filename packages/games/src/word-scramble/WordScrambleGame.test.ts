@@ -511,6 +511,22 @@ describe('WordScrambleGame speedBonuses counter (display-only, HPA-1292)', () =>
 
         expect(game.getGameStats().speedBonuses).toBe(0)
     })
+
+    it('starting a finished run directly still resets the counter', async () => {
+        game.start()
+        const challenge = game.getCurrentChallenge()
+        if (!challenge) {
+            throw new Error('challenge missing')
+        }
+        vi.setSystemTime(Date.now() + 1000)
+        game.submitAnswer(challenge.originalWord)
+        await game.end()
+        expect(game.getState().isGameOver).toBe(true)
+
+        game.start()
+
+        expect(game.getGameStats().speedBonuses).toBe(0)
+    })
 })
 
 describe('WordScramble state-change propagation', () => {

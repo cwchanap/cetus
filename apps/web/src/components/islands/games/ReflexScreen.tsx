@@ -168,7 +168,7 @@ export default function ReflexScreen({ signedIn }: { signedIn: boolean }) {
   }
   const handlePause = () => {
     // The reducer never pauses on its own; the Pause tool pairs the sheet
-    // event with its own pause call. Keyboard P reconciles instead.
+    // event with its own pause call.
     actions.pause()
     send({ type: 'pause' })
   }

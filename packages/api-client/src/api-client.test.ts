@@ -129,17 +129,51 @@ describe('createApiClient', () => {
             expect(result.challengeUpdates?.newLevel).toBe(2)
         })
 
-        it('omits keepalive when the serialized score exceeds the fetch limit', async () => {
+        it('omits keepalive when the serialized score exceeds the shared-quota budget', async () => {
             fetchImpl.mockResolvedValue(okResponse({ success: true }))
 
             await makeClient().submitScore({
                 gameId: GameID.TETRIS,
                 score: 100,
-                gameData: { payload: 'x'.repeat(64 * 1024) },
+                gameData: { payload: 'x'.repeat(32 * 1024) },
             })
 
             const init = fetchImpl.mock.calls[0][1] as RequestInit
             expect(init).not.toHaveProperty('keepalive')
+        })
+
+        it('measures UTF-8 bytes exactly without requiring TextEncoder', async () => {
+            const baseData = {
+                gameId: GameID.TETRIS,
+                score: 100,
+                gameData: { payload: '' },
+            }
+            const baseBytes = new TextEncoder().encode(
+                JSON.stringify(baseData)
+            ).byteLength
+            const fittingLength = Math.floor((32 * 1024 - baseBytes) / 2)
+            expect(fittingLength).toBeGreaterThan(0)
+
+            const originalTextEncoder = globalThis.TextEncoder
+            vi.stubGlobal('TextEncoder', undefined)
+            try {
+                fetchImpl.mockResolvedValue(okResponse({ success: true }))
+                const submitPayload = (length: number) =>
+                    makeClient().submitScore({
+                        ...baseData,
+                        gameData: { payload: 'é'.repeat(length) },
+                    })
+
+                await submitPayload(fittingLength)
+                await submitPayload(fittingLength + 1)
+
+                const fittingInit = fetchImpl.mock.calls[0][1] as RequestInit
+                const oversizedInit = fetchImpl.mock.calls[1][1] as RequestInit
+                expect(fittingInit).toHaveProperty('keepalive', true)
+                expect(oversizedInit).not.toHaveProperty('keepalive')
+            } finally {
+                vi.stubGlobal('TextEncoder', originalTextEncoder)
+            }
         })
 
         it('defaults newAchievements to an empty array when absent', async () => {

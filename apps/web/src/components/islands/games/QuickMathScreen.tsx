@@ -194,7 +194,7 @@ export default function QuickMathScreen({ signedIn }: { signedIn: boolean }) {
         return
       }
       queueMicrotask(() => {
-        if (!dialog.open) {
+        if (!dialog.open && phaseRef.current === 'running') {
           document.getElementById('answer-input')?.focus()
         }
       })
