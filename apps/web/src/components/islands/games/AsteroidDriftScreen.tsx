@@ -157,6 +157,7 @@ export default function AsteroidDriftScreen({
     retryInit,
     handleStart,
     handleRestart,
+    handleEndGame,
   } = useBaseGameScreen({
     gameId: GameID.ASTEROID_DRIFT,
     signedIn,
@@ -306,6 +307,7 @@ export default function AsteroidDriftScreen({
           onRecords={openRecords}
           running={running}
           pausable={false}
+          onEndGame={handleEndGame}
         />
       }
       hud={[

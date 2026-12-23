@@ -1,8 +1,9 @@
 /**
  * Standard title-row tools shared by the shell screens (HPA-1292),
  * extracted from SnakeScreen: Help and Records in every phase, Pause for
- * a pausable live run only. The modal sheet makes the row inert while a
- * sheet is open, so no further phase guard is needed.
+ * a pausable live run only, End run for a live run when the island opts
+ * in. The modal sheet makes the row inert while a sheet is open, so no
+ * further phase guard is needed.
  */
 export interface ShellToolsProps {
   onHelp: () => void
@@ -17,12 +18,15 @@ export interface ShellToolsProps {
    * nonpausable screen (no Pause tool renders).
    */
   onPause?: () => void
+  /** Manual stop preserved from the pre-shell End Game controls. */
+  onEndGame?: () => void
 }
 
 export function ShellTools({
   onHelp,
   onRecords,
   onPause,
+  onEndGame,
   running,
   pausable,
 }: ShellToolsProps) {
@@ -62,6 +66,27 @@ export function ShellTools({
             aria-hidden="true"
           >
             <path d="M9 5v14M15 5v14" />
+          </svg>
+        </button>
+      ) : undefined}
+      {running && onEndGame ? (
+        <button type="button" aria-label="End run" onClick={onEndGame}>
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            aria-hidden="true"
+          >
+            <rect
+              x="7"
+              y="7"
+              width="10"
+              height="10"
+              rx="1.5"
+              fill="currentColor"
+              stroke="none"
+            />
           </svg>
         </button>
       ) : undefined}

@@ -154,6 +154,7 @@ export default function RhythmReactorScreen({
     retryInit,
     handleStart,
     handleRestart,
+    handleEndGame,
   } = useBaseGameScreen({
     gameId: GameID.RHYTHM_REACTOR,
     signedIn,
@@ -301,6 +302,7 @@ export default function RhythmReactorScreen({
           onRecords={openRecords}
           running={running}
           pausable={false}
+          onEndGame={handleEndGame}
         />
       }
       hud={[
