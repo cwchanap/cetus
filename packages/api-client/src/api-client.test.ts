@@ -121,11 +121,25 @@ describe('createApiClient', () => {
                     },
                     platform: 'web',
                 }),
+                keepalive: true,
             })
             expect(result.success).toBe(true)
             expect(result.newAchievements).toHaveLength(1)
             expect(result.challengeUpdates?.xpEarned).toBe(30)
             expect(result.challengeUpdates?.newLevel).toBe(2)
+        })
+
+        it('omits keepalive when the serialized score exceeds the fetch limit', async () => {
+            fetchImpl.mockResolvedValue(okResponse({ success: true }))
+
+            await makeClient().submitScore({
+                gameId: GameID.TETRIS,
+                score: 100,
+                gameData: { payload: 'x'.repeat(64 * 1024) },
+            })
+
+            const init = fetchImpl.mock.calls[0][1] as RequestInit
+            expect(init).not.toHaveProperty('keepalive')
         })
 
         it('defaults newAchievements to an empty array when absent', async () => {

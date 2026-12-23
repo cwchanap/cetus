@@ -175,6 +175,7 @@ describe('WordScrambleScreen', () => {
 
     const host = container.querySelector('.std-board-host')
     expect(host).not.toBeNull()
+    expect(host).toHaveAttribute('data-board-fit', 'auto')
 
     await waitFor(() => {
       expect(initWordScrambleGameFrameworkMock).toHaveBeenCalledTimes(1)

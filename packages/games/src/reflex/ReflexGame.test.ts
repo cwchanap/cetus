@@ -1,7 +1,6 @@
 // ReflexGame (BaseGame framework) unit tests
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { ReflexGame, DEFAULT_REFLEX_CONFIG } from './ReflexGame'
-import type { ReflexState } from './frameworkTypes'
 
 // Injected score transport so saveFinalScore never hits a network path
 const submitScore = vi.fn().mockResolvedValue({
@@ -463,6 +462,25 @@ describe('ReflexGame', () => {
             expect(result).toEqual({ hit: true, points: 10 })
             expect(game.getState().missedCoins).toBe(0)
             expect(game.getState().score).toBe(10)
+        })
+
+        it('excludes the paused duration from reaction-time statistics', () => {
+            vi.spyOn(Math, 'random').mockReturnValue(0.5) // always coins
+            game.start()
+            vi.advanceTimersByTime(1000)
+            const coin = game.getActiveObjects()[0]
+
+            game.pause()
+            vi.advanceTimersByTime(10_000)
+            game.resume()
+
+            // Only the post-resume 1500ms is active response time; the
+            // ten paused seconds never enter timeToClick.
+            vi.advanceTimersByTime(1500)
+            game.handleCellClick(coin.cell.row, coin.cell.col)
+
+            const entry = game.getState().gameHistory[0]
+            expect(entry.timeToClick).toBe(1500)
         })
 
         it('expires a resumed coin only after its remaining lifetime elapses', () => {
