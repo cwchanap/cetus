@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   createHandleSession,
   useGameSession,
@@ -6,21 +6,37 @@ import {
   type GameSessionSnapshot,
   type HandleSessionHandlers,
 } from '@cetus/app-core'
-import { Badge, Button, Card } from '@cetus/ui'
-import type { BaseGameStats } from '@cetus/games'
+import { Button } from '@cetus/ui'
 import {
   createIceSlideDailyCompetitionKey,
   toIceSlideUtcDateKey,
 } from '@cetus/games/ice-slide/daily'
 import { ICE_SLIDE_EXPEDITION_RISK_MULTIPLIER_BPS } from '@cetus/games/ice-slide/expedition'
 import type { IceSlidePlayableMode } from '@cetus/games/ice-slide/types'
-import { GameScreen } from '@/components/games/GameScreen'
-import { createDailyLeaderboardController } from '@/lib/games/ice-slide/daily-leaderboard'
 import type {
   IceSlideHandle,
   IceSlideHudSnapshot,
+  IceSlideResultStats,
 } from '@/lib/games/ice-slide/init'
-import { cn } from '@/lib/utils'
+import { GameID } from '@cetus/shared/games'
+import { GameEventEmitter, type BaseGameStats } from '@cetus/games'
+import { GameSheet } from '@/components/games/standard/GameSheet'
+import {
+  HELP_SHEET_DEFAULT_TITLE,
+  HelpSheet,
+  RecordLine,
+  RecordsSheet,
+  ResultsSheet,
+  SaveStatusLine,
+  SegmentedOption,
+  StartEyebrow,
+  StartSheet,
+  type HelpSection,
+} from '@/components/games/standard/GameSheets'
+import { StandardGameShell } from '@/components/games/standard/StandardGameShell'
+import { useGameSheets } from '@/components/games/standard/useGameSheets'
+import { useRunRecords } from '@/components/games/standard/useRunRecords'
+import { createDailyLeaderboardController } from '@/lib/games/ice-slide/daily-leaderboard'
 
 type WindowWithIceSlideGame = Window & {
   iceSlideGame?: IceSlideHandle
@@ -31,59 +47,293 @@ type IceSlideProjected = IceSlideHudSnapshot
 /** Overlay headlines byte-equal to the legacy initializer branches. */
 const WIN_TITLE = 'MISSION COMPLETE!'
 
-/** Stable null-session default so SSR markup matches the legacy route. */
+/** Stable null-session default so SSR markup matches the route. */
 const IDLE_ICE_SLIDE_SNAPSHOT: GameSessionSnapshot<IceSlideProjected> = {
   status: 'idle',
   score: 0,
   timeRemaining: 0,
-  projected: {
-    score: 0,
-    level: 1,
-    moves: 0,
-    crystals: 0,
-    timeText: '0',
-    levelName: '—',
-  },
+  projected: { score: 0, level: 1, moves: 0, crystals: 0 },
   result: null,
 }
 
-// Mirrors the initializer's HUD clock format (m:ss). Kept local to avoid a
-// static init import (which would pull the Pixi renderer into the island
-// bundle); the initializer keeps its own copy for the same string.
-function formatHudTime(seconds: number): string {
-  const m = Math.floor(seconds / 60)
-  const s = seconds % 60
-  return `${m}:${s.toString().padStart(2, '0')}`
+const IDLE_PROJECTED: IceSlideProjected = {
+  score: 0,
+  level: 1,
+  moves: 0,
+  crystals: 0,
 }
+
+const MODE_LABELS: Record<IceSlidePlayableMode, string> = {
+  campaign: 'Campaign',
+  daily: 'Daily',
+  expedition: 'Expedition',
+}
+
+const MODE_OPTIONS = (['campaign', 'daily', 'expedition'] as const).map(
+  mode => ({ value: mode, label: MODE_LABELS[mode] })
+)
+
+const ICE_SLIDE_RULES = [
+  'Slide with arrow keys / WASD or a swipe — you keep sliding until you hit a wall or rock',
+  'Stop on the green goal to clear the stage; red holes reset it',
+  'Pick Campaign, Daily, or Expedition on this sheet, then press Start',
+]
+
+const ICE_SLIDE_HELP_SECTIONS: HelpSection[] = [
+  {
+    title: 'Rules',
+    content: (
+      <ul className="std-rules">
+        <li>
+          <span className="std-rule-no">01</span>
+          <span>Swipe or use arrow keys / WASD to slide</span>
+        </li>
+        <li>
+          <span className="std-rule-no">02</span>
+          <span>You keep sliding on ice until you hit a wall or rock</span>
+        </li>
+        <li>
+          <span className="std-rule-no">03</span>
+          <span>Stop on the green goal to clear the level</span>
+        </li>
+        <li>
+          <span className="std-rule-no">04</span>
+          <span>Avoid red holes — they reset the level</span>
+        </li>
+        <li>
+          <span className="std-rule-no">05</span>
+          <span>Collect cyan crystals for bonus points</span>
+        </li>
+        <li>
+          <span className="std-rule-no">06</span>
+          <span>Reset reloads the current level</span>
+        </li>
+      </ul>
+    ),
+  },
+  {
+    title: 'Scoring',
+    content: (
+      <>
+        <div className="std-rows">
+          <div>
+            <dt>Level clear</dt>
+            <dd>200 × level</dd>
+          </div>
+          <div>
+            <dt>At/under-par moves</dt>
+            <dd>×25 each step</dd>
+          </div>
+          <div>
+            <dt>Crystal</dt>
+            <dd>+50</dd>
+          </div>
+          <div>
+            <dt>Time bonus</dt>
+            <dd>×5 / sec under 6:00</dd>
+          </div>
+        </div>
+        <p>
+          Daily brief: five seeded stages reset at 00:00 UTC each day — earn
+          Clear, Efficient, and seeded Bonus stars (each optional star adds
+          +100), and finish within the 5:00 completion budget. Play Again
+          retries the same daily run and seed.
+        </p>
+      </>
+    ),
+  },
+  {
+    title: 'Controls',
+    content: (
+      <p>
+        Swipe or use arrow keys / WASD to slide · Reset reloads the current
+        level · Expeditions offer an Undo charge on the Safe route.
+      </p>
+    ),
+  },
+]
 
 const expeditionRiskMultiplier = (
   ICE_SLIDE_EXPEDITION_RISK_MULTIPLIER_BPS / 10_000
 ).toFixed(2)
 
+function currentUtcDailyKey(): string {
+  return createIceSlideDailyCompetitionKey(toIceSlideUtcDateKey(new Date()))
+}
+
 /**
- * Ice Slide route island (HPA-393 Stage 3.3, HANDLE-game pattern — the
- * heavy multi-mode game). Ownership split follows single-owner-per-node:
- * React owns the shared chrome the initializer used to write through
- * showOverlay/resetButtons/syncHud — the run-result overlay (+ Play
- * Again/New Expedition result actions), the start/end pair, the prompt,
- * and the shared HUD projection (score/level/moves/crystals/time/level
- * name) pushed via onHudSync. The bespoke deep UI stays
- * initializer-imperative over static island markup: mode selector panel
- * behavior (checked/disabled/focus), stage-clear overlay, expedition
- * route-choice overlay + summaries (route-choice and undo button clicks
- * are init-wired tracked listeners — the Signal Switch gate precedent —
- * so their disabled/label writes keep one owner), daily/expedition meta
- * panels, run-final stars, and the per-day leaderboard controller. The mode
- * radios are uncontrolled (defaultChecked from the route's URL param) so
- * no re-render ever fights their imperative writes. `saveGameScore` with
- * its stale-run guards stays the ONE toast owner inside the initializer —
- * the session's end result is display-only. Teardown disposes the
- * session, runs the handle cleanup once and clears the debug handle only
- * if it still points at this instance.
+ * The Ice Slide Daily ranking, owned by the Records sheet's `children`
+ * slot (HPA-1292): the controller lives for exactly one Records visit —
+ * it loads the selected/finished Daily competition key on mount (null
+ * key = a non-Daily context: the panel stays hidden) and hides itself on
+ * cleanup, so a fetch settling after the sheet closed can never repopulate
+ * a detached panel.
+ */
+function DailyRankingSection({
+  dailyKey,
+  refreshToken,
+}: {
+  dailyKey: string | null
+  /** Increments on every accepted save settlement: an already-mounted
+   * ranking reloads (a save can settle while Records is open — the sheet
+   * blocks play, but Results offers Records while the POST is in flight). */
+  refreshToken: number
+}): ReactNode {
+  const panelRef = useRef<HTMLDivElement>(null)
+  const dateRef = useRef<HTMLSpanElement>(null)
+  const signedOutRef = useRef<HTMLParagraphElement>(null)
+  const loadingRef = useRef<HTMLParagraphElement>(null)
+  const emptyRef = useRef<HTMLParagraphElement>(null)
+  const unavailableRef = useRef<HTMLParagraphElement>(null)
+  const rowsRef = useRef<HTMLDivElement>(null)
+  const controllerRef = useRef<ReturnType<
+    typeof createDailyLeaderboardController
+  > | null>(null)
+
+  useEffect(() => {
+    const panel = panelRef.current
+    const date = dateRef.current
+    const signedOut = signedOutRef.current
+    const loading = loadingRef.current
+    const empty = emptyRef.current
+    const unavailable = unavailableRef.current
+    const rows = rowsRef.current
+    if (
+      !panel ||
+      !date ||
+      !signedOut ||
+      !loading ||
+      !empty ||
+      !unavailable ||
+      !rows
+    ) {
+      return
+    }
+    const controller = createDailyLeaderboardController({
+      panel,
+      date,
+      signedOut,
+      loading,
+      empty,
+      unavailable,
+      rows,
+    })
+    controllerRef.current = controller
+    return () => {
+      controller.hide()
+      controllerRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    const controller = controllerRef.current
+    if (!controller) {
+      return
+    }
+    if (dailyKey === null) {
+      controller.hide()
+    } else {
+      void controller.load(dailyKey)
+    }
+  }, [dailyKey, refreshToken])
+
+  return (
+    <div
+      ref={panelRef}
+      id="daily-leaderboard"
+      className="hidden rounded-2xl border border-cetus-hairline bg-cetus-surface p-4 backdrop-blur-sm"
+    >
+      <div className="flex items-baseline justify-between gap-3">
+        <h3 className="font-mono text-sm tracking-wide text-cetus-accent">
+          ▸ DAILY RANKING
+        </h3>
+        <span
+          ref={dateRef}
+          id="daily-leaderboard-date"
+          className="text-xs text-cetus-ink-muted"
+        >
+          —
+        </span>
+      </div>
+      <p
+        ref={signedOutRef}
+        id="daily-leaderboard-signed-out"
+        className="hidden mt-2 text-xs text-cetus-ink-muted"
+      >
+        Sign in to submit a ranked result. You can still view today's ranking.
+      </p>
+      <div aria-live="polite" aria-atomic="true">
+        <p
+          ref={loadingRef}
+          id="daily-leaderboard-loading"
+          className="mt-3 text-sm text-cetus-ink-muted"
+        >
+          Loading ranking…
+        </p>
+        <p
+          ref={emptyRef}
+          id="daily-leaderboard-empty"
+          className="hidden mt-3 text-sm text-cetus-ink-muted"
+        >
+          No ranked finishes yet.
+        </p>
+        <p
+          ref={unavailableRef}
+          id="daily-leaderboard-unavailable"
+          className="hidden mt-3 text-sm text-cetus-ink-muted"
+        >
+          Ranking is temporarily unavailable.
+        </p>
+      </div>
+      <div
+        ref={rowsRef}
+        id="daily-leaderboard-rows"
+        className="hidden mt-3 space-y-2"
+      />
+    </div>
+  )
+}
+
+// Minimal BaseGame-shaped bridge for the shared records lifecycle: the
+// initializer's runGuard token plays the runId role, and settled outcomes
+// are re-emitted as structured end events so superseded saves still refresh
+// Records after the UI has correctly dropped them from the session.
+type RunRecordsBridge = GameEventEmitter & {
+  getRunId: () => number
+}
+
+/**
+ * Ice Slide route island on the standard game shell (HPA-1292, HANDLE
+ * pattern — the nonpausable multi-mode game, following Circuit Hacker).
+ * React owns the HUD, sheets and the title-row tools via `useGameSession` +
+ * `createHandleSession`; the effect imports the browser initializer and
+ * mounts it on the shell board host (`#game-canvas-container`) ALONE — the
+ * Daily leaderboard moved into the Records sheet, so init no longer
+ * depends on any leaderboard refs. The mode selector is the Start sheet's
+ * `SegmentedOption` (idle-only per R16); a finished run's same-run replay
+ * (Daily: same date, Expedition: same seed) stays a dedicated Start-sheet
+ * action — `Play Again` / `Retry Seed` — while picking a mode and pressing
+ * Start is always a FRESH run (new Daily draw / new Expedition seed). The
+ * bespoke deep UI stays initializer-imperative over in-board markup:
+ * stage-clear overlay, expedition route-choice overlay + summaries, meta
+ * panels and the level Reset control. The game is nonpausable — Help/
+ * Records never pause — and the manual stop survives as the "End run"
+ * title-row tool. The island's UI run gates stay the single display path:
+ * the first outcome of a live run is accepted by run token, a save
+ * settling for the displayed run only re-renders the status line, and a
+ * superseded run's late callbacks never reopen Results. Non-posting
+ * completions (Daily stop, zero-point finish) render Results with no
+ * save-status line and zero POSTs. Persistence and achievement/challenge
+ * toasts stay owned by `saveGameScore` inside the initializer — the
+ * session's end result is display-only. Teardown disposes the session,
+ * runs the handle cleanup (renderer, pointer/keyboard listeners) once and
+ * clears the debug handle only if it still points at this instance.
  */
 export default function IceSlideScreen({
+  signedIn,
   initialMode = 'campaign',
 }: {
+  signedIn: boolean
   initialMode?: IceSlidePlayableMode
 }) {
   const boardRef = useRef<HTMLDivElement>(null)
@@ -93,57 +343,110 @@ export default function IceSlideScreen({
   )
   // Reference-stable projected object: reallocated only when a HUD value
   // actually changes (handle-session setProjected compares by reference).
-  const projectedRef = useRef<IceSlideProjected>({
-    score: 0,
-    level: 1,
-    moves: 0,
-    crystals: 0,
-    timeText: '0',
-    levelName: '—',
-  })
+  const projectedRef = useRef<IceSlideProjected>(IDLE_PROJECTED)
   const [session, setSession] = useState<GameSession<IceSlideProjected> | null>(
     null
   )
-  // Legacy start click hid #start-btn synchronously (double-click guard
-  // while Pixi setup is pending) with the end button staying hidden.
+  // Start/replay click guard while the async start is in flight (Start
+  // button and segmented option disabled; a double click cannot start
+  // twice).
   const [startPending, setStartPending] = useState(false)
-  // Legacy Play Again / New Expedition clicks showed the end button while
-  // the restart was in flight (start stays hidden).
-  const [restartPending, setRestartPending] = useState(false)
-  // #game-status prompt: hidden on game start, re-shown only by Change Mode.
-  const [promptHidden, setPromptHidden] = useState(false)
-  const [overlay, setOverlay] = useState<{
-    title: string
-    score: number
-  } | null>(null)
-  // Legacy result actions (syncResultActions): Play Again label and the
-  // New Expedition button visibility follow the current run's mode.
-  const [playAgainLabel, setPlayAgainLabel] = useState('Play Again')
-  const [showNewExpedition, setShowNewExpedition] = useState(false)
-  // Synchronous mirrors for legacy-sequence handlers that read state the
-  // render hasn't flushed yet (stop's zero-score branch, error guard).
-  const overlayOpenRef = useRef(false)
-  const runEndedRef = useRef(false)
-  // Bespoke imperative nodes (initializer/route-script written, never
-  // state-driven): error banner, mode selector, meta panels, result rows.
+  // Synchronous twin of startPending: a second activation in the same
+  // tick (before React commits the disabled prop) must not reach the
+  // handle — its rejection would clear the pending guard mid-start.
+  const startPendingRef = useRef(false)
+  // Start-sheet error for a thrown actions start/replay (retryable in
+  // place; the Retry re-runs a fresh start with the selected mode).
+  const [startError, setStartError] = useState(false)
+  const [initError, setInitError] = useState(false)
+  // Re-running the mount effect re-runs initialization (Retry).
+  const [initAttempt, setInitAttempt] = useState(0)
+  // The mode the NEXT run will use (Start sheet's segmented value,
+  // initial = the route's ?mode= param; idle-only selection per R16).
+  const [mode, setMode] = useState<IceSlidePlayableMode>(initialMode)
+  // The finished run's replay identity: which Start-sheet replay action is
+  // on offer ('Retry Seed' for Expedition, 'Play Again' otherwise). Null
+  // while no finished run is pending replay; cleared when a fresh run
+  // starts.
+  const [replayMode, setReplayMode] = useState<IceSlidePlayableMode | null>(
+    null
+  )
+  // The competition key the Records sheet's Daily ranking shows: the
+  // current/last Daily run's key once one exists, else the active UTC day
+  // while Daily is the selected mode, else null (panel hidden).
+  const [dailyKey, setDailyKey] = useState<string | null>(
+    initialMode === 'daily' ? currentUtcDailyKey() : null
+  )
+  // Pinned Daily identity: the current/last Daily run's runKey, set when
+  // a Daily run actually starts. Null means the Records key is
+  // clock-derived and must be re-resolved at Records entry (an idle open
+  // past UTC midnight shows the new day's ranking, not the mount-time
+  // yesterday key).
+  const dailyRunKeyRef = useRef<string | null>(null)
+  // Increments on every accepted save settlement (saved/unconfirmed,
+  // stale-after-replay included): the Records child reloads its ranking
+  // even while already mounted.
+  const [recordsRefreshToken, setRecordsRefreshToken] = useState(0)
+  // Results stats of the accepted run (captured from the outcome — the
+  // game state may move on before the save settles).
+  const [resultStats, setResultStats] = useState<IceSlideResultStats | null>(
+    null
+  )
+  // Results heading of the accepted run (the initializer's outcome title:
+  // 'MISSION COMPLETE!' / 'RUN ENDED').
+  const [outcomeTitle, setOutcomeTitle] = useState<string | null>(null)
+  // Independent island UI run token (distinct from the initializer's
+  // persistence runGuard): the run whose result the UI currently displays.
+  // Invalidated on start/replay click, replay/idle and unmount; the
+  // initializer tags each outcome with its originating runGuard token, so
+  // a late save callback of a superseded run never replaces the displayed
+  // result or reopens Results.
+  const uiRunRef = useRef<number | null>(null)
+  // True between a run's start and its accepted end outcome: the next
+  // end outcome to arrive belongs to the live run.
+  const awaitingEndRef = useRef(false)
+  // Highest run token accepted so far; rejects a superseded run's late
+  // callback from being mistaken for the live run's first result.
+  const lastAcceptedRunRef = useRef(0)
+  const recordsGameRef = useRef<RunRecordsBridge | null>(null)
+  // Bespoke imperative node (initializer-written, never state-driven):
+  // the failRun error banner.
   const errorRef = useRef<HTMLDivElement>(null)
-  const modeSelectorRef = useRef<HTMLFieldSetElement>(null)
-  const dailyMetaRef = useRef<HTMLDivElement>(null)
-  const expeditionMetaRef = useRef<HTMLDivElement>(null)
-  const runFinalRef = useRef<HTMLDivElement>(null)
-  const routeChoiceRef = useRef<HTMLDivElement>(null)
-  const leaderboardPanelRef = useRef<HTMLDivElement>(null)
-  const leaderboardDateRef = useRef<HTMLSpanElement>(null)
-  const leaderboardSignedOutRef = useRef<HTMLParagraphElement>(null)
-  const leaderboardLoadingRef = useRef<HTMLParagraphElement>(null)
-  const leaderboardEmptyRef = useRef<HTMLParagraphElement>(null)
-  const leaderboardUnavailableRef = useRef<HTMLParagraphElement>(null)
-  const leaderboardRowsRef = useRef<HTMLDivElement>(null)
-  const leaderboardRef = useRef<ReturnType<
-    typeof createDailyLeaderboardController
-  > | null>(null)
-  const activeDailyRunKeyRef = useRef<string | undefined>(undefined)
-  const { snapshot } = useGameSession(session, IDLE_ICE_SLIDE_SNAPSHOT)
+  const { snapshot, actions, capabilities } = useGameSession(
+    session,
+    IDLE_ICE_SLIDE_SNAPSHOT
+  )
+  const { state: sheetState, send } = useGameSheets({
+    status: snapshot.status,
+    // Ice Slide never pauses implicitly (nonpausable); Help/Records stay
+    // open over live play.
+    pausable: capabilities.pausable,
+    pause: () => actions.pause(),
+    resume: () => actions.resume(),
+  })
+
+  const {
+    best,
+    leaderboard,
+    startBest,
+    captureBaseline,
+    recordDisplay,
+    trackPendingSave,
+  } = useRunRecords({
+    gameId: GameID.ICE_SLIDE,
+    signedIn,
+    recordsOpen: sheetState.sheet === 'records',
+    result: snapshot.result,
+    game: recordsGameRef.current,
+  })
+
+  // The baseline captures at ACTUAL start (when the initializer's start()
+  // resolves), which lives inside the mount effect — read the latest
+  // closure through a ref, never the mount-time snapshot.
+  const captureBaselineRef = useRef(captureBaseline)
+  useEffect(() => {
+    captureBaselineRef.current = captureBaseline
+  })
 
   const showError = (message: string) => {
     const el = errorRef.current
@@ -157,76 +460,6 @@ export default function IceSlideScreen({
     errorRef.current?.classList.add('hidden')
   }
 
-  const closeOverlay = () => {
-    overlayOpenRef.current = false
-    setOverlay(null)
-  }
-
-  const getModeRadios = (): HTMLInputElement[] =>
-    modeSelectorRef.current
-      ? Array.from(
-          modeSelectorRef.current.querySelectorAll<HTMLInputElement>(
-            'input[name="ice-slide-mode"]'
-          )
-        )
-      : []
-
-  const toPlayableMode = (value: string | null): IceSlidePlayableMode =>
-    value === 'daily'
-      ? 'daily'
-      : value === 'expedition'
-        ? 'expedition'
-        : 'campaign'
-
-  const readSelectedMode = (): IceSlidePlayableMode =>
-    toPlayableMode(getModeRadios().find(radio => radio.checked)?.value ?? null)
-
-  const setModeControlsDisabled = (disabled: boolean) => {
-    getModeRadios().forEach(radio => {
-      radio.disabled = disabled
-    })
-    modeSelectorRef.current?.toggleAttribute('aria-disabled', disabled)
-  }
-
-  const focusIdleControl = () => {
-    const checkedModeRadio = getModeRadios().find(
-      radio =>
-        radio.checked && !radio.disabled && radio.getClientRects().length > 0
-    )
-    ;(
-      checkedModeRadio ??
-      (document.getElementById('start-btn') as HTMLButtonElement | null)
-    )?.focus()
-  }
-
-  const restoreIdleModeControlsIfNoResult = () => {
-    if (overlayOpenRef.current) {
-      return
-    }
-    setModeControlsDisabled(false)
-    focusIdleControl()
-  }
-
-  const loadDailyLeaderboard = (runKey: string) => {
-    activeDailyRunKeyRef.current = runKey
-    void leaderboardRef.current?.load(runKey)
-  }
-
-  const hideDailyLeaderboard = () => {
-    activeDailyRunKeyRef.current = undefined
-    leaderboardRef.current?.hide()
-  }
-
-  const currentUtcDailyKey = () =>
-    createIceSlideDailyCompetitionKey(toIceSlideUtcDateKey(new Date()))
-
-  const syncResultActions = () => {
-    const isExpedition =
-      initRef.current?.getGame()?.getState().mode === 'expedition'
-    setPlayAgainLabel(isExpedition ? 'Retry Seed' : 'Play Again')
-    setShowNewExpedition(isExpedition)
-  }
-
   const pushProjected = (patch: Partial<IceSlideProjected>) => {
     const current = projectedRef.current
     const next = { ...current, ...patch }
@@ -234,9 +467,7 @@ export default function IceSlideScreen({
       next.score !== current.score ||
       next.level !== current.level ||
       next.moves !== current.moves ||
-      next.crystals !== current.crystals ||
-      next.timeText !== current.timeText ||
-      next.levelName !== current.levelName
+      next.crystals !== current.crystals
     if (changed) {
       projectedRef.current = next
       handlersRef.current?.setProjected(next)
@@ -250,126 +481,134 @@ export default function IceSlideScreen({
       capabilities: { pausable: false, resettable: false },
       snapshot: IDLE_ICE_SLIDE_SNAPSHOT,
     })
-
-    // Legacy mode-radio listeners: the leaderboard follows the selected
-    // mode the moment a radio changes (wired at effect scope so cleanup
-    // can detach them).
-    const modeRadios = Array.from(
-      modeSelectorRef.current?.querySelectorAll<HTMLInputElement>(
-        'input[name="ice-slide-mode"]'
-      ) ?? []
+    const recordsGame: RunRecordsBridge = Object.assign(
+      new GameEventEmitter(),
+      { getRunId: () => uiRunRef.current ?? 0 }
     )
-    const onModeChange = () => {
-      if (readSelectedMode() === 'daily') {
-        loadDailyLeaderboard(currentUtcDailyKey())
-      } else {
-        hideDailyLeaderboard()
-      }
-    }
-    modeRadios.forEach(radio => {
-      radio.addEventListener('change', onModeChange)
-    })
 
     const mount = async () => {
       const container = boardRef.current
-      const panel = leaderboardPanelRef.current
-      const date = leaderboardDateRef.current
-      const signedOut = leaderboardSignedOutRef.current
-      const loading = leaderboardLoadingRef.current
-      const empty = leaderboardEmptyRef.current
-      const unavailable = leaderboardUnavailableRef.current
-      const rows = leaderboardRowsRef.current
-      if (
-        !container ||
-        !panel ||
-        !date ||
-        !signedOut ||
-        !loading ||
-        !empty ||
-        !unavailable ||
-        !rows
-      ) {
-        return
-      }
-      leaderboardRef.current = createDailyLeaderboardController({
-        panel,
-        date,
-        signedOut,
-        loading,
-        empty,
-        unavailable,
-        rows,
-      })
-      const { initializeIceSlide } = await import('@/lib/games/ice-slide/init')
-      if (disposed) {
+      if (!container) {
         return
       }
       try {
+        // INSIDE the try: a rejected chunk load must surface the retryable
+        // init error, never leave Start permanently disabled.
+        const { initializeIceSlide } =
+          await import('@/lib/games/ice-slide/init')
+        if (disposed) {
+          return
+        }
         handle = await initializeIceSlide(container, {
           onGameStart: () => {
+            // The run ACTUALLY started (the game timer is live): capture
+            // the pre-run best, arm the end gate for this run and close
+            // the Start sheet. A pending or failed start never sends
+            // `started` (a renderer failure after this point rejects
+            // start() and recovers through onError/onIdle + the Start
+            // sheet's Retry). The replay offer of any earlier finished
+            // run is consumed by this new run's identity.
+            captureBaselineRef.current()
             bundle.handlers.onStart()
-            // Legacy onGameStart toggles: prompt/error/overlay hidden,
-            // mode controls locked. restartPending clears once a run is
-            // actually live (running dominates the button styles).
-            setPromptHidden(true)
-            hideError()
-            closeOverlay()
-            setRestartPending(false)
-            setModeControlsDisabled(true)
+            awaitingEndRef.current = true
+            uiRunRef.current = null
+            setOutcomeTitle(null)
+            setResultStats(null)
+            setStartError(false)
+            setReplayMode(null)
+            const runMode = initRef.current?.getGame()?.getState().mode
+            if (runMode === 'daily') {
+              const runKey = initRef.current?.getGame()?.getState().runKey
+              dailyRunKeyRef.current = runKey ?? null
+              setDailyKey(runKey ?? currentUtcDailyKey())
+            } else {
+              setDailyKey(null)
+            }
+            send({ type: 'started' })
           },
           onMove: () => {},
           onCrystal: () => {},
           onLevelClear: () => {},
           onHazard: () => {},
           onScoreUpdate: () => {},
-          onTimeUpdate: seconds => {
-            // Legacy in-run clock: setText('time-remaining', m:ss).
-            pushProjected({ timeText: formatHudTime(seconds) })
-          },
-          onWin: () => {
-            // Button reset + result actions moved to onRunEnded below.
-          },
+          onTimeUpdate: () => {},
+          onWin: () => {},
           onHudSync: hud => {
             pushProjected(hud)
           },
-          onRunEnded: (title, finalScore, completed) => {
-            runEndedRef.current = true
-            overlayOpenRef.current = true
-            setOverlay({ title, score: finalScore })
+          onRunEnded: outcome => {
+            const resultStatsShape = {
+              finalScore: outcome.score,
+              timeElapsed: 0,
+              gameCompleted: outcome.completed,
+            } satisfies BaseGameStats
+            const emitSettledEnd = () => {
+              if (
+                outcome.saveStatus !== 'saved' &&
+                outcome.saveStatus !== 'unconfirmed'
+              ) {
+                return
+              }
+              recordsGame.emit('end', {
+                score: outcome.score,
+                stats: resultStatsShape,
+                runId: outcome.runToken,
+                save: { success: outcome.saveStatus === 'saved' },
+              })
+              // The ranking child reloads on settlement even while the
+              // Records sheet is already open (stale-after-replay too).
+              setRecordsRefreshToken(token => token + 1)
+            }
+            if (awaitingEndRef.current) {
+              // First outcome of the live run: accept only a newer run
+              // token, so a superseded run's late callback can never come
+              // back as a new result.
+              if (outcome.runToken <= lastAcceptedRunRef.current) {
+                emitSettledEnd()
+                return
+              }
+              awaitingEndRef.current = false
+              uiRunRef.current = outcome.runToken
+              lastAcceptedRunRef.current = outcome.runToken
+              setOutcomeTitle(outcome.title)
+              setResultStats(outcome.resultStats)
+              const finishedMode = initRef.current?.getGame()?.getState().mode
+              if (finishedMode) {
+                setReplayMode(finishedMode)
+              }
+            } else if (uiRunRef.current !== outcome.runToken) {
+              // Status replacement for a run the UI no longer displays
+              // (e.g. the save landed after replay): ignore — must not
+              // reopen Results or flip the session back to finished. The
+              // records bridge still observes the settlement.
+              emitSettledEnd()
+              return
+            }
+            emitSettledEnd()
             bundle.handlers.onEnd({
-              score: finalScore,
+              score: outcome.score,
               // Display-only projection into the session result shape;
               // never re-submitted, never a toast source.
-              stats: {
-                finalScore,
-                timeElapsed: 0,
-                gameCompleted: completed,
-              } satisfies BaseGameStats,
+              stats: resultStatsShape,
+              saveStatus: outcome.saveStatus,
+              saveCode: outcome.saveCode,
             })
-            syncResultActions()
           },
           onError: (_title, message) => {
-            // Legacy route glue: message-only banner, then the failRun
-            // button reset (now the island's onIdle) and the mode-control
-            // restore guard.
+            // Fatal mid-run failure (failRun): the initializer has already
+            // torn the run down — show the message banner and return the
+            // session to idle (the sheet machine then reopens Start).
             showError(message)
             bundle.handlers.onIdle?.()
-            restoreIdleModeControlsIfNoResult()
-          },
-          onScoreSaved: gameData => {
-            if (
-              gameData.mode === 'daily' &&
-              gameData.runKey === activeDailyRunKeyRef.current
-            ) {
-              loadDailyLeaderboard(gameData.runKey)
-            }
+            uiRunRef.current = null
+            awaitingEndRef.current = false
+            dailyRunKeyRef.current = null
           },
         })
-      } catch (error) {
+      } catch {
         if (!disposed) {
-          showError(
-            error instanceof Error ? error.message : 'Failed to load Ice Slide'
-          )
+          // Fatal renderer failure — surfaced through the Start sheet.
+          setInitError(true)
         }
         return
       }
@@ -379,33 +618,26 @@ export default function IceSlideScreen({
       }
       initRef.current = handle
       handlersRef.current = bundle.handlers
+      recordsGameRef.current = recordsGame
       ;(window as WindowWithIceSlideGame).iceSlideGame = handle
       setSession(bundle.session)
-
-      // Legacy init() tail: the leaderboard panel follows the preselected
-      // mode (radios already reflect initialMode).
-      if (readSelectedMode() === 'daily') {
-        loadDailyLeaderboard(currentUtcDailyKey())
-      } else {
-        hideDailyLeaderboard()
-      }
     }
     void mount()
 
     return () => {
       disposed = true
+      // Dispose the UI run gate: a late initializer callback (a save
+      // settlement, thrown-save path included) must not pass the result
+      // gate after disposal.
+      uiRunRef.current = null
+      awaitingEndRef.current = false
+      lastAcceptedRunRef.current = 0
       bundle.session.dispose()
       initRef.current?.cleanup()
       initRef.current = null
       handlersRef.current = null
-      leaderboardRef.current = null
-      activeDailyRunKeyRef.current = undefined
-      for (const radio of Array.from(
-        modeSelectorRef.current?.querySelectorAll<HTMLInputElement>(
-          'input[name="ice-slide-mode"]'
-        ) ?? []
-      )) {
-        radio.removeEventListener('change', onModeChange)
+      if (recordsGameRef.current === recordsGame) {
+        recordsGameRef.current = null
       }
       const debugHandle = (window as WindowWithIceSlideGame).iceSlideGame
       if (debugHandle === handle) {
@@ -414,219 +646,500 @@ export default function IceSlideScreen({
     }
     // Mount-once effect (StrictMode-tolerant): the init callback closures
     // read refs, never stale render state.
-  }, [])
+  }, [initAttempt, send])
 
-  const running = snapshot.status === 'running'
-
-  // Legacy start click: hide the start button synchronously (double-click
-  // guard while Pixi setup is pending) and lock the mode controls; the
-  // end button only appears once the run reports onGameStart.
-  const startGame = async () => {
+  // Start click = a FRESH run in the selected mode (new Daily draw at the
+  // current UTC day, new Expedition seed). Two steps like Circuit Hacker:
+  // the click invalidates the UI run token and the finished run's replay
+  // offer, resets the projection and parks the sheet in its pending guard;
+  // `started` is sent only from the initializer's onGameStart callback
+  // (timer live). A rejected start is recoverable in place (Retry re-runs
+  // the same sequence).
+  const handleStart = () => {
     const handle = initRef.current
-    if (!handle) {
+    if (!handle || session === null || startPendingRef.current) {
       return
     }
-    const mode = readSelectedMode()
-    setStartPending(true)
-    setModeControlsDisabled(true)
-    try {
-      await handle.start(mode)
-      if (mode === 'daily') {
-        const runKey = handle.getGame()?.getState().runKey
-        if (runKey) {
-          loadDailyLeaderboard(runKey)
-        }
-      } else {
-        hideDailyLeaderboard()
-      }
-      syncResultActions()
-    } catch (error) {
-      showError(error instanceof Error ? error.message : 'Failed to start')
-      handlersRef.current?.onIdle?.()
-      restoreIdleModeControlsIfNoResult()
-    } finally {
-      setStartPending(false)
+    // A run that already started (the sheet has not unmounted yet) must
+    // not be started again: between start() resolving and the dialog
+    // unmounting, the Start button flips enabled-again for one commit —
+    // a retried activation would double-start the run.
+    if (session.getCachedSnapshot().status !== 'idle') {
+      return
     }
-  }
-
-  // Legacy end click: stop the run; a shown result (expedition/daily/
-  // scoring campaign stop) already transitioned the session to finished
-  // via onRunEnded, so only a local zero-score stop falls back to idle.
-  const stopGame = () => {
-    runEndedRef.current = false
-    initRef.current?.stop()
-    syncResultActions()
-    if (!runEndedRef.current) {
-      handlersRef.current?.onIdle?.()
-      restoreIdleModeControlsIfNoResult()
-    }
-  }
-
-  // Legacy Play Again click: close the overlay, show the end button while
-  // the retry starts, then follow the replayed run's mode for the
-  // leaderboard.
-  const playAgain = async () => {
-    closeOverlay()
-    setRestartPending(true)
-    setModeControlsDisabled(true)
-    try {
-      await initRef.current?.playAgain()
-      if (initRef.current?.getGame()?.getState().mode === 'daily') {
-        const runKey = initRef.current.getGame()?.getState().runKey
-        if (runKey) {
-          loadDailyLeaderboard(runKey)
-        }
-      } else {
-        hideDailyLeaderboard()
-      }
-    } catch (error) {
-      showError(error instanceof Error ? error.message : 'Failed to restart')
-      setRestartPending(false)
-      handlersRef.current?.onIdle?.()
-      restoreIdleModeControlsIfNoResult()
-      syncResultActions()
-    }
-  }
-
-  // Legacy New Expedition click: close the overlay, restart chrome, drop
-  // the leaderboard, and draw a fresh seeded expedition run.
-  const startNewExpedition = async () => {
-    closeOverlay()
-    setRestartPending(true)
-    setModeControlsDisabled(true)
-    hideDailyLeaderboard()
-    try {
-      await initRef.current?.start('expedition')
-    } catch (error) {
-      showError(
-        error instanceof Error ? error.message : 'Failed to start Expedition'
-      )
-      setRestartPending(false)
-      handlersRef.current?.onIdle?.()
-      restoreIdleModeControlsIfNoResult()
-    }
-  }
-
-  // Legacy Change Mode click: abort an open route choice (its stop may
-  // submit/finish the run), then reset every surface back to the idle
-  // mode selector.
-  const changeMode = () => {
-    const routeChoice = routeChoiceRef.current
-    if (routeChoice && !routeChoice.classList.contains('hidden')) {
-      initRef.current?.stop()
-    }
-    closeOverlay()
-    dailyMetaRef.current?.classList.add('hidden')
-    expeditionMetaRef.current?.classList.add('hidden')
-    runFinalRef.current?.classList.add('hidden')
-    setPromptHidden(false)
+    startPendingRef.current = true
+    // Outcomes from any earlier run are stale from this instant, and its
+    // replay offer is gone (a fresh start replaces the retry identity).
+    uiRunRef.current = null
+    awaitingEndRef.current = false
+    setReplayMode(null)
+    projectedRef.current = { ...IDLE_PROJECTED }
+    handlersRef.current?.setProjected(projectedRef.current)
     hideError()
-    setRestartPending(false)
+    setStartError(false)
+    setStartPending(true)
+    void handle
+      .start(mode)
+      .catch(() => {
+        setStartError(true)
+      })
+      .finally(() => {
+        startPendingRef.current = false
+        setStartPending(false)
+      })
+  }
+
+  // Idle-only mode swap through the Start sheet's segmented option (R16):
+  // Ice Slide has no idle board preview, so the selection only commits the
+  // next run's mode; the Daily ranking key follows it (the pinned run key
+  // when a Daily identity exists, else the active UTC day). R22: this IS
+  // the Change Mode action — picking a different mode clears the finished
+  // run's same-run replay offer, so Start becomes a fresh run in the
+  // newly selected mode.
+  const selectMode = (next: IceSlidePlayableMode) => {
+    if (session === null || snapshot.status !== 'idle') {
+      return
+    }
+    if (next !== mode) {
+      setReplayMode(null)
+    }
+    setMode(next)
+    setDailyKey(
+      next === 'daily' ? (dailyRunKeyRef.current ?? currentUtcDailyKey()) : null
+    )
+  }
+
+  const stopGame = () => {
+    // The one intentional shell exception: the existing manual stop, kept
+    // as a title-row tool while a run is live — never a pause. A run that
+    // reports an outcome (scoring stop, Daily/expedition stop) transitions
+    // to finished through onRunEnded; a local zero-score Campaign stop
+    // fires nothing and falls back to idle (the sheet machine then reopens
+    // Start).
+    initRef.current?.stop()
+    if (awaitingEndRef.current) {
+      handlersRef.current?.onIdle?.()
+      uiRunRef.current = null
+      awaitingEndRef.current = false
+    }
+  }
+
+  // Results' uniform "Play again": explicit idle — no lingering finished
+  // status, no silent auto-start. The Start sheet reopens with the
+  // finished run's mode retained as the selection and its replay offer
+  // (Play Again / Retry Seed) in place. This is the legacy Change Mode
+  // surface, so it also clears the run's in-board meta panels and
+  // summaries exactly like the legacy button did.
+  const handleResultsPlayAgain = () => {
+    // Track a still-pending save before invalidating the run token; its
+    // late settlement is dropped from the session but must still refresh
+    // the records lifecycle through the bridge.
+    trackPendingSave()
     handlersRef.current?.onIdle?.()
-    setPlayAgainLabel('Play Again')
-    setShowNewExpedition(false)
-    setModeControlsDisabled(false)
-    focusIdleControl()
-    if (readSelectedMode() === 'daily') {
-      loadDailyLeaderboard(currentUtcDailyKey())
-    } else {
-      hideDailyLeaderboard()
+    uiRunRef.current = null
+    awaitingEndRef.current = false
+    setOutcomeTitle(null)
+    setResultStats(null)
+    setMode(previous => replayMode ?? previous)
+    hideError()
+    // The in-board meta panels return to hidden on the Change Mode
+    // surface (the run summaries live in the Results sheet content and
+    // unmount with it).
+    for (const id of ['daily-meta', 'expedition-meta']) {
+      document.getElementById(id)?.classList.add('hidden')
+    }
+    send({ type: 'playAgain' })
+  }
+
+  // Start sheet's same-run replay: Daily replays the same UTC date,
+  // Expedition the same seed (Retry Seed), Campaign a fresh campaign run —
+  // the initializer's playAgain() identity rules, untouched. `started`
+  // comes from the initializer's onGameStart callback like a fresh start.
+  const handleReplay = () => {
+    const handle = initRef.current
+    if (!handle || session === null || startPendingRef.current) {
+      return
+    }
+    // Same live-status guard as handleStart: only an idle session may
+    // start a replay (the Results → Start return made it idle).
+    if (session.getCachedSnapshot().status !== 'idle') {
+      return
+    }
+    startPendingRef.current = true
+    uiRunRef.current = null
+    awaitingEndRef.current = false
+    trackPendingSave()
+    handlersRef.current?.onIdle?.()
+    projectedRef.current = { ...IDLE_PROJECTED }
+    handlersRef.current?.setProjected(projectedRef.current)
+    hideError()
+    setStartError(false)
+    setStartPending(true)
+    void handle
+      .playAgain()
+      .catch(() => {
+        setStartError(true)
+      })
+      .finally(() => {
+        startPendingRef.current = false
+        setStartPending(false)
+      })
+  }
+
+  const openRecords = () => {
+    // The clock-derived Daily key resolves at Records ENTRY, not island
+    // mount: an idle open past UTC midnight must load the new day's
+    // ranking. A pinned Daily run identity survives unchanged.
+    if (mode === 'daily' && dailyRunKeyRef.current === null) {
+      setDailyKey(currentUtcDailyKey())
+    }
+    send({ type: 'openRecords' })
+  }
+
+  const retryInit = () => {
+    setInitError(false)
+    setInitAttempt(attempt => attempt + 1)
+  }
+
+  // R21: the finished run's summaries (Daily stars / Expedition summary)
+  // render inside the Results sheet; the initializer's finish-time writes
+  // land before that sheet mounts, so they are re-issued once it exists.
+  useEffect(() => {
+    if (sheetState.sheet === 'results' && snapshot.result) {
+      initRef.current?.refreshRunSummaries()
+    }
+  }, [sheetState.sheet, snapshot.result])
+
+  const running = snapshot.status === 'running'
+  const sheet = sheetState.sheet
+  const result = snapshot.result
+
+  // With no active sheet the dialog stays mounted (open={false}) for close
+  // and focus handling, but renders no sheet content and no title.
+  let sheetTitle: ReactNode = null
+  let sheetContent: ReactNode = null
+  if (sheet !== null) {
+    switch (sheet) {
+      case 'start':
+        sheetTitle = 'Ice Slide'
+        sheetContent = (
+          <StartSheet
+            gameTitle="Ice Slide"
+            rules={ICE_SLIDE_RULES}
+            option={
+              <>
+                {replayMode !== null && (
+                  <Button
+                    id="play-again-btn"
+                    type="button"
+                    variant="outline"
+                    size="lg"
+                    className="w-full"
+                    onClick={handleReplay}
+                    disabled={startPending}
+                  >
+                    {replayMode === 'expedition' ? 'Retry Seed' : 'Play Again'}
+                  </Button>
+                )}
+                {replayMode === 'expedition' && (
+                  <Button
+                    id="new-expedition-btn"
+                    type="button"
+                    variant="outline"
+                    size="lg"
+                    className="w-full"
+                    onClick={handleStart}
+                    disabled={startPending}
+                  >
+                    New Expedition
+                  </Button>
+                )}
+                <SegmentedOption
+                  label="Mode"
+                  name="ice-slide-mode"
+                  options={MODE_OPTIONS}
+                  value={mode}
+                  onChange={selectMode}
+                  disabled={
+                    session === null ||
+                    startPending ||
+                    snapshot.status !== 'idle'
+                  }
+                />
+              </>
+            }
+            onStart={handleStart}
+            startDisabled={session === null}
+            startPending={startPending}
+            onHelp={() => send({ type: 'openHelp' })}
+            onRecords={openRecords}
+            error={
+              initError ? (
+                <>
+                  Could not load the game.{' '}
+                  <button type="button" onClick={retryInit}>
+                    Retry
+                  </button>
+                </>
+              ) : startError ? (
+                <>
+                  Could not start the run.{' '}
+                  <button type="button" onClick={handleStart}>
+                    Retry
+                  </button>
+                </>
+              ) : undefined
+            }
+          />
+        )
+        break
+      case 'help':
+        sheetTitle = HELP_SHEET_DEFAULT_TITLE
+        sheetContent = (
+          <HelpSheet
+            // Nonpausable: warn only while a run is actually live (Help
+            // also opens from the idle Start sheet — same gate as Records).
+            note={
+              running
+                ? 'Time keeps running while this sheet is open.'
+                : undefined
+            }
+            sections={ICE_SLIDE_HELP_SECTIONS}
+            onBack={() => send({ type: 'back' })}
+          />
+        )
+        break
+      case 'records':
+        sheetTitle = 'Records'
+        sheetContent = (
+          <RecordsSheet
+            signedIn={signedIn}
+            best={signedIn ? best : null}
+            leaderboard={leaderboard}
+            // Nonpausable: play keeps going behind the sheet — warn only
+            // while a run is actually live (Records also opens from
+            // Start/Results where it is not).
+            note={
+              running
+                ? 'Time keeps running while this sheet is open.'
+                : undefined
+            }
+            // The Daily ranking lives here (HPA-1292): the child owns the
+            // leaderboard controller and loads the selected/finished Daily
+            // competition key.
+            onBack={() => send({ type: 'back' })}
+          >
+            <DailyRankingSection
+              dailyKey={dailyKey}
+              refreshToken={recordsRefreshToken}
+            />
+          </RecordsSheet>
+        )
+        break
+      case 'results':
+        sheetTitle = outcomeTitle ?? WIN_TITLE
+        sheetContent = (
+          <>
+            {/* R21: end-of-run summaries are Results-sheet content (above
+                the stats) — the initializer re-issues its finish-time
+                writes once this sheet mounts (refreshRunSummaries). The
+                ids stay frozen; the writes stay imperative. */}
+            <div
+              id="run-final-stage-result"
+              className="hidden text-left text-sm text-cetus-ink"
+            >
+              <div
+                id="run-final-heading"
+                className="mb-2 font-mono text-cetus-accent"
+              >
+                Daily stars
+              </div>
+              <div id="run-final-clear">— Clear</div>
+              <div id="run-final-efficient">— Efficient</div>
+              <div id="run-final-bonus">— Bonus</div>
+            </div>
+            <div
+              id="expedition-summary"
+              className="hidden mb-4 text-left text-sm text-cetus-ink"
+            >
+              <div className="mb-2 font-mono text-cetus-accent">
+                Expedition summary
+              </div>
+              <div className="space-y-1 text-xs text-cetus-ink-muted">
+                <div>
+                  Seed:{' '}
+                  <span
+                    id="expedition-summary-seed"
+                    className="font-mono text-cetus-ink"
+                  >
+                    —
+                  </span>
+                </div>
+                <div id="expedition-summary-progress">0 / 6 stages</div>
+                <div id="expedition-summary-stars">0 / 18 stars</div>
+                <div>
+                  Moves: <span id="expedition-summary-moves">0</span>
+                </div>
+                <div>
+                  Crystals: <span id="expedition-summary-crystals">0</span>
+                </div>
+                <div id="expedition-summary-attempts">Falls 0 · Resets 0</div>
+                <div>
+                  Time: <span id="expedition-summary-time">0:00</span>
+                </div>
+              </div>
+            </div>
+            <ResultsSheet
+              outcome={outcomeTitle ?? 'Run complete'}
+              score={result?.score ?? snapshot.score}
+              stats={[
+                {
+                  label: 'Levels cleared',
+                  value: resultStats
+                    ? `${resultStats.levelsCleared} / ${resultStats.stagesTotal}`
+                    : '—',
+                },
+                {
+                  label: 'Moves vs par',
+                  value: resultStats
+                    ? `${resultStats.movesVsPar.moves} vs ${resultStats.movesVsPar.par}`
+                    : '—',
+                },
+                { label: 'Crystals', value: resultStats?.crystals ?? 0 },
+              ]}
+              // The pre-run baseline only — a post-submit best refresh or a
+              // stale-mark error never changes this line.
+              record={
+                <RecordLine
+                  display={recordDisplay(result)}
+                  score={result?.score ?? snapshot.score}
+                />
+              }
+              // Undefined for non-posting completions (Daily stop, zero-point
+              // finish): the save-status line renders nothing at all.
+              saveStatus={
+                result?.saveStatus === undefined ? undefined : (
+                  <SaveStatusLine
+                    status={result.saveStatus}
+                    code={result?.saveCode}
+                    signedIn={signedIn}
+                  />
+                )
+              }
+              onPlayAgain={handleResultsPlayAgain}
+              onRecords={openRecords}
+            />
+          </>
+        )
+        break
+      case 'pause':
+        // Unreachable for a nonpausable game; a typed no-op keeps the
+        // switch exhaustive without rendering a Pause tool.
+        sheetContent = null
+        break
     }
   }
 
   return (
-    <GameScreen
-      gameId="ice-slide"
+    <StandardGameShell
+      gameId={GameID.ICE_SLIDE}
       title="Ice Slide"
-      description="Slide across slippery ice until you hit a wall — reach the goal in the fewest moves!"
-      icon="🧊"
-      board={
-        <div className="w-full max-w-xl space-y-4">
-          {/* Mode selector: static, uncontrolled radios — the island
-              mutates checked/disabled/focus imperatively (legacy route
-              glue); React never re-renders these nodes. */}
-          <fieldset
-            ref={modeSelectorRef}
-            id="ice-slide-mode-selector"
-            className="rounded-lg border border-cetus-hairline bg-cetus-surface/70 px-4 py-3"
+      phase={snapshot.status}
+      tools={
+        <>
+          {/* Rendered in every phase; the modal makes it inert while a
+              sheet is open, so no phase guard is needed. */}
+          <button
+            type="button"
+            aria-label="How to play"
+            onClick={() => send({ type: 'openHelp' })}
           >
-            <legend className="px-1 font-mono text-xs tracking-wide text-cetus-accent">
-              MODE
-            </legend>
-            <div className="flex flex-col gap-2 text-sm text-cetus-ink sm:flex-row sm:gap-5">
-              <label className="inline-flex items-center gap-2">
-                <input
-                  type="radio"
-                  name="ice-slide-mode"
-                  value="campaign"
-                  defaultChecked={initialMode === 'campaign'}
-                  className="accent-cetus-accent"
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              aria-hidden="true"
+            >
+              <path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" />
+              <circle cx="12" cy="17" r=".5" fill="currentColor" />
+            </svg>
+          </button>
+          <button type="button" aria-label="Records" onClick={openRecords}>
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              aria-hidden="true"
+            >
+              <path d="M8 21h8M12 17v4M17 4H7v6a5 5 0 0 0 10 0V4Z" />
+              <path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3" />
+            </svg>
+          </button>
+          {/* End run ONLY while a run is live (the mockup's one intentional
+              exception): preserves the existing manual stop. No Pause tool
+              and no dock — the game is nonpausable and swipe-driven. */}
+          {running && (
+            <button type="button" aria-label="End run" onClick={stopGame}>
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                aria-hidden="true"
+              >
+                <rect
+                  x="7"
+                  y="7"
+                  width="10"
+                  height="10"
+                  rx="1.5"
+                  fill="currentColor"
+                  stroke="none"
                 />
-                Campaign
-              </label>
-              <label className="inline-flex items-center gap-2">
-                <input
-                  type="radio"
-                  name="ice-slide-mode"
-                  value="daily"
-                  defaultChecked={initialMode === 'daily'}
-                  className="accent-cetus-accent"
-                />
-                Daily
-              </label>
-              <label className="inline-flex items-center gap-2">
-                <input
-                  type="radio"
-                  name="ice-slide-mode"
-                  value="expedition"
-                  defaultChecked={initialMode === 'expedition'}
-                  className="accent-cetus-accent"
-                />
-                Expedition
-              </label>
-            </div>
-          </fieldset>
-
+              </svg>
+            </button>
+          )}
+        </>
+      }
+      hud={[
+        {
+          label: 'Score',
+          value: snapshot.projected.score,
+          id: 'ice-slide-score',
+        },
+        {
+          label: 'Level',
+          value: snapshot.projected.level,
+          id: 'ice-slide-level',
+        },
+        {
+          label: 'Moves',
+          value: snapshot.projected.moves,
+          id: 'ice-slide-moves',
+        },
+        {
+          label: 'Crystals',
+          value: snapshot.projected.crystals,
+          id: 'ice-slide-crystals',
+        },
+      ]}
+      // Elapsed-clock game: no countdown bar.
+      timerFraction={null}
+      board={
+        <div className="flex w-full flex-col gap-3">
           <div className="relative w-full">
             <div
               ref={boardRef}
               id="game-canvas-container"
-              className="bg-black/30 rounded-lg min-w-[240px] min-h-[240px] w-full flex items-center justify-center"
-            />
-
-            <div
-              id="game-status"
-              className={cn(
-                'absolute inset-0 flex items-center justify-center bg-black/70 rounded-lg',
-                promptHidden && 'hidden'
-              )}
-            >
-              <div className="text-center">
-                <div className="text-6xl mb-4">🧊</div>
-                <div
-                  className="text-xl font-mono font-bold mb-2 cetus-wordmark cetus-wordmark--glow"
-                  style={{ fontFamily: 'var(--cetus-display-font)' }}
-                >
-                  ICE SLIDE
-                </div>
-                <div className="text-cetus-ink-muted">
-                  Choose a mode, then press Start to begin.
-                </div>
-              </div>
-            </div>
-
-            {/* Legacy message-only error banner (init/route-glue written
-                imperatively — not state-driven). */}
-            <div
-              ref={errorRef}
-              id="game-error"
-              className="hidden text-sm text-amber-400 bg-amber-950/40 border border-amber-700/50 rounded-md px-3 py-2 text-center mt-2"
+              className="flex min-h-[240px] w-full items-center justify-center rounded-lg bg-black/30"
             />
 
             {/* Stage-clear overlay: initializer-imperative (bespoke). */}
             <div
               id="stage-clear-overlay"
-              className="absolute inset-0 z-40 hidden flex items-center justify-center bg-black/90 rounded-lg p-4"
+              className="absolute inset-0 z-40 hidden flex items-center justify-center rounded-lg bg-black/90 p-4"
             >
               <div className="w-full max-w-md rounded-2xl border border-cetus-accent/50 bg-cetus-surface p-6 text-center shadow-2xl">
                 <h2
@@ -646,6 +1159,10 @@ export default function IceSlideScreen({
                 <Button
                   id="stage-clear-continue-btn"
                   type="button"
+                  // Game keys must not be swallowed by this control's
+                  // (possibly stale) focus — the board lock owns input
+                  // gating while the overlay is up.
+                  data-game-key-passthrough=""
                   className="mt-6 w-full"
                   size="lg"
                 >
@@ -656,7 +1173,6 @@ export default function IceSlideScreen({
 
             {/* Expedition route-choice overlay: initializer-imperative. */}
             <div
-              ref={routeChoiceRef}
               id="expedition-route-choice-overlay"
               className="absolute inset-0 z-50 hidden flex items-center justify-center rounded-lg bg-black/90 p-4"
             >
@@ -670,10 +1186,18 @@ export default function IceSlideScreen({
                 <div className="mt-5 grid gap-3">
                   {/* No React onClick: the initializer wires these clicks
                       (tracked listeners) — Signal Switch gate precedent. */}
-                  <Button id="expedition-safe-btn" type="button">
+                  <Button
+                    id="expedition-safe-btn"
+                    type="button"
+                    data-game-key-passthrough=""
+                  >
                     Safe Cache — Gain 1 Undo charge · next stage ×1.00
                   </Button>
-                  <Button id="expedition-risk-btn" type="button">
+                  <Button
+                    id="expedition-risk-btn"
+                    type="button"
+                    data-game-key-passthrough=""
+                  >
                     Risk Protocol — Extra bonus objective · next stage ×
                     {expeditionRiskMultiplier}
                   </Button>
@@ -682,11 +1206,18 @@ export default function IceSlideScreen({
             </div>
           </div>
 
-          {/* Daily meta panel: initializer-imperative (bespoke). Same
-              classes as Card variant="glass" — a plain div so the ref
-              works without Card ref-forwarding plumbing. */}
+          {/* Legacy message-only error banner (initializer failRun writes
+              it imperatively — not state-driven). */}
           <div
-            ref={dailyMetaRef}
+            ref={errorRef}
+            id="game-error"
+            className="hidden rounded-md border border-amber-700/50 bg-amber-950/40 px-3 py-2 text-center text-sm text-amber-400"
+          />
+
+          {/* Daily meta panel: initializer-imperative (bespoke). Same
+              classes as Card variant="glass" — a plain div so the
+              imperative visibility writes need no React state. */}
+          <div
             id="daily-meta"
             className="hidden rounded-2xl border border-cetus-hairline bg-cetus-surface p-4 backdrop-blur-sm"
           >
@@ -713,7 +1244,6 @@ export default function IceSlideScreen({
 
           {/* Expedition meta panel: initializer-imperative (bespoke). */}
           <div
-            ref={expeditionMetaRef}
             id="expedition-meta"
             className="hidden rounded-2xl border border-cetus-hairline bg-cetus-surface p-4 backdrop-blur-sm"
           >
@@ -745,301 +1275,59 @@ export default function IceSlideScreen({
               variant="outline"
               size="sm"
               disabled
+              data-game-key-passthrough=""
               className="mt-3"
             >
               Undo (0)
             </Button>
           </div>
 
-          {/* Daily leaderboard panel: controller-driven (imperative). */}
-          <div
-            ref={leaderboardPanelRef}
-            id="daily-leaderboard"
-            className="hidden rounded-2xl border border-cetus-hairline bg-cetus-surface p-4 backdrop-blur-sm"
-          >
-            <div className="flex items-baseline justify-between gap-3">
-              <h3 className="font-mono text-sm tracking-wide text-cetus-accent">
-                ▸ DAILY RANKING
-              </h3>
-              <span
-                ref={leaderboardDateRef}
-                id="daily-leaderboard-date"
-                className="text-xs text-cetus-ink-muted"
-              >
-                —
-              </span>
-            </div>
-            <p
-              ref={leaderboardSignedOutRef}
-              id="daily-leaderboard-signed-out"
-              className="hidden mt-2 text-xs text-cetus-ink-muted"
+          {/* Level Reset control (initializer-guarded): reloads the
+              current stage while a run is live. */}
+          {running && (
+            <Button
+              id="reset-btn"
+              type="button"
+              variant="outline"
+              size="sm"
+              data-game-key-passthrough=""
+              className="self-start"
+              onClick={() => initRef.current?.resetLevel()}
             >
-              Sign in to submit a ranked result. You can still view today's
-              ranking.
-            </p>
-            <div aria-live="polite" aria-atomic="true">
-              <p
-                ref={leaderboardLoadingRef}
-                id="daily-leaderboard-loading"
-                className="mt-3 text-sm text-cetus-ink-muted"
-              >
-                Loading ranking…
-              </p>
-              <p
-                ref={leaderboardEmptyRef}
-                id="daily-leaderboard-empty"
-                className="hidden mt-3 text-sm text-cetus-ink-muted"
-              >
-                No ranked finishes yet.
-              </p>
-              <p
-                ref={leaderboardUnavailableRef}
-                id="daily-leaderboard-unavailable"
-                className="hidden mt-3 text-sm text-cetus-ink-muted"
-              >
-                Ranking is temporarily unavailable.
-              </p>
-            </div>
-            <div
-              ref={leaderboardRowsRef}
-              id="daily-leaderboard-rows"
-              className="hidden mt-3 space-y-2"
-            />
-          </div>
+              Reset level
+            </Button>
+          )}
         </div>
       }
-      statsProps={{
-        score: snapshot.projected.score,
-        showTime: false,
-        initialTime: 0,
-        children: (
-          <>
-            {/* Legacy Time badge: GameStats' numeric time prop can't carry
-                the m:ss clock string, so the badge is bespoke (same markup,
-                idle text '0'). */}
-            <Badge variant="outline" className="px-4 py-2">
-              <span className="font-mono">
-                Time:{' '}
-                <span
-                  id="time-remaining"
-                  className="font-mono text-cetus-accent"
-                >
-                  {snapshot.projected.timeText}
-                </span>
-                s
-              </span>
-            </Badge>
-            <div className="font-mono text-cetus-accent border border-cetus-hairline rounded-lg px-4 py-2">
-              Level: <span id="level">{snapshot.projected.level}</span>
-            </div>
-            <div className="font-mono text-cetus-accent border border-cetus-hairline rounded-lg px-4 py-2">
-              Moves: <span id="moves">{snapshot.projected.moves}</span>
-            </div>
-            <div className="font-mono text-cetus-accent border border-cetus-hairline rounded-lg px-4 py-2">
-              Crystals: <span id="crystals">{snapshot.projected.crystals}</span>
-            </div>
-          </>
-        ),
-      }}
-      controls={
-        <Card variant="glass" className="p-6">
-          <div className="flex flex-col items-center space-y-4">
-            <div className="flex space-x-2">
-              {/* The legacy tri-state can't express the pending windows
-                  (start: both hidden; restart: start hidden + end shown),
-                  so the pair is styled directly. */}
-              <Button
-                id="start-btn"
-                variant="primary"
-                size="sm"
-                style={
-                  running || startPending || restartPending
-                    ? { display: 'none' }
-                    : undefined
-                }
-                onClick={startGame}
-              >
-                Start Game
-              </Button>
-              <Button
-                id="end-btn"
-                variant="outline"
-                size="sm"
-                style={
-                  running || restartPending
-                    ? { display: 'inline-flex' }
-                    : { display: 'none' }
-                }
-                onClick={stopGame}
-              >
-                End Game
-              </Button>
-              <Button
-                id="reset-btn"
-                variant="outline"
-                size="sm"
-                onClick={() => initRef.current?.resetLevel()}
-              >
-                Reset
-              </Button>
-            </div>
-          </div>
-        </Card>
-      }
-      sidebarExtras={
-        <>
-          {/* How to Play */}
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ HOW TO PLAY
-            </h3>
-            <ul className="space-y-2 text-sm text-cetus-ink-muted">
-              <li>• Swipe or use arrow keys / WASD to slide</li>
-              <li>• You keep sliding on ice until you hit a wall or rock</li>
-              <li>• Stop on the green goal to clear the level</li>
-              <li>• Avoid red holes — they reset the level</li>
-              <li>• Collect cyan crystals for bonus points</li>
-              <li>• Reset reloads the current level</li>
-            </ul>
-          </Card>
-
-          {/* Scoring */}
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ SCORING
-            </h3>
-            <div className="space-y-2 text-sm text-cetus-ink">
-              <div className="flex justify-between">
-                <span className="text-cetus-ink-muted">Level clear:</span>
-                <span>200 × level</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-cetus-ink-muted">
-                  At/under-par moves:
-                </span>
-                <span>×25 each step</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-cetus-ink-muted">Crystal:</span>
-                <span>+50</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-cetus-ink-muted">Time bonus:</span>
-                <span>×5 / sec under 6:00</span>
-              </div>
-            </div>
-            <p className="mt-3 text-xs text-cetus-ink-muted">
-              Current sector:{' '}
-              <span id="level-name">{snapshot.projected.levelName}</span>
-            </p>
-          </Card>
-
-          {/* Daily Brief */}
-          <Card variant="glass" className="p-6">
-            <h3 className="font-mono text-sm tracking-wide text-cetus-accent mb-4">
-              ▸ DAILY BRIEF
-            </h3>
-            <p className="text-sm text-cetus-ink-muted">
-              Five seeded stages reset at 00:00 UTC each day.
-            </p>
-            <ul className="mt-3 space-y-2 text-xs text-cetus-ink-muted">
-              <li>• Earn Clear, Efficient, and seeded Bonus stars.</li>
-              <li>• Each optional star adds +100 points.</li>
-              <li>• Finish the run within the 5:00 completion budget.</li>
-              <li>• Play Again retries the same daily run and seed.</li>
-            </ul>
-          </Card>
-        </>
-      }
-      overlayProps={{
-        open: overlay !== null,
-        score: overlay?.score ?? 0,
-        defaultTitle: overlay?.title ?? WIN_TITLE,
-        buttonText: playAgainLabel,
-        onButtonClick: () => {
-          void playAgain()
-        },
-      }}
-      finalStats={
-        <>
-          {/* Run-final stars + expedition summary: initializer-imperative
-              result rows over static markup (never state-driven). */}
-          <div
-            ref={runFinalRef}
-            id="run-final-stage-result"
-            className="hidden text-left text-sm text-cetus-ink"
-          >
-            <div
-              id="run-final-heading"
-              className="mb-2 font-mono text-cetus-accent"
-            >
-              Daily stars
-            </div>
-            <div id="run-final-clear">— Clear</div>
-            <div id="run-final-efficient">— Efficient</div>
-            <div id="run-final-bonus">— Bonus</div>
-          </div>
-          <div
-            id="expedition-summary"
-            className="hidden mt-4 text-left text-sm text-cetus-ink"
-          >
-            <div className="mb-2 font-mono text-cetus-accent">
-              Expedition summary
-            </div>
-            <div className="space-y-1 text-xs text-cetus-ink-muted">
-              <div>
-                Seed:{' '}
-                <span
-                  id="expedition-summary-seed"
-                  className="font-mono text-cetus-ink"
-                >
-                  —
-                </span>
-              </div>
-              <div id="expedition-summary-progress">0 / 6 stages</div>
-              <div id="expedition-summary-stars">0 / 18 stars</div>
-              <div>
-                Moves: <span id="expedition-summary-moves">0</span>
-              </div>
-              <div>
-                Crystals: <span id="expedition-summary-crystals">0</span>
-              </div>
-              <div id="expedition-summary-attempts">Falls 0 · Resets 0</div>
-              <div>
-                Time: <span id="expedition-summary-time">0:00</span>
-              </div>
-            </div>
-          </div>
-          {/* Result actions: React-owned (legacy syncResultActions writers
-              moved to playAgainLabel/showNewExpedition state). */}
-          {/* `flex` (not inline-flex) pairs with `hidden`: Tailwind emits
-              display utilities alphabetically, so `.hidden` must outrank the
-              base class — inline-flex sorts after hidden and would keep the
-              button visible. */}
-          <Button
-            id="new-expedition-btn"
-            type="button"
-            variant="outline"
-            size="lg"
-            className={cn('flex w-full', !showNewExpedition && 'hidden')}
-            onClick={() => {
-              void startNewExpedition()
-            }}
-          >
-            New Expedition
-          </Button>
-          <Button
-            id="change-mode-btn"
-            type="button"
-            variant="outline"
-            size="lg"
-            className="w-full"
-            onClick={changeMode}
-          >
-            Change Mode
-          </Button>
-        </>
-      }
-    />
+      hint="Swipe or use arrow keys / WASD to slide · reach the goal in the fewest moves"
+      // Square-ish dynamic canvas (setupPixiJS caps it at natural size and
+      // scales down); the in-board meta panels + summaries make the content
+      // taller than the square (R1: 576px canvas + ~300px panels ≫ the
+      // 260px floor), so the host height follows the content.
+      boardFit="auto"
+      // The legacy board wrapper's max width (max-w-xl).
+      boardMaxPx={576}
+    >
+      {/* One persistent sheet dialog: content/title swap in place, the
+          board is never unmounted. Start/Results are mandatory. */}
+      <GameSheet
+        open={sheet !== null}
+        sheet={sheet ?? 'start'}
+        title={sheetTitle}
+        eyebrow={
+          sheet === 'start' ? (
+            <StartEyebrow best={startBest === null ? '—' : String(startBest)} />
+          ) : undefined
+        }
+        mandatory={sheet === 'start' || sheet === 'results'}
+        onDismiss={
+          sheet === 'help' || sheet === 'records'
+            ? () => send({ type: 'back' })
+            : undefined
+        }
+      >
+        {sheetContent}
+      </GameSheet>
+    </StandardGameShell>
   )
 }

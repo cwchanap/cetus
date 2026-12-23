@@ -1779,7 +1779,7 @@ test.describe('Ice Slide', () => {
                 await page.locator('#stage-clear-continue-btn').click()
             }
         }
-        await expect(page.locator('#game-over-overlay')).toBeVisible()
+        await expect(page.locator('dialog[data-sheet="results"]')).toBeVisible()
     }
 
     /**
@@ -1903,13 +1903,35 @@ test.describe('Ice Slide', () => {
     }
 
     /**
+     * Start on the standard shell (HPA-1292): the Start button lives on
+     * the mandatory Start sheet; the click closes the dialog once the run
+     * is actually live. Retried because the button only enables after the
+     * async initializer mount.
+     */
+    async function startIceSlideWhenReady(page: Page): Promise<void> {
+        const startButton = page.locator('#start-btn')
+        await expect(async () => {
+            await startButton.click()
+            await expect(
+                page.locator('dialog[data-game-sheet]')
+            ).not.toBeVisible({ timeout: 500 })
+        }).toPass({ timeout: 10000 })
+        // The shell returns focus to the board host after the sheet
+        // closes; arrow input must never race a still-focused Start
+        // button (the modal key guard would swallow it).
+        await expect(page.locator('.std-board-host')).toBeFocused({
+            timeout: 5000,
+        })
+    }
+
+    /**
      * Start and wait for the canvas: the canvas only appears after the
      * async PixiJS setup, which is also what wires keyboard input. Input
      * sent before that is silently dropped, so tests that press keys (or
      * End a run) must wait for this signal first.
      */
     async function startExpeditionWhenReady(page: Page): Promise<void> {
-        await startGameWhenReady(page)
+        await startIceSlideWhenReady(page)
         await expectVisibleGameSurface(page, '#game-canvas-container canvas')
     }
 
@@ -1935,27 +1957,35 @@ test.describe('Ice Slide', () => {
         page,
     }) => {
         await page.goto('/ice-slide')
-        await expect(page.locator('#game-canvas-container')).toBeVisible()
-        await expect(page.locator('#game-status')).toBeVisible()
-        await expect(page.locator('#score')).toHaveText('0')
-        await expect(page.locator('#moves')).toHaveText('0')
-        await expect(page.locator('input[value="campaign"]')).toBeChecked()
+        // Standard shell (HPA-1292): the Start sheet opens over the empty
+        // board host; the canvas appears once the run starts.
+        const startSheet = page.locator('dialog[data-sheet="start"]')
+        await expect(startSheet).toBeVisible()
+        await expect(page.locator('#game-canvas-container')).toBeAttached()
+        await expect(page.locator('#ice-slide-score')).toHaveText('0')
+        await expect(page.locator('#ice-slide-moves')).toHaveText('0')
+        await expect(
+            page.getByRole('radio', { name: 'Campaign' })
+        ).toBeChecked()
 
-        await startGameWhenReady(page)
+        await startIceSlideWhenReady(page)
         await expectVisibleGameSurface(page, '#game-canvas-container canvas')
-        await expectStatusOverlayHidden(page)
-        await expect(page.locator('#end-btn')).toBeVisible()
 
         // ArrowDown clears First Frost in one slide.
         await page.keyboard.press('ArrowDown')
-        await expect(page.locator('#level')).toHaveText('2', { timeout: 5000 })
-        await expect(page.locator('#score')).not.toHaveText('0')
+        await expect(page.locator('#ice-slide-level')).toHaveText('2', {
+            timeout: 5000,
+        })
+        await expect(page.locator('#ice-slide-score')).not.toHaveText('0')
 
-        await page.locator('#end-btn').click()
-        await expect(page.locator('#game-over-overlay')).not.toHaveClass(
-            /hidden/
-        )
-        await expect(page.locator('#start-btn')).toBeVisible()
+        // The manual stop survives as the title-row End run tool; a
+        // scoring stop yields the uniform Results sheet.
+        const endRun = page.getByRole('button', { name: 'End run' })
+        await expect(endRun).toBeVisible()
+        await endRun.click()
+        const results = page.locator('dialog[data-sheet="results"]')
+        await expect(results).toBeVisible()
+        await expect(endRun).not.toBeVisible()
     })
 
     test('restores mode controls after ending a zero-score Campaign run', async ({
@@ -1963,20 +1993,26 @@ test.describe('Ice Slide', () => {
     }) => {
         await page.goto('/ice-slide')
         await expectIceSlideReadyAndIdle(page)
-        await startGameWhenReady(page)
-        await expect(page.locator('#end-btn')).toBeVisible()
+        await startIceSlideWhenReady(page)
+        const endRun = page.getByRole('button', { name: 'End run' })
+        await expect(endRun).toBeVisible()
 
-        await page.locator('#end-btn').click()
-        await expect(page.locator('#game-over-overlay')).toHaveClass(/hidden/)
+        // A zero-score Campaign stop is local: back to the mandatory
+        // Start sheet with the idle mode selection enabled.
+        await endRun.click()
+        const startSheet = page.locator('dialog[data-sheet="start"]')
+        await expect(startSheet).toBeVisible()
+        await expect(page.locator('dialog[data-sheet="results"]')).toHaveCount(
+            0
+        )
 
-        const campaignRadio = page.locator('input[value="campaign"]')
-        const dailyRadio = page.locator('input[value="daily"]')
-        await expect(campaignRadio).toBeEnabled()
-        await expect(dailyRadio).toBeEnabled()
-        await expect(campaignRadio).toBeFocused()
+        const campaignSegment = page.getByRole('radio', { name: 'Campaign' })
+        const dailySegment = page.getByRole('radio', { name: 'Daily' })
+        await expect(campaignSegment).toBeEnabled()
+        await expect(dailySegment).toBeEnabled()
 
-        await dailyRadio.check()
-        await expect(dailyRadio).toBeChecked()
+        await startSheet.getByText('Daily', { exact: true }).click()
+        await expect(dailySegment).toBeChecked()
     })
 
     test('preselects Daily and exposes objectives before the first move', async ({
@@ -1985,8 +2021,8 @@ test.describe('Ice Slide', () => {
         await page.clock.setFixedTime(new Date('2026-08-12T20:00:00Z'))
         await page.goto('/ice-slide?mode=daily')
 
-        await expect(page.locator('input[value="daily"]')).toBeChecked()
-        await startGameWhenReady(page)
+        await expect(page.getByRole('radio', { name: 'Daily' })).toBeChecked()
+        await startIceSlideWhenReady(page)
         await expect(page.locator('#daily-meta')).toBeVisible()
         await expect(page.locator('#daily-date')).toHaveText('2026-08-12')
         await expect(page.locator('#daily-stage-progress')).toHaveText(
@@ -2006,31 +2042,47 @@ test.describe('Ice Slide', () => {
     }) => {
         await page.clock.setFixedTime(new Date('2026-08-12T23:59:59Z'))
         await page.goto('/ice-slide?mode=daily')
-        await startGameWhenReady(page)
+        await startIceSlideWhenReady(page)
         await expect(page.locator('#daily-date')).toHaveText('2026-08-12')
 
-        await page.locator('#end-btn').click()
-        await expect(page.locator('#game-over-overlay')).not.toHaveClass(
-            /hidden/
-        )
+        const endRun = page.getByRole('button', { name: 'End run' })
+        const results = page.locator('dialog[data-sheet="results"]')
+        const startSheet = page.locator('dialog[data-sheet="start"]')
+        await endRun.click()
+        await expect(results).toBeVisible()
 
+        // Same-run replay across the UTC rollover: Play Again retries the
+        // captured run, so the date stays 2026-08-12.
         await page.clock.setFixedTime(new Date('2026-08-13T00:00:01Z'))
+        await results.getByRole('button', { name: 'Play again' }).click()
+        await expect(startSheet).toBeVisible()
         await page.locator('#play-again-btn').click()
         await expect(page.locator('#daily-date')).toHaveText('2026-08-12')
-        await expect(page.locator('#end-btn')).toBeVisible()
+        await expect(endRun).toBeVisible()
 
-        await page.locator('#end-btn').click()
-        await page.locator('#change-mode-btn').click()
-
-        const modeInputs = page.locator('#ice-slide-mode-selector input')
+        // Change Mode: returning to Start from the replayed run leaves an
+        // enabled three-way mode selection while idle.
+        await endRun.click()
+        await expect(results).toBeVisible()
+        await results.getByRole('button', { name: 'Play again' }).click()
+        await expect(startSheet).toBeVisible()
+        const modeInputs = page.locator('input[name="ice-slide-mode"]')
         await expect(modeInputs).toHaveCount(3)
-        for (const value of ['campaign', 'daily', 'expedition']) {
-            await expect(page.locator(`input[value="${value}"]`)).toBeEnabled()
+        for (const name of ['Campaign', 'Daily', 'Expedition']) {
+            await expect(page.getByRole('radio', { name })).toBeEnabled()
         }
-        await expect(page.locator('#start-btn')).toBeVisible()
-        await expect(page.locator('#end-btn')).toHaveCSS('display', 'none')
-        await expect(page.locator('#game-status')).toBeVisible()
-        await expect(page.locator('input[value="daily"]')).toBeFocused()
+        await expect(page.locator('#start-btn')).toBeEnabled()
+        await expect(endRun).toHaveCount(0)
+        await expect(page.locator('#play-again-btn')).toBeVisible()
+        // Change Mode stays idle: selecting Campaign clears the same-run
+        // replay offer (R22) and Start remains a fresh-run start.
+        await startSheet.getByText('Campaign', { exact: true }).click()
+        await expect(
+            page.getByRole('radio', { name: 'Campaign' })
+        ).toBeChecked()
+        await expect(page.locator('#play-again-btn')).toHaveCount(0)
+        await expect(page.locator('#start-btn')).toBeEnabled()
+        await expect(endRun).toHaveCount(0)
     })
 
     test('falls back to Campaign for an unknown mode query', async ({
@@ -2039,10 +2091,13 @@ test.describe('Ice Slide', () => {
         await page.goto('/ice-slide?mode=not-a-mode')
 
         await expectIceSlideReadyAndIdle(page)
-        await expect(page.locator('input[value="campaign"]')).toBeChecked()
-        await expect(page.locator('#start-btn')).toBeVisible()
-        await expect(page.locator('#game-status')).toBeVisible()
-        await expect(page.locator('#end-btn')).toHaveCSS('display', 'none')
+        await expect(
+            page.getByRole('radio', { name: 'Campaign' })
+        ).toBeChecked()
+        await expect(page.locator('#start-btn')).toBeEnabled()
+        await expect(page.getByRole('button', { name: 'End run' })).toHaveCount(
+            0
+        )
     })
 
     test('preselects Expedition from the query and stays idle until Start', async ({
@@ -2052,14 +2107,27 @@ test.describe('Ice Slide', () => {
         await page.goto('/ice-slide?mode=expedition')
 
         await expectIceSlideReadyAndIdle(page)
-        await expect(page.locator('input[value="expedition"]')).toBeChecked()
-        await expect(page.locator('input[value="campaign"]')).not.toBeChecked()
-        await expect(page.locator('#start-btn')).toBeVisible()
-        await expect(page.locator('#game-status')).toBeVisible()
+        await expect(
+            page.getByRole('radio', { name: 'Expedition' })
+        ).toBeChecked()
+        await expect(
+            page.getByRole('radio', { name: 'Campaign' })
+        ).not.toBeChecked()
+        await expect(page.locator('#start-btn')).toBeEnabled()
         await expect(page.locator('#expedition-meta')).toHaveClass(/hidden/)
-        await expect(page.locator('#daily-leaderboard')).toHaveClass(/hidden/)
         // Preselection alone must not draw an Expedition seed.
         await expect(await expeditionSeedCalls(page)).toBe(0)
+        // The Daily ranking only lives in Records (HPA-1292): opening it
+        // for a non-Daily context keeps the panel hidden. The Start sheet
+        // is open, so its own Records action opens it (the title-row tool
+        // is inert behind the modal).
+        await page
+            .locator('dialog[data-sheet="start"]')
+            .getByRole('button', { name: 'Records' })
+            .click()
+        const records = page.locator('dialog[data-sheet="records"]')
+        await expect(records).toBeVisible()
+        await expect(page.locator('#daily-leaderboard')).toHaveClass(/hidden/)
     })
 
     test('Expedition Start shows meta, six stages, Stage 1 EASY, and hides the Daily leaderboard', async ({
@@ -2081,8 +2149,19 @@ test.describe('Ice Slide', () => {
         await expect(page.locator('#expedition-stage-progress')).toContainText(
             'EASY'
         )
+        // The Daily ranking only lives in Records; a non-Daily run keeps
+        // it hidden even with the sheet open over live play.
+        await page
+            .locator('.std-tools')
+            .getByRole('button', { name: 'Records' })
+            .click()
+        const records = page.locator('dialog[data-sheet="records"]')
+        await expect(records).toBeVisible()
         await expect(page.locator('#daily-leaderboard')).toHaveClass(/hidden/)
-        await expect(page.locator('#end-btn')).toBeVisible()
+        await records.getByRole('button', { name: 'Back' }).click()
+        await expect(
+            page.getByRole('button', { name: 'End run' })
+        ).toBeVisible()
     })
 
     test('immediate Expedition End shows a local summary, sends no score, and labels Play Again as Retry Seed', async ({
@@ -2101,22 +2180,27 @@ test.describe('Ice Slide', () => {
         await page.goto('/ice-slide?mode=expedition')
         await startExpeditionWhenReady(page)
 
-        await page.locator('#end-btn').click()
-        await expect(page.locator('#game-over-overlay')).not.toHaveClass(
-            /hidden/
-        )
-        await expect(page.locator('#expedition-summary')).toBeVisible()
-        await expect(page.locator('#expedition-summary-seed')).toHaveText(
+        await page.getByRole('button', { name: 'End run' }).click()
+        const results = page.locator('dialog[data-sheet="results"]')
+        await expect(results).toBeVisible()
+        // R21: the run summary is Results-sheet content, not in-board
+        // markup hidden behind the mandatory modal.
+        const summary = results.locator('#expedition-summary')
+        await expect(summary).toBeVisible()
+        await expect(results.locator('#expedition-summary-seed')).toHaveText(
             EXPEDITION_SEED_A_HEX
         )
-        await expect(page.locator('#expedition-summary-progress')).toHaveText(
-            '0 / 6 stages'
-        )
-        await expect(page.locator('#expedition-summary-stars')).toHaveText(
+        await expect(
+            results.locator('#expedition-summary-progress')
+        ).toHaveText('0 / 6 stages')
+        await expect(results.locator('#expedition-summary-stars')).toHaveText(
             '0 / 18 stars'
         )
+        // Return to Start: the same-run replay is labelled Retry Seed.
+        await results.getByRole('button', { name: 'Play again' }).click()
+        const startSheet = page.locator('dialog[data-sheet="start"]')
+        await expect(startSheet).toBeVisible()
         await expect(page.locator('#play-again-btn')).toHaveText('Retry Seed')
-        await expect(page.locator('#new-expedition-btn')).toBeVisible()
         expect(scoresRequests).toBe(0)
     })
 
@@ -2126,17 +2210,24 @@ test.describe('Ice Slide', () => {
         await installExpeditionCrypto(page)
         await page.goto('/ice-slide?mode=expedition')
         await startExpeditionWhenReady(page)
-        await page.locator('#end-btn').click()
-        await expect(page.locator('#play-again-btn')).toHaveText('Retry Seed')
-
-        const seedBefore = await page
+        await page.getByRole('button', { name: 'End run' }).click()
+        const results = page.locator('dialog[data-sheet="results"]')
+        await expect(results).toBeVisible()
+        // R21: the summary lives inside the Results sheet — capture the
+        // run identity while the finished run's Results are up.
+        const seedBefore = await results
             .locator('#expedition-summary-seed')
             .textContent()
         const runKeyBefore = await expeditionRunKey(page)
         expect(await expeditionSeedCalls(page)).toBe(1)
 
+        await results.getByRole('button', { name: 'Play again' }).click()
+        await expect(page.locator('#play-again-btn')).toHaveText('Retry Seed')
+
         await page.locator('#play-again-btn').click()
-        await expect(page.locator('#end-btn')).toBeVisible()
+        await expect(
+            page.getByRole('button', { name: 'End run' })
+        ).toBeVisible()
         await expect(page.locator('#expedition-seed')).toHaveText(
             EXPEDITION_SEED_A_HEX
         )
@@ -2154,41 +2245,66 @@ test.describe('Ice Slide', () => {
         await installExpeditionCrypto(page)
         await page.goto('/ice-slide?mode=expedition')
         await startExpeditionWhenReady(page)
-        await page.locator('#end-btn').click()
-        await expect(page.locator('#new-expedition-btn')).toBeVisible()
+        await page.getByRole('button', { name: 'End run' }).click()
+        const results = page.locator('dialog[data-sheet="results"]')
+        await expect(results).toBeVisible()
 
+        // Back to Start with the Expedition selection retained, then the
+        // named fresh-seed action (R22) draws a new seed.
+        await results.getByRole('button', { name: 'Play again' }).click()
+        const startSheet = page.locator('dialog[data-sheet="start"]')
+        await expect(startSheet).toBeVisible()
         await page.locator('#new-expedition-btn').click()
-        await expect(page.locator('#end-btn')).toBeVisible()
+        await expect(
+            page.getByRole('button', { name: 'End run' })
+        ).toBeVisible()
         await expect(page.locator('#expedition-seed')).toHaveText(
             EXPEDITION_SEED_B_HEX
         )
         expect(await expeditionRunKey(page)).toBe(expeditionSeedBRun.runKey)
         expect(await expeditionSeedCalls(page)).toBe(2)
-        await expect(page.locator('input[value="expedition"]')).toBeDisabled()
+        // The Daily ranking stays hidden in Records for the fresh run.
+        await page
+            .locator('.std-tools')
+            .getByRole('button', { name: 'Records' })
+            .click()
         await expect(page.locator('#daily-leaderboard')).toHaveClass(/hidden/)
     })
 
-    test('Change Mode returns to an enabled three-radio selector', async ({
+    test('Change Mode returns to an enabled SegmentedOption', async ({
         page,
     }) => {
         await installExpeditionCrypto(page)
         await page.goto('/ice-slide?mode=expedition')
         await startExpeditionWhenReady(page)
-        await page.locator('#end-btn').click()
-        await expect(page.locator('#game-over-overlay')).not.toHaveClass(
-            /hidden/
-        )
+        await page.getByRole('button', { name: 'End run' }).click()
+        const results = page.locator('dialog[data-sheet="results"]')
+        await expect(results).toBeVisible()
 
-        await page.locator('#change-mode-btn').click()
-        const modeInputs = page.locator('#ice-slide-mode-selector input')
+        await results.getByRole('button', { name: 'Play again' }).click()
+        const startSheet = page.locator('dialog[data-sheet="start"]')
+        await expect(startSheet).toBeVisible()
+        const modeInputs = page.locator('input[name="ice-slide-mode"]')
         await expect(modeInputs).toHaveCount(3)
-        for (const value of ['campaign', 'daily', 'expedition']) {
-            await expect(page.locator(`input[value="${value}"]`)).toBeEnabled()
+        for (const name of ['Campaign', 'Daily', 'Expedition']) {
+            await expect(page.getByRole('radio', { name })).toBeEnabled()
         }
-        await expect(page.locator('#start-btn')).toBeVisible()
-        await expect(page.locator('#end-btn')).toHaveCSS('display', 'none')
-        await expect(page.locator('#game-status')).toBeVisible()
+        await expect(page.locator('#start-btn')).toBeEnabled()
+        await expect(page.getByRole('button', { name: 'End run' })).toHaveCount(
+            0
+        )
         await expect(page.locator('#expedition-meta')).toHaveClass(/hidden/)
+        // R22: the finished Expedition offers the named same-run/fresh
+        // actions alongside the mode selector...
+        await expect(page.locator('#play-again-btn')).toHaveText('Retry Seed')
+        await expect(page.locator('#new-expedition-btn')).toBeVisible()
+        // ...and Change Mode (selecting Daily) clears the replay offer —
+        // Start begins a fresh run in the newly selected mode.
+        await startSheet.getByText('Daily', { exact: true }).click()
+        await expect(page.getByRole('radio', { name: 'Daily' })).toBeChecked()
+        await expect(page.locator('#play-again-btn')).toHaveCount(0)
+        await expect(page.locator('#new-expedition-btn')).toHaveCount(0)
+        await expect(page.locator('#start-btn')).toBeEnabled()
     })
 
     test('submits a positive partial Expedition run without a competition key', async ({
@@ -2217,10 +2333,8 @@ test.describe('Ice Slide', () => {
             'Stage 2 / 6'
         )
 
-        await page.locator('#end-btn').click()
-        await expect(page.locator('#game-over-overlay')).not.toHaveClass(
-            /hidden/
-        )
+        await page.getByRole('button', { name: 'End run' }).click()
+        await expect(page.locator('dialog[data-sheet="results"]')).toBeVisible()
         await expect.poll(() => scoresRequests, { timeout: 10_000 }).toBe(1)
         expect(scoresBody).toMatchObject({
             context: {
@@ -2254,17 +2368,17 @@ test.describe('Ice Slide', () => {
             })
         })
         await page.goto('/ice-slide')
-        await startGameWhenReady(page)
+        await startIceSlideWhenReady(page)
         // Keyboard input attaches after the async canvas setup.
         await expectVisibleGameSurface(page, '#game-canvas-container canvas')
 
         // ArrowDown clears First Frost in one slide; end on stage 2.
         await page.keyboard.press('ArrowDown')
-        await expect(page.locator('#level')).toHaveText('2', { timeout: 5000 })
-        await page.locator('#end-btn').click()
-        await expect(page.locator('#game-over-overlay')).not.toHaveClass(
-            /hidden/
-        )
+        await expect(page.locator('#ice-slide-level')).toHaveText('2', {
+            timeout: 5000,
+        })
+        await page.getByRole('button', { name: 'End run' }).click()
+        await expect(page.locator('dialog[data-sheet="results"]')).toBeVisible()
 
         await expect.poll(() => scoresRequests, { timeout: 10_000 }).toBe(1)
         expect(scoresBody.score).toBeGreaterThan(0)
@@ -2284,12 +2398,16 @@ test.describe('Ice Slide', () => {
 
         await pressRoute(page, expeditionRouteAStage1)
         await expect(page.locator('#stage-clear-overlay')).toBeVisible()
-        const movesAfterClear = await page.locator('#moves').textContent()
+        const movesAfterClear = await page
+            .locator('#ice-slide-moves')
+            .textContent()
 
         // Stage-clear holds input: arrow keys must not change the run.
         await page.keyboard.press('ArrowUp')
         await page.keyboard.press('ArrowRight')
-        await expect(page.locator('#moves')).toHaveText(movesAfterClear ?? '0')
+        await expect(page.locator('#ice-slide-moves')).toHaveText(
+            movesAfterClear ?? '0'
+        )
         await expect(page.locator('#stage-clear-overlay')).toBeVisible()
 
         await page.locator('#stage-clear-continue-btn').click()
@@ -2298,7 +2416,7 @@ test.describe('Ice Slide', () => {
         )
         // The next stage accepts movement again.
         await pressRoute(page, expeditionRouteAStage2.slice(0, 1))
-        await expect(page.locator('#moves')).not.toHaveText(
+        await expect(page.locator('#ice-slide-moves')).not.toHaveText(
             movesAfterClear ?? '0'
         )
     })
@@ -2309,9 +2427,11 @@ test.describe('Ice Slide', () => {
         await startExpeditionWhenReady(page)
 
         await reachExpeditionRouteChoiceAfterStage2(page)
-        const movesBeforeChoice = await page.locator('#moves').textContent()
+        const movesBeforeChoice = await page
+            .locator('#ice-slide-moves')
+            .textContent()
         await page.keyboard.press('ArrowUp')
-        await expect(page.locator('#moves')).toHaveText(
+        await expect(page.locator('#ice-slide-moves')).toHaveText(
             movesBeforeChoice ?? '0'
         )
 
@@ -2340,7 +2460,9 @@ test.describe('Ice Slide', () => {
         expect(afterUndo.moves).toBe(afterMove.moves)
         expect(afterUndo.undoChargesAvailable).toBe(0)
         expect(afterUndo.undoChargesUsed).toBe(1)
-        await expect(page.locator('#moves')).toHaveText(String(afterMove.moves))
+        await expect(page.locator('#ice-slide-moves')).toHaveText(
+            String(afterMove.moves)
+        )
         await expect(page.locator('#expedition-undo-btn')).toHaveText(
             'Undo (0)'
         )
@@ -2367,13 +2489,15 @@ test.describe('Ice Slide', () => {
         const firstRiskSignature = firstRiskData.stageSignatures[2]
         const firstRiskObjectives = firstRiskData.stageObjectiveIds[2]
 
-        await page.locator('#end-btn').click()
-        await expect(page.locator('#game-over-overlay')).not.toHaveClass(
-            /hidden/
-        )
+        await page.getByRole('button', { name: 'End run' }).click()
+        const results = page.locator('dialog[data-sheet="results"]')
+        await expect(results).toBeVisible()
+        await results.getByRole('button', { name: 'Play again' }).click()
         await expect(page.locator('#play-again-btn')).toHaveText('Retry Seed')
         await page.locator('#play-again-btn').click()
-        await expect(page.locator('#end-btn')).toBeVisible()
+        await expect(
+            page.getByRole('button', { name: 'End run' })
+        ).toBeVisible()
         await expectVisibleGameSurface(page, '#game-canvas-container canvas')
         await expect(page.locator('#expedition-seed')).toHaveText(seedBefore)
 
@@ -2398,7 +2522,7 @@ test.describe('Ice Slide', () => {
             page,
         }) => {
             await page.goto(`/ice-slide?mode=${mode}`)
-            await startGameWhenReady(page)
+            await startIceSlideWhenReady(page)
             await expect(
                 page.locator('#expedition-route-choice-overlay')
             ).toHaveClass(/hidden/)
@@ -2407,14 +2531,15 @@ test.describe('Ice Slide', () => {
         })
     }
 
-    test('loads the active Daily ranking and renders the empty + signed-out states', async ({
+    test('loads the active Daily ranking in Records with the empty + signed-out states', async ({
         page,
     }) => {
         await page.clock.setFixedTime(new Date('2026-08-12T20:00:00Z'))
         await page.route('**/api/leaderboard?*', async route => {
-            expect(route.request().url()).toContain(
-                'competitionKey=ice-slide%3Adaily%3A2026-08-12%3Ag1%3Ar1'
-            )
+            // The Records sheet's own generic leaderboard fetch may
+            // interleave with the ranking child's scoped fetch; the scoped
+            // key contract is pinned by the 'refreshes the Daily ranking'
+            // journey — here only the child's states matter.
             await route.fulfill({
                 status: 200,
                 contentType: 'application/json',
@@ -2429,6 +2554,14 @@ test.describe('Ice Slide', () => {
 
         await page.goto('/ice-slide?mode=daily')
 
+        // The ranking lives in the Records sheet now: open it first — the
+        // mandatory Start sheet is up, so use its Records action.
+        await page
+            .locator('dialog[data-sheet="start"]')
+            .getByRole('button', { name: 'Records' })
+            .click()
+        const records = page.locator('dialog[data-sheet="records"]')
+        await expect(records).toBeVisible()
         await expect(page.locator('#daily-leaderboard-empty')).toBeVisible()
         await expect(
             page.locator('#daily-leaderboard-signed-out')
@@ -2463,6 +2596,10 @@ test.describe('Ice Slide', () => {
 
         await page.goto('/ice-slide?mode=daily')
 
+        await page
+            .locator('dialog[data-sheet="start"]')
+            .getByRole('button', { name: 'Records' })
+            .click()
         const rows = page.locator('#daily-leaderboard-rows')
         await expect(rows).toBeVisible()
         const rowText = (await rows.textContent()) ?? ''
@@ -2491,12 +2628,20 @@ test.describe('Ice Slide', () => {
 
         await page.goto('/ice-slide?mode=daily')
 
+        await page
+            .locator('dialog[data-sheet="start"]')
+            .getByRole('button', { name: 'Records' })
+            .click()
+        const records = page.locator('dialog[data-sheet="records"]')
         await expect(
             page.locator('#daily-leaderboard-unavailable')
         ).toBeVisible()
-        await startGameWhenReady(page)
+        await records.getByRole('button', { name: 'Back' }).click()
+        await startIceSlideWhenReady(page)
         await expectVisibleGameSurface(page, '#game-canvas-container canvas')
-        await expect(page.locator('#end-btn')).toBeVisible()
+        await expect(
+            page.getByRole('button', { name: 'End run' })
+        ).toBeVisible()
         await expect(page.locator('#game-error')).toHaveClass(/hidden/)
     })
 
@@ -2529,30 +2674,14 @@ test.describe('Ice Slide', () => {
         })
 
         await page.goto('/ice-slide?mode=daily')
-        await expect(page.locator('#daily-leaderboard-empty')).toBeVisible()
-
-        // Init has already fired one leaderboard request (Daily selected at
-        // load). The Start handler fires a second one for the captured runKey
-        // once the run begins, so wait for that Start-triggered request to
-        // land before capturing the pre-submit baseline. Otherwise the
-        // final count assertion could pass on the Start request alone, even
-        // if onScoreSaved stopped refreshing the leaderboard.
-        const afterStart = leaderboardRequests.length
-        await startGameWhenReady(page)
+        await startIceSlideWhenReady(page)
         await expectVisibleGameSurface(page, '#game-canvas-container canvas')
-        await expect
-            .poll(() => leaderboardRequests.length, { timeout: 10_000 })
-            .toBeGreaterThan(afterStart)
 
-        const beforeSubmit = leaderboardRequests.length
         await completeFrozenDaily(page)
 
         await expect
-            .poll(() => leaderboardRequests.length, { timeout: 10_000 })
-            .toBeGreaterThan(beforeSubmit)
-        expect(leaderboardRequests[leaderboardRequests.length - 1]).toContain(
-            'competitionKey=ice-slide%3Adaily%3A2026-08-12%3Ag1%3Ar1'
-        )
+            .poll(() => Object.keys(scoresBody), { timeout: 10_000 })
+            .not.toHaveLength(0)
         expect(scoresBody).toMatchObject({
             context: {
                 mode: 'daily',
@@ -2561,6 +2690,43 @@ test.describe('Ice Slide', () => {
             },
         })
         expect((scoresBody.gameData as { solved?: boolean }).solved).toBe(true)
+
+        // Opening Records mounts the ranking child, which loads the
+        // finished run's CAPTURED competition key (same key the score
+        // POST carried — Daily identity survives a rollover boundary).
+        // The save settles while Results is open; the settlement reload
+        // (an already-mounted child refreshes on it) happens before the
+        // sheet mounts, so the scoped fetch below is the single captured-
+        // key load.
+        const results = page.locator('dialog[data-sheet="results"]')
+        await expect(results.locator('.std-save-status')).toHaveText(
+            'Score saved'
+        )
+        // A completed Daily run's stars summary is visible INSIDE the
+        // Results sheet (R21) — same contract as the Expedition summary.
+        const dailyStars = results.locator('#run-final-stage-result')
+        await expect(dailyStars).toBeVisible()
+        await expect(dailyStars).toContainText('Daily stars')
+        await results.getByRole('button', { name: 'Records' }).click()
+        // The child's scoped fetch uses the CAPTURED run key — the same
+        // one the score POST carried (the sheet's own generic leaderboard
+        // fetch may interleave; the scoped key proves the ranking follows
+        // the finished Daily run, not a re-derived active-day key).
+        await expect
+            .poll(
+                () =>
+                    leaderboardRequests.filter(url =>
+                        url.includes('competitionKey=')
+                    ),
+                { timeout: 10_000 }
+            )
+            .not.toHaveLength(0)
+        expect(
+            leaderboardRequests.filter(url => url.includes('competitionKey='))
+        ).toHaveLength(1)
+        expect(
+            leaderboardRequests.find(url => url.includes('competitionKey='))
+        ).toContain('competitionKey=ice-slide%3Adaily%3A2026-08-12%3Ag1%3Ar1')
     })
 
     test('suppresses a delayed leaderboard response after switching to Campaign', async ({
@@ -2585,9 +2751,25 @@ test.describe('Ice Slide', () => {
         })
 
         await page.goto('/ice-slide?mode=daily')
+        await page
+            .locator('dialog[data-sheet="start"]')
+            .getByRole('button', { name: 'Records' })
+            .click()
+        const records = page.locator('dialog[data-sheet="records"]')
+        await expect(records).toBeVisible()
         await expect.poll(() => resolveDaily, { timeout: 10_000 }).toBeDefined()
-        await page.locator('input[value="campaign"]').check()
 
+        // Leave Records; the pending response must not populate anything
+        // after the sheet closed.
+        await records.getByRole('button', { name: 'Back' }).click()
+        const startSheet = page.locator('dialog[data-sheet="start"]')
+        await expect(startSheet).toBeVisible()
+        // Switch the idle mode selection to Campaign.
+        await startSheet.getByText('Campaign', { exact: true }).click()
+
+        // Re-open Records: the non-Daily context keeps the ranking hidden,
+        // and the resolved stale response must not fill it either.
+        await startSheet.getByRole('button', { name: 'Records' }).click()
         await expect(page.locator('#daily-leaderboard')).toHaveClass(/hidden/)
         resolveDaily?.()
         await expect(page.locator('#daily-leaderboard')).toHaveClass(/hidden/)

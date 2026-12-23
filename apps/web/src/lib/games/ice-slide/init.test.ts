@@ -170,7 +170,6 @@ const baseCallbacks = () => ({
     onTimeUpdate: vi.fn(),
     onWin: vi.fn(),
     onError: vi.fn(),
-    onScoreSaved: vi.fn(),
     onHudSync: vi.fn(),
     onRunEnded: vi.fn(),
 })
@@ -659,8 +658,16 @@ describe('initializeIceSlide', () => {
 
         expect(handle.getGame()!.getState().status).toBe('idle')
         // Result overlay moved to the island (HPA-393): the initializer
-        // reports the local end through onRunEnded instead of DOM writes.
-        expect(callbacks.onRunEnded).toHaveBeenCalledWith('RUN ENDED', 0, false)
+        // reports the local end through onRunEnded. A Daily early stop
+        // never submits, so the outcome carries no save status.
+        expect(callbacks.onRunEnded).toHaveBeenCalledWith(
+            expect.objectContaining({
+                title: 'RUN ENDED',
+                completed: false,
+                score: 0,
+            })
+        )
+        expect(callbacks.onRunEnded.mock.calls[0][0].saveStatus).toBeUndefined()
         expect(saveGameScore).not.toHaveBeenCalled()
         handle.stop()
         handle.cleanup()
@@ -806,9 +813,13 @@ describe('initializeIceSlide', () => {
 
         await handle.start()
         expect(handle.getGame()?.getState().status).toBe('playing')
-        expect(callbacks.onHudSync).toHaveBeenCalledWith(
-            expect.objectContaining({ levelName: 'First Frost' })
-        )
+        // The shell HUD's four stats (no clock/sector any more).
+        expect(callbacks.onHudSync).toHaveBeenCalledWith({
+            score: 0,
+            level: 1,
+            moves: 0,
+            crystals: 0,
+        })
 
         handle.getGame()?.move('S')
         expect(handle.getGame()?.getState().levelIndex).toBe(1)
@@ -830,10 +841,13 @@ describe('initializeIceSlide', () => {
         const [gameId, score] = vi.mocked(saveGameScore).mock.calls[0]
         expect(gameId).toBe(GameID.ICE_SLIDE)
         expect(score).toBeGreaterThan(0)
+        // The mocked save never settles, so the pending outcome stands.
         expect(callbacks.onRunEnded).toHaveBeenCalledWith(
-            'RUN ENDED',
-            expect.any(Number),
-            false
+            expect.objectContaining({
+                title: 'RUN ENDED',
+                completed: false,
+                saveStatus: 'pending',
+            })
         )
 
         handle.cleanup()
@@ -1029,6 +1043,46 @@ describe('initializeIceSlide', () => {
         }
     })
 
+    it('ignores direction keys while a dialog is open (modal keyboard guard)', async () => {
+        const container = mountDom()
+        const handle = await initializeIceSlide(container, baseCallbacks())
+        await handle.start()
+        const moves = () => handle.getGame()?.getState().moves ?? 0
+        const movesBefore = moves()
+
+        // Any open dialog (sheet, reward) owns the keyboard: arrows must
+        // not steer the board beneath it.
+        const dialog = document.createElement('dialog')
+        dialog.setAttribute('open', '')
+        document.body.appendChild(dialog)
+        try {
+            window.dispatchEvent(
+                new KeyboardEvent('keydown', {
+                    key: 'ArrowDown',
+                    bubbles: true,
+                    cancelable: true,
+                })
+            )
+            expect(moves()).toBe(movesBefore)
+        } finally {
+            dialog.remove()
+        }
+
+        // Without the dialog the same key plays again.
+        window.dispatchEvent(
+            new KeyboardEvent('keydown', {
+                key: 'ArrowDown',
+                bubbles: true,
+                cancelable: true,
+            })
+        )
+        await vi.waitFor(() => {
+            expect(moves()).toBe(movesBefore + 1)
+        })
+
+        handle.cleanup()
+    })
+
     it('ignores keyboard input that does not map to a direction', async () => {
         const container = mountDom()
         const handle = await initializeIceSlide(container, baseCallbacks())
@@ -1103,17 +1157,21 @@ describe('initializeIceSlide', () => {
         handle.cleanup()
     })
 
-    it('ignores score callbacks that arrive after the run is stale', async () => {
+    it('re-emits a settled save through onRunEnded after the run is stale', async () => {
         const callbacks = baseCallbacks()
-        let onSuccess: ((result: unknown) => void) | undefined
-        let onError: ((error: string, result?: unknown) => void) | undefined
+        let staleSettled:
+            | ((settled: { success: boolean; result?: unknown }) => void)
+            | undefined
         const achievementHandler = vi.fn()
         window.addEventListener('achievementsEarned', achievementHandler)
         vi.mocked(saveGameScore).mockImplementation(
-            (_id, _score, success, error) => {
-                onSuccess = success as ((result: unknown) => void) | undefined
-                onError = error as
-                    ((error: string, result?: unknown) => void) | undefined
+            (_id, _score, _success, _error, _data, options) => {
+                staleSettled = options?.onStaleSettled as
+                    | ((settled: {
+                          success: boolean
+                          result?: unknown
+                      }) => void)
+                    | undefined
                 return Promise.resolve()
             }
         )
@@ -1124,15 +1182,19 @@ describe('initializeIceSlide', () => {
         handle.getGame()?.move('S')
         handle.stop()
         handle.cleanup()
+        const runToken = callbacks.onRunEnded.mock.calls[0][0].runToken
 
-        onSuccess?.({
-            success: true,
-            newAchievements: [{ id: 'stale' }],
-        })
-        onError?.('stale failure')
+        // A superseded run's save settles: rewards suppressed, but the
+        // outcome still reaches the page (old runToken) so its records
+        // lifecycle can refresh.
+        staleSettled?.({ success: true, result: { success: true } })
 
         expect(achievementHandler).not.toHaveBeenCalled()
-        expect(callbacks.onError).not.toHaveBeenCalled()
+        expect(callbacks.onRunEnded).toHaveBeenCalledTimes(2)
+        expect(callbacks.onRunEnded.mock.calls[1][0]).toMatchObject({
+            runToken,
+            saveStatus: 'saved',
+        })
         window.removeEventListener('achievementsEarned', achievementHandler)
     })
 
@@ -1170,7 +1232,7 @@ describe('initializeIceSlide', () => {
         handle.cleanup()
     })
 
-    it('surfaces score errors via onError', async () => {
+    it('re-emits a failed save as an inline unconfirmed outcome (no banner)', async () => {
         const callbacks = baseCallbacks()
         const container = mountDom()
         const handle = await initializeIceSlide(container, callbacks)
@@ -1184,14 +1246,18 @@ describe('initializeIceSlide', () => {
             }
         )
         handle.stop()
-        expect(callbacks.onError).toHaveBeenCalledWith(
-            'Score not saved',
-            'nope'
-        )
+        // Save failures stay inline in Results: the settlement re-emits
+        // the outcome as unconfirmed; no error-banner path fires.
+        expect(callbacks.onError).not.toHaveBeenCalled()
+        expect(callbacks.onRunEnded).toHaveBeenCalledTimes(2)
+        expect(callbacks.onRunEnded.mock.calls[1][0]).toMatchObject({
+            title: 'RUN ENDED',
+            saveStatus: 'unconfirmed',
+        })
         handle.cleanup()
     })
 
-    it('silences an unauthenticated Daily score error', async () => {
+    it('reports an unauthenticated Daily save as unconfirmed with its code', async () => {
         const callbacks = baseCallbacks()
         const container = mountDom()
         const handle = await initializeIceSlide(container, callbacks)
@@ -1215,103 +1281,14 @@ describe('initializeIceSlide', () => {
         }
 
         expect(saveGameScore).toHaveBeenCalledTimes(1)
+        // The legacy banner silence became the shell's inline sign-in
+        // prompt: the code rides on the unconfirmed settlement.
         expect(callbacks.onError).not.toHaveBeenCalled()
-        handle.cleanup()
-    })
-
-    it('fires onScoreSaved after a current successful Daily save', async () => {
-        const callbacks = baseCallbacks()
-        const container = mountDom()
-        const handle = await initializeIceSlide(container, callbacks)
-        await handle.start('daily')
-
-        vi.mocked(saveGameScore).mockImplementation(
-            (_id, _score, onSuccess) => {
-                onSuccess?.({ success: true, newAchievements: [] } as never)
-                return Promise.resolve()
-            }
-        )
-
-        for (let stage = 1; stage <= 5; stage++) {
-            solveCurrentStage(handle)
-            if (stage < 5) {
-                document.getElementById('stage-clear-continue-btn')?.click()
-            }
-        }
-
-        expect(callbacks.onScoreSaved).toHaveBeenCalledTimes(1)
-        const saved = callbacks.onScoreSaved.mock.calls[0][0]
-        expect(saved.mode).toBe('daily')
-        expect(saved.solved).toBe(true)
-        const runKey = handle.getGame()?.getState().runKey
-        expect(saved.runKey).toBe(runKey)
-        handle.cleanup()
-    })
-
-    it('does not fire onScoreSaved on an unauthenticated Daily score error', async () => {
-        const callbacks = baseCallbacks()
-        const container = mountDom()
-        const handle = await initializeIceSlide(container, callbacks)
-        await handle.start('daily')
-
-        vi.mocked(saveGameScore).mockImplementation(
-            (_id, _score, _onSuccess, onErrorCb) => {
-                onErrorCb?.('You must be logged in to save scores', {
-                    success: false,
-                    code: 'UNAUTHENTICATED',
-                })
-                return Promise.resolve()
-            }
-        )
-
-        for (let stage = 1; stage <= 5; stage++) {
-            solveCurrentStage(handle)
-            if (stage < 5) {
-                document.getElementById('stage-clear-continue-btn')?.click()
-            }
-        }
-
-        expect(callbacks.onScoreSaved).not.toHaveBeenCalled()
-        handle.cleanup()
-    })
-
-    it('does not fire onScoreSaved on a generic score error', async () => {
-        const callbacks = baseCallbacks()
-        const container = mountDom()
-        const handle = await initializeIceSlide(container, callbacks)
-        await handle.start()
-        handle.getGame()?.move('S')
-
-        vi.mocked(saveGameScore).mockImplementation(
-            (_id, _score, _onSuccess, onErrorCb) => {
-                onErrorCb?.('nope')
-                return Promise.resolve()
-            }
-        )
-
-        handle.stop()
-        expect(callbacks.onScoreSaved).not.toHaveBeenCalled()
-        handle.cleanup()
-    })
-
-    it('suppresses onScoreSaved when a newer run starts first', async () => {
-        const callbacks = baseCallbacks()
-        let onSuccess: ((result: unknown) => void) | undefined
-        const container = mountDom()
-        const handle = await initializeIceSlide(container, callbacks)
-        await handle.start()
-        handle.getGame()?.move('S')
-
-        vi.mocked(saveGameScore).mockImplementation((_id, _score, success) => {
-            onSuccess = success as ((result: unknown) => void) | undefined
-            return Promise.resolve()
+        expect(callbacks.onRunEnded.mock.calls[1][0]).toMatchObject({
+            completed: true,
+            saveStatus: 'unconfirmed',
+            saveCode: 'UNAUTHENTICATED',
         })
-
-        handle.stop()
-        await handle.start()
-
-        onSuccess?.({ success: true, newAchievements: [] })
-        expect(callbacks.onScoreSaved).not.toHaveBeenCalled()
         handle.cleanup()
     })
 
@@ -1456,15 +1433,70 @@ describe('initializeIceSlide', () => {
 
         expect(onWin).toHaveBeenCalled()
         expect(callbacks.onRunEnded).toHaveBeenCalledWith(
-            'MISSION COMPLETE!',
-            expect.any(Number),
-            true
+            expect.objectContaining({
+                title: 'MISSION COMPLETE!',
+                completed: true,
+                saveStatus: 'pending',
+            })
+        )
+        // REAL Campaign outcome: the par must come from the actual run
+        // definition (all stage pars summed), never the pre-monorepo "1
+        // vs 0" null-run default.
+        const outcomeArg = callbacks.onRunEnded.mock.calls[0][0]
+        const expectedCampaignPar = ICE_SLIDE_LEVELS.reduce(
+            (sum: number, level: { parMoves: number }) => sum + level.parMoves,
+            0
+        )
+        expect(expectedCampaignPar).toBeGreaterThan(0)
+        expect(outcomeArg.resultStats.movesVsPar.par).toBe(expectedCampaignPar)
+        expect(outcomeArg.resultStats.movesVsPar.moves).toBe(
+            handle.getGame()?.getState().moves
         )
         expect(saveGameScore).toHaveBeenCalledTimes(1)
         handle.stop()
         expect(saveGameScore).toHaveBeenCalledTimes(1)
         // The won run's stop path must not re-report a second result.
         expect(callbacks.onRunEnded).toHaveBeenCalledTimes(1)
+        handle.cleanup()
+    })
+
+    it('refreshRunSummaries re-renders the finished run summaries for the Results sheet', async () => {
+        const container = mountDom()
+        const callbacks = baseCallbacks()
+        const handle = await initializeIceSlide(container, callbacks)
+        await handle.start('expedition')
+        handle.stop()
+        // The finish-time writes populated the summary (this fixture keeps
+        // the nodes mounted); simulate the shell's real sequence — the
+        // Results sheet mounts AFTER the finish — by hiding and blanking
+        // the panel, then re-issuing via refreshRunSummaries.
+        const summary = document.getElementById('expedition-summary')
+        expect(summary?.classList.contains('hidden')).toBe(false)
+        summary?.classList.add('hidden')
+        const seedLabel = document.getElementById('expedition-summary-seed')
+        if (seedLabel) {
+            seedLabel.textContent = '—'
+        }
+        handle.refreshRunSummaries()
+        expect(summary?.classList.contains('hidden')).toBe(false)
+        expect(
+            document.getElementById('expedition-summary-seed')?.textContent
+        ).not.toBe('—')
+
+        // A NEW run clears the finished-run state: refresh must not
+        // resurrect the previous run's summary or stars.
+        await handle.start()
+        handle.refreshRunSummaries()
+        expect(
+            document
+                .getElementById('expedition-summary')
+                ?.classList.contains('hidden')
+        ).toBe(true)
+        expect(
+            document
+                .getElementById('run-final-stage-result')
+                ?.classList.contains('hidden')
+        ).toBe(true)
         handle.cleanup()
     })
 
@@ -1693,9 +1725,7 @@ describe('initializeIceSlide', () => {
             ).context?.competitionKey
         ).toBeUndefined()
         expect(callbacks.onRunEnded).toHaveBeenCalledWith(
-            'RUN ENDED',
-            expect.any(Number),
-            false
+            expect.objectContaining({ title: 'RUN ENDED', completed: false })
         )
         // The same local summary as a zero-score End, plus submission.
         expect(
@@ -1718,7 +1748,9 @@ describe('initializeIceSlide', () => {
         handle.stop()
 
         expect(handle.getGame()!.getState().status).toBe('idle')
-        expect(callbacks.onRunEnded).toHaveBeenCalledWith('RUN ENDED', 0, false)
+        expect(callbacks.onRunEnded).toHaveBeenCalledWith(
+            expect.objectContaining({ title: 'RUN ENDED', completed: false })
+        )
         expect(saveGameScore).not.toHaveBeenCalled()
         // Zero-score End still renders the local Expedition summary.
         expect(
@@ -2019,7 +2051,12 @@ describe('initializeIceSlide', () => {
         expect(saveGameScore).toHaveBeenCalledTimes(1)
         expect(achievementToast).toHaveBeenCalledTimes(1)
         expect(challengeToast).toHaveBeenCalledTimes(1)
-        expect(callbacks.onRunEnded).toHaveBeenCalledTimes(1)
+        // The result callback reports the finish (pending) and the save
+        // settlement (saved) — never a second toast path.
+        expect(callbacks.onRunEnded).toHaveBeenCalledTimes(2)
+        expect(callbacks.onRunEnded.mock.calls[1][0]).toMatchObject({
+            saveStatus: 'saved',
+        })
         handle.cleanup()
     })
 })

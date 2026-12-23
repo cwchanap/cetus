@@ -614,11 +614,9 @@ test.describe('Authenticated score submit smoke', () => {
 
         await expect(async () => {
             await page.locator('#start-btn').click()
-            await expect(page.locator('#start-btn')).toHaveCSS(
-                'display',
-                'none',
-                { timeout: 500 }
-            )
+            await expect(
+                page.locator('dialog[data-game-sheet]')
+            ).not.toBeVisible({ timeout: 500 })
         }).toPass({ timeout: 10_000 })
         await expect(
             page.locator('#game-canvas-container canvas')
@@ -646,7 +644,7 @@ test.describe('Authenticated score submit smoke', () => {
                 await page.locator('#stage-clear-continue-btn').click()
             }
         }
-        await expect(page.locator('#game-over-overlay')).toBeVisible()
+        await expect(page.locator('dialog[data-sheet="results"]')).toBeVisible()
 
         const response = await submitted
         expect(response.status()).toBe(200)
