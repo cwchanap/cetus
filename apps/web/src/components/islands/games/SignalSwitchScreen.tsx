@@ -153,8 +153,8 @@ const SIGNAL_SWITCH_HELP_SECTIONS: HelpSection[] = [
 ]
 
 const DOCK_BUTTON_CLASSES =
-  'flex h-12 flex-1 select-none items-center justify-center rounded-xl border-2 ' +
-  'border-cetus-accent/50 bg-cetus-accent/10 font-mono text-sm tracking-wide ' +
+  'flex h-12 flex-1 select-none flex-col items-center justify-center gap-0.5 rounded-xl border-2 ' +
+  'border-cetus-accent/50 bg-cetus-accent/10 font-mono text-xs tracking-wide ' +
   'text-cetus-accent cursor-pointer touch-none transition-colors ' +
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cetus-accent/60 ' +
   'disabled:pointer-events-none disabled:opacity-50'
@@ -188,6 +188,7 @@ export default function SignalSwitchScreen({
     retryInit,
     handleStart,
     handleRestart,
+    handleEndGame,
   } = useBaseGameScreen({
     gameId: GameID.SIGNAL_SWITCH,
     signedIn,
@@ -338,6 +339,7 @@ export default function SignalSwitchScreen({
           onRecords={openRecords}
           running={running}
           pausable={false}
+          onEndGame={handleEndGame}
         />
       }
       hud={[
@@ -426,7 +428,15 @@ export default function SignalSwitchScreen({
                   event.preventDefault()
                 }}
               >
-                {`Lane ${index + 1}`}
+                <span className="flex items-center gap-1 leading-none">
+                  <span>{`Lane ${index + 1}`}</span>
+                  {meta ? <span aria-hidden="true">{meta.glyph}</span> : null}
+                </span>
+                {meta ? (
+                  <span className="text-[10px] leading-none tracking-normal">
+                    {meta.label}
+                  </span>
+                ) : null}
               </button>
             )
           })}

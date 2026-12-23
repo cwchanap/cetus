@@ -325,11 +325,17 @@ describe('SignalSwitchScreen', () => {
     expect(dock).not.toHaveClass('std-dock-touch-only')
     const buttons = dockButtons(container)
     expect(buttons.map(button => button.textContent)).toEqual([
-      'Lane 1',
-      'Lane 2',
-      'Lane 3',
-      'Lane 4',
+      expect.stringContaining('Lane 1'),
+      expect.stringContaining('Lane 2'),
+      expect.stringContaining('Lane 3'),
+      expect.stringContaining('Lane 4'),
     ])
+    // The gate's current signal is visible, not only encoded in the
+    // aria-label: static idle gates all start Cyan Circle.
+    for (const button of buttons) {
+      expect(button).toHaveTextContent('●')
+      expect(button).toHaveTextContent('Cyan')
+    }
 
     // hintLast: the desktop hint row renders AFTER the dock row.
     const rows = Array.from(
@@ -417,9 +423,12 @@ describe('SignalSwitchScreen', () => {
       expect(realGame.getState().isPaused).toBe(false)
 
       const buttons = dockButtons(container)
-      // Idle gates start cyan; the visible label stays "Lane 1".
+      // Idle gates start cyan; the lane number, glyph and color name are
+      // all visible (the aria-label alone must not carry that burden).
       expect(buttons[0]).toHaveAccessibleName('Lane 1 gate, Cyan Circle')
       expect(buttons[0]).toHaveTextContent('Lane 1')
+      expect(buttons[0]).toHaveTextContent('●')
+      expect(buttons[0]).toHaveTextContent('Cyan')
 
       // The game's REAL cycleGate mutates lane 0's slot in the SHARED
       // gateSignals array in place and emits state-change — no stub in
@@ -434,10 +443,14 @@ describe('SignalSwitchScreen', () => {
       })
       expect(cycleGate).toHaveBeenCalledWith(0)
       expect(buttons[0]).toHaveAccessibleName('Lane 1 gate, Magenta Triangle')
+      expect(buttons[0]).toHaveTextContent('▲')
+      expect(buttons[0]).toHaveTextContent('Magenta')
       act(() => {
         expect(realGame.cycleGate(0)).toBe(true)
       })
       expect(buttons[0]).toHaveAccessibleName('Lane 1 gate, Amber Diamond')
+      expect(buttons[0]).toHaveTextContent('◆')
+      expect(buttons[0]).toHaveTextContent('Amber')
     } finally {
       // Kills the faked timer interval before real timers return.
       realGame.destroy()
@@ -701,6 +714,26 @@ describe('SignalSwitchScreen', () => {
       expect(sheetDialog().open).toBe(false)
       expect(stubGame.getState().isActive).toBe(true)
     })
+  })
+
+  it('the End run tool ends a live run and opens Results', async () => {
+    render(<SignalSwitchScreen signedIn={false} />)
+    expect(screen.queryByRole('button', { name: 'End run' })).toBeNull()
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'End run' }))
+
+    await waitFor(() => {
+      expect(stubGame.getState().isGameOver).toBe(true)
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    expect(screen.queryByRole('button', { name: 'End run' })).toBeNull()
   })
 
   it('opens Results with SIGNAL LOST and the three stats on systems failure', async () => {

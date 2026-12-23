@@ -603,6 +603,26 @@ describe('RhythmReactorScreen', () => {
     })
   })
 
+  it('the End run tool ends a live run and opens Results', async () => {
+    render(<RhythmReactorScreen signedIn={false} />)
+    expect(screen.queryByRole('button', { name: 'End run' })).toBeNull()
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'End run' }))
+
+    await waitFor(() => {
+      expect(stubGame.getState().isGameOver).toBe(true)
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    expect(screen.queryByRole('button', { name: 'End run' })).toBeNull()
+  })
+
   it('opens Results with RHYTHM RUN COMPLETE and the three stats', async () => {
     await renderStarted()
 

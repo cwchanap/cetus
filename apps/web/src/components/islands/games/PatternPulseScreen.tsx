@@ -169,6 +169,7 @@ export default function PatternPulseScreen({
     retryInit,
     handleStart,
     handleRestart,
+    handleEndGame,
   } = useBaseGameScreen({
     gameId: GameID.PATTERN_PULSE,
     signedIn,
@@ -320,6 +321,7 @@ export default function PatternPulseScreen({
           onRecords={openRecords}
           running={running}
           pausable={false}
+          onEndGame={handleEndGame}
         />
       }
       hud={[
