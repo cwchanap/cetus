@@ -482,6 +482,17 @@ describe('PathNavigatorGame', () => {
             expect(game.getGameStats().totalTime).toBe(5)
         })
 
+        it('should exclude the active pause interval when ending while paused', async () => {
+            game.start()
+            vi.advanceTimersByTime(5_000)
+            game.pause()
+            vi.advanceTimersByTime(20_000)
+
+            await game.end()
+
+            expect(game.getGameStats().totalTime).toBe(5)
+        })
+
         it('should reset timeBonusTotal to 0 on replay (reset + start)', () => {
             game.start()
             game.updatePlayerPosition(

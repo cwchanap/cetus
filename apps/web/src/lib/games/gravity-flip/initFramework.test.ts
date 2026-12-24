@@ -344,6 +344,15 @@ describe('initGravityFlipGameFramework', () => {
         )
     })
 
+    it('announces a manual end without reporting a collision', async () => {
+        handle = await initGravityFlipGameFramework(getContainer())
+        handle!.game.start()
+
+        await handle!.game.end()
+
+        expect(statusText()).toBe('Run ended.')
+    })
+
     it('does not announce gravity baseline on replay after an upward run', async () => {
         // Regression: lastAnnouncedGravity survived reset/replay. If the
         // previous run ended while gravity was 'up', the new run's onGameStart
@@ -353,7 +362,7 @@ describe('initGravityFlipGameFramework', () => {
         handle = await initGravityFlipGameFramework(getContainer())
         handle!.game.start()
         handle!.game.flipGravity() // gravity -> 'up', lastAnnouncedGravity = 'up'
-        await handle!.game.end() // onEnd announces "Collision. Run ended."
+        await handle!.game.end() // onEnd announces the manual-end result.
         const statusAfterEnd = statusText()
         handle!.game.start()
 
