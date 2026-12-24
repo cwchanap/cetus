@@ -50,3 +50,7 @@ playwright-report/
 
 # brainstorming companion mockups
 .superpowers/
+
+# Generated verification captures (keep source artwork and test fixtures tracked).
+/verification-output/
+/docs/superpowers/screenshots/
