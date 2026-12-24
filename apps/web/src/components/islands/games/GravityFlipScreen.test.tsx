@@ -388,6 +388,17 @@ describe('GravityFlipScreen', () => {
     }
   })
 
+  it('unrelated keys never activate the dock Flip', async () => {
+    const flipGravity = vi.spyOn(stubGame, 'flipGravity')
+    const { container } = await renderStarted()
+    const button = dockButton(container)
+
+    fireEvent.keyDown(button, { key: 'ArrowLeft' })
+    fireEvent.keyUp(button, { key: 'ArrowLeft' })
+
+    expect(flipGravity).not.toHaveBeenCalled()
+  })
+
   it('opens the Results sheet with Distance, Stars, and Flips', async () => {
     await renderStarted()
 
@@ -424,6 +435,124 @@ describe('GravityFlipScreen', () => {
       sheetDialog().querySelectorAll('h3, h4, summary')
     ).map(el => el.textContent)
     expect(headings).toEqual(['Rules', 'Scoring', 'Controls'])
+  })
+
+  it('live-run Help and Records keep time running and return to the board', async () => {
+    recordsClient.getLeaderboard.mockResolvedValue({
+      gameId: GameID.GRAVITY_FLIP,
+      gameName: 'Gravity Flip',
+      leaderboard: [],
+    })
+    await renderStarted()
+
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    expect(
+      screen.getByText('Time keeps running while this sheet is open.')
+    ).toBeInTheDocument()
+    expect(stubGame.getState().isActive).toBe(true)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Records' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    })
+    expect(
+      screen.getByText('Time keeps running while this sheet is open.')
+    ).toBeInTheDocument()
+    expect(stubGame.getState().isActive).toBe(true)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(stubGame.getState().isActive).toBe(true)
+
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    fireEvent.click(sheetDialog())
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(stubGame.getState().isActive).toBe(true)
+  })
+
+  it("the Start sheet's Records opens the Records sheet and Back returns to Start", async () => {
+    recordsClient.getLeaderboard.mockResolvedValue({
+      gameId: GameID.GRAVITY_FLIP,
+      gameName: 'Gravity Flip',
+      leaderboard: [],
+    })
+    await renderReady()
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Records' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    })
+    expect(
+      screen.queryByText('Time keeps running while this sheet is open.')
+    ).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+    expect(screen.getByRole('button', { name: 'Start' })).toBeInTheDocument()
+  })
+
+  it('shows a retryable init error and recovers', async () => {
+    initGravityFlipGameFrameworkMock.mockRejectedValueOnce(
+      new Error('init failed')
+    )
+    render(<GravityFlipScreen signedIn={false} />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Could not load the game.'
+      )
+    })
+    fireEvent.click(
+      within(screen.getByRole('alert')).getByRole('button', { name: 'Retry' })
+    )
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    expect(initGravityFlipGameFrameworkMock).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('shows a retryable Start error when start throws and recovers', async () => {
+    await renderReady()
+    vi.spyOn(stubGame, 'start').mockImplementationOnce(() => {
+      throw new Error('start failed')
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Could not start the run.'
+      )
+    })
+    expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+
+    fireEvent.click(
+      within(screen.getByRole('alert')).getByRole('button', { name: 'Retry' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+      expect(stubGame.getState().isActive).toBe(true)
+    })
   })
 
   it('has no legacy flip button id', () => {
