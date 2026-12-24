@@ -37,12 +37,18 @@ const INITIAL_TIME = GRAVITY_FLIP_RULES.duration
 
 /** Outcome headline inside the Results sheet title (legacy outcomeTitle). */
 function outcomeTitle(outcome: GravityFlipOutcome): string {
-  return outcome === 'survived' ? 'Run complete' : 'Gravity lost'
+  if (outcome === 'survived') {
+    return 'Run complete'
+  }
+  return outcome === 'playing' ? 'Run ended' : 'Gravity lost'
 }
 
 /** Outcome line in the Results sheet outcome slot (legacy outcomeLabel). */
 function outcomeLabel(outcome: GravityFlipOutcome): string {
-  return outcome === 'survived' ? 'Survived' : 'Collision'
+  if (outcome === 'survived') {
+    return 'Survived'
+  }
+  return outcome === 'playing' ? 'Ended early' : 'Collision'
 }
 
 /** Stable null-session default so SSR markup matches the legacy route. */
@@ -175,6 +181,7 @@ export default function GravityFlipScreen({ signedIn }: { signedIn: boolean }) {
     retryInit,
     handleStart,
     handleRestart,
+    handleEndGame,
   } = useBaseGameScreen({
     gameId: GameID.GRAVITY_FLIP,
     signedIn,
@@ -325,6 +332,7 @@ export default function GravityFlipScreen({ signedIn }: { signedIn: boolean }) {
           onRecords={openRecords}
           running={running}
           pausable={capabilities.pausable}
+          onEndGame={handleEndGame}
         />
       }
       hud={[

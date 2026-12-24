@@ -228,6 +228,7 @@ export default function PotionSorterScreen({
     retryInit,
     handleStart,
     handleRestart,
+    handleEndGame,
   } = useBaseGameScreen({
     gameId: GameID.POTION_SORTER,
     signedIn,
@@ -425,6 +426,7 @@ export default function PotionSorterScreen({
           onRecords={openRecords}
           running={running}
           pausable={capabilities.pausable}
+          onEndGame={handleEndGame}
         />
       }
       hud={[

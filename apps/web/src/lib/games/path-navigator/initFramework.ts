@@ -225,7 +225,7 @@ function setupKeyboardControls(
 function setupUnloadWarning(game: PathNavigatorGame): () => void {
     const beforeUnloadHandler = (e: BeforeUnloadEvent) => {
         const state = game.getState()
-        if (state.isActive && !state.isGameOver && !state.isPaused) {
+        if (state.isActive && !state.isGameOver) {
             e.preventDefault()
             const message =
                 'You have a game in progress. Are you sure you want to leave?'

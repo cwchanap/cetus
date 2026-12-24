@@ -205,7 +205,7 @@ function setupKeyboardControls(game: SnakeGame): () => void {
 function setupUnloadWarning(game: SnakeGame): () => void {
     const beforeUnloadHandler = (e: BeforeUnloadEvent) => {
         const state = game.getState()
-        if (state.gameStarted && !state.isGameOver && !state.isPaused) {
+        if (state.gameStarted && !state.isGameOver) {
             e.preventDefault()
             const message =
                 'You have a game in progress. Are you sure you want to leave?'

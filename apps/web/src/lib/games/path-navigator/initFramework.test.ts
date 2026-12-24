@@ -308,6 +308,28 @@ describe('initPathNavigatorGameFramework', () => {
         })
     })
 
+    describe('beforeunload warning', () => {
+        it('should call preventDefault while active, including when paused', async () => {
+            instance = await initPathNavigatorGameFramework(getContainer())
+            const nav = instance
+            if (!nav) {
+                throw new Error('init returned no instance')
+            }
+            nav.game.start()
+
+            const activeEvent = new Event('beforeunload', { cancelable: true })
+            const activePreventDefault = vi.spyOn(activeEvent, 'preventDefault')
+            window.dispatchEvent(activeEvent)
+            expect(activePreventDefault).toHaveBeenCalled()
+
+            nav.game.pause()
+            const pausedEvent = new Event('beforeunload', { cancelable: true })
+            const pausedPreventDefault = vi.spyOn(pausedEvent, 'preventDefault')
+            window.dispatchEvent(pausedEvent)
+            expect(pausedPreventDefault).toHaveBeenCalled()
+        })
+    })
+
     describe('cleanup', () => {
         it('should not throw and should tear down listeners', async () => {
             instance = await initPathNavigatorGameFramework(getContainer())

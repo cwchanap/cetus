@@ -718,6 +718,24 @@ describe('PotionSorterScreen', () => {
     expect(undo).not.toHaveBeenCalled()
   })
 
+  it('the End run tool ends a live run and opens Results', async () => {
+    await renderReady()
+    expect(screen.queryByRole('button', { name: 'End run' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'End run' }))
+
+    await waitFor(() => {
+      expect(stubGame.getState().isGameOver).toBe(true)
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    expect(screen.queryByRole('button', { name: 'End run' })).toBeNull()
+  })
+
   it('opens the Results sheet with Moves, Undos, and Time left', async () => {
     await renderStarted()
 

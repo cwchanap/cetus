@@ -399,6 +399,29 @@ describe('GravityFlipScreen', () => {
     expect(flipGravity).not.toHaveBeenCalled()
   })
 
+  it('the End run tool ends a live run and opens Results', async () => {
+    await renderReady()
+    expect(screen.queryByRole('button', { name: 'End run' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    // A manual stop reaches Results with outcome 'playing' (no collision).
+    stubGame.stubStats.outcome = 'playing'
+    fireEvent.click(screen.getByRole('button', { name: 'End run' }))
+
+    await waitFor(() => {
+      expect(stubGame.getState().isGameOver).toBe(true)
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    expect(
+      within(sheetDialog()).getByRole('heading', { name: 'Run ended' })
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'End run' })).toBeNull()
+  })
+
   it('opens the Results sheet with Distance, Stars, and Flips', async () => {
     await renderStarted()
 
