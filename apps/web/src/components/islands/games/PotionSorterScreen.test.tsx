@@ -663,6 +663,17 @@ describe('PotionSorterScreen', () => {
     }
   })
 
+  it('unrelated keys never activate the dock Undo', async () => {
+    const undo = vi.spyOn(stubGame, 'undo')
+    const { container } = await renderStarted()
+    const button = dockButtons(container)[0]
+
+    fireEvent.keyDown(button, { key: 'ArrowLeft' })
+    fireEvent.keyUp(button, { key: 'ArrowLeft' })
+
+    expect(undo).not.toHaveBeenCalled()
+  })
+
   it('opens the Results sheet with Moves, Undos, and Time left', async () => {
     await renderStarted()
 
@@ -682,6 +693,32 @@ describe('PotionSorterScreen', () => {
     expect(results.getByText('01:35')).toBeInTheDocument()
   })
 
+  it('labels a timeout result as Timeout', async () => {
+    await renderStarted()
+    vi.spyOn(stubGame, 'getGameStats').mockImplementation(
+      () =>
+        ({
+          finalScore: stubGame.getState().score,
+          timeElapsed: 300,
+          gameCompleted: true,
+          difficulty: 'medium',
+          solved: false,
+          result: 'timeout',
+          movesMade: 10,
+          undosUsed: 1,
+        }) as BaseGameStats
+    )
+
+    stubGame.end()
+
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    expect(
+      within(sheetDialog()).getByRole('heading', { name: 'Timeout' })
+    ).toBeInTheDocument()
+  })
+
   it('keeps the Help sheet to the three legacy sections', async () => {
     await renderReady()
 
@@ -696,6 +733,124 @@ describe('PotionSorterScreen', () => {
       sheetDialog().querySelectorAll('h3, h4, summary')
     ).map(el => el.textContent)
     expect(headings).toEqual(['Rules', 'Scoring', 'Controls'])
+  })
+
+  it('live-run Help and Records keep time running and return to the board', async () => {
+    recordsClient.getLeaderboard.mockResolvedValue({
+      gameId: GameID.POTION_SORTER,
+      gameName: 'Potion Sorter',
+      leaderboard: [],
+    })
+    await renderStarted()
+
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    expect(
+      screen.getByText('Time keeps running while this sheet is open.')
+    ).toBeInTheDocument()
+    expect(stubGame.getState().isActive).toBe(true)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Records' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    })
+    expect(
+      screen.getByText('Time keeps running while this sheet is open.')
+    ).toBeInTheDocument()
+    expect(stubGame.getState().isActive).toBe(true)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(stubGame.getState().isActive).toBe(true)
+
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    fireEvent.click(sheetDialog())
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    expect(stubGame.getState().isActive).toBe(true)
+  })
+
+  it("the Start sheet's Records opens the Records sheet and Back returns to Start", async () => {
+    recordsClient.getLeaderboard.mockResolvedValue({
+      gameId: GameID.POTION_SORTER,
+      gameName: 'Potion Sorter',
+      leaderboard: [],
+    })
+    await renderReady()
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Records' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    })
+    expect(
+      screen.queryByText('Time keeps running while this sheet is open.')
+    ).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+    expect(screen.getByRole('button', { name: 'Start' })).toBeInTheDocument()
+  })
+
+  it('shows a retryable init error and recovers', async () => {
+    initPotionSorterGameFrameworkMock.mockRejectedValueOnce(
+      new Error('init failed')
+    )
+    render(<PotionSorterScreen signedIn={false} />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Could not load the game.'
+      )
+    })
+    fireEvent.click(
+      within(screen.getByRole('alert')).getByRole('button', { name: 'Retry' })
+    )
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    expect(initPotionSorterGameFrameworkMock).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('shows a retryable Start error when start throws and recovers', async () => {
+    await renderReady()
+    vi.spyOn(stubGame, 'start').mockImplementationOnce(() => {
+      throw new Error('start failed')
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Could not start the run.'
+      )
+    })
+    expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+
+    fireEvent.click(
+      within(screen.getByRole('alert')).getByRole('button', { name: 'Retry' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+      expect(stubGame.getState().isActive).toBe(true)
+    })
   })
 
   it('has no legacy difficulty/undo chrome ids', () => {

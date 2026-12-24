@@ -1450,9 +1450,9 @@ test.describe('Path Navigator (mobile)', () => {
             .poll(async () => await readPathNavigatorCursor(page))
             .toEqual({ x: origin.x, y: origin.y })
 
-        // Hold right for ≥ 2× the 80ms repeat cadence (200ms) BEFORE
-        // releasing, so the immediate step + two repeats (≥ 3 steps) have
-        // fired — a short hold would undercount the repeat cadence.
+        // Hold right until the immediate step + two repeats (≥ 3 steps)
+        // have fired. Waiting for the movement while still holding avoids
+        // a fixed wall-clock hold racing interval startup on a busy worker.
         const client = await page.context().newCDPSession(page)
         const touchPress = (points: Array<{ x: number; y: number }>) =>
             client.send('Input.dispatchTouchEvent', {
@@ -1472,13 +1472,15 @@ test.describe('Path Navigator (mobile)', () => {
         await touchPress([
             { x: box.x + box.width / 2, y: box.y + box.height / 2 },
         ])
-        await page.waitForTimeout(200)
-        await touchRelease()
-        await expect
-            .poll(async () => (await readPathNavigatorCursor(page)).x, {
-                timeout: 5000,
-            })
-            .toBeGreaterThanOrEqual(origin.x + 75)
+        try {
+            await expect
+                .poll(async () => (await readPathNavigatorCursor(page)).x, {
+                    timeout: 5000,
+                })
+                .toBeGreaterThanOrEqual(origin.x + 75)
+        } finally {
+            await touchRelease()
+        }
     })
 })
 

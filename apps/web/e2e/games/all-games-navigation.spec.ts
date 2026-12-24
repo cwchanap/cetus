@@ -27,6 +27,9 @@ const SHELL_GAMES = new Set([
     'signal_switch',
     'rhythm_reactor',
     'asteroid_drift',
+    'path_navigator',
+    'gravity_flip',
+    'potion_sorter',
 ])
 
 // Games whose live run actually registers a beforeunload guard (verified
@@ -48,6 +51,9 @@ const LEAVE_PROMPT_GAMES = new Set([
     'signal_switch',
     'rhythm_reactor',
     'asteroid_drift',
+    'path_navigator',
+    'gravity_flip',
+    'potion_sorter',
 ])
 
 test.describe('Game catalog navigation', () => {
