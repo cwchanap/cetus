@@ -30,6 +30,9 @@ const SHELL_GAMES = new Set([
     'path_navigator',
     'gravity_flip',
     'potion_sorter',
+    'memory_matrix',
+    'sudoku',
+    'chromatic_tide',
 ])
 
 // Games whose live run actually registers a beforeunload guard (verified
@@ -54,6 +57,9 @@ const LEAVE_PROMPT_GAMES = new Set([
     'path_navigator',
     'gravity_flip',
     'potion_sorter',
+    'memory_matrix',
+    'sudoku',
+    'chromatic_tide',
 ])
 
 test.describe('Game catalog navigation', () => {
