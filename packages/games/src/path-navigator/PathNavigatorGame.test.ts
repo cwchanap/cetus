@@ -462,6 +462,26 @@ describe('PathNavigatorGame', () => {
             expect(game.getState().score).toBe(expectedScore)
         })
 
+        it('should exclude paused time from the level bonus and total elapsed time', () => {
+            game.start()
+            vi.advanceTimersByTime(5_000)
+            game.pause()
+            vi.advanceTimersByTime(20_000)
+            game.resume()
+
+            game.updatePlayerPosition(
+                GAME_LEVELS[0].path.endPoint.x,
+                GAME_LEVELS[0].path.endPoint.y
+            )
+
+            const expectedBonus = Math.max(
+                0,
+                Math.floor((15 - 5) * GAME_LEVELS[0].timeBonus)
+            )
+            expect(game.getGameStats().timeBonusTotal).toBe(expectedBonus)
+            expect(game.getGameStats().totalTime).toBe(5)
+        })
+
         it('should reset timeBonusTotal to 0 on replay (reset + start)', () => {
             game.start()
             game.updatePlayerPosition(

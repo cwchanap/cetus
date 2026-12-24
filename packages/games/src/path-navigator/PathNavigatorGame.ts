@@ -205,6 +205,7 @@ export class PathNavigatorGame extends BaseGame<
 > {
     /** Display-only accumulated time bonus (HPA-1292); never feeds scoring. */
     private timeBonusTotal = 0
+    private pauseStartedAt: number | null = null
 
     constructor(
         config: Partial<PathNavigatorConfig> &
@@ -269,6 +270,27 @@ export class PathNavigatorGame extends BaseGame<
         this.state.gameStartTime = null
         this.state.levelStartTime = null
         this.timeBonusTotal = 0
+        this.pauseStartedAt = null
+    }
+
+    protected onGamePause(): void {
+        this.pauseStartedAt = Date.now()
+    }
+
+    protected onGameResume(): void {
+        if (this.pauseStartedAt === null) {
+            return
+        }
+        // The wall-clock anchors must move with each paused interval:
+        // BaseGame pauses only the GameTimer.
+        const pausedFor = Date.now() - this.pauseStartedAt
+        if (this.state.gameStartTime !== null) {
+            this.state.gameStartTime += pausedFor
+        }
+        if (this.state.levelStartTime !== null) {
+            this.state.levelStartTime += pausedFor
+        }
+        this.pauseStartedAt = null
     }
 
     update(_deltaTime: number): void {

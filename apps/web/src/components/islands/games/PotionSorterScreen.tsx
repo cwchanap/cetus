@@ -34,6 +34,8 @@ interface PotionSorterProjected {
   undosUsed: number
   /** Init parity: active run, still playable, no legal pour left. */
   deadEnded: boolean
+  /** Live run has a pour in the undo history. */
+  canUndo: boolean
 }
 
 // Static tube skeleton: PotionSorterRenderer updates these in place
@@ -57,6 +59,7 @@ const IDLE_POTION_SORTER_SNAPSHOT: GameSessionSnapshot<PotionSorterProjected> =
       movesMade: 0,
       undosUsed: 0,
       deadEnded: false,
+      canUndo: false,
     },
     result: null,
   }
@@ -75,17 +78,27 @@ function createPotionSorterProjector() {
       potionSorterState.isActive &&
       potionSorterState.result === 'playing' &&
       !hasLegalMove(potionSorterState.tubes)
+    // Successful pours push one history entry and successful undos pop one,
+    // so movesMade − undosUsed is the live undo depth.
+    const canUndo =
+      potionSorterState.isActive &&
+      !potionSorterState.isPaused &&
+      !potionSorterState.isGameOver &&
+      potionSorterState.result === 'playing' &&
+      potionSorterState.movesMade > potionSorterState.undosUsed
     if (
       cached.difficulty !== potionSorterState.difficulty ||
       cached.movesMade !== potionSorterState.movesMade ||
       cached.undosUsed !== potionSorterState.undosUsed ||
-      cached.deadEnded !== deadEnded
+      cached.deadEnded !== deadEnded ||
+      cached.canUndo !== canUndo
     ) {
       cached = {
         difficulty: potionSorterState.difficulty,
         movesMade: potionSorterState.movesMade,
         undosUsed: potionSorterState.undosUsed,
         deadEnded,
+        canUndo,
       }
     }
     return cached
@@ -252,7 +265,11 @@ export default function PotionSorterScreen({
   const outcomeLabel = resultStats
     ? getOutcomeLabel(resultStats.result)
     : 'Game Over'
-  const dockDisabled = !(running && sheet === null)
+  const dockDisabled = !(
+    running &&
+    sheet === null &&
+    snapshot.projected.canUndo
+  )
 
   // Dock Undo: direct game call with the legacy status parity — the
   // announcer only spoke when an undo actually happened.
