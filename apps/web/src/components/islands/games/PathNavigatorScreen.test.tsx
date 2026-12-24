@@ -317,6 +317,40 @@ describe('PathNavigatorScreen', () => {
     }
   })
 
+  it('stops the hold when a step completes the level', async () => {
+    const { container } = await renderStarted()
+
+    vi.useFakeTimers()
+    try {
+      const dock = container.querySelector('.std-dock') as HTMLElement
+      const right = within(dock).getByRole('button', { name: 'Right' })
+      let steps = 0
+      movePlayerMock.mockImplementation(() => {
+        steps += 1
+        if (steps === 2) {
+          mutateState(stubGame, 2)
+        }
+      })
+
+      fireEvent.pointerDown(right)
+      expect(movePlayerMock).toHaveBeenCalledTimes(1)
+
+      // The first repeat completes the level; the transition must retire
+      // this hold instead of steering the next level from its start point.
+      act(() => {
+        vi.advanceTimersByTime(REPEAT_MS)
+      })
+      expect(movePlayerMock).toHaveBeenCalledTimes(2)
+
+      act(() => {
+        vi.advanceTimersByTime(REPEAT_MS * 3)
+      })
+      expect(movePlayerMock).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('clears the hold interval on unmount mid-hold', async () => {
     const { container, unmount } = await renderStarted()
 

@@ -552,6 +552,24 @@ describe('initSnakeGameFramework', () => {
             expect(preventDefaultSpy).toHaveBeenCalled()
         })
 
+        it('should call preventDefault when the active game is paused', async () => {
+            const { SnakeGame } = await import('@cetus/games/snake/SnakeGame')
+            result = await initSnakeGameFramework(getContainer())
+            const gameMock = vi.mocked(SnakeGame).mock.results[0].value
+
+            vi.mocked(gameMock.getState).mockReturnValue({
+                ...gameMock.getState(),
+                gameStarted: true,
+                isGameOver: false,
+                isPaused: true,
+            } as any)
+
+            const event = new Event('beforeunload', { cancelable: true })
+            const preventDefaultSpy = vi.spyOn(event, 'preventDefault')
+            window.dispatchEvent(event)
+            expect(preventDefaultSpy).toHaveBeenCalled()
+        })
+
         it('should not call preventDefault when game is not started', async () => {
             result = await initSnakeGameFramework(getContainer())
 

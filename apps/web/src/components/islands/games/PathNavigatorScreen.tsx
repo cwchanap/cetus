@@ -192,11 +192,18 @@ export default function PathNavigatorScreen({
     (direction: PathNavigatorDirection) => {
       stopHold()
       heldRef.current = direction
+      // Capture before the immediate step: that step itself may complete
+      // the level. A later repeat then retires this hold instead of
+      // steering the next level from its start point.
+      const levelAtPress = init.current?.getState().currentLevel
       init.current?.movePlayer(direction)
-      repeatRef.current = setInterval(
-        () => init.current?.movePlayer(direction),
-        REPEAT_MS
-      )
+      repeatRef.current = setInterval(() => {
+        if (init.current?.getState().currentLevel !== levelAtPress) {
+          stopHold()
+          return
+        }
+        init.current?.movePlayer(direction)
+      }, REPEAT_MS)
     },
     [init, stopHold]
   )

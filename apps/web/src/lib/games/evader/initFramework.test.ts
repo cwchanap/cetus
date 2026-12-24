@@ -426,14 +426,26 @@ describe('initEvaderGameFramework', () => {
     })
 
     describe('beforeunload warning', () => {
-        it('calls preventDefault when a game is in progress', async () => {
+        it('calls preventDefault when a game is in progress, including when paused', async () => {
             const result = await initEvaderGameFramework(getContainer())
-            result!.game.start()
+            if (!result) {
+                throw new Error('init returned no instance')
+            }
+            result.game.start()
             const event = new Event('beforeunload', { cancelable: true })
             const preventDefaultSpy = vi.spyOn(event, 'preventDefault')
             window.dispatchEvent(event)
             expect(preventDefaultSpy).toHaveBeenCalled()
-            result!.cleanup()
+
+            result.game.pause()
+            const pausedEvent = new Event('beforeunload', { cancelable: true })
+            const pausedPreventDefaultSpy = vi.spyOn(
+                pausedEvent,
+                'preventDefault'
+            )
+            window.dispatchEvent(pausedEvent)
+            expect(pausedPreventDefaultSpy).toHaveBeenCalled()
+            result.cleanup()
         })
 
         it('does not call preventDefault when no game is in progress', async () => {
