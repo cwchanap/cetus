@@ -574,7 +574,7 @@ describe('PotionSorterScreen', () => {
     // Always visible: no touch-only modifier.
     expect(dock).not.toHaveClass('std-dock-touch-only')
     const undo = dockButtons(container)[0]
-    expect(undo).toBeEnabled()
+    expect(undo).toBeDisabled()
     expect(undo.textContent).toBe('Undo')
     expect(undo).toHaveAttribute('data-game-key-passthrough', '')
     expect(undo.dataset.deadEnd).toBe('false')
@@ -590,7 +590,7 @@ describe('PotionSorterScreen', () => {
 
     // The dead-end signal rides the projected state: a playable board with
     // no legal pour flags the button, restoring the board clears it.
-    mutateState(stubGame, { tubes: DEAD_END_TUBES })
+    mutateState(stubGame, { tubes: DEAD_END_TUBES, movesMade: 1 })
     await waitFor(() => {
       expect(dockButtons(container)[0].dataset.deadEnd).toBe('true')
     })
@@ -610,6 +610,10 @@ describe('PotionSorterScreen', () => {
   it('dock Undo clicks call undo() and announce the parity status', async () => {
     const undo = vi.spyOn(stubGame, 'undo')
     const { container } = await renderStarted()
+    mutateState(stubGame, { movesMade: 1 })
+    await waitFor(() => {
+      expect(dockButtons(container)[0]).toBeEnabled()
+    })
 
     fireEvent.click(dockButtons(container)[0])
 
@@ -629,7 +633,12 @@ describe('PotionSorterScreen', () => {
     await waitFor(() => {
       expect(sheetDialog().open).toBe(false)
     })
-    expect(dockButtons(container)[0]).toBeEnabled()
+    expect(dockButtons(container)[0]).toBeDisabled()
+
+    mutateState(stubGame, { movesMade: 1 })
+    await waitFor(() => {
+      expect(dockButtons(container)[0]).toBeEnabled()
+    })
 
     fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
     await waitFor(() => {
@@ -638,9 +647,40 @@ describe('PotionSorterScreen', () => {
     expect(dockButtons(container)[0]).toBeDisabled()
   })
 
+  it('tracks real undo availability across a pour and undo', async () => {
+    const realGame = makeRealGame()
+    mountRealGame(realGame, cleanupMock)
+    try {
+      const { container } = await renderStarted()
+      expect(dockButtons(container)[0]).toBeDisabled()
+
+      // Medium tube 0's top cyan layer can pour into empty tube 5.
+      act(() => {
+        realGame.activateTube(0)
+        realGame.activateTube(5)
+      })
+      await waitFor(() => {
+        expect(dockButtons(container)[0]).toBeEnabled()
+      })
+
+      act(() => {
+        realGame.undo()
+      })
+      await waitFor(() => {
+        expect(dockButtons(container)[0]).toBeDisabled()
+      })
+    } finally {
+      realGame.destroy()
+    }
+  })
+
   it('Space and Enter each activate a focused dock Undo exactly once — repeat and keyup cannot re-fire', async () => {
     const undo = vi.spyOn(stubGame, 'undo')
     const { container } = await renderStarted()
+    mutateState(stubGame, { movesMade: 1 })
+    await waitFor(() => {
+      expect(dockButtons(container)[0]).toBeEnabled()
+    })
     const button = dockButtons(container)[0]
 
     button.focus()
@@ -666,6 +706,10 @@ describe('PotionSorterScreen', () => {
   it('unrelated keys never activate the dock Undo', async () => {
     const undo = vi.spyOn(stubGame, 'undo')
     const { container } = await renderStarted()
+    mutateState(stubGame, { movesMade: 1 })
+    await waitFor(() => {
+      expect(dockButtons(container)[0]).toBeEnabled()
+    })
     const button = dockButtons(container)[0]
 
     fireEvent.keyDown(button, { key: 'ArrowLeft' })
