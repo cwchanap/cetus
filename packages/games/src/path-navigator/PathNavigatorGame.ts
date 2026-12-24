@@ -306,8 +306,9 @@ export class PathNavigatorGame extends BaseGame<
     }
 
     getGameStats(): PathNavigatorStats {
+        const now = this.pauseStartedAt ?? Date.now()
         const totalTime = this.state.gameStartTime
-            ? (Date.now() - this.state.gameStartTime) / 1000
+            ? (now - this.state.gameStartTime) / 1000
             : 0
 
         return {

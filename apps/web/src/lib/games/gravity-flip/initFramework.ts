@@ -108,7 +108,9 @@ export async function initGravityFlipGameFramework(
             announce(
                 gravityFlipStats.outcome === 'survived'
                     ? 'Run complete. You survived the full minute.'
-                    : 'Collision. Run ended.'
+                    : gravityFlipStats.outcome === 'playing'
+                      ? 'Run ended.'
+                      : 'Collision. Run ended.'
             )
         },
     }
