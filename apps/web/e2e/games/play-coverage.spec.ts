@@ -3327,6 +3327,7 @@ test.describe('Asteroid Drift (mobile)', () => {
     test('D-pad pointer holds thrust with momentum at 375×812', async ({
         page,
     }) => {
+        await page.clock.install()
         await page.goto('/asteroid-drift')
 
         // No horizontal overflow on the narrow viewport.
@@ -3374,6 +3375,11 @@ test.describe('Asteroid Drift (mobile)', () => {
         await expect(startSheet).toBeVisible()
         const start = startSheet.getByRole('button', { name: 'Start' })
         await expect(start).toBeEnabled({ timeout: 15000 })
+        // Freeze the run before Start: the CDP/layout reads below must not
+        // give the deterministic intro asteroid time to reach the ship.
+        await page.clock.pauseAt(
+            await page.evaluate(() => Date.now() + 600_000)
+        )
         await start.click()
         await expect(page.locator('dialog[data-game-sheet]')).not.toBeVisible()
         await expect(dpad.getByRole('button').first()).toBeEnabled()
@@ -3393,8 +3399,11 @@ test.describe('Asteroid Drift (mobile)', () => {
                 touchPoints: [],
             })
 
-        // Hold right: velocity and position turn positive.
+        // Hold right: velocity and position turn positive. The clock is
+        // paused, so advance exactly enough simulation time to move while
+        // keeping the intro asteroid far from the ship.
         await touchPress([await buttonCenter('right')])
+        await page.clock.runFor(160)
         await expect
             .poll(async () => (await readAsteroidDrift(page)).player.x, {
                 timeout: 5000,
