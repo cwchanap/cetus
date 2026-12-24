@@ -291,11 +291,11 @@ describe('ChromaticTideScreen', () => {
 
     const buttons = dockButtons(container)
     expect(buttons.map(button => button.textContent)).toEqual([
-      'Teal',
-      'Amber',
-      'Magenta',
-      'Ice',
-      'Green',
+      '1 Teal',
+      '2 Amber',
+      '3 Magenta',
+      '4 Ice',
+      '5 Green',
     ])
     // Each button keeps its color identity as a swatch — the exact hex the
     // route CSS paints cells with, per ChromaticTideColor (jsdom serializes
@@ -336,7 +336,10 @@ describe('ChromaticTideScreen', () => {
     }
 
     // The accessible name carries the current territory state.
-    expect(buttons[0]).toHaveAttribute('aria-label', 'Teal — current territory')
+    expect(buttons[0]).toHaveAttribute(
+      'aria-label',
+      '1 Teal — current territory'
+    )
     // ...and the same projected state drives a VISIBLE selected treatment
     // (aria-pressed + ring/border classes) on the current territory.
     expect(buttons[0]).toHaveAttribute('aria-pressed', 'true')
@@ -351,10 +354,10 @@ describe('ChromaticTideScreen', () => {
     ).toBe(true)
     mutateState(stubGame, { territoryColor: 'green' })
     await waitFor(() => {
-      expect(buttons[0]).toHaveAttribute('aria-label', 'Teal')
+      expect(buttons[0]).toHaveAttribute('aria-label', '1 Teal')
       expect(buttons[4]).toHaveAttribute(
         'aria-label',
-        'Green — current territory'
+        '5 Green — current territory'
       )
       expect(buttons[0]).toHaveAttribute('aria-pressed', 'false')
       expect(classTokens(buttons[0])).not.toContain('ring-2')
@@ -439,6 +442,24 @@ describe('ChromaticTideScreen', () => {
       container.querySelectorAll('.std-board-host [data-tide-color]')
     ).toHaveLength(0)
     expect(dockButtons(container)).toHaveLength(5)
+  })
+
+  it('the End run tool ends a live run and opens Results', async () => {
+    await renderReady()
+    expect(screen.queryByRole('button', { name: 'End run' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'End run' }))
+
+    await waitFor(() => {
+      expect(stubGame.getState().isGameOver).toBe(true)
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    expect(screen.queryByRole('button', { name: 'End run' })).toBeNull()
   })
 
   it('opens the Results sheet with Moves, Cells captured, and Time left', async () => {

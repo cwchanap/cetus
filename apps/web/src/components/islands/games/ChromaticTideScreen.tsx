@@ -42,11 +42,11 @@ const TIDE_DOCK_COLORS: Array<{
   label: string
   swatch: string
 }> = [
-  { color: 'teal', label: 'Teal', swatch: '#1fe3c0' },
-  { color: 'amber', label: 'Amber', swatch: '#f2b33d' },
-  { color: 'magenta', label: 'Magenta', swatch: '#ff3d8a' },
-  { color: 'ice', label: 'Ice', swatch: '#6fe3ff' },
-  { color: 'green', label: 'Green', swatch: '#5dff9f' },
+  { color: 'teal', label: '1 Teal', swatch: '#1fe3c0' },
+  { color: 'amber', label: '2 Amber', swatch: '#f2b33d' },
+  { color: 'magenta', label: '3 Magenta', swatch: '#ff3d8a' },
+  { color: 'ice', label: '4 Ice', swatch: '#6fe3ff' },
+  { color: 'green', label: '5 Green', swatch: '#5dff9f' },
 ]
 
 /** Stable null-session default so SSR markup matches the legacy route. */
@@ -155,7 +155,7 @@ const CHROMATIC_TIDE_HELP_SECTIONS: HelpSection[] = [
 ]
 
 // Mockup dock styling (Signal Switch precedent); buttons grow equally on
-// wide rows, but min-w-max keeps every complete label ("Magenta" + swatch)
+// wide rows, but min-w-max keeps every complete label ("3 Magenta" + swatch)
 // visible and lets the row wrap instead of clipping on 360–390px phones.
 const dockButtonClasses = cn(
   'flex h-12 min-w-max flex-1 select-none items-center justify-center gap-1.5 rounded-xl border-2',
@@ -195,6 +195,7 @@ export default function ChromaticTideScreen({
     retryInit,
     handleStart,
     handleRestart,
+    handleEndGame,
   } = useBaseGameScreen({
     gameId: GameID.CHROMATIC_TIDE,
     signedIn,
@@ -341,6 +342,7 @@ export default function ChromaticTideScreen({
           onRecords={openRecords}
           running={running}
           pausable={capabilities.pausable}
+          onEndGame={handleEndGame}
         />
       }
       hud={[
