@@ -68,12 +68,18 @@ describe('SudokuRenderer fluid sizing', () => {
         // The board tracks its container — never a fixed px size.
         expect(board.style.width).toBe('100%')
         expect(board.style.height).toBe('')
+        expect(board.style.containerType).toBe('inline-size')
         expect(board.className).toContain('grid-cols-9')
+        expect(board.className).toContain('grid-rows-9')
+        expect(board.className).toContain('aspect-square')
 
         const cells = container.querySelectorAll<HTMLElement>('.sudoku-cell')
         expect(cells).toHaveLength(81)
         for (const cell of cells) {
             expect(cell.className).toContain('aspect-square')
+            expect(cell.className).toContain('leading-none')
+            expect(cell.className).toContain('text-[clamp(')
+            expect(cell.className).not.toContain('text-lg')
             expect(cell.className).not.toContain('w-10')
             expect(cell.className).not.toContain('h-10')
         }

@@ -25,6 +25,7 @@ import { GameID } from '@cetus/shared/games'
 import {
   CHROMATIC_TIDE_PALETTE,
   type ChromaticTideColor,
+  type ChromaticTideOutcome,
   type ChromaticTideState,
 } from '@cetus/games/chromatic-tide/types'
 import { installDialogStubs } from '@/test/dialog-stubs'
@@ -81,6 +82,7 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
 
   // The dock calls this directly; record the exact color sequence.
   chooseCalls: ChromaticTideColor[] = []
+  statsOutcome: ChromaticTideOutcome = 'cleared'
 
   chooseColor(color: ChromaticTideColor): boolean {
     this.chooseCalls.push(color)
@@ -92,7 +94,7 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
       finalScore: this.state.score,
       timeElapsed: 12,
       gameCompleted: false,
-      outcome: 'cleared',
+      outcome: this.statsOutcome,
       movesUsed: 1,
       capturedCells: 144,
       initialCapturedCells: 143,
@@ -420,6 +422,13 @@ describe('ChromaticTideScreen', () => {
 
       chooseColor.mockClear()
     }
+
+    // Other keys leave the button alone and keep their default behavior.
+    const down = fireEvent.keyDown(button, { key: 'a', cancelable: true })
+    expect(down).toBe(true)
+    const up = fireEvent.keyUp(button, { key: 'a', cancelable: true })
+    expect(up).toBe(true)
+    expect(chooseColor).not.toHaveBeenCalled()
   })
 
   it('keeps no color buttons inside the board host', async () => {
@@ -473,6 +482,109 @@ describe('ChromaticTideScreen', () => {
     expect(sheetDialog().textContent).toContain(
       'Teal, Amber, Magenta, Ice, Green'
     )
+  })
+
+  it('opens Help and Records from Start; Back and dismissal return to Start', async () => {
+    recordsClient.getLeaderboard.mockResolvedValue({ leaderboard: [] })
+    await renderReady()
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'How to play' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Records' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    })
+    expect(
+      within(sheetDialog()).getByRole('heading', { name: 'Records' })
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+
+    // Backdrop dismissal exercises the island's onDismiss -> back path.
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'How to play' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    fireEvent.click(sheetDialog())
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+  })
+
+  it.each([
+    ['timeout', 'Time up'],
+    ['playing', 'Run complete'],
+  ] as const)(
+    'labels a %s Results sheet with the %s heading',
+    async (outcome, heading) => {
+      await renderStarted()
+      stubGame.statsOutcome = outcome
+      stubGame.addScore(100, 'tide')
+      stubGame.end()
+
+      await waitFor(() => {
+        expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+      })
+      expect(
+        within(sheetDialog()).getByRole('heading', { name: heading })
+      ).toBeInTheDocument()
+    }
+  )
+
+  it('shows a retryable init error and recovers', async () => {
+    initChromaticTideGameFrameworkMock.mockRejectedValueOnce(
+      new Error('init failed')
+    )
+    render(<ChromaticTideScreen signedIn={false} />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Could not load the game.'
+      )
+    })
+    fireEvent.click(
+      within(screen.getByRole('alert')).getByRole('button', { name: 'Retry' })
+    )
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    expect(initChromaticTideGameFrameworkMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows a retryable Start error and recovers', async () => {
+    await renderReady()
+    vi.spyOn(stubGame, 'start').mockImplementationOnce(() => {
+      throw new Error('start failed')
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Could not start the run.'
+      )
+    })
+    fireEvent.click(
+      within(screen.getByRole('alert')).getByRole('button', { name: 'Retry' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+      expect(stubGame.getState().isActive).toBe(true)
+    })
   })
 
   it('cleans up listeners, debug handle and initializer on unmount', async () => {

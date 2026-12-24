@@ -49,10 +49,13 @@ export class SudokuRenderer extends DOMRenderer {
 
         // Fluid: the grid fills the shell's square board host (HPA-1292),
         // so the 9×9 board scales down to phone widths — no fixed px size.
+        // Square + nine 1fr rows keep the grid inside short hosts; the
+        // container makes the digit size track the board width.
         const board = document.createElement('div')
         board.className =
-            'grid grid-cols-9 gap-1 p-3 bg-black/30 rounded-lg border border-cyan-400/30'
+            'grid grid-cols-9 grid-rows-9 aspect-square gap-1 p-3 bg-black/30 rounded-lg border border-cyan-400/30'
         board.style.width = '100%'
+        board.style.containerType = 'inline-size'
 
         for (let row = 0; row < 9; row++) {
             for (let col = 0; col < 9; col++) {
@@ -96,7 +99,9 @@ export class SudokuRenderer extends DOMRenderer {
         const cellClasses = [
             'sudoku-cell',
             'flex items-center justify-center',
-            'text-lg font-bold',
+            // Digit scales with the board width instead of holding a fixed
+            // line box that makes populated rows taller than the host.
+            'text-[clamp(0.625rem,5.5cqw,1.125rem)] leading-none font-bold',
             'border border-gray-600',
             'cursor-pointer',
             'relative',
