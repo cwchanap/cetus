@@ -72,6 +72,8 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
 
   render(): void {}
 
+  gameWon = false
+
   getGameStats(): BaseGameStats {
     return {
       finalScore: this.state.score,
@@ -80,7 +82,7 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
       matchesFound: 2,
       totalAttempts: 4,
       accuracy: 50,
-      gameWon: false,
+      gameWon: this.gameWon,
     } as BaseGameStats
   }
 
@@ -346,6 +348,99 @@ describe('MemoryMatrixScreen', () => {
     // binds Enter and Space on the focusable cards) — never claim none.
     expect(sheetDialog().textContent).toContain('Enter or Space')
     expect(sheetDialog().textContent).not.toContain('no keyboard controls')
+  })
+
+  it('opens Help and Records from a live run; Back and backdrop return to the board', async () => {
+    recordsClient.getLeaderboard.mockResolvedValue({ leaderboard: [] })
+    await renderStarted()
+
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    expect(
+      screen.getByText('Time keeps running while this sheet is open.')
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Records' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    })
+    expect(
+      screen.getByText('Time keeps running while this sheet is open.')
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Records' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    })
+    fireEvent.click(sheetDialog())
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+  })
+
+  it('opens the Victory Results sheet when the run was won', async () => {
+    await renderStarted()
+    stubGame.gameWon = true
+    stubGame.addScore(500, 'match')
+    stubGame.end()
+
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    expect(
+      within(sheetDialog()).getByRole('heading', { name: 'Victory' })
+    ).toBeInTheDocument()
+  })
+
+  it('shows a retryable init error and recovers', async () => {
+    initMemoryMatrixGameFrameworkMock.mockRejectedValueOnce(
+      new Error('init failed')
+    )
+    render(<MemoryMatrixScreen signedIn={false} />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Could not load the game.'
+      )
+    })
+    fireEvent.click(
+      within(screen.getByRole('alert')).getByRole('button', { name: 'Retry' })
+    )
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    expect(initMemoryMatrixGameFrameworkMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows a retryable Start error and recovers', async () => {
+    await renderReady()
+    vi.spyOn(stubGame, 'start').mockImplementationOnce(() => {
+      throw new Error('start failed')
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Could not start the run.'
+      )
+    })
+    fireEvent.click(
+      within(screen.getByRole('alert')).getByRole('button', { name: 'Retry' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+      expect(stubGame.getState().isActive).toBe(true)
+    })
   })
 
   it('cleans up listeners, debug handle and initializer on unmount', async () => {

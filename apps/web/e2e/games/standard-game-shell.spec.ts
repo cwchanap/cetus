@@ -2662,6 +2662,76 @@ test.describe('Standard game shell — Sudoku (phone 390×844 touch)', () => {
             .poll(async () => (await sudokuState(page))?.isPaused)
             .toBe(true)
     })
+
+    test('all 81 cells stay inside the square host and are hittable at 320×568', async ({
+        page,
+    }) => {
+        // Regression for the clipped-row report: the shell shrinks the
+        // square host to ~260px here; digit rows must not force the grid
+        // taller than the host (overflow:hidden would hide outer rows).
+        test.setTimeout(90_000)
+        await page.setViewportSize({ width: 320, height: 568 })
+        for (const label of ['Medium · 30', 'Easy · 40']) {
+            await shell.goto()
+            const start = shell.sheet.getByRole('button', {
+                name: 'Start',
+                exact: true,
+            })
+            await expect(start).toBeEnabled({ timeout: 15000 })
+            await shell.sheet.getByText(label, { exact: true }).click()
+            await expect(
+                shell.sheet.getByRole('radio', { name: label })
+            ).toBeChecked()
+            await start.click()
+            await expect(shell.sheet).not.toBeVisible()
+
+            const metrics = await page.evaluate(() => {
+                const host = document.querySelector('.std-board-host')
+                const cells = Array.from(
+                    document.querySelectorAll('.sudoku-cell')
+                )
+                if (!host) {
+                    return null
+                }
+                const hr = host.getBoundingClientRect()
+                let outside = 0
+                let unreachable = 0
+                for (const cell of cells) {
+                    const r = cell.getBoundingClientRect()
+                    if (
+                        r.left < hr.left - 0.5 ||
+                        r.right > hr.right + 0.5 ||
+                        r.top < hr.top - 0.5 ||
+                        r.bottom > hr.bottom + 0.5
+                    ) {
+                        outside += 1
+                    }
+                    const hit = document.elementFromPoint(
+                        r.left + r.width / 2,
+                        r.top + r.height / 2
+                    )
+                    if (!(hit instanceof Element) || !cell.contains(hit)) {
+                        unreachable += 1
+                    }
+                }
+                return {
+                    count: cells.length,
+                    outside,
+                    unreachable,
+                    width: hr.width,
+                    height: hr.height,
+                }
+            })
+            expect(metrics).not.toBeNull()
+            expect(metrics?.count).toBe(81)
+            expect(metrics?.outside).toBe(0)
+            expect(metrics?.unreachable).toBe(0)
+            expect(
+                Math.abs((metrics?.width ?? 0) - (metrics?.height ?? 0))
+            ).toBeLessThanOrEqual(1)
+            await shell.expectNoHorizontalOverflow()
+        }
+    })
 })
 
 test.describe('Standard game shell — Mine Grid (desktop 1280×800)', () => {

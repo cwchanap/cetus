@@ -463,6 +463,13 @@ describe('SudokuScreen', () => {
 
       stubGame.placedNumbers = []
     }
+
+    // Other keys leave the pad alone and keep their default behavior.
+    const down = fireEvent.keyDown(button, { key: 'a', cancelable: true })
+    expect(down).toBe(true)
+    const up = fireEvent.keyUp(button, { key: 'a', cancelable: true })
+    expect(up).toBe(true)
+    expect(stubGame.placedNumbers).toEqual([])
   })
 
   it('selecting Hard while idle retunes the idle game (R16: onChange only)', async () => {
@@ -750,6 +757,104 @@ describe('SudokuScreen', () => {
     ]) {
       expect(container.querySelector(`#${id}`)).toBeNull()
     }
+  })
+
+  it('opens Help and Records; Back and backdrop dismiss optional sheets', async () => {
+    recordsClient.getLeaderboard.mockResolvedValue({ leaderboard: [] })
+    await renderReady()
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'How to play' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Records' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    })
+    expect(
+      within(sheetDialog()).getByRole('heading', { name: 'Records' })
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'How to play' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    fireEvent.click(sheetDialog())
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+  })
+
+  it('keeps the Pause sheet Help action wired to the Help sheet', async () => {
+    await renderStarted()
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'pause')
+    })
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'How to play' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    expect(
+      within(sheetDialog()).getByRole('heading', { name: 'How to play' })
+    ).toBeInTheDocument()
+  })
+
+  it('shows a retryable init error and recovers', async () => {
+    initSudokuGameFrameworkMock.mockRejectedValueOnce(new Error('init failed'))
+    render(<SudokuScreen signedIn={false} />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Could not load the game.'
+      )
+    })
+    fireEvent.click(
+      within(screen.getByRole('alert')).getByRole('button', { name: 'Retry' })
+    )
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    expect(initSudokuGameFrameworkMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows a retryable Start error and recovers', async () => {
+    await renderReady()
+    vi.spyOn(stubGame, 'start').mockImplementationOnce(() => {
+      throw new Error('start failed')
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Could not start the run.'
+      )
+    })
+    fireEvent.click(
+      within(screen.getByRole('alert')).getByRole('button', { name: 'Retry' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+      expect(stubGame.getState().isActive).toBe(true)
+    })
   })
 
   it('cleans up listeners, debug handle and initializer on unmount', async () => {
