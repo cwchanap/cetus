@@ -278,6 +278,24 @@ describe('initSudokuGameFramework', () => {
         })
     })
 
+    describe('beforeunload warning', () => {
+        it('calls preventDefault when a game is in progress, including when paused', async () => {
+            result = await initFramework()
+            result!.game.start()
+
+            const activeEvent = new Event('beforeunload', { cancelable: true })
+            const activePreventDefault = vi.spyOn(activeEvent, 'preventDefault')
+            window.dispatchEvent(activeEvent)
+            expect(activePreventDefault).toHaveBeenCalled()
+
+            result!.game.pause()
+            const pausedEvent = new Event('beforeunload', { cancelable: true })
+            const pausedPreventDefault = vi.spyOn(pausedEvent, 'preventDefault')
+            window.dispatchEvent(pausedEvent)
+            expect(pausedPreventDefault).toHaveBeenCalled()
+        })
+    })
+
     describe('modal key guard', () => {
         // The sheet/reward dialogs are native <dialog open> elements: any
         // open dialog must own the keyboard — number placement, arrow
