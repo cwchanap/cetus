@@ -86,6 +86,7 @@ function setupDOM(): void {
         <span id="rhythm-reactor-time">60</span>
         <span id="rhythm-reactor-combo">0</span>
         <span id="rhythm-reactor-stability">60</span>
+        <span id="rhythm-reactor-judgment">READY</span>
     `
 }
 
@@ -323,6 +324,9 @@ describe('initRhythmReactorGameFramework', () => {
         expect(
             document.getElementById('rhythm-reactor-score')
         ).toHaveTextContent('100')
+        expect(
+            document.getElementById('rhythm-reactor-judgment')
+        ).toHaveTextContent('PERFECT')
 
         vi.advanceTimersByTime(1000)
         expect(
@@ -385,6 +389,9 @@ describe('initRhythmReactorGameFramework', () => {
         expect(
             document.getElementById('rhythm-reactor-time')
         ).toHaveTextContent(`${RHYTHM_REACTOR_RULES.duration}s`)
+        expect(
+            document.getElementById('rhythm-reactor-judgment')
+        ).toHaveTextContent('READY')
         // The reset announced the ready state.
         expect(statusText()).toBe('Ready.')
     })

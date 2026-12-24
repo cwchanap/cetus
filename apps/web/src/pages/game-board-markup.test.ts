@@ -866,7 +866,7 @@ describe('Rhythm Reactor standard-shell route and island', () => {
         expect(source).toContain('data-rhythm-lane={index}')
         expect(source).not.toContain('id="rhythm-reactor-controls"')
         expect(source).not.toContain('id="rhythm-reactor-hits"')
-        expect(source).not.toContain('id="rhythm-reactor-judgment"')
+        expect(source).toContain('id="rhythm-reactor-judgment"')
         expect(source).not.toContain('id="reset-btn"')
         // The board host id rides the shell's boardId prop; the board-slot
         // ids are JSX attributes.

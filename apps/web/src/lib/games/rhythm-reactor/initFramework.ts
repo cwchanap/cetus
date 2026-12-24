@@ -79,9 +79,9 @@ export async function initRhythmReactorGameFramework(
         trackedListeners.push({ target, type, handler })
     }
 
-    // The shell HUD spans keep a synchronous DOM writer (HPA-1292): the
-    // frozen e2e reads score/combo/stability in the same JS tick as a
-    // debug-handle mutation (performPerfectRhythmInput), which React's
+    // The shell HUD spans and judgment readout keep a synchronous DOM writer
+    // (HPA-1292): the frozen e2e reads score/combo/stability/judgment in the
+    // same JS tick as a debug-handle mutation (performPerfectRhythmInput), which React's
     // batched re-render can never satisfy. React renders the same values
     // from the session projection; both writers derive from the same state
     // with identical formulas. Sheets/buttons are React-only.
@@ -96,6 +96,10 @@ export async function initRhythmReactorGameFramework(
         setText('rhythm-reactor-combo', String(state.combo))
         setText('rhythm-reactor-stability', String(state.stability))
         setText('rhythm-reactor-score', String(state.score))
+        setText(
+            'rhythm-reactor-judgment',
+            state.lastJudgment?.toUpperCase() ?? 'READY'
+        )
         // Same format as the React HUD (Math.ceil + 's') so the same-tick
         // write never disagrees with the projection it refreshes.
         setText('rhythm-reactor-time', `${Math.ceil(state.timeRemaining)}s`)

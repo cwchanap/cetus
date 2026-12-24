@@ -25,6 +25,7 @@ import { useBaseGameScreen } from '@/components/games/standard/useBaseGameScreen
 
 interface RhythmReactorProjected {
   combo: number
+  judgment: string
   stability: number
 }
 
@@ -39,6 +40,7 @@ const IDLE_RHYTHM_REACTOR_SNAPSHOT: GameSessionSnapshot<RhythmReactorProjected> 
     timeRemaining: INITIAL_TIME,
     projected: {
       combo: 0,
+      judgment: 'READY',
       stability: RHYTHM_REACTOR_RULES.initialStability,
     },
     result: null,
@@ -53,12 +55,15 @@ function createRhythmReactorProjector() {
   let cached: RhythmReactorProjected = IDLE_RHYTHM_REACTOR_SNAPSHOT.projected
   return (state: BaseGameState): RhythmReactorProjected => {
     const rhythmState = state as RhythmReactorState
+    const judgment = rhythmState.lastJudgment?.toUpperCase() ?? 'READY'
     if (
       cached.combo !== rhythmState.combo ||
+      cached.judgment !== judgment ||
       cached.stability !== rhythmState.stability
     ) {
       cached = {
         combo: rhythmState.combo,
+        judgment,
         stability: rhythmState.stability,
       }
     }
@@ -350,8 +355,14 @@ export default function RhythmReactorScreen({
         <div
           role="group"
           aria-label="Rhythm lanes"
-          className="flex w-full gap-2"
+          className="flex w-full flex-wrap gap-2"
         >
+          <span
+            id="rhythm-reactor-judgment"
+            className="w-full text-center font-mono text-xs font-bold tracking-widest text-cetus-accent"
+          >
+            {snapshot.projected.judgment}
+          </span>
           {LANE_KEYS.map((laneKey, index) => {
             const laneDisabled = !(running && sheet === null)
             return (
