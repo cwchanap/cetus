@@ -302,6 +302,24 @@ describe('RhythmReactorScreen', () => {
     })
   })
 
+  it('shows the latest judgment by the lane dock while keeping four HUD slots', async () => {
+    const { container } = await renderStarted()
+
+    const judgment = container.querySelector('#rhythm-reactor-judgment')
+    expect(judgment).not.toBeNull()
+    expect(judgment?.closest('.std-dock')).not.toBeNull()
+    expect(judgment).toHaveTextContent('READY')
+
+    mutateState(stubGame, { lastJudgment: 'perfect' })
+
+    await waitFor(() => {
+      expect(judgment).toHaveTextContent('PERFECT')
+    })
+    expect(container.querySelectorAll('.std-hud .std-stat-label')).toHaveLength(
+      4
+    )
+  })
+
   it('renders the always-visible 4-lane dock with hintLast order (dock before hint)', () => {
     const { container } = render(<RhythmReactorScreen signedIn={false} />)
 

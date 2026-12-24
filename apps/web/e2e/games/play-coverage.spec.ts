@@ -232,6 +232,7 @@ type RhythmPerfectResult = {
         stability: string
         score: string
     }
+    judgment: string
 }
 
 async function performPerfectRhythmInput(
@@ -333,6 +334,7 @@ async function performPerfectRhythmInput(
                 stability: text('rhythm-reactor-stability'),
                 score: text('rhythm-reactor-score'),
             },
+            judgment: text('rhythm-reactor-judgment'),
         }
     }, kind)
 }
@@ -2991,7 +2993,9 @@ test.describe('Rhythm Reactor', () => {
                 stability: '64',
                 score: '100',
             },
+            judgment: 'PERFECT',
         })
+        await expect(page.locator('#rhythm-reactor-judgment')).toBeVisible()
 
         const keyboardResult = await performPerfectRhythmInput(page, 'keyboard')
         expect(keyboardResult).toEqual({
@@ -3010,6 +3014,7 @@ test.describe('Rhythm Reactor', () => {
                 stability: '64',
                 score: '100',
             },
+            judgment: 'PERFECT',
         })
 
         await page.evaluate(async () => {
