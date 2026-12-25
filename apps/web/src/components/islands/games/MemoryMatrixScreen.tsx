@@ -178,6 +178,11 @@ export default function MemoryMatrixScreen({
   const running = snapshot.status === 'running'
   const sheet = sheetState.sheet
   const resultStats = snapshot.result?.stats as MemoryMatrixStats | undefined
+  const resultOutcome = resultStats?.gameWon
+    ? 'Victory'
+    : resultStats?.timeExpired
+      ? "Time's up"
+      : 'Run complete'
   const resultsStats = {
     pairsFound: `${resultStats?.matchesFound ?? snapshot.projected.matchedPairs}/${snapshot.projected.totalPairs}`,
     accuracy: `${Math.round(resultStats?.accuracy ?? snapshot.projected.accuracy)}%`,
@@ -253,14 +258,10 @@ export default function MemoryMatrixScreen({
         )
         break
       case 'results':
-        sheetTitle = resultStats
-          ? resultStats.gameWon
-            ? 'Victory'
-            : "Time's up"
-          : 'Run complete'
+        sheetTitle = resultOutcome
         sheetContent = (
           <ResultsSheet
-            outcome={resultStats?.gameWon ? 'Victory' : 'Time up'}
+            outcome={resultOutcome}
             score={snapshot.result?.score ?? snapshot.score}
             stats={[
               { label: 'Pairs found', value: resultsStats.pairsFound },

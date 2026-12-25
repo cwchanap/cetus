@@ -322,7 +322,7 @@ describe('SudokuScreen', () => {
     })
   })
 
-  it('shows the Start sheet first: default Medium · 30, controls disabled until ready', async () => {
+  it('shows the Start sheet first: default Medium, controls disabled until ready', async () => {
     render(<SudokuScreen signedIn={false} />)
 
     const dialog = sheetDialog()
@@ -334,11 +334,11 @@ describe('SudokuScreen', () => {
     expect(screen.getAllByRole('listitem')).toHaveLength(3)
     expect(screen.getByText('Best · —')).toBeInTheDocument()
 
-    // Exact accessible names (spec table): label + clue count, no suffixes.
-    const medium = screen.getByRole('radio', { name: 'Medium · 30' })
+    // Exact accessible names: plain difficulty labels, no speculative clue counts.
+    const medium = screen.getByRole('radio', { name: 'Medium' })
     expect(medium).toBeChecked()
-    expect(screen.getByRole('radio', { name: 'Easy · 40' })).not.toBeChecked()
-    expect(screen.getByRole('radio', { name: 'Hard · 20' })).not.toBeChecked()
+    expect(screen.getByRole('radio', { name: 'Easy' })).not.toBeChecked()
+    expect(screen.getByRole('radio', { name: 'Hard' })).not.toBeChecked()
     // Disabled until the async mount resolves — an eager selection would
     // be silently lost.
     expect(medium).toBeDisabled()
@@ -347,7 +347,7 @@ describe('SudokuScreen', () => {
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
     })
-    expect(screen.getByRole('radio', { name: 'Medium · 30' })).toBeEnabled()
+    expect(screen.getByRole('radio', { name: 'Medium' })).toBeEnabled()
   })
 
   it('renders the touch-only 1-9 + Clear dock with the passthrough marker', async () => {
@@ -455,12 +455,12 @@ describe('SudokuScreen', () => {
     await renderReady()
 
     const newGame = vi.spyOn(stubGame, 'newGame')
-    fireEvent.click(screen.getByRole('radio', { name: 'Hard · 20' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Hard' }))
 
     expect(newGame).toHaveBeenCalledTimes(1)
     expect(newGame).toHaveBeenCalledWith('hard')
     await waitFor(() => {
-      expect(screen.getByRole('radio', { name: 'Hard · 20' })).toBeChecked()
+      expect(screen.getByRole('radio', { name: 'Hard' })).toBeChecked()
     })
     expect((stubGame.getState() as unknown as SudokuState).difficulty).toBe(
       'hard'
@@ -471,7 +471,7 @@ describe('SudokuScreen', () => {
     const realGame = makeRealGame()
     mountRealGame(realGame, cleanupMock)
     await renderReady()
-    expect(screen.getByRole('radio', { name: 'Medium · 30' })).toBeChecked()
+    expect(screen.getByRole('radio', { name: 'Medium' })).toBeChecked()
 
     // Freeze the clock BEFORE the Start click so the real GameTimer's 1s
     // interval becomes a faked, manually advanced timer (Potion Sorter
@@ -554,9 +554,9 @@ describe('SudokuScreen', () => {
 
     // Selecting Hard retunes the REAL game while idle: newGame('hard')
     // swaps the configured difficulty AND regenerates the idle board.
-    fireEvent.click(screen.getByRole('radio', { name: 'Hard · 20' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Hard' }))
     await waitFor(() => {
-      expect(screen.getByRole('radio', { name: 'Hard · 20' })).toBeChecked()
+      expect(screen.getByRole('radio', { name: 'Hard' })).toBeChecked()
     })
     expect(realGame.getState().difficulty).toBe('hard')
 
@@ -579,9 +579,9 @@ describe('SudokuScreen', () => {
     mountRealGame(realGame, cleanupMock)
     await renderReady()
 
-    fireEvent.click(screen.getByRole('radio', { name: 'Hard · 20' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Hard' }))
     await waitFor(() => {
-      expect(screen.getByRole('radio', { name: 'Hard · 20' })).toBeChecked()
+      expect(screen.getByRole('radio', { name: 'Hard' })).toBeChecked()
     })
 
     vi.useFakeTimers()
@@ -603,7 +603,7 @@ describe('SudokuScreen', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
       await act(async () => {})
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
-      expect(screen.getByRole('radio', { name: 'Hard · 20' })).toBeChecked()
+      expect(screen.getByRole('radio', { name: 'Hard' })).toBeChecked()
       expect(realGame.getState().difficulty).toBe('hard')
 
       // And the replay starts the retained hard preset.

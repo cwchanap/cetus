@@ -56,6 +56,7 @@ describe('MemoryMatrixGame', () => {
             expect(state.gameStarted).toBe(false)
             expect(state.isActive).toBe(false)
             expect(state.isProcessing).toBe(false)
+            expect(state.timeExpired).toBe(false)
             expect(state.flippedCards).toHaveLength(0)
             expect(state.totalAttempts).toBe(0)
             expect(state.matchesFound).toBe(0)
@@ -122,6 +123,18 @@ describe('MemoryMatrixGame', () => {
             const state = game.getState()
             expect(state.isGameOver).toBe(true)
             expect(state.gameWon).toBe(false)
+            expect(state.timeExpired).toBe(true)
+            expect(game.getGameStats().timeExpired).toBe(true)
+        })
+
+        it('should not mark a manual early end as expired', async () => {
+            game.start()
+            vi.advanceTimersByTime(5000)
+
+            await game.end()
+
+            expect(game.getState().timeExpired).toBe(false)
+            expect(game.getGameStats().timeExpired).toBe(false)
         })
 
         it('should reset game correctly', () => {

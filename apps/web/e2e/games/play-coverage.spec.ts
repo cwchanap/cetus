@@ -729,7 +729,7 @@ test.describe('Memory Matrix', () => {
         )
         await expect(results).toBeVisible()
         await expect(
-            results.getByRole('heading', { name: "Time's up" })
+            results.getByRole('heading', { name: 'Run complete' })
         ).toBeVisible()
     })
 
@@ -918,9 +918,9 @@ test.describe('Sudoku', () => {
             'dialog[data-game-sheet][data-sheet="start"]'
         )
         await expect(startSheet).toBeVisible()
-        const easy = page.getByRole('radio', { name: 'Easy · 40', exact: true })
+        const easy = page.getByRole('radio', { name: 'Easy', exact: true })
         await expect(easy).toBeEnabled({ timeout: 15000 })
-        await startSheet.getByText('Easy · 40', { exact: true }).click()
+        await startSheet.getByText('Easy', { exact: true }).click()
         await expect(easy).toBeChecked()
 
         await expect(async () => {

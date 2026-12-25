@@ -95,6 +95,7 @@ export class MemoryMatrixGame extends BaseGame<
             totalPairs,
             isProcessing: false,
             gameWon: false,
+            timeExpired: false,
             needsRedraw: true,
             totalAttempts: 0,
             matchesFound: 0,
@@ -142,7 +143,13 @@ export class MemoryMatrixGame extends BaseGame<
             totalAttempts: this.state.totalAttempts,
             accuracy: this.state.accuracy,
             gameWon: this.state.gameWon,
+            timeExpired: this.state.timeExpired,
         }
+    }
+
+    protected override handleTimeUp(): void {
+        this.state.timeExpired = true
+        super.handleTimeUp()
     }
 
     protected getGameData(): Record<string, unknown> {

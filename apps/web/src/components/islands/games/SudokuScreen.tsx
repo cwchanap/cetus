@@ -47,15 +47,12 @@ type ElapsedSource = { getElapsedTime(): number }
 // getElapsedTime() accessor (see the projector below).
 const INITIAL_TIME = DEFAULT_SUDOKU_CONFIG.duration
 
-/** Start-sheet option labels carry the clue count (HPA-1292 spec table). */
-const CLUE_COUNTS = { easy: 40, medium: 30, hard: 20 } as const
-
 const DIFFICULTY_OPTIONS: {
   value: SudokuProjected['difficulty']
   label: string
 }[] = (['easy', 'medium', 'hard'] as const).map(difficulty => ({
   value: difficulty,
-  label: `${capitalize(difficulty)} · ${CLUE_COUNTS[difficulty]}`,
+  label: capitalize(difficulty),
 }))
 
 /** Stable null-session default so SSR markup matches the legacy route. */

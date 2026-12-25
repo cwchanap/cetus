@@ -32,6 +32,7 @@ function makeState(
         totalPairs: 2,
         isProcessing: false,
         gameWon: false,
+        timeExpired: false,
         needsRedraw: true,
         totalAttempts: 0,
         matchesFound: 0,
