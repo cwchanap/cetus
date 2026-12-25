@@ -14,6 +14,7 @@ export interface MemoryMatrixState extends BaseGameState {
     totalPairs: number
     isProcessing: boolean
     gameWon: boolean
+    timeExpired: boolean
     needsRedraw: boolean
     totalAttempts: number
     matchesFound: number
@@ -34,4 +35,5 @@ export interface MemoryMatrixStats extends BaseGameStats {
     totalAttempts: number
     accuracy: number
     gameWon: boolean
+    timeExpired: boolean
 }

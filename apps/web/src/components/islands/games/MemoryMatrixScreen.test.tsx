@@ -73,16 +73,19 @@ class StubGame extends BaseGame<BaseGameState, BaseGameConfig, BaseGameStats> {
   render(): void {}
 
   gameWon = false
+  timeElapsed = 12
+  timeExpired = false
 
   getGameStats(): BaseGameStats {
     return {
       finalScore: this.state.score,
-      timeElapsed: 12,
+      timeElapsed: this.timeElapsed,
       gameCompleted: this.state.isGameOver,
       matchesFound: 2,
       totalAttempts: 4,
       accuracy: 50,
       gameWon: this.gameWon,
+      timeExpired: this.timeExpired,
     } as BaseGameStats
   }
 
@@ -320,9 +323,9 @@ describe('MemoryMatrixScreen', () => {
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
-    // A non-won run keeps the legacy timeout headline.
+    // A manual stop before the timer expires is not a timeout.
     expect(
-      within(sheetDialog()).getByRole('heading', { name: "Time's up" })
+      within(sheetDialog()).getByRole('heading', { name: 'Run complete' })
     ).toBeInTheDocument()
     const results = within(sheetDialog())
     expect(results.getByText('Pairs found')).toBeInTheDocument()
@@ -331,6 +334,21 @@ describe('MemoryMatrixScreen', () => {
     expect(results.getByText('50%')).toBeInTheDocument()
     expect(results.getByText('Attempts')).toBeInTheDocument()
     expect(results.getByText('4')).toBeInTheDocument()
+  })
+
+  it("reserves the Time's up Results heading for an expired timer", async () => {
+    await renderStarted()
+
+    stubGame.timeElapsed = 60
+    stubGame.timeExpired = true
+    stubGame.end()
+
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    expect(
+      within(sheetDialog()).getByRole('heading', { name: "Time's up" })
+    ).toBeInTheDocument()
   })
 
   it('keeps the Help sheet to the three legacy sections', async () => {

@@ -2671,7 +2671,7 @@ test.describe('Standard game shell — Sudoku (phone 390×844 touch)', () => {
         // taller than the host (overflow:hidden would hide outer rows).
         test.setTimeout(90_000)
         await page.setViewportSize({ width: 320, height: 568 })
-        for (const label of ['Medium · 30', 'Easy · 40']) {
+        for (const label of ['Medium', 'Easy']) {
             await shell.goto()
             const start = shell.sheet.getByRole('button', {
                 name: 'Start',
