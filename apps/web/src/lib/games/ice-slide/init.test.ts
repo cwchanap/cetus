@@ -931,22 +931,40 @@ describe('initializeIceSlide', () => {
         )
         handle.stop()
         handle.cleanup()
-        const lateRenderer = {
-            app: {
-                canvas: document.createElement('canvas'),
-                renderer: { resolution: 1 },
-                destroy: vi.fn(),
+        const lateCanvas = document.createElement('canvas')
+        const lateApp = {
+            renderer: { resolution: 1 } as { resolution: number } | null,
+            get canvas() {
+                if (!lateApp.renderer) {
+                    throw new TypeError('Cannot read the destroyed canvas')
+                }
+                return lateCanvas
             },
+            destroy: vi.fn(() => {
+                // PixiJS 8 removes the canvas for destroy(true), then nulls
+                // Application.renderer; app.canvas is inaccessible afterward.
+                lateCanvas.remove()
+                lateApp.renderer = null
+            }),
+        }
+        const lateRenderer = {
+            app: lateApp,
             gridGraphic: { clear: vi.fn(), destroy: vi.fn() },
             cellSize: 48,
         } as unknown as typeof initialRenderer
+        vi.mocked(rendererCleanup).mockImplementationOnce(renderer => {
+            renderer.gridGraphic.destroy()
+            renderer.app.destroy(true)
+        })
         // The real setup appends its canvas before resolving; once cleanup
         // has run, a late resolution must destroy that renderer and remove
         // the canvas rather than installing it.
-        container.appendChild(lateRenderer.app.canvas)
+        container.appendChild(lateCanvas)
         resolveResize(lateRenderer)
         await pendingResize
-        await Promise.resolve()
+        await new Promise(resolve => {
+            setTimeout(resolve, 0)
+        })
 
         expect(handle.getGame()).toBeNull()
         expect(callbacks.onError).not.toHaveBeenCalled()
