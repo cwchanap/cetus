@@ -33,6 +33,7 @@ const SHELL_GAMES = new Set([
     'memory_matrix',
     'sudoku',
     'chromatic_tide',
+    'ice_slide',
 ])
 
 // Games whose live run actually registers a beforeunload guard (verified
