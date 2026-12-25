@@ -169,6 +169,7 @@ export async function initializeIceSlide(
     let dailyDateKey: string | null = null
     let retryRun: IceSlideRunDefinition | null = null
     let activeRun: IceSlideRunDefinition | null = null
+    let movesAtCurrentStageStart = 0
     // The winning stage-clear result of the finished run (run-final stars
     // source); re-populated by refreshRunSummaries for the Results sheet.
     let finalStageResult: IceSlideStageClearResult | null = null
@@ -463,9 +464,14 @@ export async function initializeIceSlide(
             return
         }
         const data = game.getGameData()
-        const totalPar =
-            activeRun?.stages.reduce((sum, stage) => sum + stage.parMoves, 0) ??
-            0
+        const completedPar =
+            activeRun?.stages
+                .slice(0, data.levelsCleared)
+                .reduce((sum, stage) => sum + stage.parMoves, 0) ?? 0
+        const currentStagePar =
+            data.totalMoves > movesAtCurrentStageStart
+                ? (activeRun?.stages[data.levelsCleared]?.parMoves ?? 0)
+                : 0
         const outcome: IceSlideRunOutcome = {
             title,
             completed,
@@ -474,7 +480,10 @@ export async function initializeIceSlide(
             resultStats: {
                 levelsCleared: data.levelsCleared,
                 stagesTotal: data.stagesTotal,
-                movesVsPar: { moves: data.totalMoves, par: totalPar },
+                movesVsPar: {
+                    moves: data.totalMoves,
+                    par: completedPar + currentStagePar,
+                },
                 crystals: data.crystalsCollected,
             },
             ...(submission ? { saveStatus: 'pending' as const } : {}),
@@ -671,6 +680,7 @@ export async function initializeIceSlide(
                   null)
                 : null
         finalStageResult = null
+        movesAtCurrentStageStart = 0
 
         game = new IceSlideGame({
             onGameStart: () => {
@@ -684,6 +694,9 @@ export async function initializeIceSlide(
                 callbacks.onCrystal(total)
             },
             onLevelClear: result => {
+                if (game) {
+                    movesAtCurrentStageStart = game.getState().moves
+                }
                 callbacks.onLevelClear(result)
                 if (!game || !isIceSlideObjectiveMode(game.getState().mode)) {
                     return

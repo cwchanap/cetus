@@ -358,6 +358,8 @@ export default function IceSlideScreen({
   // Start-sheet error for a thrown actions start/replay (retryable in
   // place; the Retry re-runs a fresh start with the selected mode).
   const [startError, setStartError] = useState(false)
+  // Fatal mid-run teardown reason, shown in the reopened Start sheet.
+  const [runError, setRunError] = useState<string | null>(null)
   const [initError, setInitError] = useState(false)
   // Re-running the mount effect re-runs initialization (Retry).
   const [initAttempt, setInitAttempt] = useState(0)
@@ -598,9 +600,10 @@ export default function IceSlideScreen({
           },
           onError: (_title, message) => {
             // Fatal mid-run failure (failRun): the initializer has already
-            // torn the run down — show the message banner and return the
-            // session to idle (the sheet machine then reopens Start).
+            // torn the run down — carry the reason into the Start sheet
+            // and return the session to idle.
             showError(message)
+            setRunError(message)
             bundle.handlers.onIdle?.()
             uiRunRef.current = null
             awaitingEndRef.current = false
@@ -679,6 +682,7 @@ export default function IceSlideScreen({
     projectedRef.current = { ...IDLE_PROJECTED }
     handlersRef.current?.setProjected(projectedRef.current)
     hideError()
+    setRunError(null)
     setStartError(false)
     setStartPending(true)
     void handle
@@ -786,6 +790,7 @@ export default function IceSlideScreen({
     projectedRef.current = { ...IDLE_PROJECTED }
     handlersRef.current?.setProjected(projectedRef.current)
     hideError()
+    setRunError(null)
     setStartError(false)
     setStartPending(true)
     void handle
@@ -894,6 +899,8 @@ export default function IceSlideScreen({
                     Retry
                   </button>
                 </>
+              ) : runError !== null ? (
+                runError
               ) : startError ? (
                 <>
                   Could not start the run.{' '}

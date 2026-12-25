@@ -1354,7 +1354,7 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
     expect(fakeHandle.resetLevel).toHaveBeenCalledTimes(1)
   })
 
-  it('a fatal mid-run error shows the banner and reopens Start', async () => {
+  it('a fatal mid-run error is shown in Start and cleared by a fresh start', async () => {
     const { callbacks } = await renderStarted()
 
     act(() => {
@@ -1363,10 +1363,21 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
     })
-    expect(document.getElementById('game-error')?.textContent).toBe(
-      'resize failed'
-    )
+    expect(within(sheetDialog()).getByText('resize failed')).toBeInTheDocument()
     expect(snapshotResultNull())
+
+    fakeHandle.start.mockRejectedValueOnce(new Error('still down'))
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Start' })
+    )
+    await waitFor(() => {
+      expect(
+        within(sheetDialog()).getByText('Could not start the run.')
+      ).toBeInTheDocument()
+    })
+    expect(
+      within(sheetDialog()).queryByText('resize failed')
+    ).not.toBeInTheDocument()
   })
 
   it('never toasts from the display result (the initializer stays the single notification path)', async () => {
