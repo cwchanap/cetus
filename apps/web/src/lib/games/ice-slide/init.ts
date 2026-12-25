@@ -631,7 +631,6 @@ export async function initializeIceSlide(
         const nextRenderer = await setupPixiJS(container, rows, cols, CELL_SIZE)
         if (runGuard.isStale(runToken)) {
             rendererCleanup(nextRenderer)
-            nextRenderer.app.canvas.remove()
             return
         }
         renderer = nextRenderer
