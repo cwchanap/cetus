@@ -578,6 +578,13 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
 
   it('eligible runs settle pending → saved in Results; the record line refreshes once settled', async () => {
     recordsClient.getBestScore.mockResolvedValue({ bestScore: 120 })
+    fakeHandle.getGame.mockReturnValue({
+      getState: (): FakeGameState => ({
+        mode: 'campaign',
+        runKey: 'campaign',
+        status: 'playing',
+      }),
+    })
     const { callbacks } = await renderReady(true)
     await waitFor(() => {
       expect(screen.getByText('Best · 120')).toBeInTheDocument()
@@ -614,6 +621,9 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
     expect(results.getByText('Crystals')).toBeInTheDocument()
     expect(results.getByText('4')).toBeInTheDocument()
     expect(results.queryByText('Time left')).not.toBeInTheDocument()
+    expect(results.getByText('Previous best')).toBeInTheDocument()
+    expect(document.querySelector('.std-record-value')?.textContent).toBe('120')
+    expect(results.queryByText('New best')).toBeNull()
     expect(document.querySelector('.std-save-status')?.textContent).toBe(
       'Saving score…'
     )
@@ -627,6 +637,47 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
     expect(document.querySelector('.std-save-status')?.textContent).toBe(
       'Score saved'
     )
+    expect(results.getByText('New best')).toBeInTheDocument()
+  })
+
+  it('omits the generic record comparison for a saved Daily run', async () => {
+    recordsClient.getBestScore.mockResolvedValue({ bestScore: 120 })
+    fakeHandle.getGame.mockReturnValue({
+      getState: (): FakeGameState => ({
+        mode: 'daily',
+        runKey: 'ice-slide:daily:2026-08-12:g1:r1',
+        status: 'won',
+      }),
+    })
+    const view = render(<IceSlideScreen signedIn initialMode="daily" />)
+    await waitFor(() => {
+      expect(screen.getByText('Best · 120')).toBeInTheDocument()
+    })
+    const [, callbacks] = initializeIceSlideMock.mock.calls[0] as [
+      unknown,
+      IceSlideCallbacks,
+    ]
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    act(() => {
+      callbacks.onGameStart()
+    })
+    act(() => {
+      callbacks.onRunEnded?.(outcome({ saveStatus: 'saved', runToken: 1 }))
+    })
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+
+    // The unscoped best is Campaign-only evidence: a scoped Daily save
+    // must neither reuse it nor claim a generic New best.
+    const results = within(sheetDialog())
+    expect(results.queryByText('Previous best')).toBeNull()
+    expect(results.queryByText('New best')).toBeNull()
+    expect(document.querySelector('.std-save-status')?.textContent).toBe(
+      'Score saved'
+    )
+    view.unmount()
   })
 
   it('non-posting completions (Daily stop, zero-point finish) show Results with NO save line and never pending', async () => {
@@ -685,8 +736,15 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
     expect(document.querySelector('#final-score')).toBeNull()
   })
 
-  it('a superseded save settlement still refreshes records after returning to Start', async () => {
+  it('a superseded Campaign save settlement still refreshes records after returning to Start', async () => {
     recordsClient.getBestScore.mockResolvedValue({ bestScore: 120 })
+    fakeHandle.getGame.mockReturnValue({
+      getState: (): FakeGameState => ({
+        mode: 'campaign',
+        runKey: 'campaign',
+        status: 'playing',
+      }),
+    })
     const { callbacks } = await renderStarted(true)
     await waitFor(() => {
       expect(recordsClient.getBestScore).toHaveBeenCalledTimes(1)
@@ -712,6 +770,50 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
       expect(recordsClient.getBestScore).toHaveBeenCalledTimes(3)
     })
     expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+  })
+
+  it('a pending Daily save does not mark the generic Campaign best stale', async () => {
+    recordsClient.getBestScore.mockResolvedValue({ bestScore: 120 })
+    fakeHandle.getGame.mockReturnValue({
+      getState: (): FakeGameState => ({
+        mode: 'daily',
+        runKey: 'ice-slide:daily:2026-08-12:g1:r1',
+        status: 'playing',
+      }),
+    })
+    const view = render(<IceSlideScreen signedIn initialMode="daily" />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    const [, callbacks] = initializeIceSlideMock.mock.calls[0] as [
+      unknown,
+      IceSlideCallbacks,
+    ]
+    await waitFor(() => {
+      expect(recordsClient.getBestScore).toHaveBeenCalledTimes(1)
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    act(() => {
+      callbacks.onGameStart()
+    })
+    act(() => {
+      callbacks.onRunEnded?.(outcome({ saveStatus: 'pending', runToken: 1 }))
+    })
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+    // Scoped rows can never satisfy the unscoped best query, so the shared
+    // freshness mark must not be created for them (its first effect would
+    // be this extra best refresh).
+    expect(recordsClient.getBestScore).toHaveBeenCalledTimes(1)
+    expect(screen.getByText('Best · 120')).toBeInTheDocument()
+    view.unmount()
   })
 
   it('rejects a superseded run\u2019s late outcome as the new run\u2019s first result', async () => {
@@ -928,6 +1030,71 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
       )
       await waitFor(() => {
         expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+      })
+      fireEvent.click(
+        within(sheetDialog()).getByRole('button', { name: 'Records' })
+      )
+      await waitFor(() => {
+        expect(loadMock).toHaveBeenLastCalledWith(
+          'ice-slide:daily:2026-08-13:g1:r1'
+        )
+      })
+      view.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('retires the pinned Daily key when a mode change discards its replay identity', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      vi.setSystemTime(new Date('2026-08-12T10:00:00Z'))
+      fakeHandle.getGame.mockReturnValue({
+        getState: (): FakeGameState => ({
+          mode: 'daily',
+          runKey: 'ice-slide:daily:2026-08-12:g1:r1',
+          status: 'won',
+        }),
+      })
+      const view = render(
+        <IceSlideScreen signedIn={false} initialMode="daily" />
+      )
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+      })
+      const [, callbacks] = initializeIceSlideMock.mock.calls[0] as [
+        unknown,
+        IceSlideCallbacks,
+      ]
+
+      fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+      act(() => {
+        callbacks.onGameStart()
+      })
+      act(() => {
+        callbacks.onRunEnded?.(outcome({ runToken: 1 }))
+      })
+      await waitFor(() => {
+        expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
+      await waitFor(() => {
+        expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+      })
+      expect(document.querySelector('#play-again-btn')).not.toBeNull()
+
+      // Changing away from Daily retires the same-run replay offer. When
+      // Daily is selected again after UTC rollover, Records belongs to the
+      // fresh clock-derived competition, not the discarded August 12 run.
+      fireEvent.click(screen.getByRole('radio', { name: 'Campaign' }))
+      await waitFor(() => {
+        expect(screen.getByRole('radio', { name: 'Campaign' })).toBeChecked()
+      })
+      expect(document.querySelector('#play-again-btn')).toBeNull()
+      vi.setSystemTime(new Date('2026-08-13T00:00:30Z'))
+      fireEvent.click(screen.getByRole('radio', { name: 'Daily' }))
+      await waitFor(() => {
+        expect(screen.getByRole('radio', { name: 'Daily' })).toBeChecked()
       })
       fireEvent.click(
         within(sheetDialog()).getByRole('button', { name: 'Records' })

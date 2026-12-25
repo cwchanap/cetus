@@ -931,12 +931,29 @@ describe('initializeIceSlide', () => {
         )
         handle.stop()
         handle.cleanup()
-        resolveResize(initialRenderer)
+        const lateRenderer = {
+            app: {
+                canvas: document.createElement('canvas'),
+                renderer: { resolution: 1 },
+                destroy: vi.fn(),
+            },
+            gridGraphic: { clear: vi.fn(), destroy: vi.fn() },
+            cellSize: 48,
+        } as unknown as typeof initialRenderer
+        // The real setup appends its canvas before resolving; once cleanup
+        // has run, a late resolution must destroy that renderer and remove
+        // the canvas rather than installing it.
+        container.appendChild(lateRenderer.app.canvas)
+        resolveResize(lateRenderer)
         await pendingResize
         await Promise.resolve()
 
         expect(handle.getGame()).toBeNull()
         expect(callbacks.onError).not.toHaveBeenCalled()
+        expect(vi.mocked(rendererCleanup).mock.calls.at(-1)?.[0]).toBe(
+            lateRenderer
+        )
+        expect(container.querySelector('canvas')).toBeNull()
         handle.cleanup()
     })
 
