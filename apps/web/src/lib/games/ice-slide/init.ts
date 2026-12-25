@@ -626,8 +626,15 @@ export async function initializeIceSlide(
         if (renderer && renderedRows === rows && renderedCols === cols) {
             return
         }
+        const runToken = runGuard.current()
         teardownRenderer()
-        renderer = await setupPixiJS(container, rows, cols, CELL_SIZE)
+        const nextRenderer = await setupPixiJS(container, rows, cols, CELL_SIZE)
+        if (runGuard.isStale(runToken)) {
+            rendererCleanup(nextRenderer)
+            nextRenderer.app.canvas.remove()
+            return
+        }
+        renderer = nextRenderer
         renderedRows = rows
         renderedCols = cols
         wireInput()

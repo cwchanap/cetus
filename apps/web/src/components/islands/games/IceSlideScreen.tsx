@@ -372,16 +372,17 @@ export default function IceSlideScreen({
     null
   )
   // The competition key the Records sheet's Daily ranking shows: the
-  // current/last Daily run's key once one exists, else the active UTC day
-  // while Daily is the selected mode, else null (panel hidden).
+  // current/last Daily run's key while its replay identity survives, else
+  // the active UTC day while Daily is the selected mode, else null (panel
+  // hidden).
   const [dailyKey, setDailyKey] = useState<string | null>(
     initialMode === 'daily' ? currentUtcDailyKey() : null
   )
   // Pinned Daily identity: the current/last Daily run's runKey, set when
-  // a Daily run actually starts. Null means the Records key is
-  // clock-derived and must be re-resolved at Records entry (an idle open
-  // past UTC midnight shows the new day's ranking, not the mount-time
-  // yesterday key).
+  // a Daily run actually starts and retired with that run's replay offer.
+  // Null means the Records key is clock-derived and must be re-resolved at
+  // Records entry (an idle open past UTC midnight shows the new day's
+  // ranking, not the mount-time yesterday key).
   const dailyRunKeyRef = useRef<string | null>(null)
   // Increments on every accepted save settlement (saved/unconfirmed,
   // stale-after-replay included): the Records child reloads its ranking
@@ -522,6 +523,7 @@ export default function IceSlideScreen({
               dailyRunKeyRef.current = runKey ?? null
               setDailyKey(runKey ?? currentUtcDailyKey())
             } else {
+              dailyRunKeyRef.current = null
               setDailyKey(null)
             }
             send({ type: 'started' })
@@ -673,6 +675,7 @@ export default function IceSlideScreen({
     uiRunRef.current = null
     awaitingEndRef.current = false
     setReplayMode(null)
+    dailyRunKeyRef.current = null
     projectedRef.current = { ...IDLE_PROJECTED }
     handlersRef.current?.setProjected(projectedRef.current)
     hideError()
@@ -692,7 +695,8 @@ export default function IceSlideScreen({
   // Idle-only mode swap through the Start sheet's segmented option (R16):
   // Ice Slide has no idle board preview, so the selection only commits the
   // next run's mode; the Daily ranking key follows it (the pinned run key
-  // when a Daily identity exists, else the active UTC day). R22: this IS
+  // while a Daily replay identity survives, else the active UTC day). R22:
+  // this IS
   // the Change Mode action — picking a different mode clears the finished
   // run's same-run replay offer, so Start becomes a fresh run in the
   // newly selected mode.
@@ -702,6 +706,7 @@ export default function IceSlideScreen({
     }
     if (next !== mode) {
       setReplayMode(null)
+      dailyRunKeyRef.current = null
     }
     setMode(next)
     setDailyKey(
@@ -724,6 +729,14 @@ export default function IceSlideScreen({
     }
   }
 
+  // Only Campaign saves are unscoped; Daily/Expedition rows can never
+  // satisfy the generic best query used by the shared freshness mark.
+  const trackCampaignPendingSave = () => {
+    if (replayMode === 'campaign') {
+      trackPendingSave()
+    }
+  }
+
   // Results' uniform "Play again": explicit idle — no lingering finished
   // status, no silent auto-start. The Start sheet reopens with the
   // finished run's mode retained as the selection and its replay offer
@@ -734,7 +747,7 @@ export default function IceSlideScreen({
     // Track a still-pending save before invalidating the run token; its
     // late settlement is dropped from the session but must still refresh
     // the records lifecycle through the bridge.
-    trackPendingSave()
+    trackCampaignPendingSave()
     handlersRef.current?.onIdle?.()
     uiRunRef.current = null
     awaitingEndRef.current = false
@@ -768,7 +781,7 @@ export default function IceSlideScreen({
     startPendingRef.current = true
     uiRunRef.current = null
     awaitingEndRef.current = false
-    trackPendingSave()
+    trackCampaignPendingSave()
     handlersRef.current?.onIdle?.()
     projectedRef.current = { ...IDLE_PROJECTED }
     handlersRef.current?.setProjected(projectedRef.current)
@@ -1007,13 +1020,17 @@ export default function IceSlideScreen({
                 },
                 { label: 'Crystals', value: resultStats?.crystals ?? 0 },
               ]}
-              // The pre-run baseline only — a post-submit best refresh or a
-              // stale-mark error never changes this line.
+              // Campaign only: scoped rows cannot be compared against the
+              // unscoped pre-run baseline. That baseline alone decides the
+              // line — a post-submit best refresh or stale-mark error never
+              // changes it.
               record={
-                <RecordLine
-                  display={recordDisplay(result)}
-                  score={result?.score ?? snapshot.score}
-                />
+                replayMode === 'campaign' ? (
+                  <RecordLine
+                    display={recordDisplay(result)}
+                    score={result?.score ?? snapshot.score}
+                  />
+                ) : undefined
               }
               // Undefined for non-posting completions (Daily stop, zero-point
               // finish): the save-status line renders nothing at all.
