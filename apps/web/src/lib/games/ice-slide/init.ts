@@ -77,6 +77,7 @@ export interface IceSlideResultStats {
  * toasts stay owned by the saveGameScore path.
  */
 export interface IceSlideRunOutcome {
+    mode: IceSlidePlayableMode
     title: string
     completed: boolean
     score: number
@@ -473,6 +474,7 @@ export async function initializeIceSlide(
                 ? (activeRun?.stages[data.levelsCleared]?.parMoves ?? 0)
                 : 0
         const outcome: IceSlideRunOutcome = {
+            mode: data.mode,
             title,
             completed,
             score: game.getState().score,

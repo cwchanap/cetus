@@ -1227,6 +1227,7 @@ describe('initializeIceSlide', () => {
         expect(achievementHandler).not.toHaveBeenCalled()
         expect(callbacks.onRunEnded).toHaveBeenCalledTimes(2)
         expect(callbacks.onRunEnded.mock.calls[1][0]).toMatchObject({
+            mode: 'campaign',
             runToken,
             saveStatus: 'saved',
         })
