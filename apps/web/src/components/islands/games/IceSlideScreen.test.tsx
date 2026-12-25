@@ -152,6 +152,7 @@ function outcome(
   overrides: Partial<IceSlideRunOutcome> = {}
 ): IceSlideRunOutcome {
   return {
+    mode: 'campaign',
     title: 'MISSION COMPLETE!',
     completed: true,
     score: 850,
@@ -663,7 +664,7 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
       callbacks.onGameStart()
     })
     act(() => {
-      callbacks.onRunEnded?.(outcome({ saveStatus: 'saved', runToken: 1 }))
+      callbacks.onRunEnded?.(outcome({ mode: 'daily', saveStatus: 'saved' }))
     })
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
@@ -671,6 +672,7 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
 
     // The unscoped best is Campaign-only evidence: a scoped Daily save
     // must neither reuse it nor claim a generic New best.
+    expect(recordsClient.getBestScore).toHaveBeenCalledTimes(1)
     const results = within(sheetDialog())
     expect(results.queryByText('Previous best')).toBeNull()
     expect(results.queryByText('New best')).toBeNull()
@@ -688,6 +690,7 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
     act(() => {
       callbacks.onRunEnded?.(
         outcome({
+          mode: 'daily',
           title: 'RUN ENDED',
           completed: false,
           score: 0,
@@ -798,7 +801,7 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
       callbacks.onGameStart()
     })
     act(() => {
-      callbacks.onRunEnded?.(outcome({ saveStatus: 'pending', runToken: 1 }))
+      callbacks.onRunEnded?.(outcome({ mode: 'daily', saveStatus: 'pending' }))
     })
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
@@ -811,6 +814,10 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
     // Scoped rows can never satisfy the unscoped best query, so the shared
     // freshness mark must not be created for them (its first effect would
     // be this extra best refresh).
+    expect(recordsClient.getBestScore).toHaveBeenCalledTimes(1)
+    act(() => {
+      callbacks.onRunEnded?.(outcome({ mode: 'daily', saveStatus: 'saved' }))
+    })
     expect(recordsClient.getBestScore).toHaveBeenCalledTimes(1)
     expect(screen.getByText('Best · 120')).toBeInTheDocument()
     view.unmount()
@@ -863,7 +870,7 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
       callbacks.onGameStart()
     })
     act(() => {
-      callbacks.onRunEnded?.(outcome())
+      callbacks.onRunEnded?.(outcome({ mode: 'expedition' }))
     })
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
@@ -902,6 +909,7 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
     act(() => {
       callbacks.onRunEnded?.(
         outcome({
+          mode: 'daily',
           title: 'RUN ENDED',
           completed: false,
           runToken: 1,
@@ -972,7 +980,9 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
     })
     const { callbacks } = await renderStarted()
     act(() => {
-      callbacks.onRunEnded?.(outcome({ saveStatus: 'pending', runToken: 1 }))
+      callbacks.onRunEnded?.(
+        outcome({ mode: 'daily', saveStatus: 'pending', runToken: 2 })
+      )
     })
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
@@ -988,9 +998,17 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
       'ice-slide:daily:2026-08-12:g1:r1'
     )
 
-    // The save settles while the ranking child is mounted.
+    // A late Expedition save must not reload the mounted Daily ranking.
     act(() => {
-      callbacks.onRunEnded?.(outcome({ saveStatus: 'saved', runToken: 1 }))
+      callbacks.onRunEnded?.(
+        outcome({ mode: 'expedition', saveStatus: 'saved' })
+      )
+    })
+    expect(loadMock).toHaveBeenCalledTimes(1)
+    act(() => {
+      callbacks.onRunEnded?.(
+        outcome({ mode: 'daily', saveStatus: 'saved', runToken: 2 })
+      )
     })
     await waitFor(() => {
       expect(loadMock).toHaveBeenCalledTimes(2)
@@ -1072,7 +1090,7 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
         callbacks.onGameStart()
       })
       act(() => {
-        callbacks.onRunEnded?.(outcome({ runToken: 1 }))
+        callbacks.onRunEnded?.(outcome({ mode: 'daily' }))
       })
       await waitFor(() => {
         expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
@@ -1176,7 +1194,7 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
   it('a completed Daily run shows the Daily stars visible inside the Results sheet (R21)', async () => {
     try {
       const { view, deliverOutcome } = await renderDailyRun()
-      deliverOutcome(outcome())
+      deliverOutcome(outcome({ mode: 'daily' }))
       await waitFor(() => {
         expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
       })
@@ -1213,7 +1231,12 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
     try {
       const { view, deliverOutcome } = await renderDailyRun('playing')
       deliverOutcome(
-        outcome({ title: 'RUN ENDED', completed: false, score: 0 })
+        outcome({
+          mode: 'daily',
+          title: 'RUN ENDED',
+          completed: false,
+          score: 0,
+        })
       )
       await waitFor(() => {
         expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
@@ -1247,7 +1270,7 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
       callbacks.onGameStart()
     })
     act(() => {
-      callbacks.onRunEnded?.(outcome())
+      callbacks.onRunEnded?.(outcome({ mode: 'expedition' }))
     })
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
@@ -1289,7 +1312,7 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
       callbacks.onGameStart()
     })
     act(() => {
-      callbacks.onRunEnded?.(outcome())
+      callbacks.onRunEnded?.(outcome({ mode: 'expedition' }))
     })
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')

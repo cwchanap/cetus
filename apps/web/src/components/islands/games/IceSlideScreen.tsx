@@ -439,7 +439,8 @@ export default function IceSlideScreen({
     gameId: GameID.ICE_SLIDE,
     signedIn,
     recordsOpen: sheetState.sheet === 'records',
-    result: snapshot.result,
+    // Only Campaign saves belong to the unscoped records query.
+    result: replayMode === 'campaign' ? snapshot.result : null,
     game: recordsGameRef.current,
   })
 
@@ -553,15 +554,16 @@ export default function IceSlideScreen({
               ) {
                 return
               }
-              recordsGame.emit('end', {
-                score: outcome.score,
-                stats: resultStatsShape,
-                runId: outcome.runToken,
-                save: { success: outcome.saveStatus === 'saved' },
-              })
-              // The ranking child reloads on settlement even while the
-              // Records sheet is already open (stale-after-replay too).
-              setRecordsRefreshToken(token => token + 1)
+              if (outcome.mode === 'campaign') {
+                recordsGame.emit('end', {
+                  score: outcome.score,
+                  stats: resultStatsShape,
+                  runId: outcome.runToken,
+                  save: { success: outcome.saveStatus === 'saved' },
+                })
+              } else if (outcome.mode === 'daily') {
+                setRecordsRefreshToken(token => token + 1)
+              }
             }
             if (awaitingEndRef.current) {
               // First outcome of the live run: accept only a newer run
@@ -576,15 +578,12 @@ export default function IceSlideScreen({
               lastAcceptedRunRef.current = outcome.runToken
               setOutcomeTitle(outcome.title)
               setResultStats(outcome.resultStats)
-              const finishedMode = initRef.current?.getGame()?.getState().mode
-              if (finishedMode) {
-                setReplayMode(finishedMode)
-              }
+              setReplayMode(outcome.mode)
             } else if (uiRunRef.current !== outcome.runToken) {
               // Status replacement for a run the UI no longer displays
               // (e.g. the save landed after replay): ignore — must not
               // reopen Results or flip the session back to finished. The
-              // records bridge still observes the settlement.
+              // original mode still determines which records refresh.
               emitSettledEnd()
               return
             }
@@ -653,14 +652,8 @@ export default function IceSlideScreen({
     // read refs, never stale render state.
   }, [initAttempt, send])
 
-  // Start click = a FRESH run in the selected mode (new Daily draw at the
-  // current UTC day, new Expedition seed). Two steps like Circuit Hacker:
-  // the click invalidates the UI run token and the finished run's replay
-  // offer, resets the projection and parks the sheet in its pending guard;
-  // `started` is sent only from the initializer's onGameStart callback
-  // (timer live). A rejected start is recoverable in place (Retry re-runs
-  // the same sequence).
-  const handleStart = () => {
+  // Only onGameStart sends `started`, once the timer is live.
+  const launchRun = (action: 'fresh' | 'replay') => {
     const handle = initRef.current
     if (!handle || session === null || startPendingRef.current) {
       return
@@ -673,20 +666,21 @@ export default function IceSlideScreen({
       return
     }
     startPendingRef.current = true
-    // Outcomes from any earlier run are stale from this instant, and its
-    // replay offer is gone (a fresh start replaces the retry identity).
     uiRunRef.current = null
     awaitingEndRef.current = false
-    setReplayMode(null)
-    dailyRunKeyRef.current = null
+    // Replay keeps the original Daily date or Expedition seed.
+    if (action === 'fresh') {
+      setReplayMode(null)
+      dailyRunKeyRef.current = null
+    }
     projectedRef.current = { ...IDLE_PROJECTED }
     handlersRef.current?.setProjected(projectedRef.current)
     hideError()
     setRunError(null)
     setStartError(false)
     setStartPending(true)
-    void handle
-      .start(mode)
+    const launch = action === 'fresh' ? handle.start(mode) : handle.playAgain()
+    void launch
       .catch(() => {
         setStartError(true)
       })
@@ -695,6 +689,8 @@ export default function IceSlideScreen({
         setStartPending(false)
       })
   }
+  const handleStart = () => launchRun('fresh')
+  const handleReplay = () => launchRun('replay')
 
   // Idle-only mode swap through the Start sheet's segmented option (R16):
   // Ice Slide has no idle board preview, so the selection only commits the
@@ -733,14 +729,6 @@ export default function IceSlideScreen({
     }
   }
 
-  // Only Campaign saves are unscoped; Daily/Expedition rows can never
-  // satisfy the generic best query used by the shared freshness mark.
-  const trackCampaignPendingSave = () => {
-    if (replayMode === 'campaign') {
-      trackPendingSave()
-    }
-  }
-
   // Results' uniform "Play again": explicit idle — no lingering finished
   // status, no silent auto-start. The Start sheet reopens with the
   // finished run's mode retained as the selection and its replay offer
@@ -751,7 +739,7 @@ export default function IceSlideScreen({
     // Track a still-pending save before invalidating the run token; its
     // late settlement is dropped from the session but must still refresh
     // the records lifecycle through the bridge.
-    trackCampaignPendingSave()
+    trackPendingSave()
     handlersRef.current?.onIdle?.()
     uiRunRef.current = null
     awaitingEndRef.current = false
@@ -766,42 +754,6 @@ export default function IceSlideScreen({
       document.getElementById(id)?.classList.add('hidden')
     }
     send({ type: 'playAgain' })
-  }
-
-  // Start sheet's same-run replay: Daily replays the same UTC date,
-  // Expedition the same seed (Retry Seed), Campaign a fresh campaign run —
-  // the initializer's playAgain() identity rules, untouched. `started`
-  // comes from the initializer's onGameStart callback like a fresh start.
-  const handleReplay = () => {
-    const handle = initRef.current
-    if (!handle || session === null || startPendingRef.current) {
-      return
-    }
-    // Same live-status guard as handleStart: only an idle session may
-    // start a replay (the Results → Start return made it idle).
-    if (session.getCachedSnapshot().status !== 'idle') {
-      return
-    }
-    startPendingRef.current = true
-    uiRunRef.current = null
-    awaitingEndRef.current = false
-    trackCampaignPendingSave()
-    handlersRef.current?.onIdle?.()
-    projectedRef.current = { ...IDLE_PROJECTED }
-    handlersRef.current?.setProjected(projectedRef.current)
-    hideError()
-    setRunError(null)
-    setStartError(false)
-    setStartPending(true)
-    void handle
-      .playAgain()
-      .catch(() => {
-        setStartError(true)
-      })
-      .finally(() => {
-        startPendingRef.current = false
-        setStartPending(false)
-      })
   }
 
   const openRecords = () => {
