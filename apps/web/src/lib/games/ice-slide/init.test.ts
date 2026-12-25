@@ -1495,6 +1495,46 @@ describe('initializeIceSlide', () => {
         handle.cleanup()
     })
 
+    it('reports early-stop par only for completed stages when the current stage is untouched', async () => {
+        const { ICE_SLIDE_LEVELS } =
+            await import('@cetus/games/ice-slide/levels')
+        const callbacks = baseCallbacks()
+        const container = mountDom()
+        const handle = await initializeIceSlide(container, callbacks)
+        await handle.start()
+
+        solveCurrentStage(handle)
+        expect(handle.getGame()?.getState().levelIndex).toBe(1)
+        handle.stop()
+
+        const outcomeArg = callbacks.onRunEnded.mock.calls[0][0]
+        expect(outcomeArg.resultStats.movesVsPar.par).toBe(
+            ICE_SLIDE_LEVELS[0].parMoves
+        )
+        handle.cleanup()
+    })
+
+    it('includes the current stage par once its moves are in the run total', async () => {
+        const { ICE_SLIDE_LEVELS } =
+            await import('@cetus/games/ice-slide/levels')
+        const callbacks = baseCallbacks()
+        const container = mountDom()
+        const handle = await initializeIceSlide(container, callbacks)
+        await handle.start()
+
+        solveCurrentStage(handle)
+        handle.getGame()?.move('S')
+        expect(handle.getGame()?.getState().levelIndex).toBe(1)
+        expect(handle.getGame()?.getState().status).toBe('playing')
+        handle.stop()
+
+        const outcomeArg = callbacks.onRunEnded.mock.calls[0][0]
+        expect(outcomeArg.resultStats.movesVsPar.par).toBe(
+            ICE_SLIDE_LEVELS[0].parMoves + ICE_SLIDE_LEVELS[1].parMoves
+        )
+        handle.cleanup()
+    })
+
     it('refreshRunSummaries re-renders the finished run summaries for the Results sheet', async () => {
         const container = mountDom()
         const callbacks = baseCallbacks()
