@@ -272,11 +272,11 @@ export default function SudokuScreen({ signedIn }: { signedIn: boolean }) {
   const openRecords = () => {
     send({ type: 'openRecords' })
   }
-  // After every render (the hook sets its init ref before committing the
-  // session), re-point the projector's clock at the mounted game.
+  // Keep the projector's clock pointed at the mounted game whenever it
+  // mounts, retries, or unmounts.
   useEffect(() => {
-    gameRef.current = init.current?.game ?? null
-  })
+    gameRef.current = game
+  }, [game])
   const handlePause = () => {
     // The reducer never pauses on its own; the Pause tool pairs the sheet
     // event with its own pause call. Keyboard P reconciles instead.

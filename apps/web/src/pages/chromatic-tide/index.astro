@@ -16,56 +16,57 @@ const user = Astro.locals.user
     <GameBar />
   </Fragment>
   <ChromaticTideScreen client:load signedIn={Boolean(user)} />
-  <style is:global>
-    /* The board cells are rendered by the ChromaticTideRenderer into the
-       island's #chromatic-tide-board (HPA-1292), so these selectors must
-       stay global — Astro-scoped styles would never match renderer-created
-       elements. The renderer only toggles data attributes, so all visual
-       affordance lives here. */
-    @reference "../../styles/global.css";
-
-    .chromatic-tide-cell {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      min-width: 0;
-      border: 1px solid transparent;
-      border-radius: 0.125rem;
-      color: rgb(3 10 20 / 82%);
-      font-size: 0.625rem;
-      font-weight: 700;
-      line-height: 1;
-      text-shadow: 0 1px 1px rgb(255 255 255 / 30%);
-    }
-
-    @media (min-width: 640px) {
-      .chromatic-tide-cell {
-        border-radius: 0.25rem;
-        font-size: 0.75rem;
-      }
-    }
-
-    .chromatic-tide-cell[data-color='teal'] {
-      background: #1fe3c0;
-    }
-    .chromatic-tide-cell[data-color='amber'] {
-      background: #f2b33d;
-    }
-    .chromatic-tide-cell[data-color='magenta'] {
-      background: #ff3d8a;
-    }
-    .chromatic-tide-cell[data-color='ice'] {
-      background: #6fe3ff;
-    }
-    .chromatic-tide-cell[data-color='green'] {
-      background: #5dff9f;
-    }
-
-    .chromatic-tide-cell[data-captured='true'] {
-      border-color: white;
-      box-shadow:
-        inset 0 0 0 1px rgb(3 10 20 / 70%),
-        0 0 6px rgb(255 255 255 / 55%);
-    }
-  </style>
 </AppLayout>
+
+<style is:global>
+  /* The board cells are rendered by the ChromaticTideRenderer into the
+     island's #chromatic-tide-board (HPA-1292), so these selectors must
+     stay global — Astro-scoped styles would never match renderer-created
+     elements. The renderer only toggles data attributes, so all visual
+     affordance lives here. */
+  @reference "../../styles/global.css";
+
+  .chromatic-tide-cell {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    border: 1px solid transparent;
+    border-radius: 0.125rem;
+    color: rgb(3 10 20 / 82%);
+    font-size: 0.625rem;
+    font-weight: 700;
+    line-height: 1;
+    text-shadow: 0 1px 1px rgb(255 255 255 / 30%);
+  }
+
+  @media (min-width: 640px) {
+    .chromatic-tide-cell {
+      border-radius: 0.25rem;
+      font-size: 0.75rem;
+    }
+  }
+
+  .chromatic-tide-cell[data-color='teal'] {
+    background: #1fe3c0;
+  }
+  .chromatic-tide-cell[data-color='amber'] {
+    background: #f2b33d;
+  }
+  .chromatic-tide-cell[data-color='magenta'] {
+    background: #ff3d8a;
+  }
+  .chromatic-tide-cell[data-color='ice'] {
+    background: #6fe3ff;
+  }
+  .chromatic-tide-cell[data-color='green'] {
+    background: #5dff9f;
+  }
+
+  .chromatic-tide-cell[data-captured='true'] {
+    border-color: white;
+    box-shadow:
+      inset 0 0 0 1px rgb(3 10 20 / 70%),
+      0 0 6px rgb(255 255 255 / 55%);
+  }
+</style>

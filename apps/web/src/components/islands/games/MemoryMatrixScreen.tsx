@@ -149,6 +149,7 @@ export default function MemoryMatrixScreen({
     boardRef,
     game,
     snapshot,
+    capabilities,
     sheetState,
     send,
     records,
@@ -300,38 +301,13 @@ export default function MemoryMatrixScreen({
       title="Memory Matrix"
       phase={snapshot.status}
       tools={
-        <>
-          <ShellTools
-            onHelp={() => send({ type: 'openHelp' })}
-            onRecords={openRecords}
-            running={running}
-            pausable={false}
-          />
-          {/* End run ONLY while a run is live: preserves the legacy End
-              Game manual stop (the shell's one intentional exception). No
-              Pause tool and no dock — the game is nonpausable. */}
-          {running && (
-            <button type="button" aria-label="End run" onClick={handleEndGame}>
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                aria-hidden="true"
-              >
-                <rect
-                  x="7"
-                  y="7"
-                  width="10"
-                  height="10"
-                  rx="1.5"
-                  fill="currentColor"
-                  stroke="none"
-                />
-              </svg>
-            </button>
-          )}
-        </>
+        <ShellTools
+          onHelp={() => send({ type: 'openHelp' })}
+          onRecords={openRecords}
+          running={running}
+          pausable={capabilities.pausable}
+          onEndGame={handleEndGame}
+        />
       }
       hud={[
         { label: 'Score', value: snapshot.score, id: 'memory-matrix-score' },
@@ -360,7 +336,7 @@ export default function MemoryMatrixScreen({
            4/3 host instead of overflowing 390px phones. */
         <div
           id="memory-board"
-          className="grid h-full w-full grid-cols-8 grid-rows-6 gap-2 rounded-lg border-2 border-cetus-hairline bg-black/50 p-2"
+          className="grid h-full w-full [container-type:inline-size] grid-cols-8 grid-rows-6 gap-1 rounded-lg border-2 border-cetus-hairline bg-black/50 p-1 sm:gap-2 sm:p-2"
         />
       }
       boardHostRef={boardRef}

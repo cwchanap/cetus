@@ -93,7 +93,7 @@ export class MemoryMatrixRenderer extends DOMRenderer {
         cardDiv.setAttribute('data-row', String(row))
         cardDiv.setAttribute('data-col', String(col))
         cardDiv.className = `
-            memory-card aspect-square flex items-center justify-center text-2xl font-bold rounded-lg cursor-pointer
+            memory-card aspect-square min-h-0 min-w-0 flex items-center justify-center text-[clamp(0.75rem,3.8cqw,1.5rem)] leading-none font-bold rounded-md sm:rounded-lg cursor-pointer
             transition-all duration-300 border-2 select-none
             ${this.getCardClasses(card)}
         `

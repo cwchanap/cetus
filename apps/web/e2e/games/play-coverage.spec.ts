@@ -732,6 +732,84 @@ test.describe('Memory Matrix', () => {
             results.getByRole('heading', { name: "Time's up" })
         ).toBeVisible()
     })
+
+    test('all 48 cards stay inside the board host and remain hittable on narrow phones', async ({
+        page,
+    }) => {
+        test.setTimeout(90_000)
+        for (const viewport of [
+            { width: 320, height: 568 },
+            { width: 390, height: 844 },
+        ]) {
+            await page.setViewportSize(viewport)
+            await page.goto('/memory-matrix')
+            await expect(page.locator('#memory-board')).toBeVisible()
+
+            const startSheet = page.locator(
+                'dialog[data-game-sheet][data-sheet="start"]'
+            )
+            await expect(async () => {
+                const start = startSheet.getByRole('button', { name: 'Start' })
+                await expect(start).toBeEnabled({ timeout: 500 })
+                await start.click()
+                await expect(startSheet).not.toBeVisible({ timeout: 500 })
+            }).toPass({ timeout: 20_000 })
+
+            await expect(
+                page.locator('#memory-board .memory-card')
+            ).toHaveCount(48)
+
+            // Flip a card so both face-down '?' and face-up emoji cards are
+            // checked inside the constrained 4/3 host.
+            await page.locator('#memory-board .memory-card').first().click()
+
+            const metrics = await page.evaluate(() => {
+                const host = document.querySelector('.std-board-host')
+                const cards = Array.from(
+                    document.querySelectorAll('#memory-board .memory-card')
+                )
+                if (!host) {
+                    return null
+                }
+                const hr = host.getBoundingClientRect()
+                let outside = 0
+                let unreachable = 0
+                for (const card of cards) {
+                    const r = card.getBoundingClientRect()
+                    if (
+                        r.left < hr.left - 0.5 ||
+                        r.right > hr.right + 0.5 ||
+                        r.top < hr.top - 0.5 ||
+                        r.bottom > hr.bottom + 0.5
+                    ) {
+                        outside += 1
+                    }
+                    const hit = document.elementFromPoint(
+                        r.left + r.width / 2,
+                        r.top + r.height / 2
+                    )
+                    if (!(hit instanceof Element) || !card.contains(hit)) {
+                        unreachable += 1
+                    }
+                }
+                return {
+                    count: cards.length,
+                    outside,
+                    unreachable,
+                    scrollWidth: document.documentElement.scrollWidth,
+                    clientWidth: document.documentElement.clientWidth,
+                }
+            })
+
+            expect(metrics).not.toBeNull()
+            expect(metrics?.count).toBe(48)
+            expect(metrics?.outside).toBe(0)
+            expect(metrics?.unreachable).toBe(0)
+            expect(metrics?.scrollWidth).toBeLessThanOrEqual(
+                metrics?.clientWidth ?? 0
+            )
+        }
+    })
 })
 
 test.describe('Word Scramble', () => {

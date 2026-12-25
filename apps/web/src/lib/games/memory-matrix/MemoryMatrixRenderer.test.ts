@@ -456,6 +456,19 @@ describe('MemoryMatrixRenderer', () => {
             expect(cardEl?.className).toContain('bg-slate-600')
             renderer.destroy()
         })
+
+        it('should use fluid container-scaled card typography without fixed text-2xl', async () => {
+            const renderer = await createRenderer()
+            renderer.render(makeState({ board: [[makeCard()]] }))
+
+            const cardEl = boardEl.querySelector('.memory-card') as HTMLElement
+            expect(cardEl.className).toContain('min-h-0')
+            expect(cardEl.className).toContain('min-w-0')
+            expect(cardEl.className).toContain('leading-none')
+            expect(cardEl.className).toContain('text-[clamp(')
+            expect(cardEl.className).not.toContain('text-2xl')
+            renderer.destroy()
+        })
     })
 
     describe('cleanup', () => {
