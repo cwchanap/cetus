@@ -34,15 +34,13 @@ import type { SudokuCell } from '@cetus/games/sudoku/types'
 import { installDialogStubs } from '@/test/dialog-stubs'
 import { appRoot } from '@/test/app-root'
 
-const { initSudokuGameFrameworkMock, recordsClient, captureBestBaselineMock } =
-  vi.hoisted(() => ({
-    initSudokuGameFrameworkMock: vi.fn(),
-    recordsClient: {
-      getBestScore: vi.fn(),
-      getLeaderboard: vi.fn(),
-    },
-    captureBestBaselineMock: vi.fn(),
-  }))
+const { initSudokuGameFrameworkMock, recordsClient } = vi.hoisted(() => ({
+  initSudokuGameFrameworkMock: vi.fn(),
+  recordsClient: {
+    getBestScore: vi.fn(),
+    getLeaderboard: vi.fn(),
+  },
+}))
 
 vi.mock('@/lib/games/sudoku/initFramework', () => ({
   initSudokuGameFramework: initSudokuGameFrameworkMock,
@@ -55,24 +53,6 @@ vi.mock('@cetus/api-client/api-client', async importOriginal => {
   const actual =
     await importOriginal<typeof import('@cetus/api-client/api-client')>()
   return { ...actual, createApiClient: () => recordsClient }
-})
-
-// Spy wrapper around the real captureBestBaseline: the shared records
-// hook calls it when the island's Start handler invokes captureBaseline.
-vi.mock('@/components/games/standard/useGameRecords', async importOriginal => {
-  const actual =
-    await importOriginal<
-      typeof import('@/components/games/standard/useGameRecords')
-    >()
-  return {
-    ...actual,
-    captureBestBaseline: (
-      best: Parameters<typeof actual.captureBestBaseline>[0]
-    ) => {
-      captureBestBaselineMock(best)
-      return actual.captureBestBaseline(best)
-    },
-  }
 })
 
 import SudokuScreen from './SudokuScreen'
@@ -268,7 +248,6 @@ describe('SudokuScreen', () => {
     vi.clearAllMocks()
     recordsClient.getBestScore.mockReset()
     recordsClient.getLeaderboard.mockReset()
-    captureBestBaselineMock.mockReset()
     restoreDialogStubs = installDialogStubs()
     stubGame = new StubGame(GameID.SUDOKU, {
       duration: DEFAULT_SUDOKU_CONFIG.duration,

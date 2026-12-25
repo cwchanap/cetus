@@ -217,9 +217,15 @@ describe('MemoryMatrixScreen', () => {
     )
     expect(host.style.getPropertyValue('--std-board-max')).toBe('640px')
 
-    // The fixed 640×480 inline style is gone: the card grid sizes fluidly.
+    // The fixed 640×480 inline style is gone: the card grid sizes fluidly
+    // with inline-size container queries and tighter narrow-viewport gaps.
     const board = container.querySelector('#memory-board') as HTMLElement
     expect(board.getAttribute('style')).toBeNull()
+    expect(board.className).toContain('[container-type:inline-size]')
+    expect(board.className).toContain('gap-1')
+    expect(board.className).toContain('sm:gap-2')
+    expect(board.className).toContain('p-1')
+    expect(board.className).toContain('sm:p-2')
     expect(
       board.className.includes('grid-cols-8') &&
         board.className.includes('grid-rows-6')
