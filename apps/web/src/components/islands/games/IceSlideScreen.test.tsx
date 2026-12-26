@@ -319,7 +319,7 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
       screen.getByRole('heading', { level: 2, name: 'Ice Slide' })
     ).toBeInTheDocument()
     expect(screen.getAllByRole('listitem')).toHaveLength(3)
-    expect(screen.getByText('Best · —')).toBeInTheDocument()
+    expect(screen.getByText('Campaign best · —')).toBeInTheDocument()
 
     // Exactly three mode labels, in the frozen order.
     const labels = screen
@@ -446,6 +446,29 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
     // loading a competition key.
     expect(loadMock).not.toHaveBeenCalled()
     expect(document.getElementById('daily-leaderboard')).toHaveClass('hidden')
+  })
+
+  it('identifies the unscoped best and leaderboard as Campaign records', async () => {
+    recordsClient.getBestScore.mockResolvedValue({ bestScore: 120 })
+    recordsClient.getLeaderboard.mockResolvedValue({ leaderboard: [] })
+    render(<IceSlideScreen signedIn initialMode="expedition" />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+
+    await waitFor(() => {
+      expect(screen.getByText('Campaign best · 120')).toBeInTheDocument()
+    })
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Records' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    })
+    const records = within(sheetDialog())
+    expect(records.getByText('Campaign best')).toBeInTheDocument()
+    expect(records.getByText('Campaign leaderboard')).toBeInTheDocument()
   })
 
   it('projects the four HUD stats from onHudSync', async () => {
@@ -588,7 +611,7 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
     })
     const { callbacks } = await renderReady(true)
     await waitFor(() => {
-      expect(screen.getByText('Best · 120')).toBeInTheDocument()
+      expect(screen.getByText('Campaign best · 120')).toBeInTheDocument()
     })
     expect(recordsClient.getBestScore).toHaveBeenCalledWith('ice_slide')
 
@@ -652,7 +675,7 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
     })
     const view = render(<IceSlideScreen signedIn initialMode="daily" />)
     await waitFor(() => {
-      expect(screen.getByText('Best · 120')).toBeInTheDocument()
+      expect(screen.getByText('Campaign best · 120')).toBeInTheDocument()
     })
     const [, callbacks] = initializeIceSlideMock.mock.calls[0] as [
       unknown,
@@ -819,7 +842,7 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
       callbacks.onRunEnded?.(outcome({ mode: 'daily', saveStatus: 'saved' }))
     })
     expect(recordsClient.getBestScore).toHaveBeenCalledTimes(1)
-    expect(screen.getByText('Best · 120')).toBeInTheDocument()
+    expect(screen.getByText('Campaign best · 120')).toBeInTheDocument()
     view.unmount()
   })
 

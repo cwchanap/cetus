@@ -888,6 +888,8 @@ export default function IceSlideScreen({
             signedIn={signedIn}
             best={signedIn ? best : null}
             leaderboard={leaderboard}
+            bestLabel="Campaign best"
+            leaderboardLabel="Campaign leaderboard"
             // Nonpausable: play keeps going behind the sheet — warn only
             // while a run is actually live (Records also opens from
             // Start/Results where it is not).
@@ -1166,6 +1168,7 @@ export default function IceSlideScreen({
                     id="expedition-safe-btn"
                     type="button"
                     data-game-key-passthrough=""
+                    className="h-auto min-h-10 whitespace-normal text-center"
                   >
                     Safe Cache — Gain 1 Undo charge · next stage ×1.00
                   </Button>
@@ -1173,6 +1176,7 @@ export default function IceSlideScreen({
                     id="expedition-risk-btn"
                     type="button"
                     data-game-key-passthrough=""
+                    className="h-auto min-h-10 whitespace-normal text-center"
                   >
                     Risk Protocol — Extra bonus objective · next stage ×
                     {expeditionRiskMultiplier}
@@ -1292,7 +1296,10 @@ export default function IceSlideScreen({
         title={sheetTitle}
         eyebrow={
           sheet === 'start' ? (
-            <StartEyebrow best={startBest === null ? '—' : String(startBest)} />
+            <StartEyebrow
+              bestLabel="Campaign best"
+              best={startBest === null ? '—' : String(startBest)}
+            />
           ) : undefined
         }
         mandatory={sheet === 'start' || sheet === 'results'}
