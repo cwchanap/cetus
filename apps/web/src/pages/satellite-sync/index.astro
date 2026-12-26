@@ -1,16 +1,17 @@
 ---
 import AppLayout from '@/layouts/AppLayout.astro'
+import GameBar from '@/components/ui/GameBar.astro'
 import SatelliteSyncScreen from '@/components/islands/games/SatelliteSyncScreen'
+
+const user = Astro.locals.user
 ---
 
 <AppLayout
   title="Satellite Sync - Cetus Minigames"
   description="Drag each satellite beam onto its matching target to lock on before the timer expires!"
-  navigation={[
-    { href: '/', label: 'Home' },
-    { href: '#', label: 'Satellite Sync' },
-  ]}
   includeFooter={false}
+  rewardModal
 >
-  <SatelliteSyncScreen client:load />
+  <Fragment slot="header"><GameBar /></Fragment>
+  <SatelliteSyncScreen client:load signedIn={Boolean(user)} />
 </AppLayout>

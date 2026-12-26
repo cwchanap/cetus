@@ -3,7 +3,7 @@ import { GameID } from '@cetus/shared/games'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 import { installDialogStubs } from '@/test/dialog-stubs'
-import { GameSheet } from './GameSheet'
+import { GameSheet, SHEET_CONFIRMED_CLOSE_EVENT } from './GameSheet'
 import { ResultsSheet, StartSheet } from './GameSheets'
 import type { GameSheetId } from './sheetState'
 import { StandardGameShell } from './StandardGameShell'
@@ -181,8 +181,99 @@ describe('GameSheet', () => {
     expect(onClosed).toHaveBeenCalledTimes(1)
   })
 
+  it('reports a prop-driven close exactly once — the late native close adds nothing', () => {
+    const onClosed = vi.fn()
+    const confirmed = vi.fn()
+    const { rerender } = render(<SheetHarness open onClosed={onClosed} />)
+    document.addEventListener(SHEET_CONFIRMED_CLOSE_EVENT, confirmed)
+    // Chromium queues the native close as a LATER task: hold it back and
+    // deliver it by hand (jsdom's stub would fire it inside close()).
+    const dialog = sheetDialog()
+    dialog.close = function closeWithoutEvent(this: HTMLDialogElement) {
+      this.open = false
+    }
+    rerender(<SheetHarness open={false} onClosed={onClosed} />)
+    expect(onClosed).toHaveBeenCalledTimes(1)
+    expect(confirmed).toHaveBeenCalledTimes(1)
+    act(() => {
+      dialog.dispatchEvent(new Event('close'))
+    })
+    expect(onClosed).toHaveBeenCalledTimes(1)
+    expect(confirmed).toHaveBeenCalledTimes(1)
+    document.removeEventListener(SHEET_CONFIRMED_CLOSE_EVENT, confirmed)
+  })
+
+  it('dedupes two queued native closes after a close-reopen-close (per-close count)', () => {
+    const onClosed = vi.fn()
+    const confirmed = vi.fn()
+    const { rerender } = render(<SheetHarness open onClosed={onClosed} />)
+    document.addEventListener(SHEET_CONFIRMED_CLOSE_EVENT, confirmed)
+    const dialog = sheetDialog()
+    dialog.close = function closeWithoutEvent(this: HTMLDialogElement) {
+      this.open = false
+    }
+    // Two prop-driven closes before EITHER queued native close is delivered
+    // (Chromium can hold both): a single pending flag is consumed by the
+    // first late close and the second would report a THIRD close.
+    rerender(<SheetHarness open={false} onClosed={onClosed} />)
+    rerender(<SheetHarness open onClosed={onClosed} />)
+    rerender(<SheetHarness open={false} onClosed={onClosed} />)
+    expect(onClosed).toHaveBeenCalledTimes(2)
+    expect(confirmed).toHaveBeenCalledTimes(2)
+    act(() => {
+      dialog.dispatchEvent(new Event('close'))
+    })
+    act(() => {
+      dialog.dispatchEvent(new Event('close'))
+    })
+    expect(onClosed).toHaveBeenCalledTimes(2)
+    expect(confirmed).toHaveBeenCalledTimes(2)
+    document.removeEventListener(SHEET_CONFIRMED_CLOSE_EVENT, confirmed)
+  })
+
+  it('mixed interleaving: prop close → queued native → reopen → native close with a reward open reports exactly twice', () => {
+    const onClosed = vi.fn()
+    const confirmed = vi.fn()
+    const { rerender } = render(<SheetHarness open onClosed={onClosed} />)
+    document.addEventListener(SHEET_CONFIRMED_CLOSE_EVENT, confirmed)
+    const dialog = sheetDialog()
+    dialog.close = function closeWithoutEvent(this: HTMLDialogElement) {
+      this.open = false
+    }
+    // The reviewer's exact sequence: prop-driven close (report #1) with
+    // its native close still queued → reopen → browser-initiated native
+    // close while a reward dialog owns the top layer → the queued native
+    // events are delivered in order.
+    rerender(<SheetHarness open={false} onClosed={onClosed} />)
+    expect(onClosed).toHaveBeenCalledTimes(1)
+    expect(confirmed).toHaveBeenCalledTimes(1)
+    rerender(<SheetHarness open onClosed={onClosed} />)
+    const foreign = document.createElement('dialog')
+    foreign.setAttribute('open', '')
+    document.body.append(foreign)
+    act(() => {
+      dialog.close()
+    })
+    expect(dialog.open).toBe(false)
+    // Queued events, in order: the first belongs to the ALREADY reported
+    // prop-driven close (consume the count, return — no report, no C5);
+    // the second is the genuine native close (C5 reports it — R27).
+    act(() => {
+      dialog.dispatchEvent(new Event('close'))
+    })
+    act(() => {
+      dialog.dispatchEvent(new Event('close'))
+    })
+    // Exactly 2 reports for 2 closes (the pre-fix fall-through made 3).
+    expect(onClosed).toHaveBeenCalledTimes(2)
+    expect(confirmed).toHaveBeenCalledTimes(2)
+    document.removeEventListener(SHEET_CONFIRMED_CLOSE_EVENT, confirmed)
+    foreign.remove()
+  })
+
   it('defers re-entry behind an open foreign dialog, then re-opens when it closes (C5)', () => {
     const onClosed = vi.fn()
+    const confirmed = vi.fn()
     render(<SheetHarness open onClosed={onClosed} />)
     // The sheet is shown; then a reward dialog opens above it before the
     // browser closes the sheet dialog (the race the guard protects).
@@ -192,11 +283,14 @@ describe('GameSheet', () => {
 
     // No re-show while the reward owns the top layer; the close is
     // reported so the shell's sheet state stays consistent.
+    document.addEventListener(SHEET_CONFIRMED_CLOSE_EVENT, confirmed)
     act(() => {
       sheetDialog().close()
     })
     expect(sheetDialog().open).toBe(false)
     expect(onClosed).toHaveBeenCalledTimes(1)
+    // Pure C5 (no prior synchronous report): exactly one report — R27.
+    expect(confirmed).toHaveBeenCalledTimes(1)
 
     // The reward closes: the deferred re-entry puts the mandatory sheet
     // back (it cannot stay closed with `open` still true) and focuses
@@ -206,13 +300,17 @@ describe('GameSheet', () => {
     })
     expect(sheetDialog().open).toBe(true)
     expect(onClosed).toHaveBeenCalledTimes(1)
+    expect(confirmed).toHaveBeenCalledTimes(1)
     expect(sheetDialog().querySelector('.std-sheet-title')).toHaveFocus()
 
+    document.removeEventListener(SHEET_CONFIRMED_CLOSE_EVENT, confirmed)
     foreign.remove()
   })
 
   it('reopens when the dialog closes natively while still open (slipped Escape)', () => {
     const onClosed = vi.fn()
+    const confirmed = vi.fn()
+    document.addEventListener(SHEET_CONFIRMED_CLOSE_EVENT, confirmed)
     render(<SheetHarness open onClosed={onClosed} />)
     const dialog = sheetDialog()
     const showModal = vi.spyOn(dialog, 'showModal')
@@ -225,6 +323,8 @@ describe('GameSheet', () => {
     expect(dialog.open).toBe(true)
     // The sheet never actually stayed closed, so nothing is reported.
     expect(onClosed).not.toHaveBeenCalled()
+    expect(confirmed).not.toHaveBeenCalled()
+    document.removeEventListener(SHEET_CONFIRMED_CLOSE_EVENT, confirmed)
   })
 
   it('ignores a close event that arrives while the dialog is still open', () => {
@@ -433,6 +533,54 @@ describe('GameSheet', () => {
       rerender(<SheetHarness open={false} phase="running" tools={tools} />)
       expect(document.getElementById('game-board')).toHaveFocus()
       expect(screen.getByRole('button', { name: 'Help' })).not.toHaveFocus()
+    })
+
+    it("returns board focus synchronously on the prop-driven close, over Chromium's restore-inside-close (R26)", () => {
+      // Chromium fires the native `close` event as a LATER task, after
+      // close() itself restored focus to the opener (the Help tool the
+      // sheet was opened from). Simulate that restore the only place an
+      // engine puts it — a native-close listener re-focusing the opener —
+      // and hold the sheet closed via the open prop: the confirmed-close
+      // report must be SYNCHRONOUS, so the shell's host focus lands after
+      // the restore and wins, before any keypress can hit the opener.
+      const tools = (
+        <>
+          <button type="button">Help</button>
+          <button type="button">Records</button>
+        </>
+      )
+      const { rerender } = render(
+        <SheetHarness phase="running" tools={tools} />
+      )
+      const helpBtn = screen.getByRole('button', { name: 'Help' })
+      // The opener owns focus before the sheet opens (it was clicked).
+      act(() => {
+        helpBtn.focus()
+      })
+      rerender(<SheetHarness open phase="running" tools={tools} />)
+      expect(sheetDialog().querySelector('.std-sheet-title')).toHaveFocus()
+      const dialog = sheetDialog()
+      const board = document.getElementById('game-board')
+      if (!board) {
+        throw new Error('board host missing')
+      }
+      const restoreOpener = () => {
+        helpBtn.focus()
+      }
+      dialog.addEventListener('close', restoreOpener)
+      rerender(<SheetHarness open={false} phase="running" tools={tools} />)
+      dialog.removeEventListener('close', restoreOpener)
+      // The restore ran inside close(); the synchronous confirmed-close
+      // report then sent focus to the board host — the opener never keeps
+      // it past the close.
+      expect(board).toHaveFocus()
+      expect(helpBtn).not.toHaveFocus()
+      // Chromium's late native close arrives afterwards — the pending-close
+      // count dedupes it, so the host keeps focus and no extra report fires.
+      act(() => {
+        dialog.dispatchEvent(new Event('close'))
+      })
+      expect(board).toHaveFocus()
     })
 
     it('does not move focus while a foreign dialog is open', () => {
