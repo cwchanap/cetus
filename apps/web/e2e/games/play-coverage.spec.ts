@@ -2859,19 +2859,61 @@ test.describe('Ice Slide', () => {
         page,
     }) => {
         await page.clock.setFixedTime(new Date('2026-08-12T20:00:00Z'))
-        let resolveDaily: (() => void) | undefined
+        let releaseDaily: () => void = () => undefined
+        const dailyGate = new Promise<void>(resolve => {
+            releaseDaily = resolve
+        })
+        let dailyRequests = 0
         await page.route('**/api/leaderboard?*', async route => {
-            await new Promise<void>(resolve => {
-                resolveDaily = resolve
-            })
+            const url = new URL(route.request().url())
+            if (url.searchParams.get('mode') === 'daily') {
+                dailyRequests += 1
+                await dailyGate
+                await route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        gameId: 'ice_slide',
+                        gameName: 'Ice Slide',
+                        viewerAuthenticated: false,
+                        leaderboard: [
+                            {
+                                rank: 1,
+                                name: 'Stale Daily Pilot',
+                                username: null,
+                                image: null,
+                                score: 4321,
+                                created_at: '2026-08-12T20:00:00.000Z',
+                                mode: 'daily',
+                                competitionKey:
+                                    'ice-slide:daily:2026-08-12:g1:r1',
+                                rulesetVersion: 1,
+                                elapsedSeconds: 87,
+                                totalMoves: 31,
+                                isCurrentUser: false,
+                            },
+                        ],
+                    }),
+                })
+                return
+            }
+
             await route.fulfill({
                 status: 200,
                 contentType: 'application/json',
                 body: JSON.stringify({
                     gameId: 'ice_slide',
                     gameName: 'Ice Slide',
-                    viewerAuthenticated: false,
-                    leaderboard: [],
+                    leaderboard: [
+                        {
+                            rank: 1,
+                            name: 'Campaign Pilot',
+                            username: null,
+                            score: 1234,
+                            created_at: '2026-08-12T20:00:00.000Z',
+                            image: null,
+                        },
+                    ],
                 }),
             })
         })
@@ -2883,7 +2925,7 @@ test.describe('Ice Slide', () => {
             .click()
         const records = page.locator('dialog[data-sheet="records"]')
         await expect(records).toBeVisible()
-        await expect.poll(() => resolveDaily, { timeout: 10_000 }).toBeDefined()
+        await expect.poll(() => dailyRequests, { timeout: 10_000 }).toBe(1)
 
         // Leave Records; the pending response must not populate anything
         // after the sheet closed.
@@ -2897,7 +2939,18 @@ test.describe('Ice Slide', () => {
         // and the resolved stale response must not fill it either.
         await startSheet.getByRole('button', { name: 'Records' }).click()
         await expect(page.locator('#daily-leaderboard')).toHaveClass(/hidden/)
-        resolveDaily?.()
+        const dailyResponse = page.waitForResponse(response => {
+            const url = new URL(response.url())
+            return (
+                url.pathname === '/api/leaderboard' &&
+                url.searchParams.get('mode') === 'daily'
+            )
+        })
+        releaseDaily()
+        await (await dailyResponse).finished()
+        const campaignRows = records.locator('.std-rows')
+        await expect(campaignRows).toContainText('Campaign Pilot')
+        await expect(campaignRows).not.toContainText('Stale Daily Pilot')
         await expect(page.locator('#daily-leaderboard')).toHaveClass(/hidden/)
         await expect(page.locator('#daily-leaderboard-rows')).toBeEmpty()
     })
