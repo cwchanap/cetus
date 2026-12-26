@@ -319,8 +319,12 @@ export default function SatelliteSyncScreen({
             }
             bundle.handlers.setProjected(projectedRef.current)
           },
-          onFail: () => {},
-          onWin: () => {},
+          onFail: () => {
+            resetMultiplier()
+          },
+          onWin: () => {
+            resetMultiplier()
+          },
           onRunEnded: outcome => {
             const resultStatsShape = {
               finalScore: outcome.score,
@@ -338,7 +342,10 @@ export default function SatelliteSyncScreen({
                 score: outcome.score,
                 stats: resultStatsShape,
                 runId: outcome.runToken,
-                save: { success: outcome.saveStatus === 'saved' },
+                save: {
+                  success: outcome.saveStatus === 'saved',
+                  code: outcome.saveCode,
+                },
               })
             }
             if (awaitingEndRef.current) {

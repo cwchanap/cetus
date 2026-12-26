@@ -1566,7 +1566,7 @@ describe('SnakeScreen', () => {
     })
   })
 
-  it('a superseded run whose save FAILED clears the mark and refreshes the authoritative best', async () => {
+  it('a superseded run whose save is definitely rejected clears the mark and refreshes the authoritative best', async () => {
     let releaseSave!: (value: { success: boolean; code?: string }) => void
     recordsClient.getBestScore
       .mockResolvedValueOnce({ bestScore: 5 }) // initial
@@ -1607,10 +1607,10 @@ describe('SnakeScreen', () => {
     })
     expect(captureBestBaselineMock).toHaveBeenNthCalledWith(2, null)
 
-    // The superseded save fails: its score will never land, so the
-    // mark clears and records refresh to the authoritative 5.
+    // The superseded save is rejected as unauthenticated: its score will
+    // never land, so the mark clears and records refresh to the authoritative 5.
     await act(async () => {
-      releaseSave({ success: false, code: 'NETWORK_ERROR' })
+      releaseSave({ success: false, code: 'UNAUTHENTICATED' })
     })
     await waitFor(() => {
       expect(recordsClient.getBestScore).toHaveBeenCalledTimes(3)
@@ -1636,11 +1636,11 @@ describe('SnakeScreen', () => {
   })
 
   // Overlapping pending saves (re-review): run 1's 50 and run 2's 40 are
-  // both pending when run 1's save FAILS. Dropping only run 1 keeps the
-  // mark at 40 (and the settle listener attached) until run 2 settles —
-  // clearing outright would let run 3 trust the old best of 5 and later
-  // flaunt a false "New best" for 20.
-  it('a failed maximum pending save keeps the mark until the lower pending save settles', async () => {
+  // both pending when run 1's save is definitely rejected. Dropping only
+  // run 1 keeps the mark at 40 (and the settle listener attached) until
+  // run 2 settles — clearing outright would let run 3 trust the old best
+  // of 5 and later flaunt a false "New best" for 20.
+  it('a rejected maximum pending save keeps the mark until the lower pending save settles', async () => {
     let releaseFirst!: (value: { success: boolean; code?: string }) => void
     let releaseSecond!: (value: { success: boolean }) => void
     recordsClient.getBestScore
@@ -1703,10 +1703,10 @@ describe('SnakeScreen', () => {
     })
     await act(async () => {})
 
-    // Run 1's save fails: its 50 will never land, but run 2's 40 is
-    // still pending — the mark survives at 40.
+    // Run 1's save is rejected as unauthenticated: its 50 will never
+    // land, but run 2's 40 is still pending — the mark survives at 40.
     await act(async () => {
-      releaseFirst({ success: false, code: 'NETWORK_ERROR' })
+      releaseFirst({ success: false, code: 'UNAUTHENTICATED' })
     })
     await waitFor(() => {
       expect(recordsClient.getBestScore).toHaveBeenCalledTimes(4)
@@ -1974,7 +1974,7 @@ describe('SnakeScreen', () => {
     expect(screen.getByText('Survived')).toBeInTheDocument()
   })
 
-  it('signed-in failed save with a transport code: Score not saved — network error', async () => {
+  it('signed-in failed save with a transport code: Score not confirmed — network error', async () => {
     recordsClient.getBestScore.mockResolvedValue({ bestScore: 120 })
     submitScoreMock.mockResolvedValueOnce({
       success: false,
@@ -1999,7 +1999,7 @@ describe('SnakeScreen', () => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
     expect(
-      screen.getByText('Score not saved — network error')
+      screen.getByText('Score not confirmed — network error')
     ).toBeInTheDocument()
     expect(
       screen.queryByRole('link', { name: 'Sign in to save your scores' })

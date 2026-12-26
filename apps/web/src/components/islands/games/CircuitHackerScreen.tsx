@@ -306,7 +306,10 @@ export default function CircuitHackerScreen({
                 score: stats.finalScore,
                 stats,
                 runId: outcome.runToken,
-                save: { success: outcome.saveStatus === 'saved' },
+                save: {
+                  success: outcome.saveStatus === 'saved',
+                  code: outcome.saveCode,
+                },
               })
             }
             if (awaitingEndRef.current) {

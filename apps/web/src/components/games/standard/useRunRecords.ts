@@ -24,6 +24,13 @@ type RunRecordsGame = Pick<BaseGame, 'getRunId' | 'on' | 'off'>
  */
 const PENDING_SAVE_TIMEOUT_MS = 120_000
 
+/** Failure codes produced only when the write was rejected before storage. */
+function isDefinitelyRejectedSaveCode(
+    code: GameSessionResult['saveCode']
+): boolean {
+    return code === 'UNAUTHENTICATED' || code === 'SCORE_CONTEXT_UNAVAILABLE'
+}
+
 export interface UseRunRecordsOptions {
     gameId: GameID
     signedIn: boolean
@@ -65,6 +72,8 @@ export interface UseRunRecordsResult {
      * Call immediately before resetting/replaying a finished run. Event-time
      * tracking is required because reset changes the live runId before the
      * next render; a render-effect cannot reliably recover the old one.
+     * Pending saves and unconfirmed saves without proof of rejection are
+     * both uncertain enough to track.
      */
     trackPendingSave(): void
 }
@@ -73,9 +82,9 @@ export interface UseRunRecordsResult {
  * Shared run-records lifecycle for the standard game shell (HPA-1293):
  * composes `useGameRecords` (the two `useRemoteData` calls) with the
  * per-run behaviors every standard island must reuse — baseline capture at
- * actual start, save-settlement tracking, the pending-save stale mark
- * (per-runId tracking, max-threshold judgment, failed-save removal), the
- * Start "best or —" freshness verdict and the derived Results record line.
+ * actual start, save-settlement tracking, the uncertain-save stale mark
+ * (per-runId tracking, max-threshold judgment, rejection-proven removal),
+ * the Start "best or —" freshness verdict and the derived Results record line.
  * The island keeps only its game-specific mapping (which gameId, sheet
  * state, result and live game) and calls trackPendingSave before reset.
  */
@@ -111,26 +120,28 @@ export function useRunRecords(
     })
 
     // Save-settlement tracking across runs: 'saved'/'unconfirmed' settles
-    // a save with one refreshAll. A reset while the save is still pending
-    // never sees that settle through the snapshot (the adapter drops the
-    // superseded run's late result), so trackPendingSave marks the save
+    // a save with one refreshAll. A reset can still leave the server
+    // outcome uncertain: a pending save's late settlement is dropped from
+    // the snapshot (the adapter rejects the superseded run's result), and
+    // an unconfirmed network/code-less failure can commit after that one
+    // settlement refresh. trackPendingSave marks either uncertain outcome
     // by runId — the threshold is the MAX pending score — and refreshes
     // best-effort. While any mark is set the Start best shows '—' and the
     // next baseline is 'unknown'. The mark clears ONLY when a resolved
     // error-free best refresh arrives with NEW data (see lastJudgedRef)
-    // reaching at least the MAX pending score, when every tracked
-    // pending save has settled FAILED (the end listener drops failed
-    // runIds and recomputes the MAX), or when a mark outlives
-    // pendingSaveTimeoutMs (bounded fallback below — the score POST has
-    // no deadline of its own, so an unsettled save must not hide later
-    // records forever). A Records fetch below the pending score NEVER
+    // reaching at least the MAX pending score, when a tracked pending
+    // save settles with proof of rejection (the end listener drops only
+    // definitely rejected runIds and recomputes the MAX), or when a mark
+    // outlives pendingSaveTimeoutMs (bounded fallback below — the score
+    // POST has no deadline of its own, so an unsettled save must not hide
+    // later records forever). A Records fetch below the pending score NEVER
     // clears the mark: it may predate the pending POST's commit. A failed
     // refresh keeps the old data object and is never judged.
     //
     // Two lifecycles are tracked separately: the freshness mark above
     // (pendingSaves: runId → score + tracking time) and the outstanding
-    // settlements (outstandingSaves: runIds whose superseded 'end' has
-    // not arrived yet). A qualifying best can clear the mark while its
+    // settlements (outstandingSaves: pending runIds whose superseded 'end'
+    // has not arrived yet). A qualifying best can clear the mark while its
     // POST is still in flight — the best is then usable immediately —
     // but the end listener stays attached until the settlement arrives,
     // so the late 'end' still refreshes Records (which may not yet show
@@ -170,14 +181,27 @@ export function useRunRecords(
     const recordDisplay = (finished: GameSessionResult | null) =>
         resolveRecordDisplay(baseline, finished)
 
-    // Track a signed-in pending save before the island resets the run.
-    // Guests never fetch a best. A 0-point save IS tracked: it commits as
-    // { bestScore: 0 } (0 >= 0 with bestScore !== null clears the mark),
-    // and skipping it would lose the late-settlement refresh — the next
-    // baseline would capture 'none' instead of known 0. Negative scores
-    // can never become a best, so they stay untracked.
+    // Track a signed-in save whose server outcome is still uncertain
+    // before the island resets the run. An unconfirmed NETWORK_ERROR or
+    // code-less failure is uncertain too: the acknowledgment was lost,
+    // not necessarily the write. Only UNAUTHENTICATED and
+    // SCORE_CONTEXT_UNAVAILABLE prove rejection. Guests never fetch a
+    // best. A 0-point save IS tracked: it commits as { bestScore: 0 }
+    // (0 >= 0 with bestScore !== null clears the mark), and skipping it
+    // would lose the late-settlement refresh — the next baseline would
+    // capture 'none' instead of known 0. Negative scores can never
+    // become a best, so they stay untracked.
     const trackPendingSave = useCallback(() => {
-        if (result?.saveStatus !== 'pending' || !signedIn || result.score < 0) {
+        const uncertainSave =
+            result?.saveStatus === 'pending' ||
+            (result?.saveStatus === 'unconfirmed' &&
+                !isDefinitelyRejectedSaveCode(result.saveCode))
+        if (
+            result === null ||
+            !uncertainSave ||
+            !signedIn ||
+            result.score < 0
+        ) {
             return
         }
         lastJudgedRef.current = best.data
@@ -191,14 +215,16 @@ export function useRunRecords(
                 next.set(runId, { score: result.score, trackedAt: Date.now() })
                 return next
             })
-            setOutstandingSaves(prev => {
-                if (prev.has(runId)) {
-                    return prev
-                }
-                const next = new Set(prev)
-                next.add(runId)
-                return next
-            })
+            if (result.saveStatus === 'pending') {
+                setOutstandingSaves(prev => {
+                    if (prev.has(runId)) {
+                        return prev
+                    }
+                    const next = new Set(prev)
+                    next.add(runId)
+                    return next
+                })
+            }
         }
         refreshAll()
     }, [result, signedIn, best.data, game, refreshAll])
@@ -304,13 +330,14 @@ export function useRunRecords(
     // live runId) ahead of the passive effect that the queued
     // outstanding-state update would otherwise attach it in. Every
     // superseded end retires its runId from the
-    // outstanding set and refreshes Records. A FAILED superseded save
-    // will never land its score, so its runId is additionally dropped
-    // from the tracked pending saves and the MAX recomputes: if it was
-    // the maximum but a lower save is still pending, the mark survives
-    // at the lower threshold until that save settles; it clears outright
-    // only when no tracked save remains. Live-run ends are ignored here:
-    // the snapshot effect owns their settle refresh.
+    // outstanding set and refreshes Records. A superseded save whose
+    // failure code proves rejection (UNAUTHENTICATED or
+    // SCORE_CONTEXT_UNAVAILABLE) will never land its score, so its runId
+    // is additionally dropped from the tracked pending saves and the MAX
+    // recomputes. Network/code-less failures stay tracked: they prove
+    // only that the acknowledgment did not arrive, not that the write was
+    // rejected. Live-run ends are ignored here: the snapshot effect owns
+    // their settle refresh.
     useEffect(() => {
         if (
             !game ||
@@ -331,7 +358,10 @@ export function useRunRecords(
             const payload = data as {
                 score: number
                 runId?: number
-                save?: { success?: boolean }
+                save?: {
+                    success?: boolean
+                    code?: GameSessionResult['saveCode']
+                }
             }
             if (
                 typeof payload.runId !== 'number' ||
@@ -348,7 +378,10 @@ export function useRunRecords(
                 next.delete(supersededRunId)
                 return next
             })
-            if (payload.save?.success !== true) {
+            if (
+                payload.save?.success !== true &&
+                isDefinitelyRejectedSaveCode(payload.save?.code)
+            ) {
                 setPendingSaves(prev => {
                     if (!prev.has(supersededRunId)) {
                         return prev

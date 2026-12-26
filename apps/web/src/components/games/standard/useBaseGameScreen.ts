@@ -275,8 +275,8 @@ export function useBaseGameScreen<TInit extends BaseGameScreenInit, TProjected>(
         send({ type: 'started' })
     }
     // Restart (Pause) and Play again (Results): reset to the Start sheet —
-    // never a silent auto-start. Resetting while the save is still pending
-    // tracks it inside the records hook first (the superseded run's late
+    // never a silent auto-start. Resetting with an uncertain save outcome
+    // tracks it inside the records hook first (a superseded run's late
     // result is dropped, so its settle event never reaches the session
     // snapshot).
     const handleRestart = () => {
