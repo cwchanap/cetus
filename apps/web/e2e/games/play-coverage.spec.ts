@@ -1987,17 +1987,16 @@ test.describe('Ice Slide', () => {
     /**
      * Start on the standard shell (HPA-1292): the Start button lives on
      * the mandatory Start sheet; the click closes the dialog once the run
-     * is actually live. Retried because the button only enables after the
-     * async initializer mount.
+     * is actually live. The button only enables after the async initializer
+     * mount, so wait for that enabled state before the single click.
      */
     async function startIceSlideWhenReady(page: Page): Promise<void> {
         const startButton = page.locator('#start-btn')
-        await expect(async () => {
-            await startButton.click()
-            await expect(
-                page.locator('dialog[data-game-sheet]')
-            ).not.toBeVisible({ timeout: 500 })
-        }).toPass({ timeout: 10000 })
+        await expect(startButton).toBeEnabled({ timeout: 10000 })
+        await startButton.click()
+        await expect(page.locator('dialog[data-game-sheet]')).not.toBeVisible({
+            timeout: 5000,
+        })
         // The shell returns focus to the board host after the sheet
         // closes; arrow input must never race a still-focused Start
         // button (the modal key guard would swallow it).
@@ -2501,6 +2500,51 @@ test.describe('Ice Slide', () => {
         await expect(page.locator('#ice-slide-moves')).not.toHaveText(
             movesAfterClear ?? '0'
         )
+    })
+
+    test('keeps both Expedition route choices readable on a 390px phone', async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 })
+        await installExpeditionCrypto(page)
+        await page.goto('/ice-slide?mode=expedition')
+        await startExpeditionWhenReady(page)
+        await reachExpeditionRouteChoiceAfterStage2(page)
+
+        for (const selector of [
+            '#expedition-safe-btn',
+            '#expedition-risk-btn',
+        ]) {
+            const metrics = await page.locator(selector).evaluate(button => {
+                const label = button.querySelector('span')
+                if (!label) {
+                    throw new Error('route choice label missing')
+                }
+                const style = getComputedStyle(button)
+                const availableWidth =
+                    button.clientWidth -
+                    parseFloat(style.paddingLeft) -
+                    parseFloat(style.paddingRight)
+                const labelRect = label.getBoundingClientRect()
+                const buttonRect = button.getBoundingClientRect()
+                return {
+                    availableWidth,
+                    labelWidth: labelRect.width,
+                    labelScrollWidth: label.scrollWidth,
+                    labelHeight: labelRect.height,
+                    buttonHeight: buttonRect.height,
+                }
+            })
+            expect(metrics.labelWidth).toBeLessThanOrEqual(
+                metrics.availableWidth + 1
+            )
+            expect(metrics.labelScrollWidth).toBeLessThanOrEqual(
+                metrics.availableWidth + 1
+            )
+            expect(metrics.labelHeight).toBeLessThanOrEqual(
+                metrics.buttonHeight + 1
+            )
+        }
     })
 
     test('covers the Safe route and browser Undo state', async ({ page }) => {

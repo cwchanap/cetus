@@ -169,6 +169,8 @@ export interface SegmentedOptionProps<T extends string> {
 export interface StartEyebrowProps {
   /** Known personal best or '—'; supplied by the island. */
   best?: ReactNode
+  /** Visible scope/name of that best when the game needs more than "Best". */
+  bestLabel?: string
 }
 
 export function StartEyebrow(props: StartEyebrowProps): JSX.Element {
@@ -176,7 +178,9 @@ export function StartEyebrow(props: StartEyebrowProps): JSX.Element {
     <div className="std-sheet-top">
       <span className="std-kicker">Before you play</span>
       {props.best !== undefined && (
-        <span className="std-label">Best · {props.best}</span>
+        <span className="std-label">
+          {props.bestLabel ?? 'Best'} · {props.best}
+        </span>
       )}
     </div>
   )
@@ -604,6 +608,9 @@ export interface RecordsSheetProps {
   /** Private best data; null for guests (the endpoint needs a session). */
   best: UseRemoteDataResult<BestScoreResponse> | null
   leaderboard: UseRemoteDataResult<GameLeaderboardResponse>
+  /** Visible scope/name of the unscoped rows when a game has scoped modes. */
+  bestLabel?: string
+  leaderboardLabel?: string
   /** Prominent note above the content (e.g. a nonpausable-game warning). */
   note?: ReactNode
   /** Optional game-specific section rendered after the leaderboard and
@@ -640,6 +647,8 @@ export function RecordsSheet(props: RecordsSheetProps): JSX.Element {
     signedIn,
     best,
     leaderboard,
+    bestLabel: bestSectionLabel = 'Personal best',
+    leaderboardLabel = 'Leaderboard',
     note,
     children,
     onBack,
@@ -657,7 +666,7 @@ export function RecordsSheet(props: RecordsSheetProps): JSX.Element {
     if (best.loading && best.data === undefined) {
       statusParts.push('Loading your best score…')
     } else if (best.data !== undefined && best.error === null) {
-      statusParts.push(`Personal best: ${bestLabel(best)}`)
+      statusParts.push(`${bestSectionLabel}: ${bestLabel(best)}`)
     }
   }
   if (leaderboard.loading && leaderboard.data === undefined) {
@@ -677,7 +686,7 @@ export function RecordsSheet(props: RecordsSheetProps): JSX.Element {
       {signedIn && best !== null ? (
         <>
           <div className="std-sheet-top">
-            <span className="std-kicker">Personal best</span>
+            <span className="std-kicker">{bestSectionLabel}</span>
             <span className="std-label">{bestLabel(best)}</span>
           </div>
           {best.error !== null && (
@@ -707,7 +716,7 @@ export function RecordsSheet(props: RecordsSheetProps): JSX.Element {
       )}
 
       <div className="std-sheet-top">
-        <span className="std-kicker">Leaderboard</span>
+        <span className="std-kicker">{leaderboardLabel}</span>
       </div>
       {leaderboard.error !== null && (
         <div className="std-sheet-error" role="status">
