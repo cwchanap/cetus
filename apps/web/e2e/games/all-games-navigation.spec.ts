@@ -34,6 +34,7 @@ const SHELL_GAMES = new Set([
     'sudoku',
     'chromatic_tide',
     'ice_slide',
+    'satellite_sync',
 ])
 
 // Games whose live run actually registers a beforeunload guard (verified
