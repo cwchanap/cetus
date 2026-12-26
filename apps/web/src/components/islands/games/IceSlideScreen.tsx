@@ -559,7 +559,10 @@ export default function IceSlideScreen({
                   score: outcome.score,
                   stats: resultStatsShape,
                   runId: outcome.runToken,
-                  save: { success: outcome.saveStatus === 'saved' },
+                  save: {
+                    success: outcome.saveStatus === 'saved',
+                    code: outcome.saveCode,
+                  },
                 })
               } else if (outcome.mode === 'daily') {
                 setRecordsRefreshToken(token => token + 1)

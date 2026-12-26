@@ -499,21 +499,15 @@ export function RecordLine(props: RecordLineProps): JSX.Element | null {
   )
 }
 
-/** Short public reason for a known save failure code (UNAUTHENTICATED is
- * a sign-in prompt instead, so it has no entry here). */
-const SAVE_FAILURE_REASONS: Partial<
-  Record<NonNullable<GameSessionResult['saveCode']>, string>
-> = {
-  SCORE_CONTEXT_UNAVAILABLE: 'score service unavailable',
-  NETWORK_ERROR: 'network error',
-}
-
 /**
  * The uniform save-status line (HPA-1293): pending → neutral "Saving
  * score…", saved → "Score saved", unconfirmed → a sign-in prompt for a
- * guest or an UNAUTHENTICATED code and a not-saved message for other
- * failures. An absent status renders NOTHING — it is never an error by
- * itself and never a second score-error overlay.
+ * guest or an UNAUTHENTICATED code. A score-context rejection is known
+ * not to have committed; network/code-less failures only mean the client
+ * never received the acknowledgment, so their copy stays unconfirmed
+ * rather than claiming the score was lost. An absent status renders
+ * NOTHING — it is never an error by itself and never a second
+ * score-error overlay.
  */
 export interface SaveStatusLineProps {
   status: GameSessionResult['saveStatus']
@@ -540,9 +534,14 @@ export function SaveStatusLine(props: SaveStatusLineProps): JSX.Element | null {
       </a>
     )
   }
-  const reason = code === undefined ? undefined : SAVE_FAILURE_REASONS[code]
+  if (code === 'SCORE_CONTEXT_UNAVAILABLE') {
+    return <span>Score not saved — score service unavailable</span>
+  }
   return (
-    <span>Score not saved{reason === undefined ? '' : ` — ${reason}`}</span>
+    <span>
+      Score not confirmed
+      {code === 'NETWORK_ERROR' ? ' — network error' : ''}
+    </span>
   )
 }
 

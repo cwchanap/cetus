@@ -753,6 +753,35 @@ describe('SatelliteSyncScreen (standard game shell, handle pattern)', () => {
     })
   })
 
+  it('resets the projected combo on both terminal callbacks', async () => {
+    const { callbacks } = await renderStarted()
+
+    act(() => {
+      callbacks.onLock({ combo: 2, multiplier: 1.5 })
+    })
+    expect(document.querySelector('#satellite-sync-combo')?.textContent).toBe(
+      '×1.5'
+    )
+    act(() => {
+      callbacks.onFail(1, 100)
+    })
+    await waitFor(() => {
+      expect(document.querySelector('#satellite-sync-combo')?.textContent).toBe(
+        '×1'
+      )
+    })
+
+    act(() => {
+      callbacks.onLock({ combo: 2, multiplier: 1.5 })
+      callbacks.onWin(100)
+    })
+    await waitFor(() => {
+      expect(document.querySelector('#satellite-sync-combo')?.textContent).toBe(
+        '×1'
+      )
+    })
+  })
+
   it('surfaces fatal init errors with a Retry that re-runs initialization', async () => {
     initializeSatelliteSyncMock.mockRejectedValueOnce(
       new Error('chunk load failed')

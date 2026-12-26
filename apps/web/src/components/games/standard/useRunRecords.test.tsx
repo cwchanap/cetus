@@ -160,19 +160,13 @@ function renderRunRecords(
   // set() rerenders with the tracked current props plus a patch, so the
   // lifecycle effects always see a coherent {result, phase} pair. Leaving
   // a provisionally finished run emulates the island's reset handler:
-  // track the pending save at event time, then advance the live runId.
+  // track any uncertain save at event time, then advance the live runId.
   let current = props
   const set = (patch: Partial<RunProps>) => {
     const next = { ...current, ...patch }
     const leavesFinished = next.phase !== 'finished' || next.result === null
-    if (
-      current.phase === 'finished' &&
-      current.result?.saveStatus === 'pending' &&
-      leavesFinished
-    ) {
-      act(() => view.result.current.trackPendingSave())
-    }
     if (current.phase === 'finished' && leavesFinished) {
+      act(() => view.result.current.trackPendingSave())
       game.advanceRun()
     }
     current = next
@@ -213,7 +207,7 @@ function RecordsFocusHarness(props: RecordsFocusHarnessProps) {
 }
 
 describe('useRunRecords', () => {
-  it('refreshes once when the save settles (saved or unconfirmed), never on a settled reset', async () => {
+  it('refreshes once when the save settles; a confirmed saved run needs no reset refresh', async () => {
     const client = makeClient()
     client.getBestScore.mockResolvedValue({ bestScore: 5 })
     const h = renderRunRecords(client)
@@ -236,7 +230,7 @@ describe('useRunRecords', () => {
     await act(async () => {})
     expect(client.getBestScore).toHaveBeenCalledTimes(2)
 
-    // Resetting a SETTLED run marks nothing and fetches nothing.
+    // Resetting a SAVED settled run marks nothing and fetches nothing.
     h.set({ result: null, phase: 'idle' })
     await act(async () => {})
     expect(client.getBestScore).toHaveBeenCalledTimes(2)
@@ -426,6 +420,143 @@ describe('useRunRecords', () => {
       status: 'known',
       value: 30,
     })
+  })
+
+  // An unconfirmed NETWORK_ERROR is not proof that the server rejected
+  // the write: the POST may still commit after a below-threshold refresh.
+  // The freshness mark must survive until fresh evidence reaches the
+  // pending score.
+  it('an ambiguous failed superseded settlement keeps the freshness mark until qualifying evidence arrives', async () => {
+    const client = makeClient()
+    client.getBestScore
+      .mockResolvedValueOnce({ bestScore: 5 }) // initial
+      .mockResolvedValueOnce({ bestScore: 5 }) // reset refresh: POST uncommitted
+      .mockResolvedValueOnce({ bestScore: 5 }) // ambiguous settle refresh: still uncommitted
+      .mockResolvedValue({ bestScore: 20 }) // Records entry: committed
+    client.getLeaderboard.mockResolvedValue(boardResponse())
+    const h = renderRunRecords(client)
+    await waitFor(() => {
+      expect(h.result.current.best.data).toEqual({ bestScore: 5 })
+    })
+
+    h.set({ result: runResult(20, 'pending'), phase: 'finished' })
+    h.set({ result: null, phase: 'idle' })
+    await act(async () => {}) // let the reset refresh resolve (old 5)
+    expect(h.result.current.startBest).toBeNull()
+
+    act(() => {
+      h.game.emitEnd({
+        score: 20,
+        stats: { finalScore: 20 },
+        runId: 1,
+        save: { success: false, code: 'NETWORK_ERROR' },
+      })
+    })
+    await waitFor(() => {
+      expect(client.getBestScore).toHaveBeenCalledTimes(3)
+    })
+    await act(async () => {}) // let the settle refresh resolve + judge
+    expect(h.result.current.startBest).toBeNull()
+    act(() => h.result.current.captureBaseline())
+    expect(h.result.current.baseline).toEqual({ status: 'unknown' })
+
+    h.set({ recordsOpen: true })
+    await waitFor(() => {
+      expect(h.result.current.startBest).toBe(20)
+    })
+  })
+
+  it('a definitely rejected superseded save retires the freshness mark', async () => {
+    const client = makeClient()
+    client.getBestScore.mockResolvedValue({ bestScore: 5 })
+    const h = renderRunRecords(client)
+    await waitFor(() => {
+      expect(h.result.current.best.data).toEqual({ bestScore: 5 })
+    })
+
+    h.set({ result: runResult(20, 'pending'), phase: 'finished' })
+    h.set({ result: null, phase: 'idle' })
+    await act(async () => {})
+    expect(h.result.current.startBest).toBeNull()
+
+    act(() => {
+      h.game.emitEnd({
+        score: 20,
+        stats: { finalScore: 20 },
+        runId: 1,
+        save: { success: false, code: 'UNAUTHENTICATED' },
+      })
+    })
+    await waitFor(() => {
+      expect(h.result.current.startBest).toBe(5)
+    })
+  })
+
+  // The same uncertainty exists when the transport failure arrives BEFORE
+  // replay: the settlement refresh may predate the commit, so leaving the
+  // finished run must keep the best unproven until fresh evidence arrives.
+  it('an ambiguous live settlement is still tracked when the run is replayed', async () => {
+    const client = makeClient()
+    client.getBestScore
+      .mockResolvedValueOnce({ bestScore: 5 }) // initial
+      .mockResolvedValueOnce({ bestScore: 5 }) // settle refresh: POST uncommitted
+      .mockResolvedValueOnce({ bestScore: 5 }) // replay refresh: still uncommitted
+      .mockResolvedValue({ bestScore: 20 }) // Records entry: committed
+    const h = renderRunRecords(client)
+    await waitFor(() => {
+      expect(h.result.current.best.data).toEqual({ bestScore: 5 })
+    })
+
+    h.set({ result: runResult(20, 'pending'), phase: 'finished' })
+    h.set({
+      result: {
+        ...runResult(20, 'unconfirmed'),
+        saveCode: 'NETWORK_ERROR',
+      },
+      phase: 'finished',
+    })
+    await waitFor(() => {
+      expect(client.getBestScore).toHaveBeenCalledTimes(2)
+    })
+    await act(async () => {}) // let the settle refresh resolve (old 5)
+    expect(h.result.current.startBest).toBe(5)
+
+    h.set({ result: null, phase: 'idle' })
+    await act(async () => {}) // let the replay refresh resolve (old 5)
+    expect(h.result.current.startBest).toBeNull()
+    act(() => h.result.current.captureBaseline())
+    expect(h.result.current.baseline).toEqual({ status: 'unknown' })
+
+    h.set({ recordsOpen: true })
+    await waitFor(() => {
+      expect(h.result.current.startBest).toBe(20)
+    })
+  })
+
+  it('a definitely rejected live settlement is not tracked on replay', async () => {
+    const client = makeClient()
+    client.getBestScore.mockResolvedValue({ bestScore: 5 })
+    const h = renderRunRecords(client)
+    await waitFor(() => {
+      expect(h.result.current.best.data).toEqual({ bestScore: 5 })
+    })
+
+    h.set({ result: runResult(20, 'pending'), phase: 'finished' })
+    h.set({
+      result: {
+        ...runResult(20, 'unconfirmed'),
+        saveCode: 'UNAUTHENTICATED',
+      },
+      phase: 'finished',
+    })
+    await waitFor(() => {
+      expect(client.getBestScore).toHaveBeenCalledTimes(2)
+    })
+
+    h.set({ result: null, phase: 'idle' })
+    await act(async () => {})
+    expect(client.getBestScore).toHaveBeenCalledTimes(2)
+    expect(h.result.current.startBest).toBe(5)
   })
 
   // Fast GET / slow POST: the reset refresh lands BEFORE the POST

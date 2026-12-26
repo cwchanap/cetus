@@ -1143,17 +1143,20 @@ describe('SaveStatusLine', () => {
     ).toHaveAttribute('href', '/signup')
   })
 
-  it('unconfirmed non-auth codes render Score not saved with the known public reason', () => {
-    const { rerender } = render(
+  it('unconfirmed network failure says the save is unconfirmed, not definitely lost', () => {
+    render(
       <SaveStatusLine
         {...statusProps({ status: 'unconfirmed', code: 'NETWORK_ERROR' })}
       />
     )
     expect(
-      screen.getByText('Score not saved — network error')
+      screen.getByText('Score not confirmed — network error')
     ).toBeInTheDocument()
+    expect(screen.queryByText(/Score not saved/)).not.toBeInTheDocument()
+  })
 
-    rerender(
+  it('unconfirmed score-context failure is a rejected write with the public reason', () => {
+    render(
       <SaveStatusLine
         {...statusProps({
           status: 'unconfirmed',
@@ -1166,13 +1169,13 @@ describe('SaveStatusLine', () => {
     ).toBeInTheDocument()
   })
 
-  it('unconfirmed without a code renders Score not saved only', () => {
+  it('unconfirmed without a code says the save is unconfirmed only', () => {
     render(
       <SaveStatusLine
         {...statusProps({ status: 'unconfirmed', code: undefined })}
       />
     )
-    expect(screen.getByText('Score not saved')).toBeInTheDocument()
+    expect(screen.getByText('Score not confirmed')).toBeInTheDocument()
     expect(screen.queryByText(/network|unavailable/i)).not.toBeInTheDocument()
   })
 })
