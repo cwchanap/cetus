@@ -483,6 +483,7 @@ export default function SatelliteSyncScreen({
     // the records lifecycle through the bridge.
     trackPendingSave()
     handlersRef.current?.onIdle?.()
+    handlersRef.current?.onScore?.(0)
     handlersRef.current?.onTime?.(INITIAL_TIME)
     projectedRef.current = { level: 1, multiplier: 1 }
     handlersRef.current?.setProjected(projectedRef.current)
