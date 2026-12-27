@@ -691,8 +691,12 @@ describe('SatelliteSyncScreen (standard game shell, handle pattern)', () => {
       expect(sheetDialog().open).toBe(false)
     })
     act(() => {
+      callbacks.onScoreUpdate(850)
       callbacks.onLock({ combo: 2, multiplier: 1.5 })
     })
+    expect(document.querySelector('#satellite-sync-score')?.textContent).toBe(
+      '850'
+    )
     expect(document.querySelector('#satellite-sync-combo')?.textContent).toBe(
       '×1.5'
     )
@@ -712,6 +716,9 @@ describe('SatelliteSyncScreen (standard game shell, handle pattern)', () => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
     })
     expect(fakeHandle.start).toHaveBeenCalledTimes(1)
+    expect(document.querySelector('#satellite-sync-score')?.textContent).toBe(
+      '0'
+    )
     expect(document.querySelector('#satellite-sync-level')?.textContent).toBe(
       '1'
     )
