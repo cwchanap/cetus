@@ -1804,18 +1804,50 @@ test.describe('Satellite Sync', () => {
         await expect(startSheet).not.toBeVisible({ timeout: 10_000 })
     }
 
-    test('renders on the shell, starts, runs the timer, and End run returns to Start with zero POSTs', async ({
-        page,
-    }) => {
-        let scoresRequests = 0
+    async function stubScorePosts(page: Page): Promise<{ count: number }> {
+        const stub = { count: 0 }
         await page.route('**/api/scores', async route => {
-            scoresRequests += 1
+            stub.count += 1
             await route.fulfill({
                 status: 200,
                 contentType: 'application/json',
                 body: JSON.stringify({ success: true, newAchievements: [] }),
             })
         })
+        return stub
+    }
+
+    async function expireLevelTimer(page: Page): Promise<void> {
+        await page.evaluate(() => {
+            const realNow = Date.now
+            Date.now = () => realNow() + 55_000
+        })
+    }
+
+    async function preAimFirstTarget(page: Page): Promise<void> {
+        await page.evaluate(() => {
+            const game = (
+                window as Window & {
+                    satelliteSyncGame?: {
+                        getGame: () => {
+                            update: (dt: number) => void
+                            aimAtTarget: (
+                                satId: string,
+                                targetId: string
+                            ) => unknown
+                        } | null
+                    }
+                }
+            ).satelliteSyncGame?.getGame()
+            game?.update(0)
+            game?.aimAtTarget('sat-0', 'target-0')
+        })
+    }
+
+    test('renders on the shell, starts, runs the timer, and End run returns to Start with zero POSTs', async ({
+        page,
+    }) => {
+        const scorePosts = await stubScorePosts(page)
         await page.goto('/satellite-sync')
         // Standard shell (HPA-1292): the Start sheet opens over the board.
         // Pre-start the container id stays frozen but is empty — Satellite
@@ -1848,21 +1880,13 @@ test.describe('Satellite Sync', () => {
         await endRun.click()
         await expect(page.locator('dialog[data-sheet="start"]')).toBeVisible()
         await expect(endRun).not.toBeVisible()
-        expect(scoresRequests).toBe(0)
+        expect(scorePosts.count).toBe(0)
     })
 
     test('a zero-point timeout shows local Results with no save-status line and zero POSTs', async ({
         page,
     }) => {
-        let scoresRequests = 0
-        await page.route('**/api/scores', async route => {
-            scoresRequests += 1
-            await route.fulfill({
-                status: 200,
-                contentType: 'application/json',
-                body: JSON.stringify({ success: true, newAchievements: [] }),
-            })
-        })
+        const scorePosts = await stubScorePosts(page)
         await page.goto('/satellite-sync')
         await startSatelliteSyncWhenReady(page)
         await expectVisibleGameSurface(page, '#game-canvas-container canvas')
@@ -1871,31 +1895,20 @@ test.describe('Satellite Sync', () => {
         // forward 55s expires level 1 without a fake-clock burst (a
         // clock.runFor burst renders 60s of PixiJS frames in one turn and
         // crashes the WebGL page).
-        await page.evaluate(() => {
-            const realNow = Date.now
-            Date.now = () => realNow() + 55_000
-        })
+        await expireLevelTimer(page)
         const results = page.locator('dialog[data-sheet="results"]')
         await expect(results).toBeVisible({ timeout: 10_000 })
         await expect(
             page.getByRole('heading', { level: 2, name: "TIME'S UP!" })
         ).toBeVisible()
         await expect(results.locator('.std-save-status')).toHaveCount(0)
-        expect(scoresRequests).toBe(0)
+        expect(scorePosts.count).toBe(0)
     })
 
     test('an eligible timeout locks exactly one POST and settles Score saved', async ({
         page,
     }) => {
-        let scoresRequests = 0
-        await page.route('**/api/scores', async route => {
-            scoresRequests += 1
-            await route.fulfill({
-                status: 200,
-                contentType: 'application/json',
-                body: JSON.stringify({ success: true, newAchievements: [] }),
-            })
-        })
+        const scorePosts = await stubScorePosts(page)
         await page.goto('/satellite-sync')
         await startSatelliteSyncWhenReady(page)
         await expectVisibleGameSurface(page, '#game-canvas-container canvas')
@@ -1903,38 +1916,19 @@ test.describe('Satellite Sync', () => {
         // Pre-aim satellite 0 at target 0 through the debug handle so the
         // keyboard path has a live snap candidate, then lock it (q
         // selects, Enter commits): the run carries a positive score.
-        await page.evaluate(() => {
-            const game = (
-                window as Window & {
-                    satelliteSyncGame?: {
-                        getGame: () => {
-                            update: (dt: number) => void
-                            aimAtTarget: (
-                                satId: string,
-                                targetId: string
-                            ) => unknown
-                        } | null
-                    }
-                }
-            ).satelliteSyncGame?.getGame()
-            game?.update(0)
-            game?.aimAtTarget('sat-0', 'target-0')
-        })
+        await preAimFirstTarget(page)
         await page.keyboard.press('q')
         await page.keyboard.press('Enter')
         await expect(page.locator('#satellite-sync-score')).toHaveText('100')
 
         // Expire the level timer (see the zero-point test for the skew).
-        await page.evaluate(() => {
-            const realNow = Date.now
-            Date.now = () => realNow() + 55_000
-        })
+        await expireLevelTimer(page)
         const results = page.locator('dialog[data-sheet="results"]')
         await expect(results).toBeVisible({ timeout: 10_000 })
         await expect(results.locator('.std-save-status')).toHaveText(
             'Score saved'
         )
-        await expect.poll(() => scoresRequests, { timeout: 10_000 }).toBe(1)
+        await expect.poll(() => scorePosts.count, { timeout: 10_000 }).toBe(1)
     })
 
     test('target-lock keys are blocked behind an open sheet', async ({
@@ -1962,23 +1956,7 @@ test.describe('Satellite Sync', () => {
 
         // Pre-aim satellite 0 at target 0 through the debug handle so the
         // keyboard path has a live snap candidate.
-        await page.evaluate(() => {
-            const game = (
-                window as Window & {
-                    satelliteSyncGame?: {
-                        getGame: () => {
-                            update: (dt: number) => void
-                            aimAtTarget: (
-                                satId: string,
-                                targetId: string
-                            ) => unknown
-                        } | null
-                    }
-                }
-            ).satelliteSyncGame?.getGame()
-            game?.update(0)
-            game?.aimAtTarget('sat-0', 'target-0')
-        })
+        await preAimFirstTarget(page)
 
         // Open Help over the live run: an open dialog owns the keyboard —
         // q/Enter must not select or lock beneath it.
