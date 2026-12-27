@@ -533,7 +533,7 @@ describe('useRunRecords', () => {
     })
   })
 
-  it('a definitely rejected live settlement is not tracked on replay', async () => {
+  it('a server-rejected live settlement is not tracked on replay', async () => {
     const client = makeClient()
     client.getBestScore.mockResolvedValue({ bestScore: 5 })
     const h = renderRunRecords(client)
@@ -545,7 +545,7 @@ describe('useRunRecords', () => {
     h.set({
       result: {
         ...runResult(20, 'unconfirmed'),
-        saveCode: 'UNAUTHENTICATED',
+        saveCode: 'SCORE_REJECTED',
       },
       phase: 'finished',
     })

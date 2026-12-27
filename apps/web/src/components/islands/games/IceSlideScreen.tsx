@@ -33,6 +33,7 @@ import {
   StartSheet,
   type HelpSection,
 } from '@/components/games/standard/GameSheets'
+import { ShellTools } from '@/components/games/standard/ShellTools'
 import { StandardGameShell } from '@/components/games/standard/StandardGameShell'
 import { useGameSheets } from '@/components/games/standard/useGameSheets'
 import { useRunRecords } from '@/components/games/standard/useRunRecords'
@@ -1030,58 +1031,13 @@ export default function IceSlideScreen({
         <>
           {/* Rendered in every phase; the modal makes it inert while a
               sheet is open, so no phase guard is needed. */}
-          <button
-            type="button"
-            aria-label="How to play"
-            onClick={() => send({ type: 'openHelp' })}
-          >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              aria-hidden="true"
-            >
-              <path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" />
-              <circle cx="12" cy="17" r=".5" fill="currentColor" />
-            </svg>
-          </button>
-          <button type="button" aria-label="Records" onClick={openRecords}>
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              aria-hidden="true"
-            >
-              <path d="M8 21h8M12 17v4M17 4H7v6a5 5 0 0 0 10 0V4Z" />
-              <path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3" />
-            </svg>
-          </button>
-          {/* End run ONLY while a run is live (the mockup's one intentional
-              exception): preserves the existing manual stop. No Pause tool
-              and no dock — the game is nonpausable and swipe-driven. */}
-          {running && (
-            <button type="button" aria-label="End run" onClick={stopGame}>
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                aria-hidden="true"
-              >
-                <rect
-                  x="7"
-                  y="7"
-                  width="10"
-                  height="10"
-                  rx="1.5"
-                  fill="currentColor"
-                  stroke="none"
-                />
-              </svg>
-            </button>
-          )}
+          <ShellTools
+            onHelp={() => send({ type: 'openHelp' })}
+            onRecords={openRecords}
+            running={running}
+            pausable={capabilities.pausable}
+            onEndGame={stopGame}
+          />
         </>
       }
       hud={[

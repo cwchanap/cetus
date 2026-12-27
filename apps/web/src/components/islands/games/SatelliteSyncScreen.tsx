@@ -638,31 +638,8 @@ export default function SatelliteSyncScreen({
             onRecords={openRecords}
             running={running}
             pausable={capabilities.pausable}
+            onEndGame={stopGame}
           />
-          {/* End run ONLY while a run is live (the mockup's one intentional
-              exception): preserves the existing manual stop. No Pause tool
-              and no dock — the game is nonpausable and drag-driven. */}
-          {running && (
-            <button type="button" aria-label="End run" onClick={stopGame}>
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                aria-hidden="true"
-              >
-                <rect
-                  x="7"
-                  y="7"
-                  width="10"
-                  height="10"
-                  rx="1.5"
-                  fill="currentColor"
-                  stroke="none"
-                />
-              </svg>
-            </button>
-          )}
         </>
       }
       hud={[

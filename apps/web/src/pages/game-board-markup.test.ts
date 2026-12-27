@@ -433,9 +433,10 @@ describe('Ice Slide island markup', () => {
             expect(markup).toContain(`id: '${id}'`)
         }
         expect(markup).toContain('timerFraction={null}')
-        // The manual stop survives as the running-only "End run" title-row
-        // tool (accessible name string).
-        expect(markup).toContain('aria-label="End run"')
+        // The manual stop survives through the shared running-only End
+        // run tool; ShellTools owns its accessible name and key contract.
+        expect(markup).toContain('<ShellTools')
+        expect(markup).toContain('onEndGame={stopGame}')
         // The Daily ranking lives in the Records sheet's children slot,
         // owned by the controller-rendering child.
         expect(markup).toContain('<DailyRankingSection')
@@ -673,7 +674,8 @@ describe('Satellite Sync island markup', () => {
         // #final-score through its sheets).
         expect(satelliteSyncIslandMarkup).toContain('StandardGameShell')
         expect(satelliteSyncIslandMarkup).not.toContain('GameScreen')
-        expect(satelliteSyncIslandMarkup).toContain('aria-label="End run"')
+        expect(satelliteSyncIslandMarkup).toContain('<ShellTools')
+        expect(satelliteSyncIslandMarkup).toContain('onEndGame={stopGame}')
         expect(satelliteSyncIslandMarkup).toContain('boardAspect={1}')
         expect(satelliteSyncIslandMarkup).toContain('boardMaxPx={520}')
         for (const id of [

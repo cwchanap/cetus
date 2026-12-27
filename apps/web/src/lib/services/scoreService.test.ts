@@ -268,7 +268,13 @@ describe('Score Service', () => {
             await saveGameScore(GameID.TETRIS, 1000, onSuccess, onError)
 
             expect(onSuccess).not.toHaveBeenCalled()
-            expect(onError).toHaveBeenCalledWith('Network error occurred')
+            expect(onError).toHaveBeenCalledWith(
+                'Network error occurred',
+                expect.objectContaining({
+                    success: false,
+                    code: 'NETWORK_ERROR',
+                })
+            )
         })
 
         it('should call onError when onSuccess callback throws', async () => {

@@ -21,9 +21,14 @@ import type { ScorePlatform, ScoreSubmissionContext } from './validations'
  * Public score-submission failure codes surfaced to callers. The obsolete
  * `TRANSPORT_UNAVAILABLE` code was retired with the implicit browser
  * transport fallback (HPA-447 Stage 2): hosts must inject a submitter.
+ * `SCORE_REJECTED` is the client's tag for a received 4xx response — the
+ * server rejected the write before storage.
  */
 export type ScoreSubmissionPublicErrorCode =
-    'SCORE_CONTEXT_UNAVAILABLE' | 'UNAUTHENTICATED' | 'NETWORK_ERROR'
+    | 'SCORE_CONTEXT_UNAVAILABLE'
+    | 'UNAUTHENTICATED'
+    | 'SCORE_REJECTED'
+    | 'NETWORK_ERROR'
 
 /** Request body for POST /api/scores. */
 export interface ScoreData {
