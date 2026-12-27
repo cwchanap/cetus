@@ -28,7 +28,11 @@ const PENDING_SAVE_TIMEOUT_MS = 120_000
 function isDefinitelyRejectedSaveCode(
     code: GameSessionResult['saveCode']
 ): boolean {
-    return code === 'UNAUTHENTICATED' || code === 'SCORE_CONTEXT_UNAVAILABLE'
+    return (
+        code === 'UNAUTHENTICATED' ||
+        code === 'SCORE_CONTEXT_UNAVAILABLE' ||
+        code === 'SCORE_REJECTED'
+    )
 }
 
 export interface UseRunRecordsOptions {
@@ -182,15 +186,15 @@ export function useRunRecords(
         resolveRecordDisplay(baseline, finished)
 
     // Track a signed-in save whose server outcome is still uncertain
-    // before the island resets the run. An unconfirmed NETWORK_ERROR or
-    // code-less failure is uncertain too: the acknowledgment was lost,
-    // not necessarily the write. Only UNAUTHENTICATED and
-    // SCORE_CONTEXT_UNAVAILABLE prove rejection. Guests never fetch a
-    // best. A 0-point save IS tracked: it commits as { bestScore: 0 }
-    // (0 >= 0 with bestScore !== null clears the mark), and skipping it
-    // would lose the late-settlement refresh — the next baseline would
-    // capture 'none' instead of known 0. Negative scores can never
-    // become a best, so they stay untracked.
+    // before the island resets the run. An unconfirmed NETWORK_ERROR, 5xx
+    // or code-less failure is uncertain too: the acknowledgment was lost,
+    // not necessarily the write. UNAUTHENTICATED, SCORE_CONTEXT_UNAVAILABLE
+    // and SCORE_REJECTED prove rejection. Guests never fetch a best. A
+    // 0-point save IS tracked: it commits as { bestScore: 0 } (0 >= 0 with
+    // bestScore !== null clears the mark), and skipping it would lose the
+    // late-settlement refresh — the next baseline would capture 'none'
+    // instead of known 0. Negative scores can never become a best, so they
+    // stay untracked.
     const trackPendingSave = useCallback(() => {
         const uncertainSave =
             result?.saveStatus === 'pending' ||
@@ -330,14 +334,14 @@ export function useRunRecords(
     // live runId) ahead of the passive effect that the queued
     // outstanding-state update would otherwise attach it in. Every
     // superseded end retires its runId from the
-    // outstanding set and refreshes Records. A superseded save whose
-    // failure code proves rejection (UNAUTHENTICATED or
-    // SCORE_CONTEXT_UNAVAILABLE) will never land its score, so its runId
-    // is additionally dropped from the tracked pending saves and the MAX
-    // recomputes. Network/code-less failures stay tracked: they prove
-    // only that the acknowledgment did not arrive, not that the write was
-    // rejected. Live-run ends are ignored here: the snapshot effect owns
-    // their settle refresh.
+    // outstanding set and refreshes Records. A superseded save whose failure
+    // code proves rejection (UNAUTHENTICATED, SCORE_CONTEXT_UNAVAILABLE or
+    // SCORE_REJECTED) will never land its score, so its runId is additionally
+    // dropped from the tracked pending saves and the MAX recomputes.
+    // Network/5xx/code-less failures stay tracked: they prove only that the
+    // acknowledgment did not arrive, not that the write was rejected.
+    // Live-run ends are ignored here: the snapshot effect owns their settle
+    // refresh.
     useEffect(() => {
         if (
             !game ||

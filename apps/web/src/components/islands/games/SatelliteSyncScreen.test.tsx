@@ -389,6 +389,7 @@ describe('SatelliteSyncScreen (standard game shell, handle pattern)', () => {
 
     const endRun = screen.getByRole('button', { name: 'End run' })
     expect(endRun).toBeInTheDocument()
+    expect(endRun).toHaveAttribute('data-game-key-passthrough', '')
     expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull()
 
     fireEvent.click(endRun)

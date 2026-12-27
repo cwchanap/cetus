@@ -1155,6 +1155,16 @@ describe('SaveStatusLine', () => {
     expect(screen.queryByText(/Score not saved/)).not.toBeInTheDocument()
   })
 
+  it('unconfirmed server-rejected failure is a rejected write, not an uncertain one', () => {
+    render(
+      <SaveStatusLine
+        {...statusProps({ status: 'unconfirmed', code: 'SCORE_REJECTED' })}
+      />
+    )
+    expect(screen.getByText('Score not saved')).toBeInTheDocument()
+    expect(screen.queryByText(/not confirmed/)).not.toBeInTheDocument()
+  })
+
   it('unconfirmed score-context failure is a rejected write with the public reason', () => {
     render(
       <SaveStatusLine

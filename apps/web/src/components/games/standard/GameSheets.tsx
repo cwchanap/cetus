@@ -502,11 +502,11 @@ export function RecordLine(props: RecordLineProps): JSX.Element | null {
 /**
  * The uniform save-status line (HPA-1293): pending → neutral "Saving
  * score…", saved → "Score saved", unconfirmed → a sign-in prompt for a
- * guest or an UNAUTHENTICATED code. A score-context rejection is known
- * not to have committed; network/code-less failures only mean the client
- * never received the acknowledgment, so their copy stays unconfirmed
- * rather than claiming the score was lost. An absent status renders
- * NOTHING — it is never an error by itself and never a second
+ * guest or an UNAUTHENTICATED code. Score-context and server rejections
+ * are known not to have committed; network/5xx/code-less failures only
+ * mean the client never received the acknowledgment, so their copy stays
+ * unconfirmed rather than claiming the score was lost. An absent status
+ * renders NOTHING — it is never an error by itself and never a second
  * score-error overlay.
  */
 export interface SaveStatusLineProps {
@@ -533,6 +533,9 @@ export function SaveStatusLine(props: SaveStatusLineProps): JSX.Element | null {
         Sign in to save your scores
       </a>
     )
+  }
+  if (code === 'SCORE_REJECTED') {
+    return <span>Score not saved</span>
   }
   if (code === 'SCORE_CONTEXT_UNAVAILABLE') {
     return <span>Score not saved — score service unavailable</span>

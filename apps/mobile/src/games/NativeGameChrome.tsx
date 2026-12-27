@@ -30,10 +30,11 @@ export interface NativeGameChromeProps {
 }
 
 /**
- * Honest unconfirmed-save copy per public failure code. A failed fetch may
+ * Honest unconfirmed-save copy per public failure code. A NETWORK_ERROR may
  * have dropped before OR after the request was sent, and a server that
- * received it may still have committed — nothing here claims which, and
- * nothing ever auto-retries: the single POST is all there was.
+ * received it may still have committed — uncertain outcomes never claim
+ * which. Received rejections are known not to have committed. Nothing ever
+ * auto-retries: the single POST is all there was.
  */
 function unconfirmedSaveMessage(code: GameSessionResult['saveCode']): string {
   switch (code) {
@@ -41,6 +42,8 @@ function unconfirmedSaveMessage(code: GameSessionResult['saveCode']): string {
       return 'Score not confirmed — the connection failed. It may still have been saved.'
     case 'UNAUTHENTICATED':
       return 'Score not saved — you are signed out.'
+    case 'SCORE_REJECTED':
+      return 'Score not saved — the submission was rejected.'
     case 'SCORE_CONTEXT_UNAVAILABLE':
       // ONE shared public code, TWO honest sources: the host's fail-closed
       // credential binding (nothing was ever sent) and the server's

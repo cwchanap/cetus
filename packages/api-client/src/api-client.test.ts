@@ -216,7 +216,22 @@ describe('createApiClient', () => {
             expect(result).toEqual({
                 success: false,
                 error: 'Invalid score data',
-                code: undefined,
+                code: 'SCORE_REJECTED',
+            })
+        })
+
+        it('tags another received 4xx response as a rejected write', async () => {
+            fetchImpl.mockResolvedValue(errorResponse(422))
+
+            const result = await makeClient().submitScore({
+                gameId: GameID.TETRIS,
+                score: 100,
+            })
+
+            expect(result).toEqual({
+                success: false,
+                error: 'Failed to save score',
+                code: 'SCORE_REJECTED',
             })
         })
 

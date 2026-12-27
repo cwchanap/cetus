@@ -116,11 +116,7 @@ export async function saveGameScore(
             onSuccess?.(result)
         } else {
             const message = result.error || 'Failed to save score'
-            if (result.code === 'NETWORK_ERROR') {
-                onError?.(message)
-            } else {
-                onError?.(message, result)
-            }
+            onError?.(message, result)
         }
     } catch (_error) {
         if (options?.isStale?.()) {

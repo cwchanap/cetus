@@ -327,7 +327,9 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
                             ? 'UNAUTHENTICATED'
                             : body?.code === 'SCORE_CONTEXT_UNAVAILABLE'
                               ? body.code
-                              : undefined
+                              : response.status >= 400 && response.status < 500
+                                ? 'SCORE_REJECTED'
+                                : undefined
 
                     if (response.status === 401) {
                         return {

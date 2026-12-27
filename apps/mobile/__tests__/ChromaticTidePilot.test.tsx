@@ -431,6 +431,23 @@ describe('Chromatic Tide pilot — Stage-1 save contract', () => {
     expect(submitScore).toHaveBeenCalledTimes(1)
   })
 
+  test('a received 4xx rejection is definite and offers no sign-in CTA', async () => {
+    submitScore.mockResolvedValue({ success: false, code: 'SCORE_REJECTED' })
+    const tree = await render(<NativeGameHost gameId={GameID.CHROMATIC_TIDE} />)
+
+    await press(tree, 'Start game')
+    await act(async () => {
+      await createdGames[0].end()
+    })
+    await drain()
+
+    expect(testText(tree, 'result-save-status')).toBe(
+      'Score not saved — the submission was rejected.'
+    )
+    expect(renderedText(tree)).not.toContain('Sign in to save future scores')
+    expect(submitScore).toHaveBeenCalledTimes(1)
+  })
+
   test('a code-less failure falls back to the generic unconfirmed message', async () => {
     // The shared ScoreManager logs the save failure; this test drives that
     // path deliberately, so keep the expected log out of the suite output.
