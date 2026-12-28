@@ -25,7 +25,7 @@ bun run test:e2e:report
 
 ### CI/CD
 
-E2E tests are run separately from the main CI pipeline and must be triggered manually:
+E2E tests are run separately from the main CI pipeline, on every push to `main` but not on pull requests. To run them by hand, for example on a branch:
 
 1. Go to the **Actions** tab in the GitHub repository
 2. Select the **🎭 E2E Tests** workflow
