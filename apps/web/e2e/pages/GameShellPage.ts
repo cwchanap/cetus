@@ -486,13 +486,20 @@ export class GameShellPage {
             // Both modal card kinds carry a visible Continue button and
             // both run the same dismissal path. Under REAL timers the
             // card's own 5s auto-dismiss can win the race against this
-            // click — a vanished card IS a dismissal, so a failed click
-            // is tolerated and the poll below decides between closed
-            // and a queued re-open.
+            // click — a vanished (or already-replaced) card IS a
+            // dismissal, so a failed click is tolerated only then; the
+            // poll below decides between closed and a queued re-open.
             await reward
                 .getByRole('button', { name: 'Continue', exact: true })
                 .click({ timeout: 4000 })
-                .catch(() => undefined)
+                .catch(async error => {
+                    if (
+                        (await reward.isVisible()) &&
+                        (await this.rewardDisplaySeq()) === before
+                    ) {
+                        throw error
+                    }
+                })
             // Drive the FULL dismissal under the paused fake clock: a
             // dismissal during the entrance waits out the remaining ramp
             // (~1.2s incl. the frame and the 500ms exit), so advance past

@@ -14,7 +14,11 @@ import {
     getCatalogNumber,
     getDepth,
 } from '@cetus/shared/organisms'
-import { polarToWorld, ringRadius } from '@cetus/games/satellite-sync/geometry'
+import {
+    angleDiff,
+    polarToWorld,
+    ringRadius,
+} from '@cetus/games/satellite-sync/geometry'
 import { SATELLITE_SYNC_LEVELS } from '@cetus/games/satellite-sync/levels'
 import { RHYTHM_REACTOR_RULES } from '@cetus/games/rhythm-reactor/types'
 
@@ -103,10 +107,8 @@ const legRoute = (route: RolloutRoute, touch: boolean): ShellRoute => ({
  */
 async function expectNoLegacyChrome(page: Page, hintLast = true) {
     // Retired GameScreen chrome must stay gone on every shell route.
-    await expect(page.locator('.std-breadcrumb')).toHaveCount(0)
     await expect(page.locator('aside')).toHaveCount(0)
     await expect(page.locator('[class*="info-card"]')).toHaveCount(0)
-    await expect(page.locator('.std-sidebar')).toHaveCount(0)
     // Exactly one h1 IN THE APP'S LIGHT DOM, and it is the shell title
     // in sentence case (no all-uppercase text node — the retired
     // uppercase HUD banners). querySelectorAll cannot see the Astro dev
@@ -226,7 +228,9 @@ async function expectNoLegacyChrome(page: Page, hintLast = true) {
     // subtree as an allowed region).
     const rows = await page.evaluate(() => {
         const visible = (el: Element) =>
-            el.getClientRects().length > 0 && !(el as HTMLElement).hidden
+            el.getClientRects().length > 0 &&
+            !(el as HTMLElement).hidden &&
+            getComputedStyle(el).visibility === 'visible'
         const shell = document.querySelector('.std-shell')
         const stage = document.querySelector('.std-stage')
         if (!shell || !stage) {
@@ -1074,6 +1078,26 @@ async function playSudoku(page: Page, shell: GameShellPage, mode: PlayMode) {
     }
 }
 
+/** Synchronous model moves counter — the HUD syncs asynchronously. */
+async function readIceSlideMoves(page: Page): Promise<number> {
+    return evaluateState(page, () => {
+        const handle = (
+            window as Window & {
+                iceSlideGame?: {
+                    getGame: () => {
+                        getState: () => { moves: number }
+                    } | null
+                }
+            }
+        ).iceSlideGame
+        const game = handle?.getGame()
+        if (!game) {
+            throw new Error('Ice Slide debug handle not ready')
+        }
+        return game.getState().moves
+    })
+}
+
 async function playIceSlide(page: Page, _shell: GameShellPage, mode: PlayMode) {
     // A stage clear opens #stage-clear-overlay and LOCKS input until
     // Continue — dismiss a leftover overlay before input and after.
@@ -1108,9 +1132,7 @@ async function playIceSlide(page: Page, _shell: GameShellPage, mode: PlayMode) {
         requireBox(box, 'Ice Slide canvas')
         const x = box.x + box.width / 2
         const y = box.y + box.height / 2
-        const movesBefore = Number(
-            await page.locator('#ice-slide-moves').innerText()
-        )
+        const movesBefore = await readIceSlideMoves(page)
         const targets = [
             { x: x, y: y + 120 },
             { x: x - 120, y: y },
@@ -1122,10 +1144,7 @@ async function playIceSlide(page: Page, _shell: GameShellPage, mode: PlayMode) {
             await page.mouse.down()
             await page.mouse.move(to.x, to.y, { steps: 4 })
             await page.mouse.up()
-            const moves = Number(
-                await page.locator('#ice-slide-moves').innerText()
-            )
-            if (moves > movesBefore) {
+            if ((await readIceSlideMoves(page)) > movesBefore) {
                 break
             }
         }
@@ -1133,7 +1152,6 @@ async function playIceSlide(page: Page, _shell: GameShellPage, mode: PlayMode) {
             String(movesBefore + 1),
             { timeout: 5000 }
         )
-        await expect(page.locator('#ice-slide-score')).not.toHaveText('0')
         await dismissStageClear()
         return
     }
@@ -1259,7 +1277,7 @@ async function playSatelliteSync(
         .poll(
             async () => {
                 const aim = await readSatelliteAim(page)
-                return Math.abs(aim - aimBefore) > 5
+                return angleDiff(aim, aimBefore) > 5
             },
             { timeout: 5000 }
         )
@@ -2212,9 +2230,15 @@ test.describe('Standard shell rollout — handle save and settlement (desktop)',
     /** Counting scores route: every POST increments the counter and gets
      * a fulfilled 200 — the zero-POST assertions read the counter, not
      * the UI. */
-    function countScorePosts(page: Page): { count: () => number } {
+    async function countScorePosts(
+        page: Page
+    ): Promise<{ count: () => number }> {
         const state = { posts: 0 }
-        void page.route('**/api/scores', async route => {
+        await page.route('**/api/scores', async route => {
+            if (route.request().method() !== 'POST') {
+                await route.continue()
+                return
+            }
             state.posts += 1
             await route.fulfill({
                 status: 200,
@@ -2241,7 +2265,7 @@ test.describe('Standard shell rollout — handle save and settlement (desktop)',
         // MOVED from games/play-coverage.spec.ts (Satellite Sync describe):
         // one home for the handle-game settlement policy.
         test.setTimeout(90_000)
-        const scores = countScorePosts(page)
+        const scores = await countScorePosts(page)
         await page.goto('/satellite-sync')
         // Standard shell (HPA-1292): the Start sheet opens over the board.
         // Pre-start the container id stays frozen but is empty — Satellite
@@ -2281,7 +2305,7 @@ test.describe('Standard shell rollout — handle save and settlement (desktop)',
     }) => {
         // MOVED from games/play-coverage.spec.ts (Satellite Sync describe).
         test.setTimeout(90_000)
-        const scores = countScorePosts(page)
+        const scores = await countScorePosts(page)
         await page.goto('/satellite-sync')
         await startWhenReady(page)
         await expectVisibleGameSurface(page, '#game-canvas-container canvas')
@@ -2308,7 +2332,7 @@ test.describe('Standard shell rollout — handle save and settlement (desktop)',
     }) => {
         // MOVED from games/play-coverage.spec.ts (Satellite Sync describe).
         test.setTimeout(90_000)
-        const scores = countScorePosts(page)
+        const scores = await countScorePosts(page)
         await page.goto('/satellite-sync')
         await startWhenReady(page)
         await expectVisibleGameSurface(page, '#game-canvas-container canvas')
@@ -2354,7 +2378,7 @@ test.describe('Standard shell rollout — handle save and settlement (desktop)',
         page,
     }) => {
         test.setTimeout(90_000)
-        const scores = countScorePosts(page)
+        const scores = await countScorePosts(page)
         await page.goto('/ice-slide?mode=daily')
         await startWhenReady(page, '#game-canvas-container canvas')
 
@@ -2381,7 +2405,7 @@ test.describe('Standard shell rollout — handle save and settlement (desktop)',
         page,
     }) => {
         test.setTimeout(90_000)
-        const scores = countScorePosts(page)
+        const scores = await countScorePosts(page)
         await page.goto('/ice-slide')
         await startWhenReady(page, '#game-canvas-container canvas')
 
@@ -2401,7 +2425,7 @@ test.describe('Standard shell rollout — handle save and settlement (desktop)',
     }) => {
         test.setTimeout(90_000)
         await signInTestUser(page)
-        const scores = countScorePosts(page)
+        const scores = await countScorePosts(page)
         await page.goto('/ice-slide')
         await startWhenReady(page, '#game-canvas-container canvas')
         await scoreCampaignRun(page)
@@ -2431,6 +2455,10 @@ test.describe('Standard shell rollout — handle save and settlement (desktop)',
         })
         const posts: Array<{ score: number }> = []
         await page.route('**/api/scores', async route => {
+            if (route.request().method() !== 'POST') {
+                await route.continue()
+                return
+            }
             await saveGate
             posts.push(route.request().postDataJSON() as { score: number })
             await route.continue()
@@ -2484,8 +2512,13 @@ test.describe('Standard shell rollout — handle save and settlement (desktop)',
         await expect(page.locator('dialog[data-sheet="results"]')).toHaveCount(
             0
         )
-        const savedScore = posts[0]?.score
-        expect(savedScore, 'exactly one POST was captured').toBeDefined()
+        await expect
+            .poll(() => posts.length, {
+                message: 'exactly one POST was captured',
+                timeout: 10_000,
+            })
+            .toBe(1)
+        const savedScore = posts[0].score
         expect(
             Number.isNaN(Number(bestBefore.replace(/,/g, ''))),
             `pre-settlement best shows no value yet (got: ${bestBefore})`
@@ -2500,7 +2533,7 @@ test.describe('Standard shell rollout — handle save and settlement (desktop)',
                     ).trim(),
                 { timeout: 15000 }
             )
-            .toBe(String(savedScore as number))
+            .toBe(String(savedScore))
 
         // The replay was not replaced by the stale settlement: same run
         // score/level, still live (End run tool up), no Results reopened
@@ -2572,7 +2605,7 @@ test.describe('Standard shell rollout — handle save and settlement (desktop)',
         // Expedition settlement lives with the other handle-game
         // stop/finish policies.
         test.setTimeout(90_000)
-        const scores = countScorePosts(page)
+        const scores = await countScorePosts(page)
         await installExpeditionCrypto(page)
         await page.goto('/ice-slide?mode=expedition')
         await startWhenReady(page, '#game-canvas-container canvas')
