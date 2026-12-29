@@ -15,6 +15,7 @@ import {
     getDepth,
 } from '@cetus/shared/organisms'
 import { polarToWorld, ringRadius } from '@cetus/games/satellite-sync/geometry'
+import { RHYTHM_REACTOR_RULES } from '@cetus/games/rhythm-reactor/types'
 
 /**
  * Task 14 (HPA-1292): the 16-route StandardGameShell rollout acceptance
@@ -619,10 +620,12 @@ async function playRhythmReactor(
     mode: PlayMode
 ) {
     const before = await rhythmInputCount(page)
-    // Stability drains on expired notes: time the press into the first
-    // note's good window (±0.16s) instead of pressing blindly.
-    const laneIndex = await page.waitForFunction(
-        () => {
+    // Press a lane with no note inside the miss window: the guaranteed
+    // stray press proves the real input reaches the model without depending
+    // on frame-perfect hit timing. Lane zero is nested in an object because
+    // waitForFunction itself waits for a truthy value.
+    const laneResult = await page.waitForFunction(
+        (rules: { laneCount: number; missWindowSeconds: number }) => {
             const game = (
                 window as Window & {
                     rhythmReactorGame?: {
@@ -642,17 +645,33 @@ async function playRhythmReactor(
                 return false
             }
             const state = game.getState()
-            const note = state.pendingNotes[0]
-            if (!note) {
-                return false
+            let lane: number | null = null
+            let farthest = rules.missWindowSeconds + 0.2
+            for (let candidate = 0; candidate < rules.laneCount; candidate++) {
+                let nearest = Infinity
+                for (const note of state.pendingNotes) {
+                    if (note.laneIndex !== candidate) {
+                        continue
+                    }
+                    nearest = Math.min(
+                        nearest,
+                        Math.abs(note.hitTimeSeconds - state.elapsedSeconds)
+                    )
+                }
+                if (nearest > farthest) {
+                    farthest = nearest
+                    lane = candidate
+                }
             }
-            const remaining = note.hitTimeSeconds - state.elapsedSeconds
-            return remaining > 0 && remaining <= 0.1 ? note.laneIndex : false
+            return lane === null ? false : { lane }
         },
-        undefined,
-        { polling: 20, timeout: 15_000 }
+        {
+            laneCount: RHYTHM_REACTOR_RULES.laneCount,
+            missWindowSeconds: RHYTHM_REACTOR_RULES.missWindowSeconds,
+        },
+        { polling: 20, timeout: 5_000 }
     )
-    const lane = (await laneIndex.jsonValue()) as number
+    const lane = ((await laneResult.jsonValue()) as { lane: number }).lane
     const laneButton = shell.dock.locator(`[data-rhythm-lane="${lane}"]`)
     if (mode === 'keyboard') {
         await page.keyboard.press('dfjk'[lane])
@@ -1237,9 +1256,9 @@ const ROUTES: RolloutRoute[] = [
         title: 'Word Scramble',
         kicker: kickerOf(GameID.WORD_SCRAMBLE),
         boardId: 'game-board',
-        // No boardFit prop: the default square aspect-ratio host — the
-        // square gate stays ON (never silently skipped).
-        boardAspect: 1,
+        // boardFit="auto" (the short-viewport button-wrap ruling R7) —
+        // explicit opt-out; the host height follows the board content.
+        boardAspect: null,
         hud: ['Score', 'Time', 'Correct', 'Words'],
         requireDock: false,
         inputOnStart: true,
@@ -1619,17 +1638,15 @@ test.describe('Standard shell rollout — phone 390×844 touch', () => {
 })
 
 /* ------------------------------------------------------------------ */
-/* Modal-blocked input (browser, 390×844): open Help, Records and the
- * reward dialog must own the keyboard — no Ice Slide arrows, no
- * Satellite Sync target locks, no Sudoku `P` resume beneath them. The
- * reward leg fires the card with NO sheet open (where the app PARKS it
- * — a queued reward never blocks live keys, which the leg proves with a
- * landed move) and then presents it over a sheet, proving the displayed
- * card blocks the same key that was landing moments earlier and that
- * dismissal plus closing the sheet hands the keys back. The Help-only
- * equivalents that lived in play-coverage.spec.ts (Satellite Sync) and
- * standard-game-shell.spec.ts (Sudoku) MOVED here and grew the Records
- * + reward legs — one home per behaviour. */
+/* Modal-blocked input (browser, 390×844): open Help and Records own the
+ * keyboard — no Ice Slide arrows, no Satellite Sync target locks, no
+ * Sudoku `P` resume beneath them. Live nonpausable runs park rewards
+ * instead of letting a modal outlive a sheet and steal keys while the
+ * clock moves; pausable Sudoku auto-pauses, so its parked reward can
+ * present over Pause and proves the displayed card owns the keyboard.
+ * The Help-only equivalents that lived in play-coverage.spec.ts
+ * (Satellite Sync) and standard-game-shell.spec.ts (Sudoku) MOVED here
+ * and grew the Records + reward legs — one home per behaviour. */
 /* ------------------------------------------------------------------ */
 
 /** Realistic reward payload (the shape the score service passes through
@@ -1690,7 +1707,7 @@ test.describe('Standard shell rollout — modal-blocked input (390×844 touch)',
         isMobile: true,
     })
 
-    test('Ice Slide: arrow moves are blocked behind Help, Records and a reward dialog', async ({
+    test('Ice Slide: arrow moves are blocked behind Help and Records; rewards park live', async ({
         page,
     }) => {
         test.setTimeout(90_000)
@@ -1755,25 +1772,23 @@ test.describe('Standard shell rollout — modal-blocked input (390×844 touch)',
         }
         await bridgeWindow(page).showAchievement(REWARD_ACHIEVEMENT)
         const reward = shell.rewardDialog()
-        // See the Satellite Sync leg: the parked card presents only on
-        // sheet-open, so a short bound is safe.
-        await expect(reward).not.toBeVisible({ timeout: 2500 })
+        // A live nonpausable run is never presentable; give an erroneous
+        // presentation a short bound to appear before proving the keys.
+        await page.waitForTimeout(500)
+        await expect(reward).not.toBeVisible()
         await shell.expectNoSheet()
         await page.keyboard.press('ArrowDown')
         const afterPark = await slideState()
         expect(afterPark.moves).toBeGreaterThan(before.moves)
         await dismissStageClear()
 
-        // Opening a sheet presents the PARKED card above it. While the
-        // card is displayed the arrow is inert (any open dialog owns the
-        // keyboard); dismissing it leaves the sheet — still open — owning
-        // the keys, and only closing that sheet hands the arrow back.
+        // Ice Slide is nonpausable, so the parked card stays queued even
+        // when Records opens: a modal that outlives the sheet would own the
+        // keys while the run keeps moving. Records itself still blocks the
+        // arrow; closing it hands the arrow back.
         await shell.openRecordsFromTools()
         await shell.expectSheet('Records')
-        await expect(reward).toBeVisible({ timeout: 8000 })
-        await page.keyboard.press('ArrowDown')
-        expect(await slideState()).toEqual(afterPark)
-        await shell.dismissAllRewards()
+        await page.waitForTimeout(500)
         await expect(reward).not.toBeVisible()
         await page.keyboard.press('ArrowDown')
         expect(await slideState()).toEqual(afterPark)
@@ -1805,7 +1820,7 @@ test.describe('Standard shell rollout — modal-blocked input (390×844 touch)',
         ).not.toBeNull()
     })
 
-    test('Satellite Sync: target locks are blocked behind Help, Records and a reward dialog', async ({
+    test('Satellite Sync: target locks are blocked behind Help and Records; rewards park live', async ({
         page,
     }) => {
         test.setTimeout(90_000)
@@ -1893,11 +1908,10 @@ test.describe('Standard shell rollout — modal-blocked input (390×844 touch)',
         // and the same lock keys still land (target 0 locks).
         await bridgeWindow(page).showAchievement(REWARD_ACHIEVEMENT)
         const reward = shell.rewardDialog()
-        // The parked card can only present when a sheet opens (the park
-        // gate), so a short bound is safe here — and required: Satellite
-        // Sync's level timer keeps running (nonpausable), so the leg must
-        // not burn seconds the run does not have.
-        await expect(reward).not.toBeVisible({ timeout: 2500 })
+        // A live nonpausable run is never presentable. The bound stays
+        // short because Satellite Sync's level timer keeps running.
+        await page.waitForTimeout(500)
+        await expect(reward).not.toBeVisible()
         await shell.expectNoSheet()
         await pressLockKeys()
         await expect.poll(() => lockedState()).toBe(true)
@@ -1927,17 +1941,13 @@ test.describe('Standard shell rollout — modal-blocked input (390×844 touch)',
         })
         await expect.poll(() => lockedState()).toBe(false)
 
-        // Opening a sheet presents the PARKED card above it; the lock
-        // keys are inert while it is displayed, and stay inert right
-        // after the dismissal because the sheet beneath is still open
-        // (a modal card only ever presents over a sheet). Closing the
-        // sheet hands the keys back and target 0 locks again.
+        // Satellite Sync is nonpausable, so the parked card stays queued
+        // even when Records opens: a modal that outlives the sheet would
+        // own the keys while the level timer keeps moving. Records itself
+        // still blocks the lock keys; closing it hands them back.
         await shell.openRecordsFromTools()
         await shell.expectSheet('Records')
-        await expect(reward).toBeVisible({ timeout: 8000 })
-        await pressLockKeys()
-        expect(await lockedState()).toBe(false)
-        await shell.dismissAllRewards()
+        await page.waitForTimeout(500)
         await expect(reward).not.toBeVisible()
         await pressLockKeys()
         expect(await lockedState()).toBe(false)
@@ -2053,8 +2063,8 @@ test.describe('Standard shell rollout — modal-blocked input (390×844 touch)',
         // cell again so the blocked legs below have work to do.
         await bridgeWindow(page).showAchievement(REWARD_ACHIEVEMENT)
         const reward = shell.rewardDialog()
-        // See the Satellite Sync leg: the parked card presents only on
-        // sheet-open, so a short bound is safe.
+        // The live run is not presentable; the placement below also proves
+        // no modal stole the keys.
         await expect(reward).not.toBeVisible({ timeout: 2500 })
         await shell.expectNoSheet()
         await page.keyboard.press('1')

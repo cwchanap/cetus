@@ -681,9 +681,16 @@ describe('Bejeweled pilot — run result', () => {
 
     await press(tree, 'Start game')
     setGrid(game, VALID_SWAP_GRID())
+    // The crafted swap clears row 0 columns 0-2 after gravity; red, blue,
+    // yellow refill leaves no cascade for this stats assertion.
+    const rolls = [0, 0.2, 0.5]
+    const random = jest
+      .spyOn(Math, 'random')
+      .mockImplementation(() => rolls.shift() ?? 0.2)
     await tapCell(tree, 3, 1)
     await tapCell(tree, 2, 1)
     await waitFor(game, state => !state.isAnimating && state.movesMade === 1)
+    random.mockRestore()
     const score = game.getState().score
 
     submitScore.mockResolvedValue({
