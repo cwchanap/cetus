@@ -351,11 +351,11 @@ export class GameShellPage {
             .click()
     }
 
-    /** The Personal best value cell of the open Records sheet. */
-    recordsBestValue() {
+    /** The best value cell of the open Records sheet. */
+    recordsBestValue(label = 'Personal best') {
         return this.sheet
             .locator('.std-sheet-top')
-            .filter({ hasText: 'Personal best' })
+            .filter({ hasText: label })
             .locator('.std-label')
     }
 
