@@ -590,13 +590,18 @@ async function playSignalSwitch(
     await expect(gate).not.toHaveAttribute('aria-label', before as string)
 }
 
-async function rhythmPendingNoteIds(page: Page): Promise<string[]> {
+async function readRhythmInputState(page: Page): Promise<{
+    successfulHits: number
+    pendingNoteIds: string[]
+}> {
     return evaluateState(page, () => {
         const game = (
             window as Window & {
                 rhythmReactorGame?: {
                     game: {
                         getState: () => {
+                            perfectHits: number
+                            goodHits: number
                             pendingNotes: Array<{ id: string }>
                         }
                     }
@@ -606,7 +611,11 @@ async function rhythmPendingNoteIds(page: Page): Promise<string[]> {
         if (!game) {
             throw new Error('Rhythm Reactor debug handle not ready')
         }
-        return game.getState().pendingNotes.map(note => note.id)
+        const state = game.getState()
+        return {
+            successfulHits: state.perfectHits + state.goodHits,
+            pendingNoteIds: state.pendingNotes.map(note => note.id),
+        }
     })
 }
 
@@ -615,18 +624,21 @@ async function playRhythmReactor(
     shell: GameShellPage,
     mode: PlayMode
 ) {
-    // Press the first note while it is comfortably inside the miss window.
-    // Asserting that exact note leaves pending proves the input hit the
-    // intended lane; a stray press no longer satisfies the check. Lane zero
-    // is nested in an object because waitForFunction waits for truthiness.
-    const targetResult = await page.waitForFunction(
-        (rules: { missWindowSeconds: number }) => {
+    // Park the model exactly one perfect window before a note. Real input
+    // then has the perfect window on either side of the hit time (and the
+    // good window beyond it) for dispatch latency; the note id proves the
+    // intended lane was hit, not just that a stray press reached the model.
+    const target = await page.evaluate(
+        (rules: { maxUpdateDelta: number; perfectWindowSeconds: number }) => {
             const game = (
                 window as Window & {
                     rhythmReactorGame?: {
                         game: {
+                            update: (deltaSeconds: number) => void
                             getState: () => {
                                 elapsedSeconds: number
+                                perfectHits: number
+                                goodHits: number
                                 pendingNotes: Array<{
                                     id: string
                                     laneIndex: number
@@ -638,42 +650,85 @@ async function playRhythmReactor(
                 }
             ).rhythmReactorGame?.game
             if (!game) {
-                return false
+                throw new Error('Rhythm Reactor debug handle not ready')
+            }
+            const initial = game.getState()
+            const note = initial.pendingNotes.find(
+                candidate =>
+                    candidate.hitTimeSeconds - rules.perfectWindowSeconds >
+                    initial.elapsedSeconds
+            )
+            if (!note) {
+                throw new Error('Rhythm Reactor has no upcoming note')
+            }
+            const targetElapsed =
+                note.hitTimeSeconds - rules.perfectWindowSeconds
+            for (let step = 0; step < 1000; step += 1) {
+                const remaining = targetElapsed - game.getState().elapsedSeconds
+                if (remaining <= 1e-9) {
+                    break
+                }
+                game.update(Math.min(rules.maxUpdateDelta, remaining))
             }
             const state = game.getState()
-            const target = state.pendingNotes.find(note => {
-                const remaining = note.hitTimeSeconds - state.elapsedSeconds
-                return (
-                    remaining > rules.missWindowSeconds / 2 &&
-                    remaining <= rules.missWindowSeconds * 0.8
-                )
-            })
-            return target
-                ? { lane: target.laneIndex, noteId: target.id }
-                : false
+            if (targetElapsed - state.elapsedSeconds > 1e-6) {
+                throw new Error('Rhythm Reactor did not reach the hit window')
+            }
+            // Freeze model time until the real input lands; hitLane itself
+            // does not need update(), so dispatch latency cannot consume the
+            // judgment window.
+            const mutableGame = game as unknown as Record<string, unknown>
+            mutableGame.__e2eOriginalUpdate = game.update
+            mutableGame.update = () => {}
+            return {
+                lane: note.laneIndex,
+                noteId: note.id,
+                successfulHits: state.perfectHits + state.goodHits,
+            }
         },
-        { missWindowSeconds: RHYTHM_REACTOR_RULES.missWindowSeconds },
-        { polling: 20, timeout: 5_000 }
+        {
+            maxUpdateDelta: RHYTHM_REACTOR_RULES.maxUpdateDelta,
+            perfectWindowSeconds: RHYTHM_REACTOR_RULES.perfectWindowSeconds,
+        }
     )
-    const target = (await targetResult.jsonValue()) as {
-        lane: number
-        noteId: string
-    }
     const laneButton = shell.dock.locator(`[data-rhythm-lane="${target.lane}"]`)
-    if (mode === 'keyboard') {
-        await page.keyboard.press('dfjk'[target.lane])
-    } else if (mode === 'touch') {
-        await laneButton.tap()
-    } else {
-        await laneButton.click()
+    try {
+        if (mode === 'keyboard') {
+            await page.keyboard.press('dfjk'[target.lane])
+        } else if (mode === 'touch') {
+            await laneButton.tap()
+        } else {
+            await laneButton.click()
+        }
+        await expect
+            .poll(
+                async () => {
+                    const state = await readRhythmInputState(page)
+                    return (
+                        state.successfulHits === target.successfulHits + 1 &&
+                        !state.pendingNoteIds.includes(target.noteId)
+                    )
+                },
+                { timeout: 400 }
+            )
+            .toBe(true)
+    } finally {
+        await page.evaluate(() => {
+            const game = (
+                window as Window & {
+                    rhythmReactorGame?: { game?: unknown }
+                }
+            ).rhythmReactorGame?.game
+            if (!game) {
+                return
+            }
+            const mutableGame = game as Record<string, unknown>
+            if (typeof mutableGame.__e2eOriginalUpdate === 'function') {
+                mutableGame.update = mutableGame.__e2eOriginalUpdate
+                delete mutableGame.__e2eOriginalUpdate
+            }
+        })
     }
-    await expect
-        .poll(
-            async () =>
-                (await rhythmPendingNoteIds(page)).includes(target.noteId),
-            { timeout: 400 }
-        )
-        .toBe(false)
 }
 
 async function readAsteroidPlayerX(page: Page): Promise<number> {
