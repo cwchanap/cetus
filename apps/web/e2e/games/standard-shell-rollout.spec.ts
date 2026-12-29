@@ -21,6 +21,7 @@ import {
 } from '@cetus/games/satellite-sync/geometry'
 import { SATELLITE_SYNC_LEVELS } from '@cetus/games/satellite-sync/levels'
 import { RHYTHM_REACTOR_RULES } from '@cetus/games/rhythm-reactor/types'
+import { ICE_SLIDE_DAILY_2026_08_12_DIRECTIONS } from '@cetus/games/ice-slide/test-fixtures'
 
 /**
  * Task 14 (HPA-1292): the 16-route StandardGameShell rollout acceptance
@@ -395,7 +396,12 @@ async function playQuickMath(
         await page.keyboard.press('Enter')
     } else {
         await input.fill(String(answer))
-        await input.press('Enter')
+        const submit = page.locator('#submit-answer')
+        if (mode === 'touch') {
+            await submit.tap()
+        } else {
+            await submit.click()
+        }
     }
     await expect(page.locator('#quick-math-score')).toHaveText(
         String(before + 20)
@@ -433,7 +439,12 @@ async function playWordScramble(
         await page.keyboard.press('Enter')
     } else {
         await input.fill(word as string)
-        await input.press('Enter')
+        const submit = page.locator('#submit-answer')
+        if (mode === 'touch') {
+            await submit.tap()
+        } else {
+            await submit.click()
+        }
     }
     await expect(page.locator('#word-scramble-correct')).toHaveText(
         String(before + 1)
@@ -1876,6 +1887,16 @@ test.describe('Standard shell rollout — modal-blocked input (390×844 touch)',
             await accepted(),
             'a slide is accepted after the modals close'
         ).not.toBeNull()
+
+        // Ending the run makes the parked card presentable; its named
+        // dialog must appear rather than the reward having been lost.
+        await page.getByRole('button', { name: 'End run' }).click()
+        await expect(
+            page.getByRole('dialog', {
+                name: REWARD_ACHIEVEMENT.name,
+                exact: true,
+            })
+        ).toBeVisible()
     })
 
     test('Satellite Sync: target locks are blocked behind Help and Records; rewards park live', async ({
@@ -2013,6 +2034,16 @@ test.describe('Standard shell rollout — modal-blocked input (390×844 touch)',
         await shell.expectNoSheet()
         await pressLockKeys()
         await expect.poll(() => lockedState()).toBe(true)
+
+        // Ending the run makes the parked card presentable; its named
+        // dialog must appear rather than the reward having been lost.
+        await page.getByRole('button', { name: 'End run' }).click()
+        await expect(
+            page.getByRole('dialog', {
+                name: REWARD_ACHIEVEMENT.name,
+                exact: true,
+            })
+        ).toBeVisible()
     })
 
     test('Sudoku: P resume and digits are blocked behind Help, Records and a reward dialog', async ({
@@ -2138,14 +2169,13 @@ test.describe('Standard shell rollout — modal-blocked input (390×844 touch)',
         await expect(cell).toHaveText('')
 
         // Opening the Pause sheet (the run auto-pauses) presents the
-        // PARKED card above it: a digit cannot place beneath the
-        // displayed card. (The Pause sheet itself resumes on 'p' BY
-        // DESIGN — its dialog-wide resume handler — so 'p' is not a
-        // blocker probe under Pause; the resume proof stays below, after
-        // the sheet is closed.) After the dismissal the sheet is still
-        // open and still owns the keys; only Resume hands them back.
+        // PARKED card above it. While the card is on top, neither a digit
+        // nor P may reach the game or the sheet's dialog-wide resume
+        // handler. After dismissal the Pause heading owns focus again, so
+        // the same P is the positive control and resumes the run.
         await shell.openPause()
         await expect(reward).toBeVisible({ timeout: 8000 })
+        await page.keyboard.press('p')
         await page.keyboard.press('1')
         const blockedReward = await sudokuState()
         expect(blockedReward.isPaused).toBe(true)
@@ -2159,8 +2189,14 @@ test.describe('Standard shell rollout — modal-blocked input (390×844 touch)',
         expect(blockedAfter.selectedCell).toEqual(playable)
         await expect(cell).toHaveText('')
 
-        // Resume (run live again): the same keys reach the game again.
-        await shell.resume()
+        await shell.expectHeadingFocused()
+        await page.keyboard.press('p')
+        await expect
+            .poll(async () => (await sudokuState()).isPaused)
+            .toBe(false)
+        await shell.expectNoSheet()
+
+        // Resumed through P: the game keys reach the board again.
         await page.keyboard.press('1')
         await expect(cell).toHaveText('1')
         await page.keyboard.press('p')
@@ -2248,6 +2284,13 @@ test.describe('Standard shell rollout — handle save and settlement (desktop)',
         })
         return { count: () => state.posts }
     }
+
+    const ICE_SLIDE_DIRECTION_TO_KEY = {
+        N: 'ArrowUp',
+        E: 'ArrowRight',
+        S: 'ArrowDown',
+        W: 'ArrowLeft',
+    } as const
 
     /** One accepted move on Campaign: First Frost clears with Down, so
      * the run carries a positive score. */
@@ -2378,9 +2421,22 @@ test.describe('Standard shell rollout — handle save and settlement (desktop)',
         page,
     }) => {
         test.setTimeout(90_000)
+        // Pin the Daily to the deterministic fixture before navigation.
+        await page.clock.setFixedTime(new Date('2026-08-12T20:00:00Z'))
         const scores = await countScorePosts(page)
         await page.goto('/ice-slide?mode=daily')
         await startWhenReady(page, '#game-canvas-container canvas')
+
+        // Clear the fixture's first stage so the incomplete run carries a
+        // positive score: the Daily-stop exclusion below cannot pass merely
+        // because the zero-score guard rejected the save first.
+        for (const direction of ICE_SLIDE_DAILY_2026_08_12_DIRECTIONS[0]) {
+            await page.keyboard.press(ICE_SLIDE_DIRECTION_TO_KEY[direction])
+        }
+        await expect(page.locator('#stage-clear-overlay')).toBeVisible()
+        await page.locator('#stage-clear-continue-btn').click()
+        await expect(page.locator('#stage-clear-overlay')).toBeHidden()
+        await expect(page.locator('#ice-slide-score')).toHaveText(/^[1-9]\d*$/)
 
         // A Daily early stop NEVER submits (iceSlideScoreSubmission): the
         // outcome carries no save status, so the sheet renders no
