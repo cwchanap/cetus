@@ -26,7 +26,8 @@ jobs:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     name: 🎭 End-to-End Tests
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The single CI worker needs ~25 minutes for the expanded suite; leave retry headroom.
+    timeout-minutes: 35
     env:
       TURSO_DATABASE_URL: libsql://test-db.turso.io
       TURSO_AUTH_TOKEN: test-token
