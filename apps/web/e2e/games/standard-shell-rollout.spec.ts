@@ -477,10 +477,27 @@ async function readReflexCoin(
     })
 }
 
+async function readReflexCoinsCollected(page: Page): Promise<number> {
+    return evaluateState(page, () => {
+        const handle = (
+            window as Window & {
+                reflexGame?: { getState: () => { coinsCollected: number } }
+            }
+        ).reflexGame
+        if (!handle) {
+            throw new Error('Reflex debug handle not ready')
+        }
+        return handle.getState().coinsCollected
+    })
+}
+
 async function playReflex(page: Page, _shell: GameShellPage, mode: PlayMode) {
     const canvas = page.locator('#game-canvas-container canvas')
-    // Coins expire: retry taps until one lands (bounded, ~5s total).
-    for (let attempt = 0; attempt < 8; attempt += 1) {
+    // The desktop test plays twice in one run: only a new coin counts.
+    const before = await readReflexCoinsCollected(page)
+    // Coins expire and a third of spawns are bombs: retry until a tap lands
+    // (bounded, ~8s total).
+    for (let attempt = 0; attempt < 20; attempt += 1) {
         const coin = await readReflexCoin(page)
         if (coin) {
             const box = await canvas.boundingBox()
@@ -492,38 +509,15 @@ async function playReflex(page: Page, _shell: GameShellPage, mode: PlayMode) {
             } else {
                 await page.mouse.click(x, y)
             }
-            const correct = await evaluateState(
-                page,
-                () =>
-                    (
-                        window as Window & {
-                            reflexGame?: {
-                                getState: () => { correctClicks: number }
-                            }
-                        }
-                    ).reflexGame?.getState().correctClicks
-            )
-            if ((correct ?? 0) > 0) {
+            if ((await readReflexCoinsCollected(page)) > before) {
                 break
             }
         }
         await page.waitForTimeout(400)
     }
     await expect
-        .poll(() =>
-            evaluateState(
-                page,
-                () =>
-                    (
-                        window as Window & {
-                            reflexGame?: {
-                                getState: () => { coinsCollected: number }
-                            }
-                        }
-                    ).reflexGame?.getState().coinsCollected
-            )
-        )
-        .toBeGreaterThanOrEqual(1)
+        .poll(() => readReflexCoinsCollected(page))
+        .toBeGreaterThan(before)
     // The HUD score can clamp back to 0 when a retry tap lands on a
     // bomb that spawned on an expired coin's cell — the collected-coin
     // count above is the touch observable.
