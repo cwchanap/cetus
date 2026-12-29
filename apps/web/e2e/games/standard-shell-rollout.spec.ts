@@ -2428,10 +2428,12 @@ test.describe('Standard shell rollout — handle save and settlement (desktop)',
 
         // OPEN the Records sheet over the live replay and capture its
         // pre-settlement state: run 1's save is still pending, so the
-        // fresh user's Personal best row cannot show it yet.
+        // fresh user's Campaign best row cannot show it yet.
         await shell.openRecordsFromTools()
         await expect(shell.sheet).toHaveAttribute('data-sheet', 'records')
-        const bestBefore = (await shell.recordsBestValue().innerText()).trim()
+        const bestBefore = (
+            await shell.recordsBestValue('Campaign best').innerText()
+        ).trim()
 
         // Release: run 1's settlement refreshes the OPEN Records sheet —
         // and must never replace the active run or reopen Results.
@@ -2450,7 +2452,12 @@ test.describe('Standard shell rollout — handle save and settlement (desktop)',
         ).toBe(true)
         await expect
             .poll(
-                async () => (await shell.recordsBestValue().innerText()).trim(),
+                async () =>
+                    (
+                        await shell
+                            .recordsBestValue('Campaign best')
+                            .innerText()
+                    ).trim(),
                 { timeout: 15000 }
             )
             .toBe(String(savedScore as number))
