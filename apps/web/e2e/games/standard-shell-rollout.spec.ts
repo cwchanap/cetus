@@ -15,6 +15,7 @@ import {
     getDepth,
 } from '@cetus/shared/organisms'
 import { polarToWorld, ringRadius } from '@cetus/games/satellite-sync/geometry'
+import { SATELLITE_SYNC_LEVELS } from '@cetus/games/satellite-sync/levels'
 import { RHYTHM_REACTOR_RULES } from '@cetus/games/rhythm-reactor/types'
 
 /**
@@ -589,29 +590,24 @@ async function playSignalSwitch(
     await expect(gate).not.toHaveAttribute('aria-label', before as string)
 }
 
-async function rhythmInputCount(page: Page): Promise<number> {
-    return (
-        (await evaluateState(page, () => {
-            const game = (
-                window as Window & {
-                    rhythmReactorGame?: {
-                        game: {
-                            getState: () => {
-                                perfectHits: number
-                                goodHits: number
-                                strayPresses: number
-                            }
+async function rhythmPendingNoteIds(page: Page): Promise<string[]> {
+    return evaluateState(page, () => {
+        const game = (
+            window as Window & {
+                rhythmReactorGame?: {
+                    game: {
+                        getState: () => {
+                            pendingNotes: Array<{ id: string }>
                         }
                     }
                 }
-            ).rhythmReactorGame?.game
-            if (!game) {
-                throw new Error('Rhythm Reactor debug handle not ready')
             }
-            const state = game.getState()
-            return state.perfectHits + state.goodHits + state.strayPresses
-        })) ?? 0
-    )
+        ).rhythmReactorGame?.game
+        if (!game) {
+            throw new Error('Rhythm Reactor debug handle not ready')
+        }
+        return game.getState().pendingNotes.map(note => note.id)
+    })
 }
 
 async function playRhythmReactor(
@@ -619,13 +615,12 @@ async function playRhythmReactor(
     shell: GameShellPage,
     mode: PlayMode
 ) {
-    const before = await rhythmInputCount(page)
-    // Press a lane with no note inside the miss window: the guaranteed
-    // stray press proves the real input reaches the model without depending
-    // on frame-perfect hit timing. Lane zero is nested in an object because
-    // waitForFunction itself waits for a truthy value.
-    const laneResult = await page.waitForFunction(
-        (rules: { laneCount: number; missWindowSeconds: number }) => {
+    // Press the first note while it is comfortably inside the miss window.
+    // Asserting that exact note leaves pending proves the input hit the
+    // intended lane; a stray press no longer satisfies the check. Lane zero
+    // is nested in an object because waitForFunction waits for truthiness.
+    const targetResult = await page.waitForFunction(
+        (rules: { missWindowSeconds: number }) => {
             const game = (
                 window as Window & {
                     rhythmReactorGame?: {
@@ -633,6 +628,7 @@ async function playRhythmReactor(
                             getState: () => {
                                 elapsedSeconds: number
                                 pendingNotes: Array<{
+                                    id: string
                                     laneIndex: number
                                     hitTimeSeconds: number
                                 }>
@@ -645,44 +641,39 @@ async function playRhythmReactor(
                 return false
             }
             const state = game.getState()
-            let lane: number | null = null
-            let farthest = rules.missWindowSeconds + 0.2
-            for (let candidate = 0; candidate < rules.laneCount; candidate++) {
-                let nearest = Infinity
-                for (const note of state.pendingNotes) {
-                    if (note.laneIndex !== candidate) {
-                        continue
-                    }
-                    nearest = Math.min(
-                        nearest,
-                        Math.abs(note.hitTimeSeconds - state.elapsedSeconds)
-                    )
-                }
-                if (nearest > farthest) {
-                    farthest = nearest
-                    lane = candidate
-                }
-            }
-            return lane === null ? false : { lane }
+            const target = state.pendingNotes.find(note => {
+                const remaining = note.hitTimeSeconds - state.elapsedSeconds
+                return (
+                    remaining > rules.missWindowSeconds / 2 &&
+                    remaining <= rules.missWindowSeconds * 0.8
+                )
+            })
+            return target
+                ? { lane: target.laneIndex, noteId: target.id }
+                : false
         },
-        {
-            laneCount: RHYTHM_REACTOR_RULES.laneCount,
-            missWindowSeconds: RHYTHM_REACTOR_RULES.missWindowSeconds,
-        },
+        { missWindowSeconds: RHYTHM_REACTOR_RULES.missWindowSeconds },
         { polling: 20, timeout: 5_000 }
     )
-    const lane = ((await laneResult.jsonValue()) as { lane: number }).lane
-    const laneButton = shell.dock.locator(`[data-rhythm-lane="${lane}"]`)
+    const target = (await targetResult.jsonValue()) as {
+        lane: number
+        noteId: string
+    }
+    const laneButton = shell.dock.locator(`[data-rhythm-lane="${target.lane}"]`)
     if (mode === 'keyboard') {
-        await page.keyboard.press('dfjk'[lane])
+        await page.keyboard.press('dfjk'[target.lane])
     } else if (mode === 'touch') {
         await laneButton.tap()
     } else {
         await laneButton.click()
     }
     await expect
-        .poll(() => rhythmInputCount(page))
-        .toBeGreaterThanOrEqual(before + 1)
+        .poll(
+            async () =>
+                (await rhythmPendingNoteIds(page)).includes(target.noteId),
+            { timeout: 400 }
+        )
+        .toBe(false)
 }
 
 async function readAsteroidPlayerX(page: Page): Promise<number> {
@@ -1116,7 +1107,6 @@ async function satelliteScreenPoint(page: Page) {
                         update: (dt: number) => void
                         getState: () => {
                             satellites: { ring: number; angle: number }[]
-                            targets: { ring: number }[]
                         }
                     }
                 }
@@ -1130,18 +1120,16 @@ async function satelliteScreenPoint(page: Page) {
         return {
             ring: state.satellites[0].ring,
             angle: state.satellites[0].angle,
-            rings:
-                Math.max(
-                    ...state.satellites.map(s => s.ring),
-                    ...state.targets.map(t => t.ring)
-                ) + 1,
         }
     })
     const canvas = page.locator('#game-canvas-container canvas')
     const box = await canvas.boundingBox()
     requireBox(box, 'Satellite Sync canvas')
+    const sceneRings = Math.max(
+        ...SATELLITE_SYNC_LEVELS.map(level => level.rings)
+    )
     const scale =
-        (Math.min(box.width, box.height) * 0.42) / ringRadius(sat.rings - 1)
+        (Math.min(box.width, box.height) * 0.42) / ringRadius(sceneRings - 1)
     const world = polarToWorld(sat.ring, sat.angle)
     return {
         x: box.x + box.width / 2 + world.x * scale,
@@ -1205,7 +1193,10 @@ async function playSatelliteSync(
     // it (world-space grab radius), the drag re-aims, the release keeps
     // the last bearing.
     const from = await satelliteScreenPoint(page)
-    const to = { x: from.x + 70, y: from.y + 10 }
+    // Left, not right: after the desktop keyboard leg target 0 sits on
+    // the rightward bearing, so that drag would relock the same target and
+    // finish with the aim angle it started from.
+    const to = { x: from.x - 70, y: from.y + 10 }
     const aimBefore = await readSatelliteAim(page)
     if (mode === 'touch') {
         await touchDrag(page, from, to)
