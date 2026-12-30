@@ -715,5 +715,4 @@ describe('AsteroidDriftScreen', () => {
     })
     expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull()
   })
-
 })

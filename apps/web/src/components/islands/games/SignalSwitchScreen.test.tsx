@@ -852,5 +852,4 @@ describe('SignalSwitchScreen', () => {
     })
     expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull()
   })
-
 })
