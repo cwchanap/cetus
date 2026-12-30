@@ -418,6 +418,11 @@ describe('EvaderScreen', () => {
       expect(stubGame.getState().isGameOver).toBe(true)
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
+    // Ending from Pause with nearly the whole timer left is a manual end,
+    // not a timer expiry.
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'RUN ENDED' })
+    ).toBeInTheDocument()
     expect(document.querySelector('#final-score')?.textContent).toBe('200')
     // Terminal stats come from getGameStats (4 coins, 2 bombs → net 2),
     // read as the sheet's stat rows in order.

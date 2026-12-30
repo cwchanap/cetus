@@ -43,7 +43,7 @@ export async function setupPixiJS(
             height: rows * cellSize,
             backgroundColor: BACKGROUND,
             antialias: true,
-            resolution: window.devicePixelRatio || 1,
+            resolution: Math.max(1, window.devicePixelRatio || 1),
             autoDensity: true,
         })
 
@@ -53,14 +53,14 @@ export async function setupPixiJS(
         canvas.style.borderRadius = '12px'
         canvas.style.boxShadow = '0 0 30px rgba(111, 227, 255, 0.25)'
         canvas.style.touchAction = 'none'
-        // Board fit: auto width/height with both max constraints keeps the
-        // square ratio when either cap binds (C2 — the auto-fit host caps
-        // the canvas box; the flex column lets the mode panels keep their
-        // height). width:auto overrides Pixi's autoDensity inline px.
+        // Board fit: auto width/height uses the bitmap as the canvas's
+        // intrinsic size, so cap that size at the logical board dimensions —
+        // otherwise devicePixelRatio changes the on-screen board size. Both
+        // caps preserve the intrinsic ratio when the host is smaller (C2).
         canvas.style.width = 'auto'
         canvas.style.height = 'auto'
-        canvas.style.maxWidth = '100%'
-        canvas.style.maxHeight = '100%'
+        canvas.style.maxWidth = `min(100%, ${cols * cellSize}px)`
+        canvas.style.maxHeight = `min(100%, ${rows * cellSize}px)`
 
         const gridGraphic = new Graphics()
         app.stage.addChild(gridGraphic)

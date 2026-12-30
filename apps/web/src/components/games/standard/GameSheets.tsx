@@ -357,6 +357,12 @@ export function PauseSheet(props: PauseSheetProps): JSX.Element {
   )
 }
 
+/** Timed-game outcome headline: positive remaining time means the player
+ * ended the run manually; zero means the timer expired. */
+export function timedRunHeadline(timeRemaining: number): string {
+  return timeRemaining > 0 ? 'RUN ENDED' : "TIME'S UP!"
+}
+
 export interface ResultsSheetProps {
   /** Pass-through: the node the island passes to GameSheet's heading. */
   title?: ReactNode

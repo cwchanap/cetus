@@ -595,6 +595,26 @@ describe('WordScrambleScreen', () => {
     expect(rowValue('Correct')).toBe('0')
   })
 
+  it('shows the Restart tool during a live run and reset returns to Start', async () => {
+    render(<WordScrambleScreen signedIn={false} />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Restart' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+    expect(stubGame.getState().isActive).toBe(false)
+    expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull()
+  })
+
   it('Play again returns to the Start sheet without auto-starting', async () => {
     await renderStarted()
 

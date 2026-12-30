@@ -314,6 +314,23 @@ describe('MemoryMatrixScreen', () => {
     expect(screen.queryByRole('button', { name: 'End run' })).toBeNull()
   })
 
+  it('shows the Restart tool during a live run and reset returns to Start', async () => {
+    await renderReady()
+    expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Restart' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+    expect(stubGame.getState().isActive).toBe(false)
+    expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull()
+  })
+
   it('Help copy: the time bonus is victory-only, not per match (M3)', async () => {
     await renderStarted()
 

@@ -18,6 +18,7 @@ import {
   SaveStatusLine,
   StartEyebrow,
   StartSheet,
+  timedRunHeadline,
   type HelpSection,
 } from '@/components/games/standard/GameSheets'
 import { ShellTools } from '@/components/games/standard/ShellTools'
@@ -187,10 +188,10 @@ export default function EvaderScreen({ signedIn }: { signedIn: boolean }) {
         )
         break
       case 'results':
-        sheetTitle = "TIME'S UP!"
+        sheetTitle = timedRunHeadline(snapshot.timeRemaining)
         sheetContent = (
           <ResultsSheet
-            outcome="TIME'S UP!"
+            outcome={timedRunHeadline(snapshot.timeRemaining)}
             score={snapshot.result?.score ?? snapshot.score}
             stats={[
               {

@@ -308,6 +308,7 @@ export default function MemoryMatrixScreen({
           running={running}
           pausable={capabilities.pausable}
           onEndGame={handleEndGame}
+          onRestart={handleRestart}
         />
       }
       hud={[
