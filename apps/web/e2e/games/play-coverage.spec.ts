@@ -882,7 +882,7 @@ test.describe('Reflex Coin Collection', () => {
         )
         await expect(results).toBeVisible()
         await expect(
-            results.getByRole('heading', { name: "TIME'S UP!" })
+            results.getByRole('heading', { name: 'RUN ENDED' })
         ).toBeVisible()
     })
 })
@@ -1618,7 +1618,7 @@ test.describe('Evader', () => {
         )
         await expect(results).toBeVisible()
         await expect(
-            results.getByRole('heading', { name: "TIME'S UP!" })
+            results.getByRole('heading', { name: 'RUN ENDED' })
         ).toBeVisible()
     })
 })
