@@ -1066,7 +1066,7 @@ export default function IceSlideScreen({
       timerFraction={null}
       board={
         <div className="flex w-full min-h-0 flex-col gap-3">
-          <div className="relative flex w-full min-h-0 flex-1 flex-col">
+          <div className="relative flex min-h-[240px] w-full flex-1 flex-col">
             <div
               ref={boardRef}
               id="game-canvas-container"
@@ -1076,9 +1076,9 @@ export default function IceSlideScreen({
             {/* Stage-clear overlay: initializer-imperative (bespoke). */}
             <div
               id="stage-clear-overlay"
-              className="absolute inset-0 z-40 hidden flex items-center justify-center rounded-lg bg-black/90 p-4"
+              className="absolute inset-0 z-40 hidden flex items-center justify-center overflow-y-auto rounded-lg bg-black/90 p-4"
             >
-              <div className="w-full max-w-md rounded-2xl border border-cetus-accent/50 bg-cetus-surface p-6 text-center shadow-2xl">
+              <div className="my-auto w-full max-w-md rounded-2xl border border-cetus-accent/50 bg-cetus-surface p-6 text-center shadow-2xl">
                 <h2
                   id="stage-clear-title"
                   className="cetus-wordmark cetus-wordmark--glow text-2xl"
@@ -1111,9 +1111,9 @@ export default function IceSlideScreen({
             {/* Expedition route-choice overlay: initializer-imperative. */}
             <div
               id="expedition-route-choice-overlay"
-              className="absolute inset-0 z-50 hidden flex items-center justify-center rounded-lg bg-black/90 p-4"
+              className="absolute inset-0 z-50 hidden flex items-center justify-center overflow-y-auto rounded-lg bg-black/90 p-4"
             >
-              <div className="w-full max-w-md rounded-2xl border border-cetus-accent/50 bg-cetus-surface p-6 text-center shadow-2xl">
+              <div className="my-auto w-full max-w-md rounded-2xl border border-cetus-accent/50 bg-cetus-surface p-6 text-center shadow-2xl">
                 <h2 className="cetus-wordmark cetus-wordmark--glow text-2xl">
                   Choose your route
                 </h2>
@@ -1150,7 +1150,7 @@ export default function IceSlideScreen({
           <div
             ref={errorRef}
             id="game-error"
-            className="hidden rounded-md border border-amber-700/50 bg-amber-950/40 px-3 py-2 text-center text-sm text-amber-400"
+            className="hidden shrink-0 rounded-md border border-amber-700/50 bg-amber-950/40 px-3 py-2 text-center text-sm text-amber-400"
           />
 
           {/* Daily meta panel: initializer-imperative (bespoke). Same
@@ -1158,7 +1158,7 @@ export default function IceSlideScreen({
               imperative visibility writes need no React state. */}
           <div
             id="daily-meta"
-            className="hidden rounded-2xl border border-cetus-hairline bg-cetus-surface p-4 backdrop-blur-sm"
+            className="hidden shrink-0 rounded-2xl border border-cetus-hairline bg-cetus-surface p-4 backdrop-blur-sm"
           >
             <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
               <div className="font-mono text-sm text-cetus-accent">
@@ -1184,7 +1184,7 @@ export default function IceSlideScreen({
           {/* Expedition meta panel: initializer-imperative (bespoke). */}
           <div
             id="expedition-meta"
-            className="hidden rounded-2xl border border-cetus-hairline bg-cetus-surface p-4 backdrop-blur-sm"
+            className="hidden shrink-0 rounded-2xl border border-cetus-hairline bg-cetus-surface p-4 backdrop-blur-sm"
           >
             <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
               <div className="font-mono text-sm text-cetus-accent">
@@ -1230,7 +1230,7 @@ export default function IceSlideScreen({
               variant="outline"
               size="sm"
               data-game-key-passthrough=""
-              className="self-start"
+              className="shrink-0 self-start"
               onClick={() => initRef.current?.resetLevel()}
             >
               Reset level
