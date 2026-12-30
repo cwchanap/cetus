@@ -109,8 +109,8 @@ const MEMORY_MATRIX_HELP_SECTIONS: HelpSection[] = [
     title: 'Scoring',
     content: (
       <p>
-        Per match: +100 points. Win bonus: +5 per second left. The grid holds
-        24 pairs — the maximum score is 2,700 points.
+        Per match: +100 points. Win bonus: +5 per second left. The grid holds 24
+        pairs — the maximum score is 2,700 points.
       </p>
     ),
   },

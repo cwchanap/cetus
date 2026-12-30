@@ -105,8 +105,8 @@ const QUICK_MATH_HELP_SECTIONS: HelpSection[] = [
     content: (
       <p>
         Each correct answer adds 20 points — there is no time bonus, speed just
-        means more answers. Subtraction results are never negative, and a
-        wrong answer never costs points.
+        means more answers. Subtraction results are never negative, and a wrong
+        answer never costs points.
       </p>
     ),
   },

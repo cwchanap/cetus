@@ -281,7 +281,9 @@ describe('setupScene error path', () => {
     it('rethrows the original error when init fails before any canvas exists', async () => {
         const pixi = await import('pixi.js')
         const failingApp = {
-            init: vi.fn().mockRejectedValue(new Error('autoDetectRenderer failed')),
+            init: vi
+                .fn()
+                .mockRejectedValue(new Error('autoDetectRenderer failed')),
             get canvas(): HTMLCanvasElement {
                 throw new TypeError(
                     "Cannot read properties of undefined (reading 'canvas')"
