@@ -417,7 +417,11 @@ describe('StandardGameShell', () => {
   })
 
   it('publishes the Ice Slide laid-out content minimum including the host border', () => {
-    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(480)
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(
+      function (this: HTMLElement) {
+        return this.tagName === 'P' ? 480 : 676
+      }
+    )
     vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(300)
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(298)
 

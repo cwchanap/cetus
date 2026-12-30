@@ -163,9 +163,10 @@ export function StandardGameShell({
   }, [hasHint, hasDock])
 
   // The Ice Slide cap is a maximum only while the board's minimum content
-  // fits inside it. Measure the laid-out overflow (not the canvas's natural
-  // bitmap size) and expose it as the host's minimum so a short viewport
-  // scrolls the page instead of clipping the mode panels.
+  // fits inside it. Measure the content column in a compressed zero-height
+  // pass (its normal height can be the canvas's larger natural bitmap size)
+  // and expose that independent floor as the host's minimum so a short
+  // viewport scrolls the page instead of clipping the mode panels.
   useIsomorphicLayoutEffect(() => {
     if (boardFit !== 'ice-slide') {
       return
@@ -175,8 +176,21 @@ export function StandardGameShell({
       return
     }
     const measure = () => {
+      const root = host.firstElementChild as HTMLElement | null
+      if (!root) {
+        return
+      }
+      const height = root.style.height
+      const maxHeight = root.style.maxHeight
+      const minHeight = root.style.minHeight
+      root.style.height = '0px'
+      root.style.maxHeight = '0px'
+      root.style.minHeight = '0px'
       const border = host.offsetHeight - host.clientHeight
-      const next = `${host.scrollHeight + border}px`
+      const next = `${root.scrollHeight + border}px`
+      root.style.height = height
+      root.style.maxHeight = maxHeight
+      root.style.minHeight = minHeight
       if (host.style.getPropertyValue('--std-board-content-min') !== next) {
         host.style.setProperty('--std-board-content-min', next)
       }
