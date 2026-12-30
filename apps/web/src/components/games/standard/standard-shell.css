@@ -252,6 +252,12 @@
     container-type: inline-size;
   }
 
+  /* Overflowing Ice Slide content must extend downward into the page's
+     scrollable overflow, never upward into the title/HUD. */
+  .std-stage[data-board-fit='ice-slide'] {
+    justify-content: safe center;
+  }
+
   .std-board-host {
     width: min(
       100cqw,
@@ -273,12 +279,15 @@
      the stage's remaining height — cap it so the canvas (a replaced
      element, maxHeight 100% set by the renderer) scales down inside the
      island's flex column while the bespoke mode panels below keep their
-     content height. Generic 'auto' boards are NOT capped (see above). */
+     content height. When even that minimum cannot fit, the shell's
+     measured --std-board-content-min wins over the cap and the page
+     scrolls. Generic 'auto' boards are NOT capped (see above). */
   .std-board-host[data-board-fit='ice-slide'] {
     width: min(100cqw, var(--std-board-max, 560px));
     display: flex;
     flex-direction: column;
     max-height: calc(100cqh - var(--std-below, 0px));
+    min-height: var(--std-board-content-min, 0px);
   }
 }
 

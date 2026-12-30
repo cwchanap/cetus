@@ -2975,7 +2975,16 @@ test.describe('Standard shell rollout — Ice Slide Expedition board fit (C2)', 
     async function reachLiveSixthStage(page: Page): Promise<void> {
         await startWhenReady(page, '#game-canvas-container canvas')
         await seedLargestExpeditionBoard(page)
-        await page.waitForTimeout(200)
+        // The first move replaces the Campaign 5×5 canvas with the seeded
+        // 9×9 renderer. Mark the original element so the loop can wait for
+        // that asynchronous replacement instead of racing it with a fixed
+        // delay.
+        await page.evaluate(() => {
+            document
+                .querySelector('#game-canvas-container canvas')
+                ?.setAttribute('data-e2e-campaign-canvas', '')
+        })
+        let replacementRendererReady = false
 
         const KEY: Record<string, string> = {
             N: 'ArrowUp',
@@ -2994,6 +3003,27 @@ test.describe('Standard shell rollout — Ice Slide Expedition board fit (C2)', 
                     // First move through the REAL keyboard path: the
                     // initializer's afterMove rebuilds the 9×9 renderer.
                     await page.keyboard.press(KEY[d])
+                    if (!replacementRendererReady) {
+                        await expect
+                            .poll(
+                                async () =>
+                                    await page.evaluate(() => {
+                                        const canvas = document.querySelector(
+                                            '#game-canvas-container canvas'
+                                        )
+                                        return (
+                                            canvas instanceof
+                                                HTMLCanvasElement &&
+                                            !canvas.hasAttribute(
+                                                'data-e2e-campaign-canvas'
+                                            )
+                                        )
+                                    }),
+                                { timeout: 10000 }
+                            )
+                            .toBe(true)
+                        replacementRendererReady = true
+                    }
                 } else {
                     await page.evaluate(dir => {
                         ;(window as WindowWithIceSlide).iceSlideGame
@@ -3002,9 +3032,7 @@ test.describe('Standard shell rollout — Ice Slide Expedition board fit (C2)', 
                     }, d)
                 }
                 index++
-                await page.waitForTimeout(20)
             }
-            await page.waitForTimeout(120)
             const state = await page.evaluate(() => {
                 const g = (window as WindowWithIceSlide).iceSlideGame?.getGame()
                 const s = g?.getState()
@@ -3034,7 +3062,6 @@ test.describe('Standard shell rollout — Ice Slide Expedition board fit (C2)', 
                 await page.locator('#expedition-safe-btn').click()
                 await expect(routeOverlay).toBeHidden()
             }
-            await page.waitForTimeout(120)
         }
         // The sixth stage is LIVE: playing on the largest 9×9 board.
         await expect
@@ -3054,15 +3081,8 @@ test.describe('Standard shell rollout — Ice Slide Expedition board fit (C2)', 
             .toEqual({ status: 'playing', level: 5 })
     }
 
-    /** The LIVE-run board-fit contract (C2): square canvas, and the whole
-     * live-run chrome — canvas, Expedition panel, Undo, the live-only
-     * Reset — inside the host box and the viewport, no page overflow, and
-     * the hint row inside the viewport (desktop). */
-    async function expectLiveStageFits(
-        page: Page,
-        expectHint: boolean
-    ): Promise<void> {
-        const geo = await page.evaluate(() => {
+    async function readLiveStageGeometry(page: Page) {
+        return await page.evaluate(() => {
             const host = document.querySelector('.std-board-host')
             const canvas = document.querySelector(
                 '#game-canvas-container canvas'
@@ -3085,6 +3105,17 @@ test.describe('Standard shell rollout — Ice Slide Expedition board fit (C2)', 
                     document.documentElement.scrollHeight - window.innerHeight,
             }
         })
+    }
+
+    /** The LIVE-run board-fit contract (C2): square canvas, and the whole
+     * live-run chrome — canvas, Expedition panel, Undo, the live-only
+     * Reset — inside the host box and the viewport, no page overflow, and
+     * the hint row inside the viewport (desktop). */
+    async function expectLiveStageFits(
+        page: Page,
+        expectHint: boolean
+    ): Promise<void> {
+        const geo = await readLiveStageGeometry(page)
         const { host, canvas, meta, undo, reset } = geo
         if (!host || !canvas || !meta || !undo || !reset) {
             throw new Error('live-run geometry elements missing')
@@ -3128,6 +3159,52 @@ test.describe('Standard shell rollout — Ice Slide Expedition board fit (C2)', 
         await page.goto('/ice-slide')
         await reachLiveSixthStage(page)
         await expectLiveStageFits(page, true)
+    })
+
+    /** Short landscape fallback: once the canvas minimum plus the live
+     * panels cannot fit the remaining-height cap, the host reserves that
+     * minimum and the PAGE scrolls. The board is never covered, and every
+     * control remains inside the host so normal page scrolling reaches it. */
+    async function expectLiveStageScrolls(page: Page): Promise<void> {
+        const geo = await readLiveStageGeometry(page)
+        const { host, canvas, meta, undo, reset } = geo
+        if (!host || !canvas || !meta || !undo || !reset) {
+            throw new Error('live-run geometry elements missing')
+        }
+        expect(geo.overflow).toBeGreaterThan(0)
+        expect(canvas.height).toBeGreaterThanOrEqual(239)
+        expect(Math.abs(canvas.width - canvas.height)).toBeLessThan(4)
+        // The canvas is fully visible in the initial viewport and the
+        // Expedition panel starts below it instead of covering it.
+        expect(canvas.top).toBeGreaterThanOrEqual(-1)
+        expect(canvas.bottom).toBeLessThanOrEqual(geo.innerHeight + 1)
+        expect(meta.top).toBeGreaterThanOrEqual(canvas.bottom + 1)
+        const controls = [
+            ['expedition panel', meta],
+            ['undo', undo],
+            ['reset', reset],
+        ] as const
+        for (const [name, box] of controls) {
+            expect(box.bottom, name).toBeLessThanOrEqual(host.bottom + 1)
+            expect(box.right, name).toBeLessThanOrEqual(host.right + 1)
+            expect(box.top, name).toBeGreaterThanOrEqual(host.top - 1)
+            expect(box.left, name).toBeGreaterThanOrEqual(host.left - 1)
+        }
+        for (const selector of ['#expedition-undo-btn', '#reset-btn']) {
+            const control = page.locator(selector)
+            await control.scrollIntoViewIfNeeded()
+            await expect(control).toBeInViewport()
+        }
+    }
+
+    test('live sixth stage scrolls with board + Expedition controls reachable at 1280×600 (C2)', async ({
+        page,
+    }) => {
+        test.setTimeout(150_000)
+        await page.setViewportSize({ width: 1280, height: 600 })
+        await page.goto('/ice-slide')
+        await reachLiveSixthStage(page)
+        await expectLiveStageScrolls(page)
     })
 
     test('live sixth stage fits: board + Expedition panel + Undo + Reset at 390×844 (C2)', async ({

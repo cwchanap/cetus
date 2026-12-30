@@ -66,9 +66,11 @@ export interface StandardGameShellProps {
    * the host height follow the board's content — for DOM-card boards
    * taller than the shell's ~260px degenerate board floor (Ruling R7),
    * which the square's overflow:hidden would clip. 'ice-slide' is 'auto'
-   * PLUS the stage's remaining-height cap (N1: the Ice Slide canvas is a
-   * replaced element that scales to it; the generic 'auto' contract must
-   * stay uncapped so content-driven DOM boards never clip). */
+   * PLUS the stage's remaining-height cap, bounded below by the board's
+   * measured content minimum so short viewports scroll instead of clipping
+   * (N1: the Ice Slide canvas is a replaced element that scales to the cap;
+   * the generic 'auto' contract must stay uncapped so content-driven DOM
+   * boards never clip). */
   boardFit?: 'aspect' | 'auto' | 'ice-slide'
   /** Render the desktop hint row after the dock row (routes whose dock is
    * visually attached under the board). */
@@ -159,6 +161,61 @@ export function StandardGameShell({
       observer.disconnect()
     }
   }, [hasHint, hasDock])
+
+  // The Ice Slide cap is a maximum only while the board's minimum content
+  // fits inside it. Measure the laid-out overflow (not the canvas's natural
+  // bitmap size) and expose it as the host's minimum so a short viewport
+  // scrolls the page instead of clipping the mode panels.
+  useIsomorphicLayoutEffect(() => {
+    if (boardFit !== 'ice-slide') {
+      return
+    }
+    const host = hostRef.current
+    if (!host?.firstElementChild) {
+      return
+    }
+    const measure = () => {
+      const border = host.offsetHeight - host.clientHeight
+      const next = `${host.scrollHeight + border}px`
+      if (host.style.getPropertyValue('--std-board-content-min') !== next) {
+        host.style.setProperty('--std-board-content-min', next)
+      }
+    }
+    measure()
+    if (
+      typeof ResizeObserver === 'undefined' ||
+      typeof MutationObserver === 'undefined'
+    ) {
+      return
+    }
+    const resizeObserver = new ResizeObserver(measure)
+    const observeContent = () => {
+      const root = host.firstElementChild
+      if (!root) {
+        return
+      }
+      resizeObserver.observe(root)
+      for (const child of root.children) {
+        resizeObserver.observe(child)
+      }
+    }
+    observeContent()
+    const mutationObserver = new MutationObserver(() => {
+      observeContent()
+      measure()
+    })
+    mutationObserver.observe(host, {
+      attributes: true,
+      attributeFilter: ['class'],
+      childList: true,
+      subtree: true,
+    })
+    return () => {
+      resizeObserver.disconnect()
+      mutationObserver.disconnect()
+      host.style.removeProperty('--std-board-content-min')
+    }
+  }, [boardFit])
 
   // S4: the NON-container-query fallback sizes the board by width only,
   // so a 540px board plus the chrome rows can exceed the viewport height
@@ -403,7 +460,7 @@ export function StandardGameShell({
       </div>
       <div
         className="std-stage"
-        data-board-fit={boardFit === 'auto' ? 'auto' : undefined}
+        data-board-fit={boardFit === 'aspect' ? undefined : boardFit}
         style={
           {
             '--std-below': `${belowReserve}px`,

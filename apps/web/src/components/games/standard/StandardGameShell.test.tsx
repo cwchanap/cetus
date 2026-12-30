@@ -397,6 +397,37 @@ describe('StandardGameShell', () => {
     expect(iceSlideBlock).toContain(
       'max-height: calc(100cqh - var(--std-below, 0px));'
     )
+    expect(iceSlideBlock).toContain(
+      'min-height: var(--std-board-content-min, 0px);'
+    )
+  })
+
+  it('lets the Ice Slide stage overflow downward when its minimum outgrows the cap', () => {
+    render(<StandardGameShell {...props({ boardFit: 'ice-slide' })} />)
+    expect(document.querySelector('.std-stage')).toHaveAttribute(
+      'data-board-fit',
+      'ice-slide'
+    )
+    const containerQuery = shellCss.match(
+      /@supports\s*\(width:\s*1cqw\)\s*\{[\s\S]*?\n\}/
+    )?.[0]
+    expect(containerQuery).toContain(
+      ".std-stage[data-board-fit='ice-slide'] {\n    justify-content: safe center;"
+    )
+  })
+
+  it('publishes the Ice Slide laid-out content minimum including the host border', () => {
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(480)
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(300)
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(298)
+
+    render(<StandardGameShell {...props({ boardFit: 'ice-slide' })} />)
+
+    expect(
+      document
+        .getElementById('game-board')
+        ?.style.getPropertyValue('--std-board-content-min')
+    ).toBe('482px')
   })
 
   it('applies the portrait width cap in the container-unit path', () => {
