@@ -25,6 +25,7 @@ vi.mock('pixi.js', () => {
                 borderRadius: '',
                 boxShadow: '',
                 touchAction: '',
+                width: '',
                 maxWidth: '',
                 maxHeight: '',
                 height: '',
@@ -110,6 +111,7 @@ describe('ice-slide renderer', () => {
     afterEach(() => {
         container.remove()
         vi.clearAllMocks()
+        vi.unstubAllGlobals()
     })
 
     it('initializes a PixiJS app sized to the grid', async () => {
@@ -120,6 +122,24 @@ describe('ice-slide renderer', () => {
         expect(rs.cellSize).toBe(48)
         expect(container.contains(rs.app.canvas)).toBe(true)
         expect(rs.app.stage.addChild).toHaveBeenCalled()
+    })
+
+    it('caps the canvas CSS size at the logical board size on high-density displays', async () => {
+        vi.stubGlobal('devicePixelRatio', 2)
+        const rs = await setupPixiJS(container, 5, 7, 48)
+        expect(rs.app.init).toHaveBeenCalledWith(
+            expect.objectContaining({ resolution: 2 })
+        )
+        expect(rs.app.canvas.style.maxWidth).toBe('min(100%, 336px)')
+        expect(rs.app.canvas.style.maxHeight).toBe('min(100%, 240px)')
+    })
+
+    it('never renders below resolution 1 on low-density displays', async () => {
+        vi.stubGlobal('devicePixelRatio', 0.5)
+        const rs = await setupPixiJS(container, 5, 7, 48)
+        expect(rs.app.init).toHaveBeenCalledWith(
+            expect.objectContaining({ resolution: 1 })
+        )
     })
 
     it("throws a wrapped error when PixiJS init fails and leaves the container's other children alone", async () => {

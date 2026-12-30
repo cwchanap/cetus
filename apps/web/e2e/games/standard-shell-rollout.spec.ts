@@ -3218,6 +3218,38 @@ test.describe('Standard shell rollout — Ice Slide Expedition board fit (C2)', 
     })
 })
 
+test.describe('Standard shell rollout — Ice Slide high-density canvas fit', () => {
+    test.use({ deviceScaleFactor: 2 })
+
+    test('the first Campaign board keeps its logical CSS size at DPR 2', async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 1280, height: 800 })
+        await page.goto('/ice-slide')
+        await startWhenReady(page, '#game-canvas-container canvas')
+
+        const geometry = await page.evaluate(() => {
+            const canvas = document.querySelector(
+                '#game-canvas-container canvas'
+            )
+            if (!(canvas instanceof HTMLCanvasElement)) {
+                throw new Error('Ice Slide canvas missing')
+            }
+            return {
+                width: canvas.getBoundingClientRect().width,
+                bitmapWidth: canvas.width,
+                dpr: window.devicePixelRatio,
+            }
+        })
+        expect(geometry.dpr).toBe(2)
+        // The bitmap is density-scaled, but the CSS box stays at the
+        // logical board width (plus at most the border width).
+        const logicalWidth = geometry.bitmapWidth / geometry.dpr
+        expect(geometry.width - logicalWidth).toBeGreaterThanOrEqual(0)
+        expect(geometry.width - logicalWidth).toBeLessThanOrEqual(6)
+    })
+})
+
 test.describe('Standard shell rollout — Potion Sorter board fit (N1)', () => {
     // N1: the Ice Slide height cap must stay scoped to Ice Slide — the
     // generic auto-fit contract must not clip Potion Sorter Hard's wrapped

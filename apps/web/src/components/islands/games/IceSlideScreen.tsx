@@ -720,17 +720,10 @@ export default function IceSlideScreen({
 
   const stopGame = () => {
     // The one intentional shell exception: the existing manual stop, kept
-    // as a title-row tool while a run is live — never a pause. A run that
-    // reports an outcome (scoring stop, Daily/expedition stop) transitions
-    // to finished through onRunEnded; a local zero-score Campaign stop
-    // fires nothing and falls back to idle (the sheet machine then reopens
-    // Start).
+    // as a title-row tool while a run is live — never a pause. Every live
+    // stop reports an outcome (including a zero-score Campaign stop) and
+    // transitions to finished through onRunEnded.
     initRef.current?.stop()
-    if (awaitingEndRef.current) {
-      handlersRef.current?.onIdle?.()
-      uiRunRef.current = null
-      awaitingEndRef.current = false
-    }
   }
 
   // Results' uniform "Play again": explicit idle — no lingering finished

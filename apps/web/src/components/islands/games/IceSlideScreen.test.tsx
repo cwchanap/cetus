@@ -591,23 +591,14 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
     if (!endRun) {
       throw new Error('End run tool missing')
     }
-    // Click stops the run (the island falls back to idle; the tool
-    // unmounts) — a fresh run covers the keyboard contract below.
+    // Click stops through the initializer. This fake emits no outcome, so
+    // the island must not invent an idle transition; the live tool remains
+    // for the keyboard contract below.
     fireEvent.click(endRun)
     expect(fakeHandle.stop).toHaveBeenCalledTimes(1)
-    await waitFor(() => {
-      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
-    act(() => {
-      callbacks.onGameStart()
-    })
-    await waitFor(() => {
-      expect(sheetDialog().open).toBe(false)
-    })
     const liveEndRun = toolsRow.querySelector('button[aria-label="End run"]')
     if (!liveEndRun) {
-      throw new Error('End run tool missing after restart')
+      throw new Error('End run tool missing while the run is live')
     }
     // Own keyboard activation (R25): Space activates exactly once across
     // keydown+keyup, with the keydown prevented.

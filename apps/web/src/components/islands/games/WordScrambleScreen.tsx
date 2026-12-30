@@ -18,6 +18,7 @@ import {
   SaveStatusLine,
   StartEyebrow,
   StartSheet,
+  timedRunHeadline,
   type HelpSection,
 } from '@/components/games/standard/GameSheets'
 import { ShellTools } from '@/components/games/standard/ShellTools'
@@ -219,10 +220,10 @@ export default function WordScrambleScreen({
       case 'results':
         // M2: a manual end with time remaining is a neutral completion —
         // only a natural expiry says the timer ran out.
-        sheetTitle = snapshot.timeRemaining > 0 ? 'RUN ENDED' : "TIME'S UP!"
+        sheetTitle = timedRunHeadline(snapshot.timeRemaining)
         sheetContent = (
           <ResultsSheet
-            outcome={snapshot.timeRemaining > 0 ? 'RUN ENDED' : "TIME'S UP!"}
+            outcome={timedRunHeadline(snapshot.timeRemaining)}
             score={snapshot.result?.score ?? snapshot.score}
             stats={[
               {
@@ -317,6 +318,7 @@ export default function WordScrambleScreen({
             onRecords={openRecords}
             running={running}
             pausable={false}
+            onRestart={handleRestart}
           />
           {/* End run ONLY while a run is live: preserves the legacy End
               Game manual stop (the shell's one intentional exception). No
