@@ -837,7 +837,7 @@ test.describe('Word Scramble', () => {
         )
         await expect(results).toBeVisible()
         await expect(
-            results.getByRole('heading', { name: "TIME'S UP!" })
+            results.getByRole('heading', { name: 'RUN ENDED' })
         ).toBeVisible()
         await expect(answerInput).toBeDisabled()
     })
