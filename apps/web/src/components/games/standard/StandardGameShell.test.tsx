@@ -35,18 +35,49 @@ function props(overrides: Partial<StandardGameShellProps> = {}) {
 }
 
 /** Fake ResizeObserver collecting instances so tests can fire remeasures. */
-const observerInstances: { fire(): void }[] = []
+const observerInstances: {
+  fire(): void
+  observed: Element[]
+  disconnected: boolean
+}[] = []
 class FakeResizeObserver {
   callback: ResizeObserverCallback
+  observed: Element[] = []
+  disconnected = false
   constructor(callback: ResizeObserverCallback) {
     this.callback = callback
     observerInstances.push(this)
   }
-  observe(): void {}
+  observe(el: Element): void {
+    this.observed.push(el)
+  }
   unobserve(): void {}
-  disconnect(): void {}
+  disconnect(): void {
+    this.disconnected = true
+  }
   fire(): void {
     this.callback([], this as unknown as ResizeObserver)
+  }
+}
+
+/** Fake MutationObserver collecting instances so tests can fire remeasures. */
+const mutationObserverInstances: {
+  fire(): void
+  disconnected: boolean
+}[] = []
+class FakeMutationObserver {
+  callback: MutationCallback
+  disconnected = false
+  constructor(callback: MutationCallback) {
+    this.callback = callback
+    mutationObserverInstances.push(this)
+  }
+  observe(): void {}
+  disconnect(): void {
+    this.disconnected = true
+  }
+  fire(): void {
+    this.callback([], this as unknown as MutationObserver)
   }
 }
 
@@ -99,6 +130,7 @@ describe('gameKicker', () => {
 describe('StandardGameShell', () => {
   afterEach(() => {
     observerInstances.length = 0
+    mutationObserverInstances.length = 0
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })
@@ -432,6 +464,55 @@ describe('StandardGameShell', () => {
         .getElementById('game-board')
         ?.style.getPropertyValue('--std-board-content-min')
     ).toBe('482px')
+  })
+
+  it('remeasures observed Ice Slide content and removes the floor on cleanup', () => {
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+    vi.stubGlobal('MutationObserver', FakeMutationObserver)
+    let rootScroll = 480
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(
+      function (this: HTMLElement) {
+        return this.id === 'fit-root' ? rootScroll : 676
+      }
+    )
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(300)
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(298)
+
+    const { unmount } = render(
+      <StandardGameShell
+        {...props({
+          boardFit: 'ice-slide',
+          board: (
+            <div id="fit-root">
+              <span />
+              <span />
+            </div>
+          ),
+        })}
+      />
+    )
+    const host = document.getElementById('game-board') as HTMLElement
+    expect(host.style.getPropertyValue('--std-board-content-min')).toBe('482px')
+    expect(observerInstances).toHaveLength(2)
+    const fitObserver = observerInstances[1]
+    expect(fitObserver.observed).toHaveLength(3)
+    expect(mutationObserverInstances).toHaveLength(1)
+
+    act(() => {
+      mutationObserverInstances[0].fire()
+    })
+    expect(host.style.getPropertyValue('--std-board-content-min')).toBe('482px')
+
+    rootScroll = 500
+    act(() => {
+      fitObserver.fire()
+    })
+    expect(host.style.getPropertyValue('--std-board-content-min')).toBe('502px')
+
+    unmount()
+    expect(fitObserver.disconnected).toBe(true)
+    expect(mutationObserverInstances[0].disconnected).toBe(true)
+    expect(host.style.getPropertyValue('--std-board-content-min')).toBe('')
   })
 
   it('applies the portrait width cap in the container-unit path', () => {
