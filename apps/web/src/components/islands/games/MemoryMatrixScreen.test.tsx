@@ -682,6 +682,7 @@ describe('MemoryMatrixScreen', () => {
   it('a run that expires with no win opens Results with the timeout headlines', async () => {
     await renderStarted()
 
+    stubGame.timeExpired = true
     mutateState(stubGame, { timeRemaining: 0 })
     await stubGame.end()
     await waitFor(() => {

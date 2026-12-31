@@ -1573,7 +1573,7 @@ test.describe('Path Navigator (mobile)', () => {
         await touchPress([
             { x: box.x + box.width / 2, y: box.y + box.height / 2 },
         ])
-        let heldX = 0
+        let heldX: number
         try {
             await expect
                 .poll(async () => (await readPathNavigatorCursor(page)).x, {
