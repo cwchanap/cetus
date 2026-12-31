@@ -907,12 +907,15 @@ describe('SignalSwitchScreen', () => {
   it('dock buttons own their keyboard activation: repeats and foreign keys are no-ops', async () => {
     const { container } = await renderStarted()
     const dock = dockButtons(container)[0]
+    const cycleGate = vi.spyOn(stubGame, 'cycleGate')
 
+    expect(dock).toBeEnabled()
     fireEvent.keyDown(dock, { key: 'Enter', repeat: true })
     fireEvent.keyDown(dock, { key: 'a' })
     fireEvent.keyUp(dock, { key: 'a' })
     fireEvent.keyUp(dock, { key: 'Enter' })
     // The early returns kept the board untouched: still live, sheet closed.
     expect(sheetDialog().open).toBe(false)
+    expect(cycleGate).not.toHaveBeenCalled()
   })
 })
