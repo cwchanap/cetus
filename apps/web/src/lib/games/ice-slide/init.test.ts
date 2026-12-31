@@ -87,6 +87,7 @@ import { AchievementRarity } from '@cetus/shared/achievements'
 import { GameID } from '@cetus/shared/games'
 import {
     cleanup as rendererCleanup,
+    renderGrid,
     setupPixiJS,
     type RendererState,
 } from './renderer'
@@ -1150,6 +1151,48 @@ describe('initializeIceSlide', () => {
         await flushAsync()
 
         expect(callbacks.onError).not.toHaveBeenCalled()
+        expect(handle.getGame()?.getState().status).toBe('playing')
+        handle.cleanup()
+    })
+
+    // I4: a superseded move's RESOLVED resize is discarded too — it must
+    // not fall through to render/sync against the replacement run.
+    it("a superseded move's resolved resize does not render against the live run", async () => {
+        const callbacks = baseCallbacks()
+        const container = mountDom()
+        const handle = await initializeIceSlide(container, callbacks)
+        await handle.start()
+
+        const lateRenderer = {
+            app: {
+                canvas: document.createElement('canvas'),
+                renderer: { resolution: 1 },
+                destroy: vi.fn(),
+            },
+            gridGraphic: { clear: vi.fn(), destroy: vi.fn() },
+            cellSize: 48,
+        } as unknown as RendererState
+        let resolveResize!: (renderer: RendererState) => void
+        const pendingResize = new Promise<RendererState>(resolve => {
+            resolveResize = resolve
+        })
+        vi.mocked(setupPixiJS).mockReturnValueOnce(pendingResize)
+
+        // Resize-triggering move (L1 5x5 -> L2 6x6), then a replacement
+        // start while the resize setup is pending.
+        window.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })
+        )
+        await handle.start()
+        const renderCallsAfterRestart = vi.mocked(renderGrid).mock.calls.length
+
+        resolveResize(lateRenderer)
+        await flushAsync()
+
+        expect(rendererCleanup).toHaveBeenCalledWith(lateRenderer)
+        expect(vi.mocked(renderGrid).mock.calls.length).toBe(
+            renderCallsAfterRestart
+        )
         expect(handle.getGame()?.getState().status).toBe('playing')
         handle.cleanup()
     })

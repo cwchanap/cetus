@@ -33,7 +33,11 @@ export function useAnswerInputFocus(isRunning: boolean): void {
             queueMicrotask(() => {
                 // Re-check inside the microtask: a slipped Escape can reopen the
                 // sheet by then — focus must stay with the sheet, not the input.
-                if (!dialog.open && runningRef.current) {
+                if (
+                    !dialog.open &&
+                    !document.querySelector('dialog[open]') &&
+                    runningRef.current
+                ) {
                     document.getElementById('answer-input')?.focus()
                 }
             })

@@ -242,6 +242,52 @@ describe('initializeSatelliteSync', () => {
         handleB.cleanup()
     })
 
+    // N2: old handle A's cleanup owns no canvas while its setup is still
+    // pending, so it must not clear replacement handle B's mounted canvas.
+    it("another handle's cleanup does not remove this handle's mounted canvas", async () => {
+        const container = setupDom()
+        const handleA = await initializeSatelliteSync(
+            container,
+            baseCallbacks()
+        )
+        const handleB = await initializeSatelliteSync(
+            container,
+            baseCallbacks()
+        )
+        let resolveA!: () => void
+        let resolveB!: () => void
+        const pendingA = new Promise<void>(resolve => {
+            resolveA = resolve
+        })
+        const pendingB = new Promise<void>(resolve => {
+            resolveB = resolve
+        })
+        pixiMock.initPromises.push(pendingA, pendingB)
+
+        const startA = handleA.start()
+        const startB = handleB.start()
+        const staleApp = pixiMock.applications[0]
+        const liveApp = pixiMock.applications[1]
+
+        // B resolves and mounts first; only then does the old handle clean up.
+        resolveB()
+        await startB
+        expect(liveApp.canvas.isConnected).toBe(true)
+        expect(handleB.getGame()?.getState().status).toBe('playing')
+
+        handleA.cleanup()
+        expect(liveApp.canvas.isConnected).toBe(true)
+        expect(liveApp.destroy).not.toHaveBeenCalled()
+        expect(handleB.getGame()?.getState().status).toBe('playing')
+
+        // A's late scene is still destroyed when it resolves.
+        resolveA()
+        await startA
+        expect(staleApp.destroy).toHaveBeenCalled()
+        expect(liveApp.canvas.isConnected).toBe(true)
+        handleB.cleanup()
+    })
+
     it('starts the game and forwards the level time budget via onTimeUpdate', async () => {
         const container = setupDom()
         const onTimeUpdate = vi.fn()

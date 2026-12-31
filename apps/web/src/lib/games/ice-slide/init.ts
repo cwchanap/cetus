@@ -606,7 +606,7 @@ export async function initializeIceSlide(
                 // not fail a newer run (I4).
                 const runToken = runGuard.current()
                 game.move(direction)
-                void afterMove().catch(error => {
+                void afterMove(runToken).catch(error => {
                     if (!runGuard.isStale(runToken)) {
                         failRun(error)
                     }
@@ -638,7 +638,7 @@ export async function initializeIceSlide(
             // not fail a newer run (I4).
             const runToken = runGuard.current()
             game.move(direction)
-            void afterMove().catch(error => {
+            void afterMove(runToken).catch(error => {
                 if (!runGuard.isStale(runToken)) {
                     failRun(error)
                 }
@@ -667,13 +667,16 @@ export async function initializeIceSlide(
         wireInput()
     }
 
-    const afterMove = async (): Promise<void> => {
+    const afterMove = async (runToken: number): Promise<void> => {
         if (!game) {
             return
         }
         const state = game.getState()
         if (state.status === 'playing') {
             await ensureRenderer(state.rows, state.cols)
+            if (runGuard.isStale(runToken)) {
+                return
+            }
         }
         render()
         syncHud()
