@@ -3180,6 +3180,8 @@ test.describe('Standard shell rollout — Word Scramble long-word fit (HPA-1292 
                 word: rect(word),
                 wordScroll: word ? word.scrollWidth : 0,
                 wordClient: word ? word.clientWidth : 0,
+                wordScrollHeight: word ? word.scrollHeight : 0,
+                wordClientHeight: word ? word.clientHeight : 0,
                 horizontalOverflow:
                     document.documentElement.scrollWidth - window.innerWidth,
             }
@@ -3191,7 +3193,12 @@ test.describe('Standard shell rollout — Word Scramble long-word fit (HPA-1292 
         // itself has no internal overflow either (it fits or wraps).
         expect(geo.word.left).toBeGreaterThanOrEqual(geo.host.left - 1)
         expect(geo.word.right).toBeLessThanOrEqual(geo.host.right + 1)
+        expect(geo.word.top).toBeGreaterThanOrEqual(geo.host.top - 1)
+        expect(geo.word.bottom).toBeLessThanOrEqual(geo.host.bottom + 1)
         expect(geo.wordScroll).toBeLessThanOrEqual(geo.wordClient + 1)
+        expect(geo.wordScrollHeight).toBeLessThanOrEqual(
+            geo.wordClientHeight + 1
+        )
         expect(geo.horizontalOverflow).toBeLessThanOrEqual(0)
     }
 
@@ -3206,7 +3213,8 @@ test.describe('Standard shell rollout — Word Scramble long-word fit (HPA-1292 
             await page.goto('/word-scramble')
             // The worst case the initializer can write: the bank's longest
             // word (13 letters), uppercased like a live challenge.
-            await page.evaluate(() => {
+            await page.evaluate(async () => {
+                await document.fonts.ready
                 const word = document.getElementById('scrambled-word')
                 if (!word) {
                     throw new Error('scrambled word missing')

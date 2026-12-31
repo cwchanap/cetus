@@ -903,12 +903,14 @@ describe('SudokuScreen', () => {
     const { container } = await renderStarted()
     const dock = dockButtons(container)[0]
 
+    expect(dock).toBeEnabled()
     fireEvent.keyDown(dock, { key: 'Enter', repeat: true })
     fireEvent.keyDown(dock, { key: 'a' })
     fireEvent.keyUp(dock, { key: 'a' })
     fireEvent.keyUp(dock, { key: 'Enter' })
     // The early returns kept the board untouched: still live, sheet closed.
     expect(sheetDialog().open).toBe(false)
+    expect(stubGame.placedNumbers).toEqual([])
   })
 
   it('the Pause tool pauses and Resume restarts the clock', async () => {

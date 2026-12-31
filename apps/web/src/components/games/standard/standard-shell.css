@@ -315,6 +315,13 @@
   min-width: 0;
 }
 
+/* Wide five-button dock (Chromatic Tide): the board-width row gives the
+   zero-basis desktop buttons enough inline space for the widest max-content
+   label, so they stay equal instead of clamping at unequal widths. */
+.std-dock.std-dock-wide {
+  width: min(100%, 560px);
+}
+
 /* touch-only dock (Snake's D-pad): hiding the wrapper itself — not just
    its child — removes the row from the flex column on fine pointers, so
    no phantom 14px gap enters the layout or the measured reserves */
