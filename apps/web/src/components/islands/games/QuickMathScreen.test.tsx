@@ -353,6 +353,58 @@ describe('QuickMathScreen', () => {
     })
   })
 
+  it('does not steal focus from a reward dialog that opens before the deferred focus check', async () => {
+    initQuickMathFrameworkMock.mockImplementation(async () => {
+      stubGame.on('start', () => {
+        const input = document.getElementById(
+          'answer-input'
+        ) as HTMLInputElement | null
+        if (input) {
+          input.disabled = false
+          input.focus()
+        }
+      })
+      return { game: stubGame, renderer: {}, cleanup: cleanupMock }
+    })
+
+    await renderStarted()
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+
+    const boardHost = document.querySelector('.std-board-host')
+    if (!boardHost) {
+      throw new Error('board host missing')
+    }
+    ;(boardHost as HTMLElement).focus()
+
+    // The input hook queues its focus move before this listener opens the
+    // reward; the microtask must re-check the top layer and leave focus alone.
+    const reward = document.createElement('dialog')
+    reward.setAttribute('data-cetus-reward-dialog', '')
+    document.body.appendChild(reward)
+    sheetDialog().addEventListener(
+      SHEET_CONFIRMED_CLOSE_EVENT,
+      () => reward.showModal(),
+      { once: true }
+    )
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Got it' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    await new Promise(resolve => {
+      setTimeout(resolve, 0)
+    })
+
+    expect(reward.open).toBe(true)
+    expect(document.getElementById('answer-input')).not.toHaveFocus()
+    expect(boardHost).toHaveFocus()
+  })
+
   it.each([
     ['How to play', 'Got it'],
     ['Records', 'Back'],

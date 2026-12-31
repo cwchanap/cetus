@@ -116,9 +116,6 @@ export async function initializeSatelliteSync(
         pointerHandlers.up = null
         keyboardHandlers.keydown = null
         keyboardSelectedId = null
-        while (container.firstChild) {
-            container.removeChild(container.firstChild)
-        }
     }
 
     const loop = (ts: number): void => {
