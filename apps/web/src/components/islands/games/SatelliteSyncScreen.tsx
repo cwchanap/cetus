@@ -433,8 +433,9 @@ export default function SatelliteSyncScreen({
   // (Retry re-runs the same sequence).
   const handleStart = () => {
     const handle = initRef.current
-    /* c8 ignore start -- defensive: same-tick double activation; the Start
-       button is disabled while pending, so a second activation cannot commit */
+    /* c8 ignore start -- defensive: an enabled Start always has a mounted
+       handle/session; startPendingRef is only a re-entrancy backstop before
+       React commits the disabled prop */
     if (!handle || session === null || startPendingRef.current) {
       return
     }

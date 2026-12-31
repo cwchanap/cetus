@@ -286,8 +286,10 @@ describe('ChromaticTideScreen', () => {
 
     const dock = container.querySelector('.std-dock')
     expect(dock).not.toBeNull()
-    // Always visible: no touch-only modifier.
+    // Always visible: no touch-only modifier. The wide wrapper gives the
+    // desktop equal-width tracks room for the widest label.
     expect(dock).not.toHaveClass('std-dock-touch-only')
+    expect(dock).toHaveClass('std-dock-wide')
 
     const buttons = dockButtons(container)
     expect(buttons.map(button => button.textContent)).toEqual([
@@ -338,6 +340,7 @@ describe('ChromaticTideScreen', () => {
       // row, so neither row leaves an orphan full-width button.
       expect(classTokens(button)).toContain('grow')
       expect(classTokens(button)).toContain('basis-[30%]')
+      expect(classTokens(button)).toContain('md:basis-0')
       expect(classTokens(button)).not.toContain('flex-1')
     }
 
@@ -374,11 +377,11 @@ describe('ChromaticTideScreen', () => {
     // hintLast: the desktop hint row renders AFTER the dock row.
     const rows = Array.from(
       container.querySelector('.std-stage')?.children ?? []
-    ).map(el => el.className)
-    expect(rows.indexOf('std-dock')).toBeGreaterThan(
-      rows.indexOf('std-board-host')
     )
-    expect(rows.indexOf('std-hint')).toBeGreaterThan(rows.indexOf('std-dock'))
+    const rowIndex = (className: string) =>
+      rows.findIndex(el => el.classList.contains(className))
+    expect(rowIndex('std-dock')).toBeGreaterThan(rowIndex('std-board-host'))
+    expect(rowIndex('std-hint')).toBeGreaterThan(rowIndex('std-dock'))
   })
 
   it('dock color clicks call chooseColor with the exact mapping and lock while idle or under a sheet', async () => {
@@ -714,13 +717,16 @@ describe('ChromaticTideScreen', () => {
   it('dock buttons own their keyboard activation: repeats and foreign keys are no-ops', async () => {
     const { container } = await renderStarted()
     const dock = dockButtons(container)[0]
+    const chooseColor = vi.spyOn(stubGame, 'chooseColor')
 
+    expect(dock).toBeEnabled()
     fireEvent.keyDown(dock, { key: 'Enter', repeat: true })
     fireEvent.keyDown(dock, { key: 'a' })
     fireEvent.keyUp(dock, { key: 'a' })
     fireEvent.keyUp(dock, { key: 'Enter' })
     // The early returns kept the board untouched: still live, sheet closed.
     expect(sheetDialog().open).toBe(false)
+    expect(chooseColor).not.toHaveBeenCalled()
   })
 
   it('the Results heading and outcome label follow the run outcome', async () => {

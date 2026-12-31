@@ -1025,6 +1025,10 @@ describe('PotionSorterScreen', () => {
   })
   it('dock buttons own their keyboard activation: repeats and foreign keys are no-ops', async () => {
     const { container } = await renderStarted()
+    mutateState(stubGame, { movesMade: 1 })
+    await waitFor(() => {
+      expect(dockButtons(container)[0]).toBeEnabled()
+    })
     const dock = dockButtons(container)[0]
 
     fireEvent.keyDown(dock, { key: 'Enter', repeat: true })
@@ -1033,6 +1037,7 @@ describe('PotionSorterScreen', () => {
     fireEvent.keyUp(dock, { key: 'Enter' })
     // The early returns kept the board untouched: still live, sheet closed.
     expect(sheetDialog().open).toBe(false)
+    expect(stubGame.undoCallCount).toBe(0)
   })
 
   // The mocked initializer fails at mount — the Start sheet surfaces

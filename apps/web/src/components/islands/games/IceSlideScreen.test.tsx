@@ -1870,6 +1870,7 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
     fireEvent.keyDown(endRun, { key: 'Enter', repeat: true })
     fireEvent.keyUp(endRun, { key: 'a' })
     fireEvent.keyUp(endRun, { key: 'Enter' })
+    expect(fakeHandle.stop).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('button', { name: 'Records' }))
     await waitFor(() => {

@@ -1573,24 +1573,24 @@ test.describe('Path Navigator (mobile)', () => {
         await touchPress([
             { x: box.x + box.width / 2, y: box.y + box.height / 2 },
         ])
-        let heldX: number
         try {
             await expect
                 .poll(async () => (await readPathNavigatorCursor(page)).x, {
                     timeout: 5000,
                 })
                 .toBeGreaterThanOrEqual(origin.x + 75)
-            heldX = (await readPathNavigatorCursor(page)).x
         } finally {
             await touchRelease()
         }
-        // Repeats stop with the touch: at most ONE in-flight repeat tick
-        // may land at the release boundary (the tick fires while the
-        // pointerup is still crossing processes); after a settle longer
-        // than the 80ms cadence the cursor must be frozen.
+        // Measure the release boundary only after the touch-up command: a
+        // pre-release read goes stale while the command crosses processes,
+        // undercounting repeats that were legitimately still active. At most
+        // ONE in-flight repeat tick may land after that boundary; after a
+        // settle longer than the 80ms cadence the cursor must be frozen.
+        const releaseX = (await readPathNavigatorCursor(page)).x
         await page.waitForTimeout(150)
         const settledX = (await readPathNavigatorCursor(page)).x
-        expect(settledX).toBeLessThanOrEqual(heldX + 25)
+        expect(settledX).toBeLessThanOrEqual(releaseX + 25)
         await page.waitForTimeout(120)
         expect((await readPathNavigatorCursor(page)).x).toBe(settledX)
     })

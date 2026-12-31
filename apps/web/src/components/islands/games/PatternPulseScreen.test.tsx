@@ -649,6 +649,7 @@ describe('PatternPulseScreen', () => {
       key: 'Enter',
       repeat: true,
     })
+    expect(sheetDialog().open).toBe(false)
 
     fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
     await waitFor(() => {
