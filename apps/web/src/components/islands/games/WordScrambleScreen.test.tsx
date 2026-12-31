@@ -607,7 +607,15 @@ describe('WordScrambleScreen', () => {
       expect(sheetDialog().open).toBe(false)
     })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Restart' }))
+    const endRun = screen.getByRole('button', { name: 'End run' })
+    const restart = screen.getByRole('button', { name: 'Restart' })
+    expect(endRun).toHaveAttribute('data-game-key-passthrough', '')
+    expect(restart).toHaveAttribute('data-game-key-passthrough', '')
+    expect(
+      endRun.compareDocumentPosition(restart) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+
+    fireEvent.click(restart)
     await waitFor(() => {
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
     })
