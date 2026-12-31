@@ -229,6 +229,7 @@ describe('MemoryMatrixScreen', () => {
     expect(board.className).toContain('sm:gap-2')
     expect(board.className).toContain('p-1')
     expect(board.className).toContain('sm:p-2')
+    expect(board.className).not.toContain('border-cetus-hairline')
     expect(
       board.className.includes('grid-cols-8') &&
         board.className.includes('grid-rows-6')

@@ -339,7 +339,7 @@ export default function MemoryMatrixScreen({
            4/3 host instead of overflowing 390px phones. */
         <div
           id="memory-board"
-          className="grid h-full w-full [container-type:inline-size] grid-cols-8 grid-rows-6 gap-1 rounded-lg border-2 border-cetus-hairline bg-black/50 p-1 sm:gap-2 sm:p-2"
+          className="grid h-full w-full [container-type:inline-size] grid-cols-8 grid-rows-6 gap-1 rounded-lg bg-black/50 p-1 sm:gap-2 sm:p-2"
         />
       }
       boardHostRef={boardRef}
