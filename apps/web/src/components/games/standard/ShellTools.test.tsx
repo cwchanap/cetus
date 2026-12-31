@@ -8,6 +8,7 @@ const TOOLS = [
   { action: 'onRecords', name: 'Records' },
   { action: 'onPause', name: 'Pause' },
   { action: 'onEndGame', name: 'End run' },
+  { action: 'onRestart', name: 'Restart' },
 ] as const
 
 function renderTools() {
@@ -15,6 +16,7 @@ function renderTools() {
   const onRecords = vi.fn()
   const onPause = vi.fn()
   const onEndGame = vi.fn()
+  const onRestart = vi.fn()
   render(
     <ShellTools
       onHelp={onHelp}
@@ -23,6 +25,7 @@ function renderTools() {
       pausable
       onPause={onPause}
       onEndGame={onEndGame}
+      onRestart={onRestart}
     />
   )
   return {
@@ -48,6 +51,12 @@ function renderTools() {
       spy: onEndGame,
       button: screen.getByRole('button', {
         name: 'End run',
+      }) as HTMLButtonElement,
+    },
+    onRestart: {
+      spy: onRestart,
+      button: screen.getByRole('button', {
+        name: 'Restart',
       }) as HTMLButtonElement,
     },
   }
@@ -117,6 +126,44 @@ describe('ShellTools', () => {
       expect(spy).toHaveBeenCalledTimes(calls + 1)
     })
   }
+
+  it('renders the Restart tool only while a run is live AND a restart handler is given (I1)', () => {
+    const onRestart = vi.fn()
+    // Not running + handler → absent; running + no handler → absent.
+    const { unmount } = render(
+      <ShellTools
+        onHelp={vi.fn()}
+        onRecords={vi.fn()}
+        running={false}
+        pausable={false}
+        onRestart={onRestart}
+      />
+    )
+    expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull()
+    unmount()
+    render(
+      <ShellTools
+        onHelp={vi.fn()}
+        onRecords={vi.fn()}
+        running
+        pausable={false}
+      />
+    )
+    expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull()
+    unmount()
+    // Running + handler → present, and clicking restarts.
+    render(
+      <ShellTools
+        onHelp={vi.fn()}
+        onRecords={vi.fn()}
+        running
+        pausable={false}
+        onRestart={onRestart}
+      />
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Restart' }))
+    expect(onRestart).toHaveBeenCalledTimes(1)
+  })
 
   // R25 regression proof (Gravity Flip stand-in): a document-level game
   // handler that preventDefaults Space — registered before the tools

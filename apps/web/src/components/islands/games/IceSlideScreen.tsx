@@ -131,7 +131,7 @@ const ICE_SLIDE_HELP_SECTIONS: HelpSection[] = [
           </div>
           <div>
             <dt>Time bonus</dt>
-            <dd>×5 / sec under 6:00</dd>
+            <dd>×5 / sec under the completion budget (6:00; Daily 5:00)</dd>
           </div>
         </div>
         <p>
@@ -720,17 +720,10 @@ export default function IceSlideScreen({
 
   const stopGame = () => {
     // The one intentional shell exception: the existing manual stop, kept
-    // as a title-row tool while a run is live — never a pause. A run that
-    // reports an outcome (scoring stop, Daily/expedition stop) transitions
-    // to finished through onRunEnded; a local zero-score Campaign stop
-    // fires nothing and falls back to idle (the sheet machine then reopens
-    // Start).
+    // as a title-row tool while a run is live — never a pause. Every live
+    // stop reports an outcome (including a zero-score Campaign stop) and
+    // transitions to finished through onRunEnded.
     initRef.current?.stop()
-    if (awaitingEndRef.current) {
-      handlersRef.current?.onIdle?.()
-      uiRunRef.current = null
-      awaitingEndRef.current = false
-    }
   }
 
   // Results' uniform "Play again": explicit idle — no lingering finished
@@ -1065,20 +1058,20 @@ export default function IceSlideScreen({
       // Elapsed-clock game: no countdown bar.
       timerFraction={null}
       board={
-        <div className="flex w-full flex-col gap-3">
-          <div className="relative w-full">
+        <div className="flex w-full min-h-0 flex-col gap-3">
+          <div className="relative flex min-h-[240px] w-full flex-1 flex-col">
             <div
               ref={boardRef}
               id="game-canvas-container"
-              className="flex min-h-[240px] w-full items-center justify-center rounded-lg bg-black/30"
+              className="flex min-h-[240px] w-full flex-1 items-center justify-center rounded-lg bg-black/30"
             />
 
             {/* Stage-clear overlay: initializer-imperative (bespoke). */}
             <div
               id="stage-clear-overlay"
-              className="absolute inset-0 z-40 hidden flex items-center justify-center rounded-lg bg-black/90 p-4"
+              className="absolute inset-0 z-40 hidden flex items-center justify-center overflow-y-auto rounded-lg bg-black/90 p-4"
             >
-              <div className="w-full max-w-md rounded-2xl border border-cetus-accent/50 bg-cetus-surface p-6 text-center shadow-2xl">
+              <div className="my-auto w-full max-w-md rounded-2xl border border-cetus-accent/50 bg-cetus-surface p-6 text-center shadow-2xl">
                 <h2
                   id="stage-clear-title"
                   className="cetus-wordmark cetus-wordmark--glow text-2xl"
@@ -1111,9 +1104,9 @@ export default function IceSlideScreen({
             {/* Expedition route-choice overlay: initializer-imperative. */}
             <div
               id="expedition-route-choice-overlay"
-              className="absolute inset-0 z-50 hidden flex items-center justify-center rounded-lg bg-black/90 p-4"
+              className="absolute inset-0 z-50 hidden flex items-center justify-center overflow-y-auto rounded-lg bg-black/90 p-4"
             >
-              <div className="w-full max-w-md rounded-2xl border border-cetus-accent/50 bg-cetus-surface p-6 text-center shadow-2xl">
+              <div className="my-auto w-full max-w-md rounded-2xl border border-cetus-accent/50 bg-cetus-surface p-6 text-center shadow-2xl">
                 <h2 className="cetus-wordmark cetus-wordmark--glow text-2xl">
                   Choose your route
                 </h2>
@@ -1150,7 +1143,7 @@ export default function IceSlideScreen({
           <div
             ref={errorRef}
             id="game-error"
-            className="hidden rounded-md border border-amber-700/50 bg-amber-950/40 px-3 py-2 text-center text-sm text-amber-400"
+            className="hidden shrink-0 rounded-md border border-amber-700/50 bg-amber-950/40 px-3 py-2 text-center text-sm text-amber-400"
           />
 
           {/* Daily meta panel: initializer-imperative (bespoke). Same
@@ -1158,7 +1151,7 @@ export default function IceSlideScreen({
               imperative visibility writes need no React state. */}
           <div
             id="daily-meta"
-            className="hidden rounded-2xl border border-cetus-hairline bg-cetus-surface p-4 backdrop-blur-sm"
+            className="hidden shrink-0 rounded-2xl border border-cetus-hairline bg-cetus-surface p-4 backdrop-blur-sm"
           >
             <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
               <div className="font-mono text-sm text-cetus-accent">
@@ -1184,7 +1177,7 @@ export default function IceSlideScreen({
           {/* Expedition meta panel: initializer-imperative (bespoke). */}
           <div
             id="expedition-meta"
-            className="hidden rounded-2xl border border-cetus-hairline bg-cetus-surface p-4 backdrop-blur-sm"
+            className="hidden shrink-0 rounded-2xl border border-cetus-hairline bg-cetus-surface p-4 backdrop-blur-sm"
           >
             <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
               <div className="font-mono text-sm text-cetus-accent">
@@ -1230,7 +1223,7 @@ export default function IceSlideScreen({
               variant="outline"
               size="sm"
               data-game-key-passthrough=""
-              className="self-start"
+              className="shrink-0 self-start"
               onClick={() => initRef.current?.resetLevel()}
             >
               Reset level
@@ -1242,8 +1235,11 @@ export default function IceSlideScreen({
       // Square-ish dynamic canvas (setupPixiJS caps it at natural size and
       // scales down); the in-board meta panels + summaries make the content
       // taller than the square (R1: 576px canvas + ~300px panels ≫ the
-      // 260px floor), so the host height follows the content.
-      boardFit="auto"
+      // 260px floor), so the host height follows the content — plus the
+      // Ice-Slide-only remaining-height cap the canvas scales into (N1:
+      // scoped to this route; the generic auto-fit contract stays
+      // uncapped so DOM-card boards like Potion Sorter Hard never clip).
+      boardFit="ice-slide"
       // The legacy board wrapper's max width (max-w-xl).
       boardMaxPx={576}
     >

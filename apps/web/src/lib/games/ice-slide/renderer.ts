@@ -35,6 +35,7 @@ export async function setupPixiJS(
     cellSize: number
 ): Promise<RendererState> {
     let app: Application | undefined
+    let canvas: HTMLCanvasElement | undefined
     try {
         app = new Application()
         await app.init({
@@ -42,26 +43,38 @@ export async function setupPixiJS(
             height: rows * cellSize,
             backgroundColor: BACKGROUND,
             antialias: true,
-            resolution: window.devicePixelRatio || 1,
+            resolution: Math.max(1, window.devicePixelRatio || 1),
             autoDensity: true,
         })
 
-        container.appendChild(app.canvas)
-        app.canvas.style.border = '2px solid rgba(111, 227, 255, 0.35)'
-        app.canvas.style.borderRadius = '12px'
-        app.canvas.style.boxShadow = '0 0 30px rgba(111, 227, 255, 0.25)'
-        app.canvas.style.touchAction = 'none'
-        app.canvas.style.maxWidth = '100%'
-        app.canvas.style.height = 'auto'
+        canvas = app.canvas
+        container.appendChild(canvas)
+        canvas.style.border = '2px solid rgba(111, 227, 255, 0.35)'
+        canvas.style.borderRadius = '12px'
+        canvas.style.boxShadow = '0 0 30px rgba(111, 227, 255, 0.25)'
+        canvas.style.touchAction = 'none'
+        // Board fit: auto width/height uses the bitmap as the canvas's
+        // intrinsic size, so cap that size at the logical board dimensions —
+        // otherwise devicePixelRatio changes the on-screen board size. Both
+        // caps preserve the intrinsic ratio when the host is smaller (C2).
+        canvas.style.width = 'auto'
+        canvas.style.height = 'auto'
+        canvas.style.maxWidth = `min(100%, ${cols * cellSize}px)`
+        canvas.style.maxHeight = `min(100%, ${rows * cellSize}px)`
 
         const gridGraphic = new Graphics()
         app.stage.addChild(gridGraphic)
 
         return { app, gridGraphic, cellSize }
     } catch (error) {
-        app?.destroy()
-        while (container.firstChild) {
-            container.removeChild(container.firstChild)
+        // Guard on partial initialization: without a canvas acquired from a
+        // successful init there is nothing to remove, and `app.canvas` /
+        // `app.destroy()` would throw a secondary TypeError masking the
+        // original failure (R41). Clear only OUR canvas — the container is
+        // shared and may already hold a newer setup's canvas (I4).
+        if (canvas) {
+            canvas.remove()
+            app?.destroy()
         }
         throw new Error(`Failed to initialize PixiJS: ${error}`, {
             cause: error,

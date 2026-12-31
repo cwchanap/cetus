@@ -65,8 +65,13 @@ export interface StandardGameShellProps {
   /** 'aspect' (default) keeps the square aspect-ratio host. 'auto' lets
    * the host height follow the board's content — for DOM-card boards
    * taller than the shell's ~260px degenerate board floor (Ruling R7),
-   * which the square's overflow:hidden would clip. */
-  boardFit?: 'aspect' | 'auto'
+   * which the square's overflow:hidden would clip. 'ice-slide' is 'auto'
+   * PLUS the stage's remaining-height cap, bounded below by the board's
+   * measured content minimum so short viewports scroll instead of clipping
+   * (N1: the Ice Slide canvas is a replaced element that scales to the cap;
+   * the generic 'auto' contract must stay uncapped so content-driven DOM
+   * boards never clip). */
+  boardFit?: 'aspect' | 'auto' | 'ice-slide'
   /** Render the desktop hint row after the dock row (routes whose dock is
    * visually attached under the board). */
   hintLast?: boolean
@@ -156,6 +161,75 @@ export function StandardGameShell({
       observer.disconnect()
     }
   }, [hasHint, hasDock])
+
+  // The Ice Slide cap is a maximum only while the board's minimum content
+  // fits inside it. Measure the content column in a compressed zero-height
+  // pass (its normal height can be the canvas's larger natural bitmap size)
+  // and expose that independent floor as the host's minimum so a short
+  // viewport scrolls the page instead of clipping the mode panels.
+  useIsomorphicLayoutEffect(() => {
+    if (boardFit !== 'ice-slide') {
+      return
+    }
+    const host = hostRef.current
+    if (!host?.firstElementChild) {
+      return
+    }
+    const measure = () => {
+      const root = host.firstElementChild as HTMLElement | null
+      if (!root) {
+        return
+      }
+      const height = root.style.height
+      const maxHeight = root.style.maxHeight
+      const minHeight = root.style.minHeight
+      root.style.height = '0px'
+      root.style.maxHeight = '0px'
+      root.style.minHeight = '0px'
+      const border = host.offsetHeight - host.clientHeight
+      const next = `${root.scrollHeight + border}px`
+      root.style.height = height
+      root.style.maxHeight = maxHeight
+      root.style.minHeight = minHeight
+      if (host.style.getPropertyValue('--std-board-content-min') !== next) {
+        host.style.setProperty('--std-board-content-min', next)
+      }
+    }
+    measure()
+    if (
+      typeof ResizeObserver === 'undefined' ||
+      typeof MutationObserver === 'undefined'
+    ) {
+      return
+    }
+    const resizeObserver = new ResizeObserver(measure)
+    const observeContent = () => {
+      const root = host.firstElementChild
+      if (!root) {
+        return
+      }
+      resizeObserver.observe(root)
+      for (const child of root.children) {
+        resizeObserver.observe(child)
+      }
+    }
+    observeContent()
+    const mutationObserver = new MutationObserver(() => {
+      observeContent()
+      measure()
+    })
+    mutationObserver.observe(host, {
+      attributes: true,
+      attributeFilter: ['class'],
+      childList: true,
+      subtree: true,
+    })
+    return () => {
+      resizeObserver.disconnect()
+      mutationObserver.disconnect()
+      host.style.removeProperty('--std-board-content-min')
+    }
+  }, [boardFit])
 
   // S4: the NON-container-query fallback sizes the board by width only,
   // so a 540px board plus the chrome rows can exceed the viewport height
@@ -400,7 +474,7 @@ export function StandardGameShell({
       </div>
       <div
         className="std-stage"
-        data-board-fit={boardFit === 'auto' ? 'auto' : undefined}
+        data-board-fit={boardFit === 'aspect' ? undefined : boardFit}
         style={
           {
             '--std-below': `${belowReserve}px`,
@@ -413,7 +487,7 @@ export function StandardGameShell({
           id={boardId}
           tabIndex={-1}
           className="std-board-host"
-          data-board-fit={boardFit === 'auto' ? 'auto' : undefined}
+          data-board-fit={boardFit === 'aspect' ? undefined : boardFit}
           style={
             {
               '--std-board-max': `${boardMaxPx}px`,

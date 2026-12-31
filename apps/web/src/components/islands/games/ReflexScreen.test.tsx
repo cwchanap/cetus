@@ -401,6 +401,11 @@ describe('ReflexScreen', () => {
       expect(stubGame.getState().isGameOver).toBe(true)
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
+    // Ending from Pause with nearly the whole timer left is a manual end,
+    // not a timer expiry.
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'RUN ENDED' })
+    ).toBeInTheDocument()
     expect(container.querySelector('#final-score')?.textContent).toBe('35')
     // Terminal stats come from getGameStats (5 coins, 3 bombs, 70%);
     // labels are scoped to the sheet — the HUD shows Coins/Accuracy too.

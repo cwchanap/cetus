@@ -343,6 +343,7 @@ export default function ChromaticTideScreen({
           running={running}
           pausable={capabilities.pausable}
           onEndGame={handleEndGame}
+          onRestart={handleRestart}
         />
       }
       hud={[

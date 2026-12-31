@@ -308,6 +308,7 @@ export default function RhythmReactorScreen({
           running={running}
           pausable={false}
           onEndGame={handleEndGame}
+          onRestart={handleRestart}
         />
       }
       hud={[

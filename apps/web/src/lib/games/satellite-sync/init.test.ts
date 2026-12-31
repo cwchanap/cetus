@@ -16,31 +16,48 @@ function lockFirstTarget(handle: SatelliteSyncHandle): void {
     expect(game.getState().targets[0].locked).toBe(true)
 }
 
-vi.mock('pixi.js', () => {
-    const mockApp = {
-        canvas: document.createElement('canvas'),
-        screen: { width: 520, height: 520 },
-        init: vi.fn().mockResolvedValue(undefined),
-        stage: { addChild: vi.fn() },
-        destroy: vi.fn(),
-    }
-    return {
-        Application: vi.fn(function () {
-            return mockApp
-        }),
-        Graphics: vi.fn(function (this: unknown) {
-            return {
-                clear: vi.fn(),
-                circle: vi.fn().mockReturnThis(),
-                moveTo: vi.fn().mockReturnThis(),
-                lineTo: vi.fn().mockReturnThis(),
-                stroke: vi.fn().mockReturnThis(),
-                fill: vi.fn().mockReturnThis(),
-                destroy: vi.fn(),
-            }
-        }),
-    }
-})
+interface MockSatelliteApplication {
+    canvas: HTMLCanvasElement
+    screen: { width: number; height: number }
+    init: ReturnType<typeof vi.fn>
+    stage: { addChild: ReturnType<typeof vi.fn> }
+    destroy: ReturnType<typeof vi.fn>
+}
+
+const pixiMock = vi.hoisted(() => ({
+    applications: [] as MockSatelliteApplication[],
+    initPromises: [] as Promise<void>[],
+}))
+
+vi.mock('pixi.js', () => ({
+    Application: vi.fn(function () {
+        const canvas = document.createElement('canvas')
+        const app: MockSatelliteApplication = {
+            canvas,
+            screen: { width: 520, height: 520 },
+            init: vi.fn(
+                () => pixiMock.initPromises.shift() ?? Promise.resolve()
+            ),
+            stage: { addChild: vi.fn() },
+            destroy: vi.fn(() => {
+                canvas.remove()
+            }),
+        }
+        pixiMock.applications.push(app)
+        return app
+    }),
+    Graphics: vi.fn(function (this: unknown) {
+        return {
+            clear: vi.fn(),
+            circle: vi.fn().mockReturnThis(),
+            moveTo: vi.fn().mockReturnThis(),
+            lineTo: vi.fn().mockReturnThis(),
+            stroke: vi.fn().mockReturnThis(),
+            fill: vi.fn().mockReturnThis(),
+            destroy: vi.fn(),
+        }
+    }),
+}))
 
 vi.mock('@/lib/services/scoreService', () => ({
     submitScore: vi
@@ -69,6 +86,8 @@ function setupDom(): HTMLElement {
 describe('initializeSatelliteSync', () => {
     beforeEach(() => {
         vi.useFakeTimers()
+        pixiMock.applications.length = 0
+        pixiMock.initPromises.length = 0
     })
 
     afterEach(() => {
@@ -94,6 +113,179 @@ describe('initializeSatelliteSync', () => {
         expect(typeof handle.cleanup).toBe('function')
         expect(typeof handle.getGame).toBe('function')
         handle.cleanup()
+    })
+
+    // Shared callback bundle for the ownership tests.
+    const baseCallbacks = () => ({
+        onGameStart: vi.fn(),
+        onTimeUpdate: vi.fn(),
+        onScoreUpdate: vi.fn(),
+        onLock: vi.fn(),
+        onComboReset: vi.fn(),
+        onLevelClear: vi.fn(),
+        onFail: vi.fn(),
+        onWin: vi.fn(),
+    })
+
+    // I4: async renderer setup must not outlive cleanup — a scene resolved
+    // after cleanup belongs to a disposed run: destroy it, install nothing
+    // (no game, no listeners, no loop).
+    it('discards a scene resolved after cleanup', async () => {
+        const container = setupDom()
+        const handle = await initializeSatelliteSync(container, baseCallbacks())
+
+        let resolveInit!: () => void
+        const pendingInit = new Promise<void>(resolve => {
+            resolveInit = resolve
+        })
+        pixiMock.initPromises.push(pendingInit)
+
+        const startPromise = handle.start()
+        const app = pixiMock.applications[0]
+        handle.cleanup()
+        resolveInit()
+        await pendingInit
+        await startPromise.catch(() => {})
+
+        // The late scene was destroyed; no game was created and no
+        // keydown listener was wired for the disposed run.
+        expect(app.destroy).toHaveBeenCalled()
+        expect(handle.getGame()).toBeNull()
+        window.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })
+        )
+        expect(handle.getGame()).toBeNull()
+    })
+
+    // I4: a superseded start's late scene is discarded — only the
+    // superseding run may own a renderer/game/loop.
+    it("discards a superseded start's late scene", async () => {
+        const container = setupDom()
+        const handle = await initializeSatelliteSync(container, baseCallbacks())
+
+        let resolveFirst!: () => void
+        const pendingFirst = new Promise<void>(resolve => {
+            resolveFirst = resolve
+        })
+        pixiMock.initPromises.push(pendingFirst)
+
+        const first = handle.start()
+        const staleApp = pixiMock.applications[0]
+        // The superseding start bumps the generation and completes with
+        // the default (resolved) init.
+        await handle.start()
+        const liveApp = pixiMock.applications[1]
+        expect(liveApp).toBeDefined()
+        expect(liveApp.canvas).not.toBe(staleApp.canvas)
+        resolveFirst()
+        await pendingFirst
+        await first.catch(() => {})
+
+        // The late scene was destroyed; the LIVE run owns game + loop.
+        expect(staleApp.destroy).toHaveBeenCalled()
+        expect(liveApp.destroy).not.toHaveBeenCalled()
+        expect(liveApp.canvas.isConnected).toBe(true)
+        expect(handle.getGame()).not.toBeNull()
+        expect(handle.getGame()?.getState().status).toBe('playing')
+        handle.cleanup()
+    })
+
+    // N2: the setup generation is PER HANDLE — old handle A's cleanup may
+    // not invalidate replacement handle B's pending setup (B used to
+    // destroy its own valid scene when A's cleanup ran late).
+    it("another handle's cleanup does not invalidate this handle's pending setup", async () => {
+        const container = setupDom()
+        const handleA = await initializeSatelliteSync(
+            container,
+            baseCallbacks()
+        )
+        const handleB = await initializeSatelliteSync(
+            container,
+            baseCallbacks()
+        )
+        let resolveA!: () => void
+        let resolveB!: () => void
+        const pendingA = new Promise<void>(resolve => {
+            resolveA = resolve
+        })
+        const pendingB = new Promise<void>(resolve => {
+            resolveB = resolve
+        })
+        pixiMock.initPromises.push(pendingA, pendingB)
+
+        const startA = handleA.start()
+        const startB = handleB.start()
+        const staleApp = pixiMock.applications[0]
+        const liveApp = pixiMock.applications[1]
+        expect(liveApp).toBeDefined()
+        expect(liveApp.canvas).not.toBe(staleApp.canvas)
+
+        // Old handle A is cleaned up while BOTH setups are pending.
+        handleA.cleanup()
+
+        // B's setup resolves after A's cleanup — B's game must be live.
+        resolveB()
+        await pendingB
+        await startB
+        expect(handleB.getGame()).not.toBeNull()
+        expect(handleB.getGame()?.getState().status).toBe('playing')
+
+        // A's late scene resolves afterwards — discarded, B untouched.
+        resolveA()
+        await pendingA
+        await startA
+        expect(staleApp.destroy).toHaveBeenCalled()
+        expect(liveApp.destroy).not.toHaveBeenCalled()
+        expect(liveApp.canvas.isConnected).toBe(true)
+        expect(handleB.getGame()).not.toBeNull()
+        expect(handleB.getGame()?.getState().status).toBe('playing')
+        handleB.cleanup()
+    })
+
+    // N2: old handle A's cleanup owns no canvas while its setup is still
+    // pending, so it must not clear replacement handle B's mounted canvas.
+    it("another handle's cleanup does not remove this handle's mounted canvas", async () => {
+        const container = setupDom()
+        const handleA = await initializeSatelliteSync(
+            container,
+            baseCallbacks()
+        )
+        const handleB = await initializeSatelliteSync(
+            container,
+            baseCallbacks()
+        )
+        let resolveA!: () => void
+        let resolveB!: () => void
+        const pendingA = new Promise<void>(resolve => {
+            resolveA = resolve
+        })
+        const pendingB = new Promise<void>(resolve => {
+            resolveB = resolve
+        })
+        pixiMock.initPromises.push(pendingA, pendingB)
+
+        const startA = handleA.start()
+        const startB = handleB.start()
+        const staleApp = pixiMock.applications[0]
+        const liveApp = pixiMock.applications[1]
+
+        // B resolves and mounts first; only then does the old handle clean up.
+        resolveB()
+        await startB
+        expect(liveApp.canvas.isConnected).toBe(true)
+        expect(handleB.getGame()?.getState().status).toBe('playing')
+
+        handleA.cleanup()
+        expect(liveApp.canvas.isConnected).toBe(true)
+        expect(liveApp.destroy).not.toHaveBeenCalled()
+        expect(handleB.getGame()?.getState().status).toBe('playing')
+
+        // A's late scene is still destroyed when it resolves.
+        resolveA()
+        await startA
+        expect(staleApp.destroy).toHaveBeenCalled()
+        expect(liveApp.canvas.isConnected).toBe(true)
+        handleB.cleanup()
     })
 
     it('starts the game and forwards the level time budget via onTimeUpdate', async () => {
@@ -427,6 +619,8 @@ describe('initializeSatelliteSync', () => {
 describe('initializeSatelliteSync interaction wiring', () => {
     beforeEach(() => {
         vi.useFakeTimers()
+        pixiMock.applications.length = 0
+        pixiMock.initPromises.length = 0
     })
 
     afterEach(() => {

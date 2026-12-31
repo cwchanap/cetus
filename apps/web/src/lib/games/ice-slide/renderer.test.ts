@@ -25,7 +25,9 @@ vi.mock('pixi.js', () => {
                 borderRadius: '',
                 boxShadow: '',
                 touchAction: '',
+                width: '',
                 maxWidth: '',
+                maxHeight: '',
                 height: '',
             },
             writable: true,
@@ -109,6 +111,7 @@ describe('ice-slide renderer', () => {
     afterEach(() => {
         container.remove()
         vi.clearAllMocks()
+        vi.unstubAllGlobals()
     })
 
     it('initializes a PixiJS app sized to the grid', async () => {
@@ -121,18 +124,43 @@ describe('ice-slide renderer', () => {
         expect(rs.app.stage.addChild).toHaveBeenCalled()
     })
 
-    it('throws a wrapped error and clears the container when PixiJS init fails', async () => {
-        container.appendChild(document.createElement('div'))
+    it('caps the canvas CSS size at the logical board size on high-density displays', async () => {
+        vi.stubGlobal('devicePixelRatio', 2)
+        const rs = await setupPixiJS(container, 5, 7, 48)
+        expect(rs.app.init).toHaveBeenCalledWith(
+            expect.objectContaining({ resolution: 2 })
+        )
+        expect(rs.app.canvas.style.maxWidth).toBe('min(100%, 336px)')
+        expect(rs.app.canvas.style.maxHeight).toBe('min(100%, 240px)')
+    })
+
+    it('never renders below resolution 1 on low-density displays', async () => {
+        vi.stubGlobal('devicePixelRatio', 0.5)
+        const rs = await setupPixiJS(container, 5, 7, 48)
+        expect(rs.app.init).toHaveBeenCalledWith(
+            expect.objectContaining({ resolution: 1 })
+        )
+    })
+
+    it("throws a wrapped error when PixiJS init fails and leaves the container's other children alone", async () => {
+        const newer = document.createElement('div')
+        newer.id = 'newer-canvas'
+        container.appendChild(newer)
         vi.mocked(Application).mockImplementationOnce(function () {
             throw new Error('pixi exploded')
         })
         await expect(setupPixiJS(container, 1, 1, 48)).rejects.toThrow(
             'Failed to initialize PixiJS'
         )
-        expect(container.children).toHaveLength(0)
+        // The container is shared — only OUR canvas may ever be cleared,
+        // and the failed constructor appended none (I4).
+        expect(container.contains(newer)).toBe(true)
     })
 
-    it('destroys the Application when app.init rejects', async () => {
+    it('leaves the app and container untouched when app.init rejects (no canvas acquired)', async () => {
+        const newer = document.createElement('div')
+        newer.id = 'newer-canvas'
+        container.appendChild(newer)
         const failingApp = {
             init: vi.fn().mockRejectedValue(new Error('init failed')),
             canvas: document.createElement('canvas'),
@@ -145,8 +173,61 @@ describe('ice-slide renderer', () => {
         await expect(setupPixiJS(container, 1, 1, 48)).rejects.toThrow(
             'Failed to initialize PixiJS'
         )
-        expect(failingApp.destroy).toHaveBeenCalled()
-        expect(container.children).toHaveLength(0)
+        // R41: cleanup keys on the canvas ACQUIRED from a successful init —
+        // a rejected init means `destroy` would dereference the missing
+        // renderer, so the app and the container are left alone.
+        expect(failingApp.destroy).not.toHaveBeenCalled()
+        expect(container.contains(newer)).toBe(true)
+        expect(container.querySelector('canvas')).toBeNull()
+    })
+
+    // R41: init can reject BEFORE the renderer exists — real Pixi leaves
+    // `renderer` unassigned, so the `canvas` getter dereferences undefined.
+    // Cleanup must not turn that into a secondary TypeError masking the
+    // original failure: rethrow the ORIGINAL error wrapped, touch nothing.
+    it('rethrows the original error when init fails before any canvas exists', async () => {
+        const newer = document.createElement('div')
+        newer.id = 'newer-canvas'
+        container.appendChild(newer)
+        const failingApp = {
+            init: vi
+                .fn()
+                .mockRejectedValue(new Error('autoDetectRenderer failed')),
+            get canvas(): HTMLCanvasElement {
+                throw new TypeError(
+                    "Cannot read properties of undefined (reading 'canvas')"
+                )
+            },
+            stage: { addChild: vi.fn() },
+            destroy: vi.fn(),
+        }
+        vi.mocked(Application).mockImplementationOnce(function () {
+            return failingApp as unknown as Application
+        })
+        await expect(setupPixiJS(container, 1, 1, 48)).rejects.toThrow(
+            /Failed to initialize PixiJS: Error: autoDetectRenderer failed/
+        )
+        expect(failingApp.destroy).not.toHaveBeenCalled()
+        expect(container.contains(newer)).toBe(true)
+        expect(container.querySelector('canvas')).toBeNull()
+    })
+
+    // I4: a failure AFTER our canvas was appended (stage construction)
+    // must remove OUR canvas only — the container is shared and may hold
+    // a newer setup's canvas.
+    it('removes its own canvas when the stage build fails after append', async () => {
+        const { Graphics } = await import('pixi.js')
+        vi.mocked(Graphics).mockImplementationOnce(function () {
+            throw new Error('stage boom')
+        })
+        const newer = document.createElement('div')
+        newer.id = 'newer-canvas'
+        container.appendChild(newer)
+        await expect(setupPixiJS(container, 1, 1, 48)).rejects.toThrow(
+            'Failed to initialize PixiJS'
+        )
+        expect(container.contains(newer)).toBe(true)
+        expect(container.querySelector('canvas')).toBeNull()
     })
 
     it('renders every cell type, slide trail, and player without throwing', async () => {

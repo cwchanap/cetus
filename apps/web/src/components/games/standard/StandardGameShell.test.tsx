@@ -35,18 +35,49 @@ function props(overrides: Partial<StandardGameShellProps> = {}) {
 }
 
 /** Fake ResizeObserver collecting instances so tests can fire remeasures. */
-const observerInstances: { fire(): void }[] = []
+const observerInstances: {
+  fire(): void
+  observed: Element[]
+  disconnected: boolean
+}[] = []
 class FakeResizeObserver {
   callback: ResizeObserverCallback
+  observed: Element[] = []
+  disconnected = false
   constructor(callback: ResizeObserverCallback) {
     this.callback = callback
     observerInstances.push(this)
   }
-  observe(): void {}
+  observe(el: Element): void {
+    this.observed.push(el)
+  }
   unobserve(): void {}
-  disconnect(): void {}
+  disconnect(): void {
+    this.disconnected = true
+  }
   fire(): void {
     this.callback([], this as unknown as ResizeObserver)
+  }
+}
+
+/** Fake MutationObserver collecting instances so tests can fire remeasures. */
+const mutationObserverInstances: {
+  fire(): void
+  disconnected: boolean
+}[] = []
+class FakeMutationObserver {
+  callback: MutationCallback
+  disconnected = false
+  constructor(callback: MutationCallback) {
+    this.callback = callback
+    mutationObserverInstances.push(this)
+  }
+  observe(): void {}
+  disconnect(): void {
+    this.disconnected = true
+  }
+  fire(): void {
+    this.callback([], this as unknown as MutationObserver)
   }
 }
 
@@ -99,6 +130,7 @@ describe('gameKicker', () => {
 describe('StandardGameShell', () => {
   afterEach(() => {
     observerInstances.length = 0
+    mutationObserverInstances.length = 0
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })
@@ -351,15 +383,136 @@ describe('StandardGameShell', () => {
     // marker too — otherwise enlarged-text content taller than the floor
     // stays clipped behind overflow:hidden there. jsdom cannot compute the
     // cascade, so this pins the rule itself (the DOM-level assertion is
-    // the attribute check above).
+    // the attribute check above). N1: the Ice Slide modifier shares the
+    // same opt-out.
     const fallback = shellCss.match(
       /@supports\s+not\s*\(width:\s*1cqw\)\s*\{[\s\S]*?\n\}/
     )
     expect(fallback).toBeTruthy()
     expect(fallback?.[0]).toContain('max-height: max(288px')
     expect(fallback?.[0]).toContain(
-      ".std-board-host[data-board-fit='auto'] {\n    max-height: none;\n  }"
+      ".std-board-host[data-board-fit='auto'],\n  .std-board-host[data-board-fit='ice-slide'] {\n    max-height: none;\n  }"
     )
+  })
+
+  it('scopes the remaining-height cap to Ice Slide only (N1)', () => {
+    // The CQ-path auto block must be the bare content-fit contract: the
+    // height follows content with NO cap — a cap there re-introduced
+    // clipping on Potion Sorter Hard's wrapped tube rows. Blocks appear
+    // twice (fallback + CQ @supports) — take the CQ occurrence (last).
+    const cqBlock = (selector: string) => {
+      const blocks = [
+        ...shellCss.matchAll(
+          new RegExp(
+            `\\n  \\.std-board-host\\[data-board-fit='${selector}'\\] \\{[\\s\\S]*?\\n  \\}`,
+            'g'
+          )
+        ),
+      ]
+      return blocks.at(-1)?.[0]
+    }
+    const autoBlock = cqBlock('auto')
+    expect(autoBlock).toBeTruthy()
+    expect(autoBlock).toContain(
+      'width: min(100cqw, var(--std-board-max, 560px));'
+    )
+    expect(autoBlock).not.toContain('max-height')
+    expect(autoBlock).not.toContain('display: flex')
+    // The cap lives ONLY on the Ice Slide modifier.
+    const iceSlideBlock = cqBlock('ice-slide')
+    expect(iceSlideBlock).toBeTruthy()
+    expect(iceSlideBlock).toContain(
+      'width: min(100cqw, var(--std-board-max, 560px));'
+    )
+    expect(iceSlideBlock).toContain('display: flex')
+    expect(iceSlideBlock).toContain('flex-direction: column')
+    expect(iceSlideBlock).toContain(
+      'max-height: calc(100cqh - var(--std-below, 0px));'
+    )
+    expect(iceSlideBlock).toContain(
+      'min-height: var(--std-board-content-min, 0px);'
+    )
+  })
+
+  it('lets the Ice Slide stage overflow downward when its minimum outgrows the cap', () => {
+    render(<StandardGameShell {...props({ boardFit: 'ice-slide' })} />)
+    expect(document.querySelector('.std-stage')).toHaveAttribute(
+      'data-board-fit',
+      'ice-slide'
+    )
+    const containerQuery = shellCss.match(
+      /@supports\s*\(width:\s*1cqw\)\s*\{[\s\S]*?\n\}/
+    )?.[0]
+    expect(containerQuery).toContain(
+      ".std-stage[data-board-fit='ice-slide'] {\n    justify-content: safe center;"
+    )
+  })
+
+  it('publishes the Ice Slide laid-out content minimum including the host border', () => {
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(
+      function (this: HTMLElement) {
+        return this.tagName === 'P' ? 480 : 676
+      }
+    )
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(300)
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(298)
+
+    render(<StandardGameShell {...props({ boardFit: 'ice-slide' })} />)
+
+    expect(
+      document
+        .getElementById('game-board')
+        ?.style.getPropertyValue('--std-board-content-min')
+    ).toBe('482px')
+  })
+
+  it('remeasures observed Ice Slide content and removes the floor on cleanup', () => {
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+    vi.stubGlobal('MutationObserver', FakeMutationObserver)
+    let rootScroll = 480
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(
+      function (this: HTMLElement) {
+        return this.id === 'fit-root' ? rootScroll : 676
+      }
+    )
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(300)
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(298)
+
+    const { unmount } = render(
+      <StandardGameShell
+        {...props({
+          boardFit: 'ice-slide',
+          board: (
+            <div id="fit-root">
+              <span />
+              <span />
+            </div>
+          ),
+        })}
+      />
+    )
+    const host = document.getElementById('game-board') as HTMLElement
+    expect(host.style.getPropertyValue('--std-board-content-min')).toBe('482px')
+    expect(observerInstances).toHaveLength(2)
+    const fitObserver = observerInstances[1]
+    expect(fitObserver.observed).toHaveLength(3)
+    expect(mutationObserverInstances).toHaveLength(1)
+
+    act(() => {
+      mutationObserverInstances[0].fire()
+    })
+    expect(host.style.getPropertyValue('--std-board-content-min')).toBe('482px')
+
+    rootScroll = 500
+    act(() => {
+      fitObserver.fire()
+    })
+    expect(host.style.getPropertyValue('--std-board-content-min')).toBe('502px')
+
+    unmount()
+    expect(fitObserver.disconnected).toBe(true)
+    expect(mutationObserverInstances[0].disconnected).toBe(true)
+    expect(host.style.getPropertyValue('--std-board-content-min')).toBe('')
   })
 
   it('applies the portrait width cap in the container-unit path', () => {

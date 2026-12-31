@@ -427,6 +427,7 @@ export default function PotionSorterScreen({
           running={running}
           pausable={capabilities.pausable}
           onEndGame={handleEndGame}
+          onRestart={handleRestart}
         />
       }
       hud={[

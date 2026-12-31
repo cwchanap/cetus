@@ -367,6 +367,7 @@ export default function MineGridScreen({ signedIn }: { signedIn: boolean }) {
           onRecords={openRecords}
           running={running}
           pausable={capabilities.pausable}
+          onRestart={handlePlayAgain}
         />
       }
       hud={[

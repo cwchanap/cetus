@@ -660,6 +660,36 @@ describe('MineGridScreen', () => {
     expect(screen.queryByRole('button', { name: 'Play again' })).toBeEnabled()
   })
 
+  it('shows the Restart tool during a live run and reset returns to Start in Reveal mode', async () => {
+    await renderReady()
+    expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Flag' }))
+    expect(screen.getByRole('button', { name: 'Flag' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Restart' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+    expect(stubGame.getState().isActive).toBe(false)
+    expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Reveal' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    expect(screen.getByRole('button', { name: 'Flag' })).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    )
+  })
+
   it('Play again returns to Start: idle, not auto-started, mode Reveal, difficulty retained', async () => {
     await renderReady()
     selectDifficultyMock.mockImplementation(

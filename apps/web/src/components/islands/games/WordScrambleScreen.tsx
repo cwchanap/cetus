@@ -1,4 +1,4 @@
-import { useEffect, useInsertionEffect, useRef, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import type { GameSessionSnapshot } from '@cetus/app-core'
 import { GameID } from '@cetus/shared/games'
 import type { BaseGameState } from '@cetus/games'
@@ -7,10 +7,8 @@ import type {
   WordScrambleState,
   WordScrambleStats,
 } from '@cetus/games/word-scramble/frameworkTypes'
-import {
-  GameSheet,
-  SHEET_CONFIRMED_CLOSE_EVENT,
-} from '@/components/games/standard/GameSheet'
+import { GameSheet } from '@/components/games/standard/GameSheet'
+import { useAnswerInputFocus } from '@/components/games/standard/useAnswerInputFocus'
 import {
   HELP_SHEET_DEFAULT_TITLE,
   HelpSheet,
@@ -20,6 +18,7 @@ import {
   SaveStatusLine,
   StartEyebrow,
   StartSheet,
+  timedRunHeadline,
   type HelpSection,
 } from '@/components/games/standard/GameSheets'
 import { ShellTools } from '@/components/games/standard/ShellTools'
@@ -177,45 +176,11 @@ export default function WordScrambleScreen({
   const resultStats = snapshot.result?.stats as WordScrambleStats | undefined
   const sheet = sheetState.sheet
 
-  // Focus preservation (HPA-1292 fix round 2, rekeyed in round 3): the
-  // initializer focuses the answer input as the run starts — while the
-  // mandatory Start sheet still owns the top layer — and every live-run
-  // sheet close makes the shell return focus to the board host. That return
-  // runs synchronously inside GameSheet's SHEET_CONFIRMED_CLOSE_EVENT
-  // dispatch; the native `close` this listener used to key on is a task
-  // Chromium queues ~2 frames later, so keystrokes in that window landed
-  // on the board. Listen for the SAME confirmed-close event on the dialog
-  // element in bubble phase (a dialog-level listener runs before root's
-  // bubble listener, where the shell focuses the host) and defer the focus
-  // with queueMicrotask: the microtask runs only after the whole dispatch
-  // completes, i.e. after the shell's synchronous host focus — this move is
-  // always last. If GameSheet reopened a slipped Escape, the dialog is
-  // open again by then and focus stays with the sheet.
-  const phaseRef = useRef(snapshot.status)
-  useInsertionEffect(() => {
-    phaseRef.current = snapshot.status
-  })
-  useEffect(() => {
-    const dialog = document.querySelector<HTMLDialogElement>(
-      'dialog[data-game-sheet]'
-    )
-    if (!dialog) {
-      return
-    }
-    const onSheetClose = () => {
-      if (phaseRef.current !== 'running') {
-        return
-      }
-      queueMicrotask(() => {
-        if (!dialog.open && phaseRef.current === 'running') {
-          document.getElementById('answer-input')?.focus()
-        }
-      })
-    }
-    dialog.addEventListener(SHEET_CONFIRMED_CLOSE_EVENT, onSheetClose)
-    return () =>
-      dialog.removeEventListener(SHEET_CONFIRMED_CLOSE_EVENT, onSheetClose)
-  }, [])
+  // O5: shared answer-input focus — after ANY confirmed sheet close
+  // while the run is live (Start, Help, Records, Pause-resume) the
+  // input regains focus; the microtask keeps the move after the
+  // shell's synchronous host focus (R26).
+  useAnswerInputFocus(running)
   // With no active sheet the dialog stays mounted (open={false}) for close
   // and focus handling, but renders no sheet content and no title.
   let sheetTitle: ReactNode = null
@@ -253,10 +218,12 @@ export default function WordScrambleScreen({
         )
         break
       case 'results':
-        sheetTitle = "TIME'S UP!"
+        // M2: a manual end with time remaining is a neutral completion —
+        // only a natural expiry says the timer ran out.
+        sheetTitle = timedRunHeadline(snapshot.timeRemaining)
         sheetContent = (
           <ResultsSheet
-            outcome="TIME'S UP!"
+            outcome={timedRunHeadline(snapshot.timeRemaining)}
             score={snapshot.result?.score ?? snapshot.score}
             stats={[
               {
@@ -345,38 +312,14 @@ export default function WordScrambleScreen({
       title="Word Scramble"
       phase={snapshot.status}
       tools={
-        <>
-          <ShellTools
-            onHelp={() => send({ type: 'openHelp' })}
-            onRecords={openRecords}
-            running={running}
-            pausable={false}
-          />
-          {/* End run ONLY while a run is live: preserves the legacy End
-              Game manual stop (the shell's one intentional exception). No
-              Pause tool and no dock — the game is nonpausable. */}
-          {running && (
-            <button type="button" aria-label="End run" onClick={handleEndGame}>
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                aria-hidden="true"
-              >
-                <rect
-                  x="7"
-                  y="7"
-                  width="10"
-                  height="10"
-                  rx="1.5"
-                  fill="currentColor"
-                  stroke="none"
-                />
-              </svg>
-            </button>
-          )}
-        </>
+        <ShellTools
+          onHelp={() => send({ type: 'openHelp' })}
+          onRecords={openRecords}
+          running={running}
+          pausable={false}
+          onEndGame={handleEndGame}
+          onRestart={handleRestart}
+        />
       }
       hud={[
         { label: 'Score', value: snapshot.score, id: 'word-scramble-score' },

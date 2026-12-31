@@ -251,6 +251,47 @@ describe('QuickMathScreen', () => {
     expect(document.activeElement).toBe(document.getElementById('answer-input'))
   })
 
+  it('refocuses the answer input when Help closes MID-RUN (O5)', async () => {
+    // The real initializer enables and focuses the answer input as the run
+    // starts. Mirror the real enable/focus so jsdom can actually focus the
+    // input (a disabled control is not focusable).
+    initQuickMathFrameworkMock.mockImplementation(async () => {
+      stubGame.on('start', () => {
+        const input = document.getElementById(
+          'answer-input'
+        ) as HTMLInputElement | null
+        if (input) {
+          input.disabled = false
+          input.focus()
+        }
+      })
+      return { game: stubGame, renderer: {}, cleanup: cleanupMock }
+    })
+
+    await renderStarted()
+
+    // Mid-run: open Help (the shell moves focus), then close it — the
+    // input must regain focus so keystrokes never land on the board.
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    const boardHost = document.querySelector('.std-board-host')
+    if (!boardHost) {
+      throw new Error('board host missing')
+    }
+    ;(boardHost as HTMLElement).focus()
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Got it' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    await waitFor(() => {
+      expect(document.getElementById('answer-input')).toHaveFocus()
+    })
+  })
+
   it("keys input focus to the synchronous confirmed close, after the shell's host focus", async () => {
     // Fix round 3: the shell focuses the board host synchronously on the
     // confirmed-close report; the input must take focus from the SAME
@@ -310,6 +351,58 @@ describe('QuickMathScreen', () => {
     await waitFor(() => {
       expect(document.getElementById('answer-input')).toHaveFocus()
     })
+  })
+
+  it('does not steal focus from a reward dialog that opens before the deferred focus check', async () => {
+    initQuickMathFrameworkMock.mockImplementation(async () => {
+      stubGame.on('start', () => {
+        const input = document.getElementById(
+          'answer-input'
+        ) as HTMLInputElement | null
+        if (input) {
+          input.disabled = false
+          input.focus()
+        }
+      })
+      return { game: stubGame, renderer: {}, cleanup: cleanupMock }
+    })
+
+    await renderStarted()
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+
+    const boardHost = document.querySelector('.std-board-host')
+    if (!boardHost) {
+      throw new Error('board host missing')
+    }
+    ;(boardHost as HTMLElement).focus()
+
+    // The input hook queues its focus move before this listener opens the
+    // reward; the microtask must re-check the top layer and leave focus alone.
+    const reward = document.createElement('dialog')
+    reward.setAttribute('data-cetus-reward-dialog', '')
+    document.body.appendChild(reward)
+    sheetDialog().addEventListener(
+      SHEET_CONFIRMED_CLOSE_EVENT,
+      () => reward.showModal(),
+      { once: true }
+    )
+
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Got it' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    await new Promise(resolve => {
+      setTimeout(resolve, 0)
+    })
+
+    expect(reward.open).toBe(true)
+    expect(document.getElementById('answer-input')).not.toHaveFocus()
+    expect(boardHost).toHaveFocus()
   })
 
   it.each([
@@ -460,6 +553,17 @@ describe('QuickMathScreen', () => {
     expect(stubGame.getState().isActive).toBe(true)
   })
 
+  it('Help scoring copy: subtraction results are never negative (M3)', async () => {
+    await renderStarted()
+
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    expect(screen.getByText(/never negative/)).toBeInTheDocument()
+    expect(screen.queryByText(/results are positive/)).toBeNull()
+  })
+
   it('the End run tool ends through the game and opens Results with the three stats', async () => {
     const { container } = await renderStarted()
 
@@ -470,8 +574,10 @@ describe('QuickMathScreen', () => {
       expect(stubGame.getState().isGameOver).toBe(true)
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
+    // M2: a manual end with time remaining shows a NEUTRAL completion
+    // headline (the timer never expired).
     expect(
-      screen.getByRole('heading', { level: 2, name: "TIME'S UP!" })
+      screen.getByRole('heading', { level: 2, name: 'RUN ENDED' })
     ).toBeInTheDocument()
     expect(container.querySelector('#final-score')?.textContent).toBe('40')
     const resultsSheet = within(sheetDialog())
@@ -486,6 +592,34 @@ describe('QuickMathScreen', () => {
     expect(
       screen.queryByRole('button', { name: 'End run' })
     ).not.toBeInTheDocument()
+  })
+
+  it('shows the Restart tool during a live run and reset returns to Start', async () => {
+    render(<QuickMathScreen signedIn={false} />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    const endRun = screen.getByRole('button', { name: 'End run' })
+    const restart = screen.getByRole('button', { name: 'Restart' })
+    expect(endRun).toHaveAttribute('data-game-key-passthrough', '')
+    expect(restart).toHaveAttribute('data-game-key-passthrough', '')
+    expect(
+      endRun.compareDocumentPosition(restart) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+
+    fireEvent.click(restart)
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+    expect(stubGame.getState().isActive).toBe(false)
+    expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull()
   })
 
   it('Play again returns to the Start sheet without auto-starting', async () => {

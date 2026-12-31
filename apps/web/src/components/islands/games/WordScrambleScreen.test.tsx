@@ -280,6 +280,47 @@ describe('WordScrambleScreen', () => {
     expect(document.activeElement).toBe(document.getElementById('answer-input'))
   })
 
+  it('refocuses the answer input when Help closes MID-RUN (O5)', async () => {
+    // The real initializer enables and focuses the answer input as the run
+    // starts. Mirror the real enable/focus so jsdom can actually focus the
+    // input (a disabled control is not focusable).
+    initWordScrambleGameFrameworkMock.mockImplementation(async () => {
+      stubGame.on('start', () => {
+        const input = document.getElementById(
+          'answer-input'
+        ) as HTMLInputElement | null
+        if (input) {
+          input.disabled = false
+          input.focus()
+        }
+      })
+      return { game: stubGame, cleanup: cleanupMock }
+    })
+
+    await renderStarted()
+
+    // Mid-run: open Help (the shell moves focus), then close it — the
+    // input must regain focus so keystrokes never land on the board.
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+    })
+    const boardHost = document.querySelector('.std-board-host')
+    if (!boardHost) {
+      throw new Error('board host missing')
+    }
+    ;(boardHost as HTMLElement).focus()
+    fireEvent.click(
+      within(sheetDialog()).getByRole('button', { name: 'Got it' })
+    )
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+    await waitFor(() => {
+      expect(document.getElementById('answer-input')).toHaveFocus()
+    })
+  })
+
   it("keys input focus to the synchronous confirmed close, after the shell's host focus", async () => {
     // Fix round 3: the shell focuses the board host synchronously on the
     // confirmed-close report; the input must take focus from the SAME
@@ -499,8 +540,10 @@ describe('WordScrambleScreen', () => {
       expect(stubGame.getState().isGameOver).toBe(true)
       expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
     })
+    // M2: a manual end with time remaining shows a NEUTRAL completion
+    // headline (the timer never expired).
     expect(
-      screen.getByRole('heading', { level: 2, name: "TIME'S UP!" })
+      screen.getByRole('heading', { level: 2, name: 'RUN ENDED' })
     ).toBeInTheDocument()
     expect(container.querySelector('#final-score')?.textContent).toBe('30')
     const resultsSheet = within(sheetDialog())
@@ -550,6 +593,34 @@ describe('WordScrambleScreen', () => {
         ?.textContent
     expect(rowValue('Words')).toBe('1')
     expect(rowValue('Correct')).toBe('0')
+  })
+
+  it('shows the Restart tool during a live run and reset returns to Start', async () => {
+    render(<WordScrambleScreen signedIn={false} />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    })
+    expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    const endRun = screen.getByRole('button', { name: 'End run' })
+    const restart = screen.getByRole('button', { name: 'Restart' })
+    expect(endRun).toHaveAttribute('data-game-key-passthrough', '')
+    expect(restart).toHaveAttribute('data-game-key-passthrough', '')
+    expect(
+      endRun.compareDocumentPosition(restart) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+
+    fireEvent.click(restart)
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+    expect(stubGame.getState().isActive).toBe(false)
+    expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull()
   })
 
   it('Play again returns to the Start sheet without auto-starting', async () => {

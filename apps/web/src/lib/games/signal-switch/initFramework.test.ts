@@ -282,7 +282,10 @@ describe('initSignalSwitchGameFramework', () => {
             new KeyboardEvent('keydown', { key: '1', bubbles: true })
         )
 
-        expect(handle!.game.getState().gateSignals[0]).toBe('cyan')
+        if (!handle) {
+            throw new Error('framework init returned undefined')
+        }
+        expect(handle.game.getState().gateSignals[0]).toBe('cyan')
     })
 
     it('dock-passthrough buttons (data-game-key-passthrough) pass lane keys through after click-focus', async () => {

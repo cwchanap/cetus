@@ -80,7 +80,7 @@ function createMemoryMatrixProjector() {
 const MEMORY_MATRIX_RULES_TEXT = [
   'Click cards to flip them and find matching shape pairs',
   'Match all 24 pairs before the 60-second timer runs out',
-  'Faster matches score more — every second left counts',
+  'Clear the whole grid to win — only the win pays the time bonus',
 ]
 
 const MEMORY_MATRIX_HELP_SECTIONS: HelpSection[] = [
@@ -109,8 +109,8 @@ const MEMORY_MATRIX_HELP_SECTIONS: HelpSection[] = [
     title: 'Scoring',
     content: (
       <p>
-        Per match: +100 points. Time bonus: +5 per second left. The grid holds
-        24 pairs — the maximum score is 2,700 points.
+        Per match: +100 points. Win bonus: +5 per second left. The grid holds 24
+        pairs — the maximum score is 2,700 points.
       </p>
     ),
   },
@@ -308,6 +308,7 @@ export default function MemoryMatrixScreen({
           running={running}
           pausable={capabilities.pausable}
           onEndGame={handleEndGame}
+          onRestart={handleRestart}
         />
       }
       hud={[
