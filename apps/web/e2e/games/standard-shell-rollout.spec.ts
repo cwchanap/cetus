@@ -3211,6 +3211,8 @@ test.describe('Standard shell rollout — Word Scramble long-word fit (HPA-1292 
         ]) {
             await page.setViewportSize(viewport)
             await page.goto('/word-scramble')
+            await startWhenReady(page)
+            await expect(page.locator('#answer-input')).toBeEnabled()
             // The worst case the initializer can write: the bank's longest
             // word (13 letters), uppercased like a live challenge.
             await page.evaluate(async () => {
