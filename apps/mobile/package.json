@@ -10,7 +10,7 @@
     "test": "jest"
   },
   "dependencies": {
-    "@better-auth/expo": "1.7.30",
+    "@better-auth/expo": "1.7.32",
     "@cetus/api-client": "workspace:*",
     "@cetus/app-core": "workspace:*",
     "@cetus/games": "workspace:*",
@@ -20,7 +20,7 @@
     "@expo-google-fonts/inter": "^0.4.3",
     "@expo-google-fonts/orbitron": "^0.4.2",
     "@shopify/react-native-skia": "2.6.2",
-    "better-auth": "^1.7.30",
+    "better-auth": "^1.7.32",
     "expo": "~57.0.34",
     "expo-audio": "~57.0.5",
     "expo-constants": "~57.0.22",
