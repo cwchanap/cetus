@@ -91,7 +91,7 @@
         "astro": "^5.10.1",
         "better-auth": "^1.7.30",
         "canvas-confetti": "^1.9.4",
-        "cropperjs": "^1.6.2",
+        "cropperjs": "^2.3.1",
         "jose": "^6.3.0",
         "kysely": "^0.29.9",
         "pixi.js": "^8.23.0",
@@ -474,6 +474,28 @@
     "@cetus/ui": ["@cetus/ui@workspace:packages/ui"],
 
     "@cetus/web": ["@cetus/web@workspace:apps/web"],
+
+    "@cropper/element": ["@cropper/element@2.3.1", "", { "dependencies": { "@cropper/utils": "^2.3.1" } }, "sha512-CgrLOx0qERWlfJK1Ed6ePq7SXcB6gLHtj3mtDVypyzti70fJdmNxrFm5Ucbq8vpp2Yo3tW2L6uDI0IBDoiT17A=="],
+
+    "@cropper/element-canvas": ["@cropper/element-canvas@2.3.1", "", { "dependencies": { "@cropper/element": "^2.3.1", "@cropper/utils": "^2.3.1" } }, "sha512-UH3VMyjn58PdwYkPiTHuvRUjGzmyKr6E2pYWxTxN/04wnjgYLA77B5u5c1HhV6vD1ZKSvxJ/i9TkiySR9P1D6A=="],
+
+    "@cropper/element-crosshair": ["@cropper/element-crosshair@2.3.1", "", { "dependencies": { "@cropper/element": "^2.3.1", "@cropper/utils": "^2.3.1" } }, "sha512-Vz2heRwr2nd2rZ161vKyE4JwYV3eSodGCGGZq39TR0LICGOOeggLq0R664Af/eFB9PU8+tfJ42lWLoUdxQlVJQ=="],
+
+    "@cropper/element-grid": ["@cropper/element-grid@2.3.1", "", { "dependencies": { "@cropper/element": "^2.3.1", "@cropper/utils": "^2.3.1" } }, "sha512-6LDaUDxH2xdA7biTcqnihPQVHjlT4bXysA403s9rU4jo5f4pPnFHtNbB+FQTYKNz5EKun52WgVtR+6oWbmbxlg=="],
+
+    "@cropper/element-handle": ["@cropper/element-handle@2.3.1", "", { "dependencies": { "@cropper/element": "^2.3.1", "@cropper/utils": "^2.3.1" } }, "sha512-ygLw89PWu9k8SuKW7rjRBpD6ZfmtVr5ayWux9YKHU7PxX0SeL5kbCD+PpOxQB1ycW4UcyH0tHt77EWnsdSoOHw=="],
+
+    "@cropper/element-image": ["@cropper/element-image@2.3.1", "", { "dependencies": { "@cropper/element": "^2.3.1", "@cropper/element-canvas": "^2.3.1", "@cropper/utils": "^2.3.1" } }, "sha512-rPE7OX/BPTw66+DjpN5aOuPb1xSAjQMgAJZXdRgmeJnn0YcDDhfGQm8VwcL8/PMLxtWFcKEM+aUiezbO01j4fg=="],
+
+    "@cropper/element-selection": ["@cropper/element-selection@2.3.1", "", { "dependencies": { "@cropper/element": "^2.3.1", "@cropper/element-canvas": "^2.3.1", "@cropper/element-image": "^2.3.1", "@cropper/utils": "^2.3.1" } }, "sha512-b8sabaFbHeQYY459uItDIeDY0IisZBO/wF+SYhKvAgI8TExj/f2mNcBZXjPHYCkWel2+1BSUTTNZxy+tR8sDEA=="],
+
+    "@cropper/element-shade": ["@cropper/element-shade@2.3.1", "", { "dependencies": { "@cropper/element": "^2.3.1", "@cropper/element-canvas": "^2.3.1", "@cropper/element-selection": "^2.3.1", "@cropper/utils": "^2.3.1" } }, "sha512-X5ceZsy7iBxuIRhsL05H9+cPYzxZuvM7/9j5irXIbNsDiNwTedxIHdjhEhPbUYa+FaNn9wsKId24AEyH43JTGw=="],
+
+    "@cropper/element-viewer": ["@cropper/element-viewer@2.3.1", "", { "dependencies": { "@cropper/element": "^2.3.1", "@cropper/element-canvas": "^2.3.1", "@cropper/element-image": "^2.3.1", "@cropper/element-selection": "^2.3.1", "@cropper/utils": "^2.3.1" } }, "sha512-EdrYDbnkj0IOl/kyWKzzvcDRobr7Tfzho7FkVu8mpSk1ILDHmVf8pfZrYVwou8l4znLqp8ZqwuabAezJPfC2Yg=="],
+
+    "@cropper/elements": ["@cropper/elements@2.3.1", "", { "dependencies": { "@cropper/element": "^2.3.1", "@cropper/element-canvas": "^2.3.1", "@cropper/element-crosshair": "^2.3.1", "@cropper/element-grid": "^2.3.1", "@cropper/element-handle": "^2.3.1", "@cropper/element-image": "^2.3.1", "@cropper/element-selection": "^2.3.1", "@cropper/element-shade": "^2.3.1", "@cropper/element-viewer": "^2.3.1" } }, "sha512-+D5rFlfFlWSL1lp0vPYI59/R6XM2vMnTSX0/B1zKRvmkc0t0N0m9lxVsaDb+9RkHx6PwAkBBNPZSRUeau33jMg=="],
+
+    "@cropper/utils": ["@cropper/utils@2.3.1", "", {}, "sha512-b5qFTwws/osx0asIGLK1V//hdL08frGvfpi6s+p6zj5XH05ofVcz0Xl+Tot7sUx12pbfhhAlsquQTOJ1IsOoFw=="],
 
     "@csstools/color-helpers": ["@csstools/color-helpers@6.1.2", "", {}, "sha512-grhRy3OKmniaAEKXMjua5z/EODX0MSqBGjunw8+j/3HQjOnahs2AGhvEOIYVUWcU6ScApbhLhVrQTX8XqrMrow=="],
 
@@ -1393,7 +1415,7 @@
 
     "create-jest": ["create-jest@29.7.0", "", { "dependencies": { "@jest/types": "^29.6.3", "chalk": "^4.0.0", "exit": "^0.1.2", "graceful-fs": "^4.2.9", "jest-config": "^29.7.0", "jest-util": "^29.7.0", "prompts": "^2.0.1" }, "bin": { "create-jest": "bin/create-jest.js" } }, "sha512-Adz2bdH0Vq3F53KEMJOoftQFutWCukm6J24wbPWRO4k1kMY7gS7ds/uoJkNuV8wDCtWWnuwGcJwpWcih+zEW1Q=="],
 
-    "cropperjs": ["cropperjs@1.6.2", "", {}, "sha512-nhymn9GdnV3CqiEHJVai54TULFAE3VshJTXSqSJKa8yXAKyBKDWdhHarnlIPrshJ0WMFTGuFvG02YjLXfPiuOA=="],
+    "cropperjs": ["cropperjs@2.3.1", "", { "dependencies": { "@cropper/elements": "^2.3.1", "@cropper/utils": "^2.3.1" } }, "sha512-bgy+iHRFjsBxBCriXkTuFuHRJGSGZISuqDGhDQG7gLK0F7qOzhH06bdXzGf4b0bZSQ+mApakybiW9xvKnS9dbg=="],
 
     "cross-fetch": ["cross-fetch@3.2.0", "", { "dependencies": { "node-fetch": "^2.7.0" } }, "sha512-Q+xVJLoGOeIMXZmbUK4HYk+69cQH6LudR0Vu/pRm2YlU/hDV9CiS0gKUMaWY5f2NeUH9C1nV3bsTlCo0FsTV1Q=="],
 
