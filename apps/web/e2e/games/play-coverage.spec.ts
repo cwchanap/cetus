@@ -710,6 +710,7 @@ test.describe('Memory Matrix', () => {
             'dialog[data-game-sheet][data-sheet="results"]'
         )
         await expect(results).toBeVisible()
+        // M2: a manual end with time remaining is a neutral completion.
         await expect(
             results.getByRole('heading', { name: 'Run complete' })
         ).toBeVisible()
@@ -836,6 +837,7 @@ test.describe('Word Scramble', () => {
             'dialog[data-game-sheet][data-sheet="results"]'
         )
         await expect(results).toBeVisible()
+        // M2: a manual end with time remaining is a neutral completion.
         await expect(
             results.getByRole('heading', { name: 'RUN ENDED' })
         ).toBeVisible()
@@ -1498,7 +1500,9 @@ test.describe('Path Navigator (mobile)', () => {
         // Responsive canvas: CSS width fits the viewport and height scales
         // from the intrinsic 4:3 aspect ratio (no frozen pixel dimensions).
         const canvas = page.locator('#path-navigator-container canvas')
-        await expect(canvas).toBeVisible()
+        // Hydration + game init on a slow runner can exceed the default
+        // 5s (the shell gates below already allow 15s).
+        await expect(canvas).toBeVisible({ timeout: 15_000 })
         const canvasBox = await canvas.boundingBox()
         if (!canvasBox) {
             throw new Error('canvas not laid out')
@@ -1561,6 +1565,11 @@ test.describe('Path Navigator (mobile)', () => {
         if (!box) {
             throw new Error('pad button not laid out')
         }
+        // Hold UNTIL the repeat cadence has produced ≥ 3 steps (immediate
+        // step + two 80ms repeats), polling WHILE the touch is still down;
+        // a released hold cannot accumulate steps, so a slow runner just
+        // holds longer instead of undercounting (the old fixed 200ms hold
+        // released before the repeats ever fired on CI).
         await touchPress([
             { x: box.x + box.width / 2, y: box.y + box.height / 2 },
         ])
@@ -1573,6 +1582,17 @@ test.describe('Path Navigator (mobile)', () => {
         } finally {
             await touchRelease()
         }
+        // Measure the release boundary only after the touch-up command: a
+        // pre-release read goes stale while the command crosses processes,
+        // undercounting repeats that were legitimately still active. At most
+        // ONE in-flight repeat tick may land after that boundary; after a
+        // settle longer than the 80ms cadence the cursor must be frozen.
+        const releaseX = (await readPathNavigatorCursor(page)).x
+        await page.waitForTimeout(150)
+        const settledX = (await readPathNavigatorCursor(page)).x
+        expect(settledX).toBeLessThanOrEqual(releaseX + 25)
+        await page.waitForTimeout(120)
+        expect((await readPathNavigatorCursor(page)).x).toBe(settledX)
     })
 })
 
@@ -3408,7 +3428,7 @@ test.describe('Signal Switch', () => {
 
         // Idle HUD values derive from the frozen rules constants.
         await expect(page.locator('#signal-switch-integrity')).toHaveText(
-            String(SIGNAL_SWITCH_RULES.startingIntegrity)
+            `${SIGNAL_SWITCH_RULES.startingIntegrity}/${SIGNAL_SWITCH_RULES.startingIntegrity}`
         )
         await expect(page.locator('#signal-switch-time')).toHaveText(
             `${SIGNAL_SWITCH_RULES.duration}s`
@@ -3433,12 +3453,12 @@ test.describe('Signal Switch', () => {
         await gates.nth(0).click()
         await advanceSignalSwitchRun(page, 'safe-pass')
 
-        await expect(page.locator('#signal-switch-combo')).toHaveText('1')
+        await expect(page.locator('#signal-switch-combo')).toHaveText('×1')
         await expect(page.locator('#signal-switch-score')).toHaveText(
             String(SIGNAL_SWITCH_BASE_PASS_POINTS)
         )
         await expect(page.locator('#signal-switch-integrity')).toHaveText(
-            String(SIGNAL_SWITCH_RULES.startingIntegrity)
+            `${SIGNAL_SWITCH_RULES.startingIntegrity}/${SIGNAL_SWITCH_RULES.startingIntegrity}`
         )
 
         // Leaving every further drone mismatched (spawn excludes the
@@ -3476,9 +3496,9 @@ test.describe('Signal Switch', () => {
         await start.click()
         await expect(page.locator('dialog[data-game-sheet]')).not.toBeVisible()
         await expect(page.locator('#signal-switch-integrity')).toHaveText(
-            String(SIGNAL_SWITCH_RULES.startingIntegrity)
+            `${SIGNAL_SWITCH_RULES.startingIntegrity}/${SIGNAL_SWITCH_RULES.startingIntegrity}`
         )
-        await expect(page.locator('#signal-switch-combo')).toHaveText('0')
+        await expect(page.locator('#signal-switch-combo')).toHaveText('×0')
         await expect(page.locator('#signal-switch-score')).toHaveText('0')
     })
 
@@ -3551,7 +3571,7 @@ test.describe('Rhythm Reactor', () => {
 
         await expect(page.locator('#rhythm-reactor-time')).toHaveText('60s')
         await expect(page.locator('#rhythm-reactor-score')).toHaveText('0')
-        await expect(page.locator('#rhythm-reactor-combo')).toHaveText('0')
+        await expect(page.locator('#rhythm-reactor-combo')).toHaveText('×0')
         await expect(page.locator('#rhythm-reactor-stability')).toHaveText('60')
 
         // Standard shell (HPA-1292): the Start sheet gates the run; the
@@ -3582,7 +3602,7 @@ test.describe('Rhythm Reactor', () => {
                 lastJudgment: 'perfect',
             },
             hud: {
-                combo: '1',
+                combo: '×1',
                 stability: '64',
                 score: '100',
             },
@@ -3603,7 +3623,7 @@ test.describe('Rhythm Reactor', () => {
                 lastJudgment: 'perfect',
             },
             hud: {
-                combo: '1',
+                combo: '×1',
                 stability: '64',
                 score: '100',
             },

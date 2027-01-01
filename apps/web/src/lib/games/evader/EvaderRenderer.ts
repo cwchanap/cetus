@@ -105,12 +105,6 @@ export class EvaderRenderer extends PixiJSRenderer {
                 alpha: 0.12,
             })
         }
-
-        this.boardGraphic.rect(1, 1, width - 2, height - 2).stroke({
-            color: 0x06b6d4,
-            width: 2,
-            alpha: 0.35,
-        })
     }
 
     private getPlayerGradient(): PIXI.FillGradient {

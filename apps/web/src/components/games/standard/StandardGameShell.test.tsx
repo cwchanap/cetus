@@ -608,6 +608,11 @@ describe('StandardGameShell', () => {
       throw new Error('.std-dock rule missing')
     }
     expect(dock).toContain('justify-content: center')
+    // The wide opt-in keeps five-button docks at board width on desktop
+    // while narrow viewports still resolve to 100%.
+    expect(shellCss).toMatch(
+      /\.std-dock\.std-dock-wide\s*\{[^}]*width:\s*min\(100%, 560px\)/
+    )
   })
 
   it('publishes the measured reserve in the synchronous layout commit', () => {

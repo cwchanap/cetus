@@ -288,11 +288,12 @@ export default function MemoryMatrixScreen({
           />
         )
         break
+      /* c8 ignore start -- unreachable: the game is nonpausable and
+         renders no Pause tool; a typed no-op keeps the switch exhaustive */
       case 'pause':
-        // Unreachable for a nonpausable game; a typed no-op keeps the
-        // switch exhaustive without rendering a Pause tool.
         sheetContent = null
         break
+      /* c8 ignore stop */
     }
   }
 
@@ -338,13 +339,14 @@ export default function MemoryMatrixScreen({
            4/3 host instead of overflowing 390px phones. */
         <div
           id="memory-board"
-          className="grid h-full w-full [container-type:inline-size] grid-cols-8 grid-rows-6 gap-1 rounded-lg border-2 border-cetus-hairline bg-black/50 p-1 sm:gap-2 sm:p-2"
+          className="grid h-full w-full [container-type:inline-size] grid-cols-8 grid-rows-6 gap-1 rounded-lg bg-black/50 p-1 sm:gap-2 sm:p-2"
         />
       }
       boardHostRef={boardRef}
       boardId="memory-matrix-container"
       boardAspect={4 / 3}
       boardMaxPx={640}
+      hint="Click or tap cards to flip"
     >
       {/* One persistent sheet dialog: content/title swap in place, the
           board is never unmounted. Start/Results are mandatory. */}

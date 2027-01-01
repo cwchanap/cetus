@@ -1,0 +1,17 @@
+/* Word Scramble board: the scrambled word sizes from the BOARD width,
+   not the window width — a short, wide viewport (e.g. 1280×600) shrinks
+   the square board far below the window width, and vw sizing there
+   clipped long words behind the host's overflow:hidden (HPA-1292 review).
+   The vw clamp stays as the non-container-query fallback; cqw resolves
+   against the board content column (the island marks it @container), so
+   the font tracks the board itself. Words longer than one line wrap
+   (break-words on the span) instead of clipping. */
+#scrambled-word {
+  font-size: clamp(1.5rem, 7vw, 3.25rem);
+}
+
+@supports (width: 1cqw) {
+  #scrambled-word {
+    font-size: clamp(1.5rem, 11cqw, 3.25rem);
+  }
+}

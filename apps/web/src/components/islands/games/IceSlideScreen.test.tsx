@@ -1145,6 +1145,45 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
     )
   })
 
+  it('a rejected non-Daily replay keeps Start with the error and never double-queues', async () => {
+    fakeHandle.getGame.mockReturnValue({
+      getState: (): FakeGameState => ({
+        mode: 'campaign',
+        runKey: 'campaign',
+        status: 'won',
+      }),
+    })
+    const { callbacks } = await renderReady()
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    act(() => {
+      callbacks.onGameStart()
+    })
+    act(() => {
+      callbacks.onRunEnded?.(outcome())
+    })
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Play again' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'start')
+    })
+    expect(document.querySelector('#play-again-btn')?.textContent).toBe(
+      'Play Again'
+    )
+
+    fakeHandle.playAgain.mockRejectedValueOnce(new Error('replay down'))
+    // Same-tick double activation: the second click lands while the
+    // synchronous pending guard is armed, so exactly one playAgain() runs.
+    fireEvent.click(screen.getByRole('button', { name: 'Play Again' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Play Again' }))
+    await waitFor(() => {
+      expect(fakeHandle.playAgain).toHaveBeenCalledTimes(1)
+      // The rejected replay surfaces the Start sheet's inline error.
+      expect(screen.getByText('Could not start the run.')).toBeInTheDocument()
+    })
+  })
+
   it('refreshes an already-mounted Daily ranking when the pending save settles (same key)', async () => {
     // The player can open Records from pending Results before the POST
     // settles: the mounted ranking child must reload on the settlement
@@ -1820,6 +1859,90 @@ describe('IceSlideScreen (standard game shell, handle pattern)', () => {
         teardownRealRun(view, restore)
       }
     })
+  })
+  it('the Records tool opens Records from a live run and Back resumes the loop', async () => {
+    await renderStarted()
+
+    // The End run tool owns its Enter/Space activation too (R25 pair):
+    // repeats and foreign keys return before stopGame().
+    const endRun = screen.getByRole('button', { name: 'End run' })
+    fireEvent.keyDown(endRun, { key: 'a' })
+    fireEvent.keyDown(endRun, { key: 'Enter', repeat: true })
+    fireEvent.keyUp(endRun, { key: 'a' })
+    fireEvent.keyUp(endRun, { key: 'Enter' })
+    expect(fakeHandle.stop).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Records' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+      expect(sheetDialog().open).toBe(true)
+    })
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Records' })
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+      expect(boardHost()).toHaveFocus()
+    })
+  })
+
+  it('the Help tool opens Help from a live run; Got it returns, Esc dismisses', async () => {
+    await renderStarted()
+
+    fireEvent.click(screen.getByRole('button', { name: 'How to play' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'help')
+      expect(sheetDialog().open).toBe(true)
+    })
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'How to play' })
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+
+    // Live-run sheets are dismissible: Esc (dialog cancel) → back to board.
+    fireEvent.click(screen.getByRole('button', { name: 'Records' }))
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'records')
+    })
+    fireEvent(sheetDialog(), new Event('cancel', { cancelable: true }))
+    await waitFor(() => {
+      expect(sheetDialog().open).toBe(false)
+    })
+  })
+
+  // A finished run whose outcome carries no resultStats (the Daily
+  // stop shape) renders the em-dash fallbacks for the two par stats.
+  it('Results without resultStats render the em-dash fallbacks', async () => {
+    const { callbacks } = await renderStarted()
+
+    act(() => {
+      callbacks.onRunEnded?.(
+        outcome({
+          title: 'RUN ENDED',
+          completed: false,
+          score: 0,
+          saveStatus: undefined,
+          resultStats: undefined,
+        })
+      )
+    })
+    await waitFor(() => {
+      expect(sheetDialog()).toHaveAttribute('data-sheet', 'results')
+    })
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'RUN ENDED' })
+    ).toBeInTheDocument()
+
+    const values = Array.from(
+      sheetDialog().querySelectorAll('.std-rows dd')
+    ).map(dd => dd.textContent)
+    expect(values).toEqual(['—', '—', '0'])
   })
 })
 
