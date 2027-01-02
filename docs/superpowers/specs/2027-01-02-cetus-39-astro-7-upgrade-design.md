@@ -47,8 +47,8 @@ With those decisions applied, production builds of both versions were rendered s
 Nothing moves between packages. The change stays at the edge of `apps/web`: its manifest, Astro config, Vitest config, one test helper and the lockfile.
 
 - **Config over markup.** `compressHTML: true` is one supported line that covers the whole site. Adding `{" "}` to each template would fix the four places found, and leave the next one to be found by eye.
-- **Small guards in existing tests.** A config test pins both settings. The existing auth E2E spec and the `GameBar` unit test check the text itself. No new E2E spec file.
-- **`preview` script unchanged.** Astro 7 also sends `astro preview` to the background, but the Vercel adapter does not support that command at all, so a flag would not make it work. Production output is checked on the Vercel preview instead.
+- **Small guards in existing tests.** A config test pins both settings. The existing auth and Profile E2E specs and the `GameBar` unit test check the text itself. No new E2E spec file.
+- **`preview` script unchanged.** Astro 7 also sends `astro preview` to the background, but the Vercel adapter does not support that command at all, so a flag would not make it work. Production output is checked on the Vercel preview instead, and the README and `CLAUDE.md` will say so.
 - **Middleware stays.** The app keeps its own origin check with `security.checkOrigin: false`, so Apple's cross-site callback still works. In the trial, a cross-site form post was still refused with 403 and the Apple callback still passed.
 - **Environment variables behave as before.** Astro 6 always inlines `import.meta.env` at build time. The auth and database values are already inlined today, so there is nothing to migrate. Changing a secret on Vercel still needs a redeploy.
 - **Node.** Astro 7 needs Node 22.23.4 or newer. The Vercel project is on 22.x and the GitHub runner has Node 24, so no pin is added. Astro refuses to build on an older Node, and the adapter turns the build's major version into the function runtime (22.x here). Local machines need a recent Node 22 or 24.
@@ -57,7 +57,7 @@ Nothing moves between packages. The change stays at the edge of `apps/web`: its 
 
 ## Risks
 
-- **Vercel preview.** This is the part the trial could not cover. The plan compares the preview with a preview of `main` before the PR is ready.
+- **Vercel preview.** This is the part the trial could not cover. The plan checks the preview of the final commit: fixed expected responses for auth, and screenshots against the `main` deployment.
 - **Rollback.** Revert the one PR. There are no data or schema changes.
 
 ## References
