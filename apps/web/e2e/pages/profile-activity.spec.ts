@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { signInTestUser } from '../helpers/test-auth'
 
 async function ensureLoggedIn(page: Page): Promise<boolean> {
     await page.goto('/profile')
@@ -17,15 +18,16 @@ async function ensureLoggedIn(page: Page): Promise<boolean> {
 
 test.describe('Profile Activity Graph', () => {
     test('renders contributions grid for current year', async ({ page }) => {
-        const loggedIn = await ensureLoggedIn(page)
+        await signInTestUser(page)
+        await page.goto('/profile')
 
-        // Skip if authentication failed (common in CI without real DB)
-        if (!loggedIn || page.url().includes('/login')) {
-            test.skip()
-            return
-        }
+        expect(page.url()).not.toContain('/login')
+        await expect(page).toHaveURL(/\/profile(?:\?|$)/)
 
-        await expect(page).toHaveURL(/\/profile/)
+        const currentYear = new Date().getUTCFullYear()
+        await expect(
+            page.getByRole('heading', { name: /Activity ·/ })
+        ).toContainText(`${currentYear} 0 activities`)
 
         // Wait for activity cells to appear
         await page.waitForSelector('[data-testid="activity-cell"]', {

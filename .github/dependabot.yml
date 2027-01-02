@@ -50,9 +50,15 @@ updates:
         update-types: ['version-update:semver-major']
       - dependency-name: 'jest-expo'
         update-types: ['version-update:semver-major']
-      # @astrojs/vercel majors track Astro majors (v11 needs a newer Astro
-      # than v5); bump it together with the Astro major upgrade.
+      # astro, @astrojs/react, @astrojs/vercel, and vite majors must move
+      # together in a coordinated upgrade rather than one at a time.
+      - dependency-name: 'astro'
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@astrojs/react'
+        update-types: ['version-update:semver-major']
       - dependency-name: '@astrojs/vercel'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'vite'
         update-types: ['version-update:semver-major']
     groups:
       js-minor-and-patch:

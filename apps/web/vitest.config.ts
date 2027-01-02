@@ -16,12 +16,6 @@ const vitestConfig: VitestUserConfig = {
     // cwd = repo root. Astro's own config root is pinned separately in the
     // getViteConfig inlineConfig at the bottom of this file.
     root: appRoot,
-    // Islands (.tsx) compile with the automatic JSX runtime in both the Astro
-    // build and tests; without this, the classic transform needs a React
-    // import in every test file.
-    esbuild: {
-        jsx: 'automatic',
-    },
     test: {
         environment: 'jsdom',
         globals: true,

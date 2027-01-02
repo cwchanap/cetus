@@ -29,7 +29,7 @@ Bun-workspaces monorepo with a single root `bun.lock` (`bunfig.toml` pins the ho
 - `bun run mobile:dev` - Start Expo dev server (development builds only, no Expo Go; needs `EXPO_PUBLIC_API_BASE_URL` pointing at the fixed HTTPS backend origin — see README "Mobile App (Expo)")
 - `bun run db:dev` - Start local Turso SQLite database server
 - `bun run build` - Build for production
-- `bun run preview` - Preview production build
+- Production preview - Check production output on the commit's Vercel preview (the Vercel adapter does not support `astro preview`)
 - `bun run astro` - Run Astro CLI commands
 - `bun run typecheck` - Typecheck the web app (astro check)
 - `bun run turbo run typecheck` - Typecheck every workspace package (isolated no-DOM typechecks for `shared`/`games`/`api-client` + web)
@@ -91,7 +91,7 @@ Migrating from a pre-monorepo checkout? Move any existing root `.env` to `apps/w
 ## Architecture
 
 ### Tech Stack
-- **Framework**: Astro 5.10.1 (server-side rendering) with TypeScript
+- **Framework**: Astro 7.5.8 (server-side rendering) with TypeScript
 - **Deployment**: Vercel adapter with server output
 - **Styling**: Tailwind CSS 4.1.3 with extensive sci-fi theme system
 - **Database**: LibSQL (Turso) with Kysely query builder

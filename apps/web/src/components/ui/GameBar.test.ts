@@ -27,6 +27,10 @@ describe('GameBar (behavioral)', () => {
         expect(html).toContain('All games')
         // Compact phone label.
         expect(html).toContain('Games')
+        // Preserve the gap between the arrow and both responsive labels
+        // (Astro 7's default compressHTML: 'jsx' strips these newlines).
+        expect(html).toMatch(/←<\/span>\s+<span class="hidden sm:inline">/)
+        expect(html).toMatch(/<span class="sm:hidden">\s+Games<\/span>/)
     })
 
     it('reuses the Cetus wordmark from Navigation without a heading of its own', async () => {

@@ -1,6 +1,6 @@
 import { experimental_AstroContainer as AstroContainer } from 'astro/container'
 import { loadRenderers } from 'astro:container'
-import { getContainerRenderer } from '@astrojs/react'
+import { getContainerRenderer } from '@astrojs/react/container-renderer'
 
 /**
  * AstroContainer pre-loaded with the React renderer (HPA-379 Stage 1).
