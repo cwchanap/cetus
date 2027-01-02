@@ -4,7 +4,7 @@ A futuristic single-player gaming platform featuring interactive minigames with 
 
 ## 🚀 Quick Start
 
-Requires [Bun](https://bun.sh) 1.3.14. This is a Bun-workspaces monorepo — the Astro app lives in `apps/web` (`@cetus/web`), portable code in `packages/` — with root scripts proxying into the app:
+Requires [Bun](https://bun.sh) 1.3.14 and [Node.js](https://nodejs.org) 22.23.4 or later. This is a Bun-workspaces monorepo — the Astro app lives in `apps/web` (`@cetus/web`), portable code in `packages/` — with root scripts proxying into the app:
 
 - `@cetus/shared` — portable domain (Zod request schemas, wire DTOs, score types)
 - `@cetus/games` — portable game rules for all 23 games (depends on `@cetus/shared`)
@@ -23,8 +23,8 @@ bun run dev
 # Build for production (emits apps/web/dist)
 bun run build
 
-# Preview production build
-bun run preview
+# Production output is checked on the commit's Vercel preview
+# (the Vercel adapter does not support `astro preview`)
 ```
 
 Environment variables (`.env`) live in `apps/web/.env` (see `CLAUDE.md` for the full list).
@@ -136,7 +136,7 @@ Husky is configured to run quality checks before commits:
 
 ## 🏗️ Tech Stack
 
-- **Framework**: Astro 5.10.1 with TypeScript
+- **Framework**: Astro 7.5.8 with TypeScript
 - **Styling**: Tailwind CSS 4.1.3 with custom sci-fi theme
 - **Testing**: Vitest with JSDOM
 - **Graphics**: PixiJS 8.10.2 for canvas-based drawing
