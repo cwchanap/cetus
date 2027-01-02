@@ -22,6 +22,11 @@ test.describe('Authentication System', () => {
         await expect(
             page.getByRole('link', { name: 'Create one with Google' })
         ).toBeVisible()
+        await expect(
+            page.getByText("Don't have an account? Create one with Google", {
+                exact: true,
+            })
+        ).toBeVisible()
 
         await expect(page.locator('input[type="email"]')).toHaveCount(0)
         await expect(page.locator('input[type="password"]')).toHaveCount(0)
@@ -53,6 +58,11 @@ test.describe('Authentication System', () => {
         await expect(googleButton).toBeVisible()
         await expect(
             page.getByRole('link', { name: 'Continue with Google' })
+        ).toBeVisible()
+        await expect(
+            page.getByText('Already have an account? Continue with Google', {
+                exact: true,
+            })
         ).toBeVisible()
 
         await expect(page.locator('input[type="email"]')).toHaveCount(0)
