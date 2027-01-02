@@ -8,11 +8,18 @@ import vercel from '@astrojs/vercel'
 // https://astro.build/config
 export default defineConfig({
   output: 'server',
+  compressHTML: true,
   vite: {
-    // @tailwindcss/vite's Plugin type comes from a different vite instance
-    // than astro's, causing a structurally-identical type mismatch under
-    // `// @ts-check`. Cast through a variable to satisfy the checker.
-    plugins: [/** @type {any} */ (tailwindcss())],
+    plugins: [tailwindcss()],
+    build: {
+      cssTarget: [
+        'chrome111',
+        'edge111',
+        'firefox114',
+        'safari16.4',
+        'ios16.4',
+      ],
+    },
   },
 
   integrations: [react()],
