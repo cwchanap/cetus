@@ -8,25 +8,27 @@
 
 - [ ] Start from current `main`. Install with Bun 1.3.14 and `--frozen-lockfile`.
 - [ ] Note the unit, E2E and mobile export results on `main`, so an existing failure is not blamed on the upgrade.
-- [ ] Take screenshots of the latest `main` deployment for the visual check below.
 
-## 2. Move the versions together
+## 2. Move the versions and config together (one working commit)
 
-- [ ] In `package.json`, set the four versions from the spec, including `vite` as a direct dev dependency. Run one install from `main`'s lockfile.
-- [ ] Check that `bun.lock` holds exactly one `vite`, and that no Expo, React Native, React, Metro or NativeWind version changed. If either fails, restore the lockfile and install again. Do not edit it by hand.
-
-## 3. Keep the output and tooling the same
-
-- [ ] `astro.config.mjs`: add `compressHTML: true` and `vite.build.cssTarget`. Remove the Tailwind plugin type cast, which a single Vite makes unnecessary.
-- [ ] `package.json`: add `--ignore-lock` to `web:dev`.
+- [ ] `package.json`: set the four versions from the spec, including `vite` as a direct dev dependency. Add `--ignore-lock` to `dev` and `web:dev`. Run one install from `main`'s lockfile.
+- [ ] `astro.config.mjs`: add `compressHTML: true` and `vite.build.cssTarget: ['chrome111', 'edge111', 'firefox114', 'safari16.4', 'ios16.4']`. Remove the Tailwind plugin type cast, which a single Vite makes unnecessary.
 - [ ] `vitest.config.ts`: delete the ignored `esbuild` block.
 - [ ] `src/test/createContainer.ts`: use the new `container-renderer` import.
-- [ ] Add one small E2E check that the login, signup and phone game bar text keeps its spaces ("account? Create", "account? Continue", "← Games").
+- [ ] Before committing, check that `bun.lock` holds exactly one `vite`, and that no Expo, React Native, React, Metro or NativeWind version changed. If either fails, restore the lockfile and install again. Do not edit it by hand.
+- [ ] Before committing, run typecheck, unit tests and build. `dist/client` is still filled (CI uploads `apps/web/dist/`), and the built CSS contains `-webkit-backdrop-filter`.
+
+## 3. Guard the two output settings in existing tests
+
+- [ ] `e2e/auth/authentication.spec.ts`: assert the full sentences "Don't have an account? Create one with Google" and "Already have an account? Continue with Google".
+- [ ] `src/components/ui/GameBar.test.ts`: assert the space between the arrow and the label.
+- [ ] Add a small config test in `src/test`, next to `playwright-config.test.ts`, that pins `compressHTML` and the Safari and iOS entries of `cssTarget`. This also covers the Profile activity count.
+- [ ] Prove each guard once: it fails with the setting removed and passes with it restored. Clear the Vite cache in `node_modules` between the two runs, because the trial saw stale compiled templates after a config change.
 
 ## 4. Update the repository notes
 
-- [ ] Correct the Astro version in `CLAUDE.md` and `README.md`, and state the minimum Node version in the README.
-- [ ] `.github/dependabot.yml`: ignore majors for `astro`, `@astrojs/react` and `@astrojs/vercel`, and update the comment.
+- [ ] Correct the Astro version in `CLAUDE.md` and `README.md`, and state the minimum Node version in the README quick start.
+- [ ] `.github/dependabot.yml`: ignore majors for `astro`, `@astrojs/react`, `@astrojs/vercel` and `vite`, and name all four in the comment.
 
 ## E2E acceptance criteria
 
@@ -36,19 +38,19 @@ An agent runs every check on the final commit of the PR and records the results 
 
 - [ ] These pass from a clean checkout: `bun install --frozen-lockfile`, `bun run lint`, `bun run format:check`, `bun run turbo run typecheck`, `bun scripts/check-vitest-discovery.ts`, `bun run test:run`, `bun run build`.
 - [ ] The unit test count is not lower than on `main`.
-- [ ] The full Playwright suite passes with `bun run test:e2e`, including signed-in score submission. CI skips draft PRs, so run it in the agent session or start the E2E workflow on the branch by hand.
+- [ ] The full Playwright suite passes with `bun run test:e2e`, including signed-in score submission.
 - [ ] Mobile Jest passes, and `expo export --platform all` completes for iOS and Android.
+- [ ] GitHub Actions is green on the final commit. Most CI jobs skip draft PRs, so this runs once the PR is marked ready and must pass before merge. If the E2E workflow no longer runs on PRs by then ([#148](https://github.com/cwchanap/cetus/pull/148)), start it on the branch by hand.
 
 **Vercel preview (Vercel MCP and a browser MCP)**
 
-- [ ] The preview for the final commit is `READY`, with no errors in its build log.
+- [ ] The preview for the final commit is `READY`. Astro stops the build on a Node older than 22.23.4, so this also proves the build's Node version.
+- [ ] The function runtime is a supported Node (22.x today), and the build log has no adapter warning about an unsupported Node version.
 - [ ] `/`, `/login`, `/leaderboard` and all 23 game routes return 200. `/settings` redirects to `/login?redirect=/settings`.
 - [ ] Game smoke: Snake (canvas), Mine Grid (DOM) and Tetris (controller-owned board) each start from the Start sheet, accept input and reach the Results sheet with no console errors.
 - [ ] Auth smoke: `/api/auth/get-session`, a Google sign-in request, a cross-site form post to `/api/user/profile` and a post to the Apple callback give the same status and redirect target as the current `main` deployment. Real provider sign-in is not automated; the signed-in flows are covered by the Playwright suite.
 - [ ] Runtime logs for the preview show no errors during these checks.
 
-**Visual parity (no mock-up on the ticket, so `main` is the reference)**
+**Visual parity (no mock-up on the ticket, so the `main` deployment is the reference)**
 
-- [ ] Compare screenshots of the preview and the `main` deployment at 1280×800 and 390×844 for home, login, signup, leaderboard, Snake, Mine Grid, Tetris and an open Start sheet. Layout, fonts, colors, spacing and backdrop blur match. Random boards, countdowns and animation frames may differ.
-- [ ] Take the same pair from local runs of `main` and the branch for the signed-in pages: dashboard, profile, settings, challenges and achievements.
-- [ ] The built CSS still contains `-webkit-backdrop-filter`.
+- [ ] Compare `/`, `/login` and `/snake` with its Start sheet open, at 1280×800 and 390×844. Text spacing, game bar, layout, colors and backdrop blur match. Animation frames may differ.
